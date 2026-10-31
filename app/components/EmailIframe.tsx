@@ -236,9 +236,22 @@ function iframeBridgeScript(
 	function bodyLaidOut() {
 		return document.body.getClientRects().length > 0;
 	}
+	// Most mail is a fixed-width table (600px is the norm), wider than a phone,
+	// and the body clips its overflow. Scale the body down until it fits, the
+	// way native mail apps do, so no line runs off the right edge. Returns the
+	// scale, because the body measures its own scrollHeight unscaled.
+	function fitWidth() {
+		var root = document.documentElement;
+		document.body.style.zoom = "";
+		if (root.scrollWidth <= root.clientWidth) return 1;
+		var zoom = root.clientWidth / root.scrollWidth;
+		document.body.style.zoom = String(zoom);
+		return zoom;
+	}
 	function reportHeight() {
+		var zoom = fitWidth();
 		var height = Math.max(
-			document.body.scrollHeight,
+			document.body.scrollHeight * zoom,
 			document.documentElement.scrollHeight
 		);
 		if (height > 0) parent.postMessage({ __emailIframeHeight: true, nonce: nonce, height: height, laidOut: bodyLaidOut() }, "*");

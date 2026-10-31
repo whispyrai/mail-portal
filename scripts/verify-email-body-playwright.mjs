@@ -44,6 +44,23 @@ const viewerLayoutBody = `<div style="height: 100vh; overflow-y: auto">${Array.f
 	{ length: 24 },
 	(_, index) => `<p>Viewer layout line ${index + 1}: the complete message remains readable in conversation scroll order.</p>`,
 ).join("")}</div>`;
+const wideMailId = "viewer-layout-wide";
+const wideMailThreadId = "viewer-layout-wide-thread";
+const wideMailSubject = "Verify your login";
+const wideMailCode = "516170";
+const wideMailTail = "WIDE MAIL TAIL LINE";
+// Shaped like most transactional mail: a fixed 600px table centred in a fluid
+// one, wider than any phone. The frame clips its own overflow, so unless the
+// body is fitted to the frame the right side of every line is unreachable.
+const wideMailBody = `<table width="100%" cellpadding="0" cellspacing="0" style="background:#eeeeee"><tr><td align="center">
+<table width="600" cellpadding="0" cellspacing="0" style="width:600px;background:#ffffff"><tr><td style="padding:32px;text-align:center">
+<p style="font-size:14px;letter-spacing:3px;color:#f54e00">SECURITY REQUEST</p>
+<h1 style="font-size:36px">Are you who you say you are?</h1>
+<p style="font-size:16px">We got a login attempt. To continue, enter this code:</p>
+<p style="font-size:40px;letter-spacing:12px;background:#f0f0f0;padding:16px">${wideMailCode}</p>
+<p style="font-size:18px">If you didn't try to log in, someone may be trying to access your account.</p>
+<p>${wideMailTail}</p>
+</td></tr></table></td></tr></table>`;
 const cidPng = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
 	"base64",
@@ -322,6 +339,21 @@ async function installViewerLayoutFixture(page) {
 		participants: "contact@wiserchat.ai",
 		snippet: "Viewer layout line 1",
 	};
+	const wideEmail = {
+		...email,
+		id: wideMailId,
+		conversation_id: wideMailThreadId,
+		thread_id: wideMailThreadId,
+		subject: wideMailSubject,
+		date: "2026-07-19T10:45:00.000Z",
+		body: wideMailBody,
+		snippet: "Security request",
+	};
+	const json = (route, body) => route.fulfill({
+		status: 200,
+		contentType: "application/json",
+		body: JSON.stringify(body),
+	});
 	await page.route("**/api/v1/mailboxes/**", async (route) => {
 		const request = route.request();
 		const path = decodeURIComponent(new URL(request.url()).pathname);
@@ -330,28 +362,18 @@ async function installViewerLayoutFixture(page) {
 			return;
 		}
 		if (path === `${mailboxPrefix}/emails`) {
-			await route.fulfill({
-				status: 200,
-				contentType: "application/json",
-				body: JSON.stringify({ emails: [email], totalCount: 1 }),
-			});
+			await json(route, { emails: [wideEmail, email], totalCount: 2 });
 			return;
 		}
-		if (path === `${mailboxPrefix}/emails/${viewerLayoutId}`) {
-			await route.fulfill({
-				status: 200,
-				contentType: "application/json",
-				body: JSON.stringify(email),
-			});
-			return;
-		}
-		if (path === `${mailboxPrefix}/threads/${viewerLayoutThreadId}`) {
-			await route.fulfill({
-				status: 200,
-				contentType: "application/json",
-				body: JSON.stringify([email]),
-			});
-			return;
+		for (const fixture of [email, wideEmail]) {
+			if (path === `${mailboxPrefix}/emails/${fixture.id}`) {
+				await json(route, fixture);
+				return;
+			}
+			if (path === `${mailboxPrefix}/threads/${fixture.thread_id}`) {
+				await json(route, [fixture]);
+				return;
+			}
 		}
 		await route.continue();
 	});
@@ -758,6 +780,47 @@ async function verifyViewerLayout({ context, baseUrl, name }) {
 		await page.screenshot({
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-viewer-layout-tools.png`),
 		});
+
+		await page.goto(inboxUrl, { waitUntil: "domcontentloaded" });
+		await page
+			.getByRole("button", { name: `Open conversation ${wideMailSubject}` })
+			.click();
+		await page.getByRole("heading", { name: wideMailSubject }).waitFor();
+		const wideFrame = page
+			.locator(`[data-intelligence-message-id="${wideMailId}"]`)
+			.getByTitle("Email content");
+		await wideFrame.waitFor();
+		const wideContent = await (await wideFrame.elementHandle())?.contentFrame();
+		assert.ok(wideContent);
+		await wideContent.getByText(wideMailTail).waitFor();
+		const fit = await pollValue(
+			() => Promise.all([
+				wideFrame.evaluate((element) => element.getBoundingClientRect().height),
+				wideContent.evaluate((code) => {
+					const root = document.documentElement;
+					const codeLine = [...document.querySelectorAll("p")]
+						.find((line) => line.textContent === code);
+					return {
+						clientWidth: root.clientWidth,
+						scrollWidth: root.scrollWidth,
+						scrollHeight: root.scrollHeight,
+						bodyBottom: document.body.getBoundingClientRect().bottom,
+						codeRight: codeLine?.getBoundingClientRect().right ?? Infinity,
+					};
+				}, wideMailCode),
+			]).then(([frameHeight, content]) => ({ frameHeight, ...content })),
+			(value) => value.scrollWidth <= value.clientWidth + 1 &&
+				value.frameHeight >= value.scrollHeight - 1,
+			"wide mail fitted to the frame",
+		);
+		assert.ok(fit.codeRight <= fit.clientWidth + 1, `code is cut off: ${JSON.stringify(fit)}`);
+		// Measuring the scaled body unscaled left the frame at its full-size
+		// height: the mail shrank and a blank block sat under it.
+		assert.ok(fit.frameHeight <= fit.bodyBottom + 1, `blank space under the mail: ${JSON.stringify(fit)}`);
+		await assertNoHorizontalOverflow(page);
+		await page.screenshot({
+			path: join(artifactDirectory, `email-body-${runStamp}-${name}-viewer-layout-wide.png`),
+		});
 		detail(`${name} viewer keeps long mail fully readable before Intelligence and Activity`);
 	} catch (error) {
 		await captureDiagnostic(page, name, "viewer-layout", error);
@@ -1089,7 +1152,7 @@ async function verifyDelayedSelected({ context, baseUrl, name }) {
 		gate.resolve();
 		await assertAuthoritativeIframe(page, selectedId, selectedFullBody, selectedPreview);
 		assert.equal(selectedRequests, 1);
-		const forward = page.getByRole("button", { name: "Forward", exact: true });
+		const forward = page.getByRole("button", { name: "Forward", exact: true }).first();
 		assert.equal(await forward.isEnabled(), true);
 		await page.screenshot({
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-loaded.png`),
@@ -1326,7 +1389,7 @@ async function verifyCollapseCancellation({ context, baseUrl, name }) {
 		assert.equal(errorText, "net::ERR_ABORTED");
 		assert.equal(selectedRequests, 1);
 		assert.equal(replyRequests, 1);
-		assert.equal(await page.getByRole("button", { name: "Forward", exact: true }).isEnabled(), true);
+		assert.equal(await page.getByRole("button", { name: "Forward", exact: true }).first().isEnabled(), true);
 		await page.screenshot({
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-collapse-abort.png`),
 		});
@@ -1394,7 +1457,7 @@ async function verifyRetryRecovery({ context, baseUrl, name }) {
 		}).click();
 		await assertAuthoritativeIframe(page, selectedId, selectedFullBody, selectedPreview);
 		assert.equal(selectedRequests, 2);
-		assert.equal(await page.getByRole("button", { name: "Forward", exact: true }).isEnabled(), true);
+		assert.equal(await page.getByRole("button", { name: "Forward", exact: true }).first().isEnabled(), true);
 		await page.screenshot({
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-recovered.png`),
 		});
