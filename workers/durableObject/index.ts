@@ -111,6 +111,8 @@ import {
   nextBulkEnqueueAt,
   cancellationRecoveryPending,
   planCancelledOutboundRecovery,
+  MAILBOX_DAILY_SEND_LIMIT,
+  MAILBOX_HOURLY_SEND_LIMIT,
   planDispatchQuota,
 } from "../lib/outbound-dispatch-policy";
 import {
@@ -7067,7 +7069,6 @@ export class MailboxDO extends DurableObject<Env> {
 
   /**
    * Check if the mailbox has exceeded the send rate limit.
-   * Limits: 20 emails per hour, 100 per day per mailbox.
    * Returns null if under limit, or an error message string if exceeded.
    */
   async checkSendRateLimit(): Promise<string | null> {
@@ -7082,8 +7083,8 @@ export class MailboxDO extends DurableObject<Env> {
       ),
     ][0] as { cnt: number } | undefined;
 
-    if ((hourRow?.cnt ?? 0) >= 20) {
-      return "Rate limit exceeded: max 20 emails per hour per mailbox";
+    if ((hourRow?.cnt ?? 0) >= MAILBOX_HOURLY_SEND_LIMIT) {
+      return `Rate limit exceeded: max ${MAILBOX_HOURLY_SEND_LIMIT} emails per hour per mailbox`;
     }
 
     const dayRow = [
@@ -7096,8 +7097,8 @@ export class MailboxDO extends DurableObject<Env> {
       ),
     ][0] as { cnt: number } | undefined;
 
-    if ((dayRow?.cnt ?? 0) >= 100) {
-      return "Rate limit exceeded: max 100 emails per day per mailbox";
+    if ((dayRow?.cnt ?? 0) >= MAILBOX_DAILY_SEND_LIMIT) {
+      return `Rate limit exceeded: max ${MAILBOX_DAILY_SEND_LIMIT} emails per day per mailbox`;
     }
 
     return null;

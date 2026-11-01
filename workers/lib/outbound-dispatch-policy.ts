@@ -1,7 +1,7 @@
 import { InternalFolders } from "../../shared/folders.ts";
 
-export const MAILBOX_HOURLY_SEND_LIMIT = 20;
-export const MAILBOX_DAILY_SEND_LIMIT = 100;
+export const MAILBOX_HOURLY_SEND_LIMIT = 500;
+export const MAILBOX_DAILY_SEND_LIMIT = 5000;
 
 export type DispatchQuotaSnapshot = {
 	sentLastHour: number;
