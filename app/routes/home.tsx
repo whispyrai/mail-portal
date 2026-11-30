@@ -57,6 +57,7 @@ export default function HomeRoute() {
 	const [newPrefix, setNewPrefix] = useState("");
 	const [selectedDomain, setSelectedDomain] = useState("");
 	const [newName, setNewName] = useState("");
+	const [newPassword, setNewPassword] = useState("");
 	const [isCreating, setIsCreating] = useState(false);
 	const [createError, setCreateError] = useState<string | null>(null);
 	const [isDeleteOpen, setIsDeleteOpen] = useState(false);
@@ -102,7 +103,7 @@ export default function HomeRoute() {
 	const handleCreate = async (e: FormEvent) => {
 		e.preventDefault();
 		setCreateError(null);
-		if (!newPrefix || !selectedDomain) {
+		if (!newPrefix || !selectedDomain || !newPassword) {
 			setCreateError("Please fill in all fields");
 			return;
 		}
@@ -110,11 +111,15 @@ export default function HomeRoute() {
 		const name = newName || newPrefix;
 		setIsCreating(true);
 		try {
-			await createMailbox.mutateAsync({ email, name });
-			toastManager.add({ title: "Mailbox created" });
+			await createMailbox.mutateAsync({ email, name, password: newPassword });
+			toastManager.add({
+				title: "Mailbox created",
+				description: `${email} can sign in with the password you set.`,
+			});
 			setIsCreateOpen(false);
 			setNewPrefix("");
 			setNewName("");
+			setNewPassword("");
 		} catch (err: unknown) {
 			const message = (err instanceof Error ? err.message : null) || "Failed to create mailbox";
 			setCreateError(message);
@@ -264,8 +269,9 @@ export default function HomeRoute() {
 								<div className="flex-1">
 									<Input
 										aria-label="Address prefix"
-										placeholder="info"
+										placeholder="kareem"
 										size="sm"
+										className="w-full"
 										value={newPrefix}
 										onChange={(e) => setNewPrefix(e.target.value)}
 										required
@@ -297,10 +303,19 @@ export default function HomeRoute() {
 						</div>
 						<Input
 							label="Display Name (optional)"
-							placeholder="Info"
+							placeholder="Kareem Hatem"
 							size="sm"
 							value={newName}
 							onChange={(e) => setNewName(e.target.value)}
+						/>
+						<Input
+							label="Password"
+							description="They sign in with this address and password. You choose it and hand it to them; they can change it later from the sign-in page."
+							size="sm"
+							autoComplete="off"
+							value={newPassword}
+							onChange={(e) => setNewPassword(e.target.value)}
+							required
 						/>
 						<div className="flex justify-end gap-2 pt-2">
 							<Dialog.Close
