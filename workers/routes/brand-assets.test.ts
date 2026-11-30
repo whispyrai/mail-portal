@@ -56,3 +56,21 @@ test("Marquista install icons are opaque at their declared sizes; favicon and ba
 		assert.equal(metadata.hasAlpha, hasAlpha, `${filename} alpha`);
 	}
 });
+
+test("1997 tiles are opaque at their declared sizes; the push badge keeps transparency", async () => {
+	const expected = new Map([
+		["1997visuals-icon-192.png", [192, 192, false]],
+		["1997visuals-icon-512.png", [512, 512, false]],
+		["1997visuals-apple-touch-icon.png", [180, 180, false]],
+		["1997visuals-favicon-32.png", [32, 32, false]],
+		["1997visuals-badge-96.png", [96, 96, true]],
+	]);
+
+	for (const [filename, [width, height, hasAlpha]] of expected) {
+		const metadata = await sharp(path.join(publicDir, filename)).metadata();
+		assert.equal(metadata.format, "png", `${filename} format`);
+		assert.equal(metadata.width, width, `${filename} width`);
+		assert.equal(metadata.height, height, `${filename} height`);
+		assert.equal(metadata.hasAlpha, hasAlpha, `${filename} alpha`);
+	}
+});

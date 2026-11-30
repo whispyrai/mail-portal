@@ -21,6 +21,7 @@ const DEFAULT_FEATURES: Record<Brand, readonly Feature[]> = {
 	whispyr: ["quiz"],
 	wiser: [],
 	marquista: [],
+	"1997visuals": [],
 };
 
 /**

@@ -15,6 +15,10 @@
 @font-face { font-family: "Inter"; src: url("/fonts/Inter-SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 @font-face { font-family: "Inter"; src: url("/fonts/Inter-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 
+/* 1997 brand font — Manrope (variable), self-hosted from /public/fonts.
+   Inert unless --font-sans references it (data-brand="1997visuals"). */
+@font-face { font-family: "Manrope"; src: url("/fonts/Manrope-Variable.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+
 /* ============================================================
    Whispyr enterprise theme
    White-dominant surfaces, charcoal text + primary actions, warm-tan
@@ -199,6 +203,56 @@
   --text-color-kumo-link: #0a0a0a;
   --color-kumo-info: #27272a;
   --color-kumo-info-tint: #ececee;
+
+  /* Tooltip surface. */
+  --color-kumo-tip-shadow: rgba(10, 10, 10, 0.12);
+  --color-kumo-tip-stroke: rgba(10, 10, 10, 0.08);
+}
+
+/* ============================================================
+   1997 skin — 1997visuals.com's identity: white and near-black,
+   the logo's blue as the one accent (primary actions, links, focus),
+   Manrope type. Layered after the Whispyr block like the other
+   skins; gated on data-brand="1997visuals". Greys are pure neutral,
+   as on the site. Palette mirrors the Worker pages in
+   workers/routes/brand.ts.
+   ============================================================ */
+:root[data-brand="1997visuals"] {
+  --font-sans: "Manrope", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  /* Surfaces — white panels on a near-white neutral canvas. */
+  --color-kumo-surface: #ffffff;
+  --color-kumo-base: #ffffff;
+  --color-kumo-recessed: #fafafa;
+  --color-kumo-elevated: #ffffff;
+  --color-kumo-overlay: #ffffff;
+  --color-kumo-control: #ffffff;
+
+  /* Interaction tint — the site's panel grey, hover → selected. */
+  --color-kumo-tint: #f4f4f4;
+  --color-kumo-fill: #ececec;
+  --color-kumo-fill-hover: #e4e4e4;
+  --color-kumo-interact: #d9d9d9;
+  --color-kumo-contrast: #0a0a0a;
+
+  /* Brand → the logo blue (primary actions). */
+  --color-kumo-brand: #0b3db7;
+  --color-kumo-brand-hover: #092f8f;
+
+  /* Hairlines + focus ring (blue). */
+  --color-kumo-line: rgba(10, 10, 10, 0.12);
+  --color-kumo-ring: rgba(11, 61, 183, 0.40);
+
+  /* Text — near-black ink, neutral greys; links + brand text blue. */
+  --text-color-kumo-default: #0a0a0a;
+  --text-color-kumo-strong: #2b2b2b;
+  --text-color-kumo-subtle: #6e6e6e;
+  --text-color-kumo-inactive: #a3a3a3;
+  --text-color-kumo-inverse: #ffffff;
+  --text-color-kumo-brand: #0b3db7;
+  --text-color-kumo-link: #0b3db7;
+  --color-kumo-info: #2b2b2b;
+  --color-kumo-info-tint: #ececec;
 
   /* Tooltip surface. */
   --color-kumo-tip-shadow: rgba(10, 10, 10, 0.12);

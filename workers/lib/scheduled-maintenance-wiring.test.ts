@@ -16,7 +16,7 @@ test("every isolated environment ships the scheduled maintenance entrypoint", ()
   assert.match(app, /runScheduledMaintenance\(env, controller\)/);
   const exactCronTopology =
     /"crons": \["\* \* \* \* \*", "\*\/5 \* \* \* \*", "17 \* \* \* \*"\]/g;
-  // The top-level template plus the whispyr, wiser, and marquista envs.
-  assert.equal(config.match(exactCronTopology)?.length, 4);
+  // The top-level template plus the whispyr, wiser, marquista, and 1997visuals envs.
+  assert.equal(config.match(exactCronTopology)?.length, 5);
   assert.match(verifier, /Cron schedules/);
 });

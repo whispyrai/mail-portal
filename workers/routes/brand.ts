@@ -12,7 +12,7 @@
 // Two brand seams are kept in sync by hand: this module (server HTML pages) and
 // app/index.css (the React SPA, via `:root[data-brand="..."]`).
 
-export type Brand = "whispyr" | "wiser" | "marquista";
+export type Brand = "whispyr" | "wiser" | "marquista" | "1997visuals";
 
 export type BrandConfig = {
 	/** Stable brand id — also the `data-brand` value on the SPA `<html>`. */
@@ -38,6 +38,8 @@ export type BrandConfig = {
 	legacyFaviconSizes: string;
 	markWidth: number;
 	markHeight: number;
+	/** True when the mark already spells the brand name, so the logo does not repeat it. */
+	markIsWordmark?: true;
 	/** Marketing site (MCP/OAuth metadata). */
 	websiteUrl: string;
 	/** Absolute origin of the mail app (MCP/OAuth absolute asset URLs). */
@@ -72,6 +74,9 @@ const INTER_FACES = `
 @font-face { font-family:"Inter"; src:url("/fonts/Inter-Medium.woff2") format("woff2"); font-weight:500; font-display:swap; }
 @font-face { font-family:"Inter"; src:url("/fonts/Inter-SemiBold.woff2") format("woff2"); font-weight:600; font-display:swap; }
 @font-face { font-family:"Inter"; src:url("/fonts/Inter-Bold.woff2") format("woff2"); font-weight:700; font-display:swap; }`;
+
+const MANROPE_FACES = `
+@font-face { font-family:"Manrope"; src:url("/fonts/Manrope-Variable.woff2") format("woff2"); font-weight:200 800; font-display:swap; }`;
 
 const BRANDS: Record<Brand, BrandConfig> = {
 	// Whispyr — the live production portal. Values reproduce today's look exactly
@@ -179,6 +184,44 @@ const BRANDS: Record<Brand, BrandConfig> = {
 		loginNote: "Marquista team only.",
 		landingBlurb: `This is the team mail portal for <strong>Marquista</strong>, a production house creating content for social media, TV commercials, and music videos.`,
 	},
+	// 1997 — the production house's team portal. Mirrors 1997visuals.com: white
+	// and near-black with the logo's blue as the one accent, Manrope type. The
+	// logo is the "1997" wordmark itself, so it stands in for the brand name;
+	// the square assets are the cream tile the site ships as its favicon.
+	"1997visuals": {
+		id: "1997visuals",
+		name: "1997",
+		appName: "1997 Mail",
+		mark: "/1997visuals-mark.svg",
+		favicon: "/1997visuals-favicon.svg",
+		pwaIcon192: "/1997visuals-icon-192.png",
+		pwaIcon512: "/1997visuals-icon-512.png",
+		appleTouchIcon: "/1997visuals-apple-touch-icon.png",
+		notificationBadge: "/1997visuals-badge-96.png",
+		legacyFavicon: "/1997visuals-favicon-32.png",
+		legacyFaviconType: "image/png",
+		legacyFaviconSizes: "32x32",
+		markWidth: 62,
+		markHeight: 18,
+		markIsWordmark: true,
+		websiteUrl: "https://1997visuals.com",
+		mailOrigin: "https://mail.1997visuals.com",
+		themeColor: "#ffffff",
+		fontFamily: `"Manrope", ui-sans-serif, system-ui, -apple-system, sans-serif`,
+		fontFaceCss: MANROPE_FACES,
+		preloadFont: "/fonts/Manrope-Variable.woff2",
+		rootVars: `
+  --bg:#fafafa; --surface:#ffffff; --charcoal:#0a0a0a; --slate:#2b2b2b; --muted:#6e6e6e;
+  --tint:#f4f4f4; --fill:#ececec;
+  --line:rgba(10,10,10,.12); --line-strong:rgba(10,10,10,.20); --ring:rgba(11,61,183,.40);
+  --success:#1e6b43; --danger:#b42318;
+  --accent:#0b3db7; --accent-hover:#092f8f; --accent-fg:#ffffff; --focus-shadow:rgba(11,61,183,.16);
+  --mark-height:18px;`,
+		mailDomain: "1997visuals.com",
+		loginTagline: "1997 team mail",
+		loginNote: "1997 team only.",
+		landingBlurb: `This is the team mail portal for <strong>1997</strong>, a creative production house making campaign films and social-first content.`,
+	},
 };
 
 /**
@@ -190,6 +233,7 @@ export function resolveBrand(value: string | undefined | null): BrandConfig {
 	const key = (value ?? "").trim().toLowerCase();
 	if (key === "wiser") return BRANDS.wiser;
 	if (key === "marquista") return BRANDS.marquista;
+	if (key === "1997visuals") return BRANDS["1997visuals"];
 	return BRANDS.whispyr;
 }
 
@@ -238,7 +282,7 @@ a:hover{text-decoration:underline}
 .brandbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap}
 .brand{display:inline-flex;align-items:center;gap:10px;color:var(--charcoal)}
 .brand:hover{text-decoration:none}
-.brand img{display:block;height:30px;width:auto}
+.brand img{display:block;height:var(--mark-height,30px);width:auto}
 .brand b{font-weight:700;font-size:19px;letter-spacing:-.01em}
 .brand b span{color:var(--muted);font-weight:400}
 h1{font-size:24px;font-weight:700;letter-spacing:-.02em;margin:0 0 4px}
@@ -318,9 +362,10 @@ export function brandLogo(
 ): string {
 	const href = opts.href ?? "/";
 	const sub = opts.sub ?? "Mail";
+	const words = [b.markIsWordmark ? "" : b.name, sub && `<span>${sub}</span>`];
 	return `<a class="brand" href="${href}" aria-label="${b.name} ${sub}">
   <img src="${b.mark}" alt="" width="${b.markWidth}" height="${b.markHeight}">
-  <b>${b.name}${sub ? ` <span>${sub}</span>` : ""}</b>
+  <b>${words.filter(Boolean).join(" ")}</b>
 </a>`;
 }
 
