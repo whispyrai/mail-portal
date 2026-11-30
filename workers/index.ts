@@ -77,7 +77,8 @@ import { pwaManifestFor, resolveBrand } from "./routes/brand";
 import { mailboxAccess, unregisterMailbox } from "./lib/mailbox-access";
 import { provisionAccount } from "./lib/account-provisioning";
 import { hashPassword } from "./lib/auth";
-import { getUserByEmail } from "./lib/users";
+import { getUserByEmail, setUserPassword } from "./lib/users";
+import { accountLifecycle } from "./lib/account-lifecycle-runtime.ts";
 import { actorFromSession } from "./lib/activity";
 import { Folders } from "../shared/folders";
 import type { Env } from "./types";
@@ -111,8 +112,11 @@ const CreateMailboxBody = z.object({
 	// Given for a person's mailbox: it creates their sign-in along with it.
 	// Without it the mailbox is Shared and has no sign-in of its own.
 	password: z.string().min(1).optional(),
+	administrator: z.boolean().optional(),
 	settings: z.record(z.any()).optional(), // unvalidated — agentSystemPrompt goes straight to AI
 });
+
+const SetMailboxPasswordBody = z.object({ password: z.string().min(1) });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -131,6 +135,17 @@ function boolQuery(c: AppContext, key: string): boolean | undefined {
 	const v = c.req.query(key);
 	if (v === undefined || v === "") return undefined;
 	return v === "true" || v === "1";
+}
+
+/** The sign-in behind a Personal Mailbox; a Shared Mailbox has none. */
+async function personalMailboxOwner(
+	env: Env,
+	adminUserId: string,
+	mailboxId: string,
+): Promise<string | null> {
+	const managed = await mailboxAccess(env).listManagedMailboxes(adminUserId);
+	const mailbox = managed.find((row) => row.address === mailboxId);
+	return mailbox?.type === "PERSONAL" ? mailbox.owner_user_id : null;
 }
 
 // -- App & middleware -----------------------------------------------
@@ -276,6 +291,7 @@ app.post("/api/v1/mailboxes", async (c: AppContext) => {
 	const {
 		name,
 		password,
+		administrator,
 		settings,
 		email: rawEmail,
 	} = CreateMailboxBody.parse(await c.req.json());
@@ -316,7 +332,7 @@ app.post("/api/v1/mailboxes", async (c: AppContext) => {
 			email,
 			passwordHash: hash,
 			passwordSalt: salt,
-			role: "AGENT",
+			role: administrator ? "ADMIN" : "AGENT",
 			mailboxAddress: email,
 			displayName: name,
 			ownershipConfirmedAt: Date.now(),
@@ -401,11 +417,34 @@ app.delete("/api/v1/mailboxes/:mailboxId", async (c: AppContext) => {
 	const key = `mailboxes/${mailboxId}.json`;
 	if (!(await c.env.BUCKET.head(key)))
 		return c.json({ error: "Not found" }, 404);
-	await mailboxAccess(c.env).deactivateMailbox(session.sub, mailboxId);
+	const ownerId = await personalMailboxOwner(c.env, session.sub, mailboxId);
+	if (ownerId === session.sub)
+		return c.json({ error: "You cannot deactivate your own mailbox" }, 409);
+	// A person's mailbox goes with their sign-in; a Shared one stands alone.
+	if (ownerId) await accountLifecycle(c.env).deactivate(ownerId);
+	else await mailboxAccess(c.env).deactivateMailbox(session.sub, mailboxId);
 	await requireAgentConnectionReconciliation(c.env, {
 		mailboxId,
 		scope: "MAILBOX",
 	});
+	return c.body(null, 204);
+});
+
+app.post("/api/v1/mailboxes/:mailboxId/password", async (c: AppContext) => {
+	const session = c.get("session");
+	if (!session || session.role !== "ADMIN") {
+		return c.json({ error: "Forbidden" }, 403);
+	}
+	const { password } = SetMailboxPasswordBody.parse(await c.req.json());
+	const ownerId = await personalMailboxOwner(
+		c.env,
+		session.sub,
+		c.var.authorizedMailboxId,
+	);
+	if (!ownerId)
+		return c.json({ error: "This mailbox has no sign-in of its own" }, 404);
+	const { hash, salt } = await hashPassword(password, c.env.JWT_SECRET);
+	await setUserPassword(c.env, ownerId, hash, salt);
 	return c.body(null, 204);
 });
 

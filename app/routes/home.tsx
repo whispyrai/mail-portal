@@ -5,14 +5,22 @@
 import {
 	Button,
 	Dialog,
+	DropdownMenu,
 	Empty,
 	Input,
 	Loader,
 	Select,
+	Switch,
 	Text,
 	useKumoToastManager,
 } from "@cloudflare/kumo";
-import { EnvelopeIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
+import {
+	DotsThreeIcon,
+	EnvelopeIcon,
+	KeyIcon,
+	PlusIcon,
+	TrashIcon,
+} from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link as RouterLink } from "react-router";
@@ -23,6 +31,7 @@ import {
 	useMailboxes,
 } from "~/queries/mailboxes";
 import { queryKeys } from "~/queries/keys";
+import type { Mailbox } from "~/types";
 
 export default function HomeRoute() {
 	const toastManager = useKumoToastManager();
@@ -58,14 +67,17 @@ export default function HomeRoute() {
 	const [selectedDomain, setSelectedDomain] = useState("");
 	const [newName, setNewName] = useState("");
 	const [newPassword, setNewPassword] = useState("");
+	const [newIsAdministrator, setNewIsAdministrator] = useState(false);
 	const [isCreating, setIsCreating] = useState(false);
 	const [createError, setCreateError] = useState<string | null>(null);
 	const [isDeleteOpen, setIsDeleteOpen] = useState(false);
-	const [mailboxToDelete, setMailboxToDelete] = useState<{
-		id: string;
-		email: string;
-	} | null>(null);
+	const [mailboxToDelete, setMailboxToDelete] = useState<Mailbox | null>(null);
 	const [isDeleting, setIsDeleting] = useState(false);
+	const [isPasswordOpen, setIsPasswordOpen] = useState(false);
+	const [passwordMailbox, setPasswordMailbox] = useState("");
+	const [replacementPassword, setReplacementPassword] = useState("");
+	const [isSettingPassword, setIsSettingPassword] = useState(false);
+	const [passwordError, setPasswordError] = useState<string | null>(null);
 
 	// Set default domain when config loads
 	useEffect(() => {
@@ -111,7 +123,12 @@ export default function HomeRoute() {
 		const name = newName || newPrefix;
 		setIsCreating(true);
 		try {
-			await createMailbox.mutateAsync({ email, name, password: newPassword });
+			await createMailbox.mutateAsync({
+				email,
+				name,
+				password: newPassword,
+				administrator: newIsAdministrator,
+			});
 			toastManager.add({
 				title: "Mailbox created",
 				description: `${email} can sign in with the password you set.`,
@@ -120,6 +137,7 @@ export default function HomeRoute() {
 			setNewPrefix("");
 			setNewName("");
 			setNewPassword("");
+			setNewIsAdministrator(false);
 		} catch (err: unknown) {
 			const message = (err instanceof Error ? err.message : null) || "Failed to create mailbox";
 			setCreateError(message);
@@ -136,10 +154,35 @@ export default function HomeRoute() {
 			toastManager.add({ title: "Mailbox deactivated" });
 			setIsDeleteOpen(false);
 			setMailboxToDelete(null);
-		} catch {
-			toastManager.add({ title: "Failed to deactivate mailbox", variant: "error" });
+		} catch (err: unknown) {
+			toastManager.add({
+				title: "Failed to deactivate mailbox",
+				description: err instanceof Error ? err.message : undefined,
+				variant: "error",
+			});
 		} finally {
 			setIsDeleting(false);
+		}
+	};
+
+	const handleSetPassword = async (e: FormEvent) => {
+		e.preventDefault();
+		setPasswordError(null);
+		setIsSettingPassword(true);
+		try {
+			await api.setMailboxPassword(passwordMailbox, replacementPassword);
+			toastManager.add({
+				title: "Password set",
+				description: `${passwordMailbox} is signed out everywhere and signs in with the new password.`,
+			});
+			setIsPasswordOpen(false);
+			setReplacementPassword("");
+		} catch (err: unknown) {
+			setPasswordError(
+				(err instanceof Error ? err.message : null) || "Failed to set password",
+			);
+		} finally {
+			setIsSettingPassword(false);
 		}
 	};
 
@@ -178,43 +221,70 @@ export default function HomeRoute() {
 				) : accounts.length > 0 ? (
 					<div className="rounded-xl border border-kumo-line bg-kumo-base overflow-hidden">
 						{accounts.map((account, idx) => (
-							<RouterLink
+							<div
 								key={account.id}
-								to={`/mailbox/${account.id}`}
-								className={`group flex items-center gap-4 px-5 py-4 no-underline transition-colors hover:bg-kumo-tint ${
+								className={`flex items-center gap-2 pr-3 transition-colors hover:bg-kumo-tint ${
 									idx > 0 ? "border-t border-kumo-line" : ""
 								}`}
 							>
-								<div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-kumo-fill text-sm font-bold text-kumo-default">
-									{account.name.charAt(0).toUpperCase()}
-								</div>
-								<div className="min-w-0 flex-1">
-									<div className="text-sm font-medium text-kumo-default truncate">
-										{account.name}
+								<RouterLink
+									to={`/mailbox/${account.id}`}
+									className="flex min-w-0 flex-1 items-center gap-4 py-4 pl-5 no-underline"
+								>
+									<div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-kumo-fill text-sm font-bold text-kumo-default">
+										{account.name.charAt(0).toUpperCase()}
 									</div>
-									<div className="text-sm text-kumo-subtle">
-										{account.email}
+									<div className="min-w-0 flex-1">
+										<div className="text-sm font-medium text-kumo-default truncate">
+											{account.name}
+										</div>
+										<div className="text-sm text-kumo-subtle">
+											{account.email}
+										</div>
 									</div>
-								</div>
+								</RouterLink>
 								{isAdmin && (
-									<Button
-										variant="ghost"
-										size="sm"
-										shape="square"
-										icon={<TrashIcon size={16} />}
-										aria-label={`Deactivate mailbox ${account.email}`}
-										onClick={(e) => {
-											e.preventDefault();
-											e.stopPropagation();
-											setMailboxToDelete({
-												id: account.id,
-												email: account.email,
-											});
-											setIsDeleteOpen(true);
-										}}
-									/>
+									<DropdownMenu>
+										<DropdownMenu.Trigger
+											render={
+												<Button
+													variant="ghost"
+													size="sm"
+													shape="square"
+													icon={<DotsThreeIcon size={18} weight="bold" />}
+													aria-label={`Manage ${account.email}`}
+												/>
+											}
+										/>
+										<DropdownMenu.Content align="end">
+											{account.type === "PERSONAL" && (
+												<DropdownMenu.Item
+													icon={KeyIcon}
+													onClick={() => {
+														setPasswordMailbox(account.email);
+														setPasswordError(null);
+														setIsPasswordOpen(true);
+													}}
+												>
+													Set password
+												</DropdownMenu.Item>
+											)}
+											{account.email !== me?.mailbox && (
+												<DropdownMenu.Item
+													icon={TrashIcon}
+													variant="danger"
+													onClick={() => {
+														setMailboxToDelete(account);
+														setIsDeleteOpen(true);
+													}}
+												>
+													Deactivate
+												</DropdownMenu.Item>
+											)}
+										</DropdownMenu.Content>
+									</DropdownMenu>
 								)}
-							</RouterLink>
+							</div>
 						))}
 					</div>
 				) : (
@@ -250,7 +320,16 @@ export default function HomeRoute() {
 			</div>
 
 			{/* Create Dialog */}
-			<Dialog.Root open={isCreateOpen} onOpenChange={setIsCreateOpen}>
+			<Dialog.Root
+				open={isCreateOpen}
+				onOpenChange={(open) => {
+					setIsCreateOpen(open);
+					if (!open) {
+						setNewPassword("");
+						setNewIsAdministrator(false);
+					}
+				}}
+			>
 				<Dialog size="sm" className="p-6">
 					<Dialog.Title className="text-base font-semibold mb-5">
 						Create New Mailbox
@@ -317,6 +396,21 @@ export default function HomeRoute() {
 							onChange={(e) => setNewPassword(e.target.value)}
 							required
 						/>
+						<div>
+							<Switch
+								label="Administrator"
+								size="sm"
+								checked={newIsAdministrator}
+								onCheckedChange={setNewIsAdministrator}
+								// Kumo's off track is the page background in every brand skin.
+								className={newIsAdministrator ? undefined : "bg-kumo-interact"}
+							/>
+							<p className="mt-1.5 text-xs text-kumo-subtle">
+								{newIsAdministrator
+									? "They see every mailbox and can add people, set passwords and deactivate mailboxes."
+									: "They see their own mailbox and the shared ones they are added to."}
+							</p>
+						</div>
 						<div className="flex justify-end gap-2 pt-2">
 							<Dialog.Close
 								render={(props) => (
@@ -356,7 +450,10 @@ export default function HomeRoute() {
 						<strong className="text-kumo-default">
 							{mailboxToDelete?.email}
 						</strong>
-						? Mail and settings will be retained for recovery.
+						?{" "}
+						{mailboxToDelete?.type === "PERSONAL" &&
+							"They will be signed out and can no longer sign in. "}
+						Mail and settings will be retained for recovery.
 					</Dialog.Description>
 					<div className="flex justify-end gap-2">
 						<Dialog.Close
@@ -375,6 +472,58 @@ export default function HomeRoute() {
 							Deactivate
 						</Button>
 					</div>
+				</Dialog>
+			</Dialog.Root>
+
+			{/* Set Password Dialog */}
+			<Dialog.Root
+				open={isPasswordOpen}
+				onOpenChange={(open) => {
+					setIsPasswordOpen(open);
+					if (!open) setReplacementPassword("");
+				}}
+			>
+				<Dialog size="sm" className="p-6">
+					<Dialog.Title className="text-base font-semibold mb-5">
+						Set Password
+					</Dialog.Title>
+					<form onSubmit={handleSetPassword} className="space-y-4">
+						{passwordError && (
+							<Text variant="error" size="sm">
+								{passwordError}
+							</Text>
+						)}
+						<Input
+							label={`New password for ${passwordMailbox}`}
+							description={
+								passwordMailbox === me?.mailbox
+									? "You are signed out everywhere and sign in again with it."
+									: "You choose it and hand it to them. They are signed out everywhere until they sign in with it."
+							}
+							size="sm"
+							autoComplete="off"
+							value={replacementPassword}
+							onChange={(e) => setReplacementPassword(e.target.value)}
+							required
+						/>
+						<div className="flex justify-end gap-2 pt-2">
+							<Dialog.Close
+								render={(props) => (
+									<Button {...props} variant="secondary" size="sm">
+										Cancel
+									</Button>
+								)}
+							/>
+							<Button
+								type="submit"
+								variant="primary"
+								size="sm"
+								loading={isSettingPassword}
+							>
+								Set password
+							</Button>
+						</div>
+					</form>
 				</Dialog>
 			</Dialog.Root>
 		</div>
