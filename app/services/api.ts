@@ -217,8 +217,15 @@ const api = {
 	listMailboxes: (opts?: { signal?: AbortSignal }) =>
 		get<Mailbox[]>("/api/v1/mailboxes", opts),
 	/** With a password the mailbox gets its own sign-in; without one it is Shared. */
-	createMailbox: (email: string, name: string, password?: string) =>
-		post<Mailbox>("/api/v1/mailboxes", { email, name, password }),
+	createMailbox: (
+		email: string,
+		name: string,
+		password?: string,
+		administrator?: boolean,
+	) =>
+		post<Mailbox>("/api/v1/mailboxes", { email, name, password, administrator }),
+	setMailboxPassword: (mailboxId: string, password: string) =>
+		post<void>(`/api/v1/mailboxes/${mailboxId}/password`, { password }),
 	getMailbox: (mailboxId: string) =>
 		get<Mailbox>(`/api/v1/mailboxes/${mailboxId}`),
 	updateMailbox: (mailboxId: string, settings: unknown) =>

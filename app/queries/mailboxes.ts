@@ -31,8 +31,13 @@ export function useCreateMailbox() {
 			email,
 			name,
 			password,
-		}: { email: string; name: string; password: string }) =>
-			api.createMailbox(email, name, password),
+			administrator,
+		}: {
+			email: string;
+			name: string;
+			password: string;
+			administrator: boolean;
+		}) => api.createMailbox(email, name, password, administrator),
 		onSuccess: () => {
 			qc.invalidateQueries({ queryKey: queryKeys.mailboxes.all });
 		},

@@ -2,31 +2,19 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 //
-// Admin console (ADMIN role only): invite users, manage roles/activation, and
-// revoke credentials without ever learning user-selected replacement secrets.
+// Admin console (ADMIN role only): reactivate users and revoke credentials.
+// People are added, given passwords and deactivated from the Mailboxes page.
 // Worker-rendered HTML (no React) — locked-decisions D-23, D-62, D-64.
 
 import { Hono } from "hono";
-import { USER_ROLES, type UserRole } from "../db/users-schema";
-import {
-  listUsers,
-  getUserById,
-  getUserByEmail,
-  revokeUserCredentials,
-  setUserPassword,
-} from "../lib/users";
+import { listUsers, getUserById, revokeUserCredentials } from "../lib/users";
 import {
   hashPassword,
   generateMcpToken,
   type SessionClaims,
 } from "../lib/auth";
-import { provisionAccount } from "../lib/account-provisioning";
-import { systemPromptFor } from "../lib/prompts";
 import { escapeHtml } from "../lib/email-helpers";
-import {
-  isAddressInConfiguredMailDomains,
-  normalizeMailAddress,
-} from "../lib/mail-address";
+import { normalizeMailAddress } from "../lib/mail-address";
 import { pageShell, brandLogo, resolveBrand, type BrandConfig } from "./brand";
 import { adminQuizApp } from "../quiz/admin-routes";
 import type { Env } from "../types";
@@ -203,18 +191,16 @@ adminApp.get("/users", async (c) => {
           : `<span class="badge">AGENT</span>`;
       const status =
         u.is_active === 1
-          ? `<form class="inline" method="post" action="/admin/users/${u.id}/deactivate"><button class="sm" type="submit">Deactivate</button></form>`
+          ? ""
           : `<span class="badge off">inactive</span> <form class="inline" method="post" action="/admin/users/${u.id}/activate"><button class="sm" type="submit">Activate</button></form>`;
       const ownership = u.ownership_confirmed_at
         ? `<span class="badge">claimed</span>`
         : `<span class="badge off">pending setup</span>`;
-      const setPassword = `<form class="inline" method="post" action="/admin/users/${u.id}/password"><input name="password" type="text" autocomplete="off" placeholder="New password" required><button class="sm" type="submit">Set password</button></form>`;
       return `<tr>
         <td>${escapeHtml(u.email)} ${roleBadge}</td>
         <td>${escapeHtml(u.mailbox_address)}</td>
 				<td>${ownership} ${escapeHtml(recoveryDisplays.get(u.id) ?? "Unavailable")}</td>
         <td>${status}
-				  ${setPassword}
           <form class="inline" method="post" action="/admin/users/${u.id}/revoke"><button class="sm" type="submit">Revoke sessions and credentials</button></form>
         </td>
       </tr>`;
@@ -233,21 +219,8 @@ adminApp.get("/users", async (c) => {
 			<form class="inline" method="post" action="/logout"><button class="sm secondary" type="submit">Sign out</button></form>
 		</div></div>
   <h1 style="margin-top:14px">User administration</h1>
+  <p class="muted">Add people, set their passwords and deactivate them on <a href="/mailboxes" style="color:var(--accent)">the Mailboxes page</a>.</p>
   ${flash}
-  <div class="card">
-    <h2 style="font-size:16px;margin-top:0">Create a user</h2>
-    <form method="post" action="/admin/users">
-      <div class="row">
-        <div><label>Email</label><input name="email" type="email" placeholder="kareem@${brand.mailDomain}" required></div>
-        <div><label>Display name</label><input name="name" type="text" placeholder="Kareem Hatem"></div>
-      </div>
-      <div class="row">
-		<div><label>Role</label><select name="role">${USER_ROLES.map((r) => `<option value="${r}">${r}</option>`).join("")}</select></div>
-		<div><label>Password</label><input name="password" type="text" autocomplete="off" required><small>You choose it and hand it to them. They can change it later from the sign-in page.</small></div>
-      </div>
-      <button type="submit">Create user, mailbox &amp; send invitation</button>
-    </form>
-  </div>
   <div class="card">
     <h2 style="font-size:16px;margin-top:0">Users</h2>
     <div class="tablewrap"><table><thead><tr><th>User</th><th>Mailbox</th><th>External recovery</th><th>Actions</th></tr></thead>
@@ -298,106 +271,10 @@ adminApp.post("/mailboxes/:mailboxId/semantic-rebuild", async (c) => {
   }
 });
 
-adminApp.post("/users", async (c) => {
-  const form = await c.req.parseBody();
-  const email = normalizeMailAddress(String(form.email || ""));
-  const roleRaw = String(form.role || "AGENT");
-  const role: UserRole = roleRaw === "ADMIN" ? "ADMIN" : "AGENT";
-
-  if (!email) {
-    return c.redirect(
-      `/admin/users?err=${encodeURIComponent("Invalid email address.")}`,
-      302,
-    );
-  }
-  if (!isAddressInConfiguredMailDomains(email, c.env.DOMAINS)) {
-    return c.redirect(
-      `/admin/users?err=${encodeURIComponent("Email address must use a configured mail domain.")}`,
-      302,
-    );
-  }
-  if (await getUserByEmail(c.env, email)) {
-    return c.redirect(
-      `/admin/users?err=${encodeURIComponent("A user with that email already exists.")}`,
-      302,
-    );
-  }
-  const name = String(form.name || "").trim() || email.split("@")[0];
-  const password = String(form.password || "");
-  if (!password) {
-    return c.redirect(
-      `/admin/users?err=${encodeURIComponent("Enter a password for the new user.")}`,
-      302,
-    );
-  }
-
-  const { hash, salt } = await hashPassword(password, c.env.JWT_SECRET);
-  try {
-    // The administrator chose this password, so the account is owned on creation
-    // and signs in immediately.
-    await provisionAccount(c.env, {
-      email,
-      passwordHash: hash,
-      passwordSalt: salt,
-      role,
-      mailboxAddress: email,
-      displayName: name,
-      ownershipConfirmedAt: Date.now(),
-      mailboxSettings: {
-        agentSystemPrompt: systemPromptFor(resolveBrand(c.env.BRAND).id),
-      },
-    });
-  } catch (error) {
-    console.error("[admin] failed to create user and mailbox", {
-      operation: "admin_account_provisioning",
-      errorName: error instanceof Error ? error.name : "UnknownError",
-    });
-    return c.redirect(
-      `/admin/users?err=${encodeURIComponent("User and mailbox could not be created. Please retry or inspect logs.")}`,
-      302,
-    );
-  }
-  return c.redirect(
-    `/admin/users?ok=${encodeURIComponent(`Created ${email} (${role}). They can sign in with the password you set.`)}`,
-    302,
-  );
-});
-
-adminApp.post("/users/:id/deactivate", async (c) => {
-  await accountLifecycle(c.env).deactivate(c.req.param("id"));
-  return c.redirect(
-    `/admin/users?ok=${encodeURIComponent("User deactivated.")}`,
-    302,
-  );
-});
-
 adminApp.post("/users/:id/activate", async (c) => {
   await accountLifecycle(c.env).activate(c.req.param("id"));
   return c.redirect(
     `/admin/users?ok=${encodeURIComponent("User activated.")}`,
-    302,
-  );
-});
-
-adminApp.post("/users/:id/password", async (c) => {
-  const user = await getUserById(c.env, c.req.param("id"));
-  if (!user)
-    return c.redirect(
-      `/admin/users?err=${encodeURIComponent("User not found.")}`,
-      302,
-    );
-  const form = await c.req.parseBody();
-  const password = String(form.password || "");
-  if (!password) {
-    return c.redirect(
-      `/admin/users?err=${encodeURIComponent(`Enter a password for ${user.email}.`)}`,
-      302,
-    );
-  }
-  const { hash, salt } = await hashPassword(password, c.env.JWT_SECRET);
-  await setUserPassword(c.env, user.id, hash, salt);
-  return c.redirect(
-    `/admin/users?ok=${encodeURIComponent(`Password set for ${user.email}. Their existing sessions and MCP token were revoked.`)}`,
     302,
   );
 });

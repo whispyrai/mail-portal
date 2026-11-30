@@ -210,7 +210,7 @@ Each brand is a named Wrangler environment in `wrangler.jsonc` (`env.whispyr`, �
    - `TXT whispyrcrm.com` → `v=spf1 include:amazonses.com include:_spf.mx.cloudflare.net -all`
    - `TXT _dmarc.whispyrcrm.com` → `v=DMARC1; p=quarantine; rua=mailto:hesham@whispyrcrm.com`
 
-7. **First admin** — visit `https://mail.whispyrcrm.com/login` and sign in with `ADMIN_BOOTSTRAP_EMAIL` + a password (≥12 chars). With zero users, this bootstraps the first `ADMIN` account and provisions its mailbox. Then create reps at `/admin/users`.
+7. **First admin** — visit `https://mail.whispyrcrm.com/login` and sign in with `ADMIN_BOOTSTRAP_EMAIL` + a password (≥12 chars). With zero users, this bootstraps the first `ADMIN` account and provisions its mailbox. Then add people with **New Mailbox** on the Mailboxes page.
 
 8. **MCP (optional)** - connect through the OAuth flow at `https://mail.whispyrcrm.com/mcp`. A connection can access only the Personal and Shared Mailboxes available to that live user. Mail tools are limited to read, search, and reviewable Draft creation; sending and destructive actions stay in the portal.
 
