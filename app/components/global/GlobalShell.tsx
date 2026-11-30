@@ -9,6 +9,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { NavLink, Outlet } from "react-router";
 import { useBrand } from "~/hooks/useBrand";
+import BrandLogo from "~/components/BrandLogo";
 import MailCommandPalette, { MAIL_COMMAND_PALETTE_OPEN_EVENT } from "~/components/MailCommandPalette";
 
 const coreDestinations = [
@@ -54,7 +55,6 @@ function DestinationLinks({ mobile = false }: { mobile?: boolean }) {
 }
 
 export default function GlobalShell() {
-	const { appName } = useBrand();
 	const { data: me } = useQuery({
 		queryKey: ["me"],
 		queryFn: async () => {
@@ -68,8 +68,8 @@ export default function GlobalShell() {
 			<MailCommandPalette />
 			<aside className="hidden w-60 shrink-0 flex-col border-r border-kumo-line bg-kumo-recessed md:flex">
 				<div className="border-b border-kumo-line px-5 py-5">
-					<p className="text-xs font-semibold uppercase tracking-[0.16em] text-kumo-subtle">{appName}</p>
-					<p className="mt-1.5 text-lg font-semibold tracking-tight text-kumo-default">Mail command center</p>
+					<BrandLogo />
+					<p className="mt-3 text-lg font-semibold tracking-tight text-kumo-default">Mail command center</p>
 				</div>
 				<nav className="flex-1 space-y-1 px-3 py-4" aria-label="Global navigation">
 					<DestinationLinks />
@@ -83,7 +83,7 @@ export default function GlobalShell() {
 			<div className="flex min-w-0 flex-1 flex-col">
 				<header className="flex min-h-14 items-center justify-between border-b border-kumo-line bg-kumo-base px-4 md:px-6">
 					<div className="md:hidden">
-						<p className="text-sm font-semibold text-kumo-default">{appName}</p>
+						<BrandLogo />
 					</div>
 					<p className="hidden text-sm text-kumo-subtle md:block">One calm view across your permitted Mailboxes</p>
 					<div className="flex items-center gap-1">

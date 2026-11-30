@@ -32,6 +32,7 @@ import { useMemo, useRef, useState } from "react";
 import { NavLink, useNavigate, useParams, useSearchParams } from "react-router";
 import { Folders, SYSTEM_FOLDER_IDS } from "shared/folders";
 import ManageLabelsDialog from "~/components/labels/ManageLabelsDialog";
+import BrandLogo from "~/components/BrandLogo";
 import SavedViewsSidebarSection from "~/components/SavedViewsSidebarSection";
 import { useOutboundAttentionCount } from "~/queries/emails";
 import { useCreateFolder, useFolders } from "~/queries/folders";
@@ -222,8 +223,11 @@ export default function Sidebar() {
 
 	return (
 		<aside className="h-full w-64 bg-kumo-recessed flex flex-col shrink-0 border-r border-kumo-line">
-			{/* Back + identity */}
+			{/* Brand, back + identity */}
 			<div className="px-4 pt-4 pb-1">
+				<div className="mb-4 px-1">
+					<BrandLogo />
+				</div>
 				<button
 					type="button"
 					onClick={() => {

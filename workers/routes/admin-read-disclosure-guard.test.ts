@@ -201,3 +201,14 @@ test("the real administrator app mounts the live read guard before direct and ne
 		/requireMailboxAdministrator\(userId\)[\s\S]*error instanceof MailboxAccessError[\s\S]*error\.code === "FORBIDDEN"/,
 	);
 });
+
+test("the administrator page links to Quizzes only where the quiz is enabled", () => {
+	const source = readFileSync(new URL("./admin.ts", import.meta.url), "utf8");
+	const links = source.match(/href="\/admin\/quizzes"/g) ?? [];
+
+	assert.equal(links.length, 1);
+	assert.match(
+		source,
+		/isQuizEnabled\(c\.env\.FEATURES, brand\.id\) \? `<a [^`]*href="\/admin\/quizzes">Quizzes<\/a>` : ""/,
+	);
+});

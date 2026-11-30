@@ -220,6 +220,9 @@
 :root[data-brand="1997visuals"] {
   --font-sans: "Manrope", ui-sans-serif, system-ui, -apple-system, sans-serif;
 
+  /* The wordmark is sized to the text beside it, not to a symbol's 30px. */
+  --mark-height: 18px;
+
   /* Surfaces — white panels on a near-white neutral canvas. */
   --color-kumo-surface: #ffffff;
   --color-kumo-base: #ffffff;
