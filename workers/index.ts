@@ -75,6 +75,9 @@ import {
 import { systemPromptFor } from "./lib/prompts";
 import { pwaManifestFor, resolveBrand } from "./routes/brand";
 import { mailboxAccess, unregisterMailbox } from "./lib/mailbox-access";
+import { provisionAccount } from "./lib/account-provisioning";
+import { hashPassword } from "./lib/auth";
+import { getUserByEmail } from "./lib/users";
 import { actorFromSession } from "./lib/activity";
 import { Folders } from "../shared/folders";
 import type { Env } from "./types";
@@ -105,6 +108,9 @@ type AppContext = Context<MailboxContext>;
 const CreateMailboxBody = z.object({
 	email: z.string().email(),
 	name: z.string().min(1),
+	// Given for a person's mailbox: it creates their sign-in along with it.
+	// Without it the mailbox is Shared and has no sign-in of its own.
+	password: z.string().min(1).optional(),
 	settings: z.record(z.any()).optional(), // unvalidated — agentSystemPrompt goes straight to AI
 });
 
@@ -269,6 +275,7 @@ app.post("/api/v1/mailboxes", async (c: AppContext) => {
 	}
 	const {
 		name,
+		password,
 		settings,
 		email: rawEmail,
 	} = CreateMailboxBody.parse(await c.req.json());
@@ -299,6 +306,24 @@ app.post("/api/v1/mailboxes", async (c: AppContext) => {
 	const finalSettings = { ...defaultSettings, ...settings };
 	const access = mailboxAccess(c.env);
 	await access.requireMailboxAdministrator(session.sub);
+	if (password) {
+		if (await getUserByEmail(c.env, email))
+			return c.json({ error: "Mailbox already exists" }, 409);
+		const { hash, salt } = await hashPassword(password, c.env.JWT_SECRET);
+		// The administrator chose this password, so the account is owned on
+		// creation and signs in immediately.
+		await provisionAccount(c.env, {
+			email,
+			passwordHash: hash,
+			passwordSalt: salt,
+			role: "AGENT",
+			mailboxAddress: email,
+			displayName: name,
+			ownershipConfirmedAt: Date.now(),
+			mailboxSettings: finalSettings,
+		});
+		return c.json({ id: email, email, name, settings: finalSettings }, 201);
+	}
 	await access.registerSharedMailbox(session.sub, email);
 	try {
 		await provisionMailbox(c.env, email, name, finalSettings);
