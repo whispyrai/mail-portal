@@ -100,6 +100,7 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 		["wiser", wiser],
 		["whispyr", whispyr],
 		["marquista", pageShell(resolveBrand("marquista"), "Marquista", "<main>Marquista</main>")],
+		["1997visuals", pageShell(resolveBrand("1997visuals"), "1997", "<main>1997</main>")],
 	] as const) {
 		assert.match(
 			shell,
@@ -205,6 +206,49 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 	assert.match(brandLogo(marquista), />\s*Marquista/, "marquista wordmark says Marquista");
 	const wiserShell = pageShell(resolveBrand("wiser"), "Wiser", "<main>Wiser</main>");
 	assert.match(wiserShell, /rel="preload" href="\/fonts\/Inter-Regular\.woff2"/, "wiser still preloads Inter");
+}
+
+// ── 1997visuals: the mark is the wordmark, so the logo never repeats the name ──
+{
+	const visuals = resolveBrand("1997visuals");
+	assert.equal(visuals.id, "1997visuals", "1997visuals id");
+	assert.equal(visuals.appName, "1997 Mail", "1997visuals appName");
+	assert.equal(visuals.mailDomain, "1997visuals.com", "1997visuals mail domain");
+	assert.equal(resolveBrand("1997VISUALS").id, "1997visuals", "case-insensitive → 1997visuals");
+	const logo = brandLogo(visuals);
+	assert.match(logo, /aria-label="1997 Mail"/, "1997visuals logo is still named for screen readers");
+	assert.match(logo, /<b><span>Mail<\/span><\/b>/, "1997visuals logo shows the wordmark, then only Mail");
+	assert.match(brandLogo(visuals, { sub: "" }), /<b><\/b>/, "1997visuals logo with no suffix is the wordmark alone");
+	assert.match(
+		brandLogo(resolveBrand("marquista")),
+		/<b>Marquista <span>Mail<\/span><\/b>/,
+		"a brand with a symbol mark still spells its name",
+	);
+	const css = brandCss(visuals);
+	assert.match(css, /Manrope-Variable\.woff2/, "1997visuals css declares Manrope");
+	assert.match(css, /--accent:#0b3db7/, "1997visuals css uses the logo blue");
+	assert.match(css, /--mark-height:18px/, "1997visuals sizes its wordmark to the text beside it");
+	assert.doesNotMatch(brandCss(resolveBrand("marquista")), /--mark-height:|Manrope|0b3db7/, "other brands keep the default mark size and their own palette");
+	const shell = pageShell(visuals, "1997", "<main>1997</main>");
+	assert.match(shell, /href="\/1997visuals-favicon\.svg" type="image\/svg\+xml"/, "1997visuals favicon");
+	assert.match(shell, /rel="preload" href="\/fonts\/Manrope-Variable\.woff2"/, "1997visuals preloads Manrope");
+	assert.match(
+		shell,
+		/<meta name="apple-mobile-web-app-title" content="1997 Mail">/,
+		"1997visuals home-screen title",
+	);
+	const manifest = pwaManifestFor(visuals);
+	assert.equal(manifest.name, "1997 Mail");
+	assert.equal(manifest.display, "standalone", "1997visuals manifest display mode");
+	assert.deepEqual(
+		manifest.icons.map((icon) => icon.src),
+		[
+			"/1997visuals-icon-192.png",
+			"/1997visuals-icon-192.png",
+			"/1997visuals-icon-512.png",
+			"/1997visuals-icon-512.png",
+		],
+	);
 }
 
 console.log("brand.test.ts: all assertions passed");

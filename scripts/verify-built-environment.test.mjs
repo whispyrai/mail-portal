@@ -64,6 +64,25 @@ const identities = {
 		kvId: "f7f21d5e98ff48fc976b5542c3501adf",
 		route: "mail.marquista.co",
 	},
+	"1997visuals": {
+		name: "1997visuals-mail-portal",
+		domain: "1997visuals.com",
+		features: [],
+		databaseName: "1997visuals_mail_portal_users",
+		databaseId: "e05559a9-ab90-4e69-acc4-0470b0eb5521",
+		bucket: "1997visuals-mail-portal",
+		previewBucket: "1997visuals-mail-portal-preview",
+		rawBucket: "1997visuals-mail-raw-archive",
+		rawPreviewBucket: "1997visuals-mail-raw-archive-preview",
+		queue: "1997visuals-mail-inbound",
+		dlq: "1997visuals-mail-inbound-dlq",
+		parking: "1997visuals-mail-inbound-parking",
+		emergencyQueue: "1997visuals-mail-emergency-forward",
+		emergencyParking: "1997visuals-mail-emergency-forward-parking",
+		emergencyFrom: "emergency-forward@1997visuals.com",
+		kvId: "7a0c9b60322e45ce8101ac80b829eaea",
+		route: "mail.1997visuals.com",
+	},
 };
 
 function validArtifact(brand) {
@@ -218,8 +237,8 @@ async function runFixture(brand, mutate = () => {}) {
 	return { directory, errors, invocation, logFilePath, terminal };
 }
 
-test("accepts the exact Whispyr, Wiser, and Marquista deployment topologies", async () => {
-	for (const brand of ["whispyr", "wiser", "marquista"]) {
+test("accepts the exact Whispyr, Wiser, Marquista, and 1997 deployment topologies", async () => {
+	for (const brand of ["whispyr", "wiser", "marquista", "1997visuals"]) {
 		const fixture = await runFixture(brand);
 		await fixture.invocation();
 		assert.match(fixture.terminal.at(-1), /isolated and valid/);

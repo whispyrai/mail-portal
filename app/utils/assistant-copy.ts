@@ -5,7 +5,7 @@
 import type { Brand } from "../../workers/routes/brand.ts";
 
 export function assistantCopyFor(brand: Brand, name: string) {
-	if (brand === "marquista") {
+	if (brand === "marquista" || brand === "1997visuals") {
 		return {
 			emptyState:
 				"I can read your inbox, summarize conversations, find clients waiting on you, and draft replies in your voice.",
