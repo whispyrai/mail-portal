@@ -43,7 +43,7 @@ import {
   recoveryAddressFor,
 } from "../lib/recovery-directory.ts";
 import { accountLifecycle } from "../lib/account-lifecycle-runtime.ts";
-import { isSemanticSearchEnabled } from "../lib/features.ts";
+import { isQuizEnabled, isSemanticSearchEnabled } from "../lib/features.ts";
 import { createAdminReadDisclosureGuard } from "./admin-read-disclosure-guard.ts";
 import { requireAgentConnectionReconciliation } from "../lib/agent-connection-revocation-outbox.ts";
 import { adminInboundRecoveryApp } from "./admin-inbound-recovery.ts";
@@ -229,7 +229,7 @@ adminApp.get("/users", async (c) => {
 		<div class="row" style="gap:8px">
 			<a class="btn secondary" style="padding:8px 12px;border-radius:10px;font-size:13px" href="/admin/ai-cost">AI costs</a>
 			<a class="btn secondary" style="padding:8px 12px;border-radius:10px;font-size:13px" href="/admin/mailboxes">Mailboxes</a>
-			<a class="btn secondary" style="padding:8px 12px;border-radius:10px;font-size:13px" href="/admin/quizzes">Quizzes</a>
+			${isQuizEnabled(c.env.FEATURES, brand.id) ? `<a class="btn secondary" style="padding:8px 12px;border-radius:10px;font-size:13px" href="/admin/quizzes">Quizzes</a>` : ""}
 			<form class="inline" method="post" action="/logout"><button class="sm secondary" type="submit">Sign out</button></form>
 		</div></div>
   <h1 style="margin-top:14px">User administration</h1>
