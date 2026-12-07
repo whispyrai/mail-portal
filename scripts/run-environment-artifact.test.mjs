@@ -8,6 +8,7 @@ import {
 	mkdir,
 	mkdtemp,
 	readFile,
+	realpath,
 	stat,
 	symlink,
 	unlink,
@@ -361,6 +362,45 @@ test("a stale symlink artifact is rejected without touching its target", async (
 		/prior generated artifact must be.*non-symlink/i,
 	);
 	assert.equal(await readFile(target, "utf8"), "preserve");
+});
+
+test("staging works in the system's shared temp folder", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "mail-portal-shared-temp-"));
+	const sharedTemp = await realpath("/tmp");
+	let stagedPath;
+	await quietRun({
+		brand: "wiser",
+		mode: "verify",
+		cwd: directory,
+		stagingParent: sharedTemp,
+		async runCommand() {
+			await writeGeneratedBuild(directory);
+		},
+		async verifyArtifact(input) {
+			stagedPath = input.artifactPath;
+		},
+	});
+	const stageRoot = dirname(dirname(stagedPath));
+	assert.equal(dirname(stageRoot), sharedTemp);
+	assert.equal(await pathIsMissing(stageRoot), true);
+});
+
+test("staging refuses a folder another user owns", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "mail-portal-foreign-parent-"));
+	await assert.rejects(
+		() =>
+			quietRun({
+				brand: "wiser",
+				mode: "verify",
+				cwd: directory,
+				stagingParent: "/usr",
+				async runCommand() {
+					await writeGeneratedBuild(directory);
+				},
+				async verifyArtifact() {},
+			}),
+		/staging parent must be an owned real directory/i,
+	);
 });
 
 for (const mutation of ["bytes", "replacement", "symlink"]) {

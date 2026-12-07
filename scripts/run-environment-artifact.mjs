@@ -92,6 +92,12 @@ function isOwned(entry) {
 	return EXPECTED_UID === null || entry.uid === EXPECTED_UID;
 }
 
+// Linux has one temp folder for every user: root's, sticky. Only root or an entry's own owner
+// can rename or remove an entry there, so a private folder made inside it stays ours.
+function isSharedTempDirectory(entry) {
+	return entry.isDirectory() && entry.uid === 0 && (entry.mode & 0o1000) !== 0;
+}
+
 function assertRegularSingleLink(entry, label, expectedMode) {
 	if (
 		entry.isSymbolicLink() ||
@@ -642,7 +648,9 @@ async function createStagedArtifact(cwd, stagingParent) {
 	const sourceRoot = join(cwd, "build");
 	const parent = resolve(stagingParent ?? tmpdir());
 	const parentEntry = await lstat(parent);
-	assertRealDirectory(parentEntry, "Artifact staging parent");
+	if (!isSharedTempDirectory(parentEntry)) {
+		assertRealDirectory(parentEntry, "Artifact staging parent");
+	}
 	const root = await mkdtemp(join(parent, "mail-portal-artifact-"));
 	await chmod(root, 0o700);
 	const manifest = new Map();
