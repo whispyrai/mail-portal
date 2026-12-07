@@ -35,6 +35,12 @@ import {
   landingPage,
 } from "./routes/auth-pages";
 import {
+  handlePasskeyLogin,
+  handlePasskeySetup,
+  passkeyLoginStart,
+  passkeySetupStart,
+} from "./routes/passkey";
+import {
   authorizeGet,
   authorizePost,
   resolveLegacyBearer,
@@ -47,6 +53,7 @@ import {
   readCookie,
   shouldRenewSession,
   cookieDomainFor,
+  safeReturnTo,
   SESSION_COOKIE_NAME,
   type SessionClaims,
 } from "./lib/auth";
@@ -127,6 +134,8 @@ function isPublicPath(path: string): boolean {
   if (path.startsWith("/api/") || path.startsWith("/agents/")) return false;
   return (
     path === "/login" ||
+    path === "/login/passkey" ||
+    path === "/login/passkey/options" ||
     path === "/logout" ||
     path === "/webhooks/ses" ||
     path === "/account/recover" ||
@@ -155,6 +164,8 @@ app.post("/authorize", authorizePost);
 
 app.get("/login", loginPage);
 app.post("/login", handleLogin);
+app.post("/login/passkey/options", passkeyLoginStart);
+app.post("/login/passkey", handlePasskeyLogin);
 app.post("/logout", handleLogout);
 app.get("/landing", landingPage);
 app.post("/webhooks/ses", handleSesEvent);
@@ -173,10 +184,17 @@ app.use("*", async (c, next) => {
   if (isPublicPath(path)) return next();
   if (path === "/" && !isAppHost(host)) return next(); // apex landing
 
+  const returnTo =
+    c.req.method === "GET" ? safeReturnTo(path + url.search) : null;
   const respondUnauthorized = () =>
     path.startsWith("/api/") || path.startsWith("/agents/")
       ? c.json({ error: "Unauthorized" }, 401)
-      : c.redirect("/login", 302);
+      : c.redirect(
+          returnTo && returnTo !== "/"
+            ? `/login?returnTo=${encodeURIComponent(returnTo)}`
+            : "/login",
+          302,
+        );
 
   const token = readCookie(c.req.header("cookie"), SESSION_COOKIE_NAME);
   const claims = token ? await verifySession(token, c.env.JWT_SECRET) : null;
@@ -196,27 +214,6 @@ app.use("*", async (c, next) => {
   };
   c.set("session", liveClaims);
 
-  // Sliding renewal: refresh the cookie when it's within a day of expiry.
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (shouldRenewSession(liveClaims.exp, nowSec)) {
-    const fresh = await signSession(
-      {
-        sub: liveClaims.sub,
-        email: liveClaims.email,
-        role: liveClaims.role,
-        mailbox: liveClaims.mailbox,
-        sessionVersion: liveClaims.sessionVersion,
-      },
-      c.env.JWT_SECRET,
-    );
-    c.header(
-      "Set-Cookie",
-      buildSessionCookie(fresh, {
-        secure: url.protocol === "https:",
-        domain: cookieDomainFor(host, c.env.DOMAINS),
-      }),
-    );
-  }
   await next();
   if (
     isAcceptedAgentWebSocket(
@@ -225,6 +222,18 @@ app.use("*", async (c, next) => {
       c.res.status,
     )
   ) return;
+  // Sliding renewal, set once the response exists: a page is a raw Response,
+  // which drops any header staged before its handler ran.
+  if (shouldRenewSession(liveClaims.exp, Math.floor(Date.now() / 1000))) {
+    c.header(
+      "Set-Cookie",
+      buildSessionCookie(await signSession(liveClaims, c.env.JWT_SECRET), {
+        secure: url.protocol === "https:",
+        domain: cookieDomainFor(host, c.env.DOMAINS),
+      }),
+      { append: true },
+    );
+  }
   if (c.req.method !== "GET" && c.req.method !== "HEAD") {
     setPrivateNoStore(c);
     return;
@@ -277,6 +286,10 @@ app.use("*", async (c, next) => {
   }
   setPrivateNoStore(c);
 });
+
+// ── Turn on Face ID or fingerprint sign-in for the signed-in person ──
+app.post("/api/v1/passkey/options", passkeySetupStart);
+app.post("/api/v1/passkey", handlePasskeySetup);
 
 // ── Bulk send (mail merge) page, with API authorization per mailbox ──
 app.get("/bulk", bulkPage);

@@ -213,6 +213,14 @@ const api = {
 	deletePushSubscription: (mailboxId: string, id: string) =>
 		del<void>(`/api/v1/mailboxes/${mailboxId}/push-subscriptions/${id}`),
 
+	// Face ID or fingerprint sign-in for this device
+	startPasskeySetup: () =>
+		post<{ options: PublicKeyCredentialCreationOptionsJSON; txn: string }>(
+			"/api/v1/passkey/options",
+		),
+	savePasskey: (txn: string, credential: Credential | null) =>
+		post<void>("/api/v1/passkey", { txn, credential }),
+
 	// Mailboxes
 	listMailboxes: (opts?: { signal?: AbortSignal }) =>
 		get<Mailbox[]>("/api/v1/mailboxes", opts),

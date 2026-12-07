@@ -4,6 +4,7 @@ import {
 	BinocularsIcon,
 	CommandIcon,
 	EnvelopeSimpleIcon,
+	FingerprintIcon,
 	SignOutIcon,
 } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
@@ -11,6 +12,7 @@ import { NavLink, Outlet } from "react-router";
 import { useBrand } from "~/hooks/useBrand";
 import BrandLogo from "~/components/BrandLogo";
 import MailCommandPalette, { MAIL_COMMAND_PALETTE_OPEN_EVENT } from "~/components/MailCommandPalette";
+import { PASSKEY_SETUP_OPEN_EVENT, usePasskeyDevice } from "~/components/PasskeySetupDialog";
 
 const coreDestinations = [
 	{ to: "/today", label: "Today", icon: CalendarCheckIcon },
@@ -21,6 +23,10 @@ const mailboxDestination = {
 	label: "Mailboxes",
 	icon: EnvelopeSimpleIcon,
 } as const;
+
+function openPasskeySetup() {
+	window.dispatchEvent(new Event(PASSKEY_SETUP_OPEN_EVENT));
+}
 
 function signOut() {
 	const form = document.createElement("form");
@@ -55,6 +61,7 @@ function DestinationLinks({ mobile = false }: { mobile?: boolean }) {
 }
 
 export default function GlobalShell() {
+	const passkeyDevice = usePasskeyDevice();
 	const { data: me } = useQuery({
 		queryKey: ["me"],
 		queryFn: async () => {
@@ -76,7 +83,10 @@ export default function GlobalShell() {
 				</nav>
 				<div className="border-t border-kumo-line px-4 py-4">
 					<p className="truncate text-xs text-kumo-subtle" title={me?.email}>{me?.email ?? "Signed in"}</p>
-					<Button variant="ghost" icon={<SignOutIcon size={17} />} onClick={signOut} className="mt-2 min-h-11 w-full justify-start">Sign out</Button>
+					{passkeyDevice && (
+						<Button variant="ghost" icon={<FingerprintIcon size={17} />} onClick={openPasskeySetup} className="mt-2 min-h-11 w-full justify-start">Face ID or fingerprint</Button>
+					)}
+					<Button variant="ghost" icon={<SignOutIcon size={17} />} onClick={signOut} className={`${passkeyDevice ? "" : "mt-2 "}min-h-11 w-full justify-start`}>Sign out</Button>
 				</div>
 			</aside>
 
@@ -90,6 +100,9 @@ export default function GlobalShell() {
 						<Tooltip content="Commands (⌘K)" side="bottom" asChild>
 							<Button variant="ghost" shape="square" icon={<CommandIcon size={19} />} aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event(MAIL_COMMAND_PALETTE_OPEN_EVENT))} className="min-h-11 min-w-11" />
 						</Tooltip>
+						{passkeyDevice && (
+							<Button variant="ghost" shape="square" icon={<FingerprintIcon size={19} />} aria-label="Sign in with Face ID or fingerprint" onClick={openPasskeySetup} className="min-h-11 min-w-11 md:hidden" />
+						)}
 						<Button variant="ghost" shape="square" icon={<SignOutIcon size={19} />} aria-label="Sign out" onClick={signOut} className="min-h-11 min-w-11 md:hidden" />
 					</div>
 				</header>

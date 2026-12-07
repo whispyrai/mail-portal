@@ -3,7 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { Button, DropdownMenu, Input, Tooltip } from "@cloudflare/kumo";
-import { CommandIcon, DotsThreeIcon, ExamIcon, GearSixIcon, ListIcon, MagnifyingGlassIcon, PaperPlaneTiltIcon, RobotIcon, ShieldCheckIcon, SignOutIcon, SparkleIcon, XIcon } from "@phosphor-icons/react";
+import { CommandIcon, DotsThreeIcon, ExamIcon, FingerprintIcon, GearSixIcon, ListIcon, MagnifyingGlassIcon, PaperPlaneTiltIcon, RobotIcon, ShieldCheckIcon, SignOutIcon, SparkleIcon, XIcon } from "@phosphor-icons/react";
 import { type KeyboardEvent, useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { useCurrentActor } from "~/queries/push";
@@ -11,6 +11,7 @@ import { useUIStore } from "~/hooks/useUIStore";
 import { useBrand } from "~/hooks/useBrand";
 import { MAIL_FOCUS_SEARCH_EVENT } from "~/components/MailKeyboardController";
 import { MAIL_COMMAND_PALETTE_OPEN_EVENT } from "~/components/MailCommandPalette";
+import { PASSKEY_SETUP_OPEN_EVENT, usePasskeyDevice } from "~/components/PasskeySetupDialog";
 import WorkspaceViewControl from "~/components/WorkspaceViewControl";
 
 export default function Header() {
@@ -22,6 +23,9 @@ export default function Header() {
 	const [searchParams] = useSearchParams();
 	const { toggleSidebar, toggleAgentPanel, isAgentPanelOpen } = useUIStore();
 	const { quizEnabled } = useBrand();
+	const passkeyDevice = usePasskeyDevice();
+	const openPasskeySetup = () =>
+		window.dispatchEvent(new Event(PASSKEY_SETUP_OPEN_EVENT));
 	// Identity drives the admin link and the account shown on sign-out
 	// (see /api/v1/me). Shared query, so a failure retries on refocus instead
 	// of silently pretending nobody is signed in.
@@ -265,6 +269,17 @@ export default function Header() {
 						/>
 					</Tooltip>
 				)}
+				{passkeyDevice && (
+					<Tooltip content="Sign in with Face ID or fingerprint" side="bottom" asChild>
+						<Button
+							variant="ghost"
+							shape="square"
+							icon={<FingerprintIcon size={20} />}
+							onClick={openPasskeySetup}
+							aria-label="Sign in with Face ID or fingerprint"
+						/>
+					</Tooltip>
+				)}
 				<Tooltip content={signOutLabel} side="bottom" asChild>
 					<Button
 						variant="ghost"
@@ -351,6 +366,15 @@ export default function Header() {
 									}}
 								>
 									Admin
+								</DropdownMenu.Item>
+							)}
+							{passkeyDevice && (
+								<DropdownMenu.Item
+									icon={FingerprintIcon}
+									className="min-h-11"
+									onClick={openPasskeySetup}
+								>
+									Sign in with Face ID or fingerprint
 								</DropdownMenu.Item>
 							)}
 						</DropdownMenu.Group>

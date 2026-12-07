@@ -8,6 +8,8 @@ const SENSITIVE_AUTHENTICATION_PATHS = new Set([
 	"/register",
 	"/mcp",
 	"/login",
+	"/login/passkey",
+	"/login/passkey/options",
 	"/logout",
 	"/account/recover",
 	"/account/recover/request",

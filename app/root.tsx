@@ -24,6 +24,7 @@ import {
 } from "react-router";
 import { useBrand } from "~/hooks/useBrand";
 import { ServiceWorkerRegistrar } from "~/components/pwa/ServiceWorkerRegistrar";
+import PasskeySetupDialog from "~/components/PasskeySetupDialog";
 import SendOutcomeWatcher from "~/components/SendOutcomeWatcher";
 import { createMailQueryClient } from "~/lib/mail-query-client";
 import { resolveBrand } from "../workers/routes/brand";
@@ -159,6 +160,7 @@ export default function App() {
 						    watch: it needs only the toast manager, the query client and
 						    the store, all of which live here. */}
 						<SendOutcomeWatcher />
+						<PasskeySetupDialog />
 						<Outlet />
 					</Toasty>
 				</TooltipProvider>

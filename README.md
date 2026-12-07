@@ -14,7 +14,7 @@ Design + decisions live in the second brain: the shared platform in `~/Documents
 | Area          | Upstream                                      | This fork                                                                                 |
 | ------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Outbound      | Cloudflare Email Sending (`env.EMAIL.send()`) | **AWS SES** (API v2 `SendEmail`, Simple content) via `aws4fetch`                          |
-| Auth          | Cloudflare Access                             | **Email + password**, hand-rolled (PBKDF2 + JWT cookie via `jose`), roles `AGENT`/`ADMIN` |
+| Auth          | Cloudflare Access                             | **Email + password**, hand-rolled (PBKDF2 + JWT cookie via `jose`), roles `AGENT`/`ADMIN`. People stay signed in, and can turn on Face ID or fingerprint sign-in (passkeys) per device |
 | Authorization | None (any authed user → any mailbox)          | **Per-mailbox**: a rep sees only their mailbox; an admin sees all                         |
 | Users         | implicit (Access)                             | **D1 `users` table** + `/admin/users` console                                             |
 | AI model      | Kimi K2.5                                     | `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, **manual-only** (auto-draft removed)          |

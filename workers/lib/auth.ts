@@ -99,8 +99,11 @@ export async function verifyPassword(
 
 // ── Session JWT (HS256 via jose) ───────────────────────────────────
 
-export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days (D-24)
-const SESSION_RENEW_THRESHOLD_SECONDS = 24 * 60 * 60; // sliding renewal under 1 day left
+// People stay signed in. Browsers cap a cookie at 400 days, and each day of use
+// pushes the expiry back out to that cap. A password reset or a deactivation
+// still ends every session at once, through the credential generation.
+export const SESSION_TTL_SECONDS = 400 * 24 * 60 * 60;
+const SESSION_RENEW_AFTER_SECONDS = 24 * 60 * 60;
 
 export interface SessionClaims {
 	sub: string; // user id
@@ -170,9 +173,9 @@ export function sessionMatchesUserVersion(
 	return (claims.sessionVersion ?? 1) === user.session_version;
 }
 
-/** True when a still-valid session is within the sliding-renewal window. */
+/** True once a session was issued more than a day ago. */
 export function shouldRenewSession(exp: number, nowSeconds: number): boolean {
-	return exp - nowSeconds < SESSION_RENEW_THRESHOLD_SECONDS;
+	return exp - nowSeconds < SESSION_TTL_SECONDS - SESSION_RENEW_AFTER_SECONDS;
 }
 
 // ── Session cookie ─────────────────────────────────────────────────
@@ -283,17 +286,25 @@ export async function verifyAuthTxn<T = unknown>(
 }
 
 /**
- * Validate a post-login redirect target. Only honors a root-relative path to the
- * OAuth authorize endpoint, so a malicious `returnTo` can't turn login into an
- * open redirect.
+ * Validate a post-login redirect target: a page on this portal, never another
+ * origin, an auth page or an API route. Sign-in resumes there, so a notification
+ * opens its message and an OAuth connect flow gets back to /authorize.
  */
-export function safeAuthorizeReturnTo(
-	raw: string | null | undefined,
-): string | null {
-	if (!raw) return null;
-	if (!raw.startsWith("/") || raw.startsWith("//")) return null; // not protocol-relative
-	const path = raw.split("?")[0];
-	return path === "/authorize" ? raw : null;
+export function safeReturnTo(raw: string | null | undefined): string | null {
+	if (!raw?.startsWith("/")) return null;
+	const portal = "https://portal.invalid";
+	const url = URL.parse(raw, portal);
+	const path = url?.pathname ?? "";
+	if (
+		url?.origin !== portal ||
+		path === "/login" ||
+		path === "/logout" ||
+		path.startsWith("/api/") ||
+		path.startsWith("/agents/")
+	) {
+		return null;
+	}
+	return path + url.search;
 }
 
 // ── Cookie scope ───────────────────────────────────────────────────
