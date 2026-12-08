@@ -8,6 +8,8 @@ import { EmptyState } from "~/components/ui/EmptyState";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { formatClock, wallTime } from "~/lib/zoned-time";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
+import { usePendingLater } from "~/queries/emails";
+import { useMailboxes } from "~/queries/mailboxes";
 import { mailApi } from "../../shared/mail-api";
 import type { LaterItem } from "../../shared/conversation";
 
@@ -24,6 +26,12 @@ function ReturnTime({ row }: { row: LaterItem }) {
 type Page = { items: LaterItem[]; nextCursor: string | null };
 
 export default function Later() {
+	const ids = useMailboxes().data?.map((box) => box.id) ?? [];
+	// One pending-Later read per mailbox; a new set of mailboxes remounts the list so those reads keep their order.
+	return <LaterList key={ids.join()} mailboxIds={ids} />;
+}
+
+function LaterList({ mailboxIds }: { mailboxIds: string[] }) {
 	const query = useInfiniteQuery({
 		queryKey: key,
 		queryFn: ({ pageParam }) => mailApi.later(pageParam),
@@ -48,7 +56,13 @@ export default function Later() {
 		},
 		onError: (error) => toast.add({ title: "Conversation could not be brought back", description: error.message, variant: "error" }),
 	});
-	const rows = query.data?.pages.flatMap((page) => page.items) ?? [];
+	const fetched = query.data?.pages.flatMap((page) => page.items) ?? [];
+	const pending = mailboxIds.flatMap((mailboxId) => usePendingLater(mailboxId).flatMap(({ row, until, onlyIfNoReply }): LaterItem[] => {
+		const conversationId = row.conversation_id ?? row.thread_id ?? row.id;
+		if (!until || fetched.some((item) => item.mailboxId === mailboxId && item.conversationId === conversationId)) return [];
+		return [{ mailboxId, conversationId, latestEmailId: row.id, folderId: row.folder_id ?? "", subject: row.subject, sender: row.sender, senderName: row.sender_name ?? null, snippet: row.snippet ?? "", date: row.date, until, onlyIfNoReply: Boolean(onlyIfNoReply), state: "waiting", setBy: null, setAt: new Date().toISOString() }];
+	}));
+	const rows = pending.length ? [...fetched, ...pending].sort((a, b) => Number(b.state === "due") - Number(a.state === "due") || a.until.localeCompare(b.until)) : fetched;
 	return <MailListPage title="Later">
 		{query.isPending ? <SkeletonRows /> : query.isError && !query.data ? <ErrorState title="Later Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} />
 			: !rows.length ? <EmptyState title="Later Is Clear" description="Mail you set aside returns to your inbox at the time you choose." icon={<ClockIcon size={20} />} />

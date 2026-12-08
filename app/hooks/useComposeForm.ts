@@ -268,7 +268,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
   );
 
   const formTitle = useMemo(() => {
-    if (isDraftEdit) return "Edit Draft";
+    // A reply picked up again is still the reply; only a new message reads as a draft.
+    if (isDraftEdit && composeOptions.mode === "new") return "Edit Draft";
     switch (composeOptions.mode) {
       case "reply":
         return "Reply";

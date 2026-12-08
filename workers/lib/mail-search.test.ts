@@ -3,7 +3,7 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { mailboxMigrations } from "../durableObject/migrations.ts";
 import { applySqliteMigrations } from "../testing/sqlite-migrations.test.ts";
-import { buildMailSearchPlan } from "./mail-search.ts";
+import { buildMailSearchPlan, searchSnippet } from "./mail-search.ts";
 import { SearchQueryError } from "../../shared/mail-search.ts";
 
 // The real migrated mailbox schema, like list-projection.test.ts: a hand-rolled
@@ -26,7 +26,8 @@ function database() {
 function run(db: DatabaseSync, input: Parameters<typeof buildMailSearchPlan>[0]) {
 	const plan = buildMailSearchPlan(input);
 	return {
-		rows: db.prepare(plan.dataSql).all(...plan.dataParams) as Array<Record<string, unknown>>,
+		rows: (db.prepare(plan.dataSql).all(...plan.dataParams) as Array<Record<string, unknown>>)
+			.map((row) => ({ ...row, snippet: searchSnippet(String(row.snippet ?? ""), plan.needles) })),
 		count: db.prepare(plan.countSql).get(...plan.countParams) as { total: number },
 	};
 }
@@ -153,6 +154,18 @@ test("mail search centers snippets on the first body match and escapes LIKE wild
 	assert.deepEqual(result.rows.map((row) => row.id), ["literal"]);
 	assert.match(String(result.rows[0]?.snippet), /100% complete/);
 	assert.ok(!String(result.rows[0]?.snippet).startsWith("preface preface"));
+	db.close();
+});
+
+test("a search preview is clean text, never head, style or markup", () => {
+	const db = database();
+	const body = `<html><head><style>.x{color:red}</style><title>Mailer</title></head><body><p>Hello &amp; welcome.</p><p>${"filler ".repeat(30)}The invoice is attached.</p></body></html>`;
+	db.prepare(`INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
+		('html', 'inbox', 'Billing', 'one@example.com', 'team@example.com', NULL, NULL,
+		 '2026-07-10T10:00:00.000Z', 0, 0, ?, NULL, NULL, 't1', NULL, NULL)`).run(body);
+	const snippet = String(run(db, { terms: ["invoice"] }).rows[0]?.snippet);
+	assert.match(snippet, /The invoice is attached\./);
+	assert.doesNotMatch(snippet, /[<>{}]|color|Mailer|&amp;/);
 	db.close();
 });
 

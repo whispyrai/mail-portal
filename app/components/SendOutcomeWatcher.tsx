@@ -3,12 +3,14 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { useKumoToastManager } from "@cloudflare/kumo";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { Folders } from "shared/folders";
 import { mailApi } from "../../shared/mail-api.ts";
 import api from "~/services/api";
+import { queryKeys } from "~/queries/keys";
+import type { Email } from "~/types";
 import { useCancelOutboundDelivery } from "~/queries/emails";
 import { useUIStore, type PendingSend } from "~/hooks/useUIStore";
 import ComposeRecoveryOffer from "~/components/compose/ComposeRecoveryOffer";
@@ -42,6 +44,16 @@ export default function SendOutcomeWatcher() {
 	);
 }
 
+/** The canceled message comes back as a draft in the composer: inline under its conversation when that is open. */
+async function reopenDraft(qc: QueryClient, mailboxId: string, draftId: string) {
+	const draft = await api.getEmail(mailboxId, draftId);
+	const { selectedEmailId, startCompose } = useUIStore.getState();
+	const open = selectedEmailId ? qc.getQueryData<Email>(queryKeys.emails.detail(mailboxId, selectedEmailId)) : undefined;
+	const conversation = open && (open.thread_id ?? open.id) === draft.thread_id ? qc.getQueryData<Email[]>(queryKeys.emails.thread(mailboxId, draft.thread_id)) : undefined;
+	const original = conversation?.find((message) => message.id === draft.in_reply_to || message.message_id === draft.in_reply_to);
+	startCompose({ mode: draft.in_reply_to ? "reply" : "new", originalEmail: original, draftEmail: draft });
+}
+
 /**
  * One send, from "Sending…" with Undo through its 10 seconds, to "Sent" the moment it leaves, and to a failure if
  * it bounces in the minute after. The watch, not its toast, decides when it is over: closing the toast early only
@@ -50,6 +62,7 @@ export default function SendOutcomeWatcher() {
 function SendWatch({ send }: { send: PendingSend }) {
 	const toastManager = useKumoToastManager();
 	const navigate = useNavigate();
+	const qc = useQueryClient();
 	const resolveSend = useUIStore((state) => state.resolveSend);
 	const cancelOutbound = useCancelOutboundDelivery();
 	const toastIdRef = useRef<string | null>(null);
@@ -128,11 +141,10 @@ function SendWatch({ send }: { send: PendingSend }) {
 								cancelOutbound.mutate(
 									{ mailboxId: send.mailboxId, deliveryId: send.deliveryId },
 									{
-										onSuccess: (result) =>
-											toastManager.add({
-												title: "Send canceled",
-												description: "recoveredDraftId" in result ? "It’s back in Drafts." : undefined,
-											}),
+										onSuccess: (result) => {
+											toastManager.add({ title: "Send canceled" });
+											if ("recoveredDraftId" in result && typeof result.recoveredDraftId === "string") reopenDraft(qc, send.mailboxId, result.recoveredDraftId).catch(() => toastManager.add({ title: "Your message is back in Drafts." }));
+										},
 										onError: (error) =>
 											toastManager.add({
 												title: error instanceof Error ? error.message : "Couldn’t cancel the send",

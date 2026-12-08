@@ -1,6 +1,8 @@
 import { Button, Loader } from "@cloudflare/kumo";
 import { WarningCircleIcon } from "@phosphor-icons/react";
+import { Folders } from "shared/folders";
 import EmailIframe from "~/components/EmailIframe";
+import { composedHtml } from "../../../shared/html-text.ts";
 import type { Email } from "~/types";
 
 export type EmailBodyLoadState = {
@@ -77,7 +79,8 @@ export default function EmailMessageBody({
 	return (
 		<EmailIframe
 			messageId={email.id}
-			body={authoritativeBody ?? ""}
+			// A draft reads as it will be sent.
+			body={email.folder_id === Folders.DRAFT ? composedHtml(authoritativeBody ?? "") : authoritativeBody ?? ""}
 			mailboxId={mailboxId}
 			folderId={email.folder_id}
 			bodyExternal={email.body_external ?? false}

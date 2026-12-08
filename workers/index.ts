@@ -48,6 +48,7 @@ import {
 } from "./routes/outbound-deliveries";
 import {
 	handleArchiveConversation,
+	handleGetThread,
 	handleSetConversationRead,
 	handleTrashConversation,
 } from "./routes/conversation-actions";
@@ -511,13 +512,7 @@ app.post("/api/v1/mailboxes/:mailboxId/emails/:id/move", handleMoveEmail);
 
 app.get(
 	"/api/v1/mailboxes/:mailboxId/threads/:threadId",
-	async (c: AppContext) => {
-		return c.json(
-			await (c.var.mailboxStub as any).getThreadEmails(
-				c.req.param("threadId")!,
-			),
-		);
-	},
+	handleGetThread,
 );
 
 app.post(

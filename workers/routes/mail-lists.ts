@@ -193,5 +193,5 @@ mailListRoutes.post("/api/v1/mailboxes/:mailboxId/follow-up/dismiss", async (c) 
 /** Why a sent message failed and what to do, for Fix and resend; 404 when it did not fail. */
 mailListRoutes.get("/api/v1/mailboxes/:mailboxId/emails/:emailId/delivery-failure", async (c) => {
 	const failure = await c.var.mailboxStub!.getDeliveryFailure(c.req.param("emailId"));
-	return failure ? c.json({ failure }) : c.json({ error: "This message did not fail" }, 404);
+	return c.json({ failure: failure ?? null });
 });

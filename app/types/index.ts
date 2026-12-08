@@ -65,6 +65,9 @@ export interface Email {
 	last_handled_by?: string | null;
 	last_handled_name?: string | null;
 	last_handled_at?: string | null;
+	/** In a conversation: the teammate who wrote this message of ours, and whether that is the signed-in person. */
+	sent_by_name?: string | null;
+	sent_by_you?: boolean;
 }
 
 export type LabelColor =

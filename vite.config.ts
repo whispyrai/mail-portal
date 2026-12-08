@@ -5,7 +5,9 @@
 import { reactRouter } from "@react-router/dev/vite";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
+import { join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
+import { fakeSes } from "./scripts/climb/lib/practice-ses.mjs";
 import tsconfigPaths from "vite-tsconfig-paths";
 
 /**
@@ -28,6 +30,32 @@ function houseIconWeights(): Plugin {
   };
 }
 
+/**
+ * The dev server hosts the climb's practice SES. A session holding the practice credentials sends there
+ * (workers/email-sender.ts), never to AWS. Builds never carry PRACTICE_SES_URL.
+ */
+let practiceSesUrl: string | undefined;
+function practiceSes(): Plugin {
+  return {
+    name: "practice-ses",
+    apply: "serve",
+    config(config) {
+      practiceSesUrl = `http://127.0.0.1:${config.server?.port ?? 5173}/__practice-ses`;
+    },
+    configureServer(server) {
+      server.middlewares.use("/__practice-ses", async (req, res) => {
+        const site = `http://127.0.0.1:${server.config.server.port}`;
+        const runDir = join(process.env.MAIL_PORTAL_PLAYWRIGHT_STATE ?? ".wrangler", "practice-ses");
+        const ses = fakeSes({ runDir, site, domains: String(req.headers["x-practice-domains"]), secret: String(req.headers.authorization).replace(/^Bearer /, "") });
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const answer = await ses(new Request("https://email.eu-west-2.amazonaws.com/v2/email/outbound-emails", { method: req.method, body: Buffer.concat(chunks) }));
+        res.writeHead(answer.status, { "content-type": "application/json" }).end(await answer.text());
+      });
+    },
+  };
+}
+
 export default defineConfig({
   server: { watch: { ignored: ["**/script-logs/**"] } },
   optimizeDeps: {
@@ -40,9 +68,11 @@ export default defineConfig({
     ],
   },
   plugins: [
+    practiceSes(),
     cloudflare({
       viteEnvironment: { name: "ssr" },
       remoteBindings: false,
+      config: () => (practiceSesUrl ? { vars: { PRACTICE_SES_URL: practiceSesUrl } } : undefined),
       ...(process.env.MAIL_PORTAL_PLAYWRIGHT_CONFIG
         ? {
             configPath: process.env.MAIL_PORTAL_PLAYWRIGHT_CONFIG,

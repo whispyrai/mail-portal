@@ -3,8 +3,6 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { lazy, Suspense, type ReactNode } from "react";
-import { Button } from "@cloudflare/kumo";
-import { XIcon } from "@phosphor-icons/react";
 import LazyLoadBoundary from "~/components/LazyLoadBoundary";
 import { useUIStore } from "~/hooks/useUIStore";
 
@@ -80,9 +78,6 @@ export default function MailboxSplitView({ selectedEmailId, children }: MailboxS
 					aria-label="Conversation"
 					className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
 				>
-					<div className="hidden shrink-0 justify-end border-b border-kumo-line px-2 py-1 md:flex">
-						<Button variant="ghost" size="sm" shape="square" icon={<XIcon size={16} />} aria-label="Close conversation" onClick={closePanel} />
-					</div>
 					<LazyLoadBoundary
 						fallback={<EmailPanelLoadError onBack={closePanel} />}
 						resetKey={selectedEmailId}

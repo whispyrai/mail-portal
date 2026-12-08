@@ -108,6 +108,7 @@ import {
 import type { ActivityActor } from "../lib/activity";
 import {
   buildMailSearchPlan,
+  searchSnippet,
   type MailSearchOptions,
 } from "../lib/mail-search";
 import {
@@ -1306,9 +1307,10 @@ export class MailboxDO extends DurableObject<Env> {
     await this.#selfHealSnoozes();
     const emailRows = [
       ...this.ctx.storage.sql.exec(
-        `SELECT * FROM emails
-				 WHERE (thread_id = ?1 OR (id = ?1 AND thread_id IS NULL)) AND folder_id <> ?2
-				 ORDER BY date ASC`,
+        `SELECT e.*, (SELECT d.actor_id FROM outbound_deliveries d WHERE d.email_id = e.id AND d.actor_kind = 'user') AS sent_by
+				 FROM emails e
+				 WHERE (e.thread_id = ?1 OR (e.id = ?1 AND e.thread_id IS NULL)) AND e.folder_id <> ?2
+				 ORDER BY e.date ASC`,
         threadId,
         InternalFolders.RETIRED_OUTBOUND,
       ),
@@ -7184,6 +7186,7 @@ export class MailboxDO extends DurableObject<Env> {
     );
     return rows.map((row: any) => ({
       ...row,
+      snippet: searchSnippet(String(row.snippet ?? ""), plan.needles),
       read: !!row.read,
       starred: !!row.starred,
       has_attachments: !!row.has_attachments,

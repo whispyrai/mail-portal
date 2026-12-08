@@ -18,6 +18,8 @@ export interface Env extends Cloudflare.Env {
   // Dedicated bearer secret for authenticated SES EventBridge API Destination
   // callbacks. It must not be reused as a user or session credential.
   SES_EVENT_WEBHOOK_SECRET: string;
+  // Set only by the dev server (vite.config.ts): where the practice SES listens.
+  PRACTICE_SES_URL?: string;
   CREDENTIAL_RECOVERY_PAYLOAD_KEY_V1: string;
   // HMAC secret for signing session JWTs (set via `wrangler secret put`).
   JWT_SECRET: string;

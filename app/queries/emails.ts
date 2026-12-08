@@ -454,7 +454,12 @@ export function triageTarget(email: Email, folderId: string) {
       conversationId && (email.thread_count ?? 1) > 1 ? conversationId : null,
   };
 }
-export type TriageTarget = Omit<ReturnType<typeof triageTarget>, "unreadCount" | "row"> & { unreadCount?: number; row?: Email };
+export type TriageTarget = Omit<ReturnType<typeof triageTarget>, "unreadCount" | "row"> & {
+  unreadCount?: number;
+  row?: Email;
+  /** Messages that opening the conversation marked read: Undo makes them unread again. */
+  unreadBeforeOpen?: string[];
+};
 
 export type TriageRequest = {
   mailboxId: string;
@@ -583,6 +588,7 @@ export function useTriage() {
   const qc = useQueryClient();
   const toastManager = useKumoToastManager();
   const invalidate = useInvalidateEmailData();
+  const updateEmail = useUpdateEmail();
   return (request: TriageRequest) => {
     // Later on sent mail keeps it in Sent; everything else leaves the list it was in.
     const stays =
@@ -645,6 +651,8 @@ export function useTriage() {
                 held.delete(flush);
                 rollback();
                 settleLater();
+                for (const id of request.targets.flatMap((target) => target.unreadBeforeOpen ?? []))
+                  updateEmail.mutate({ mailboxId: request.mailboxId, id, data: { read: false } });
                 toastManager.close(toastId);
               },
             },

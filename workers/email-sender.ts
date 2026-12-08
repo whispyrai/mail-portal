@@ -128,6 +128,9 @@ function getSigner(env: Env): AwsClient {
 	return client;
 }
 
+/** The climb's practice credential. A dev server holding it sends to the practice SES it hosts, never to AWS. */
+const PRACTICE_AWS_KEY = "climb-practice-no-remote-access";
+
 function errorDetail(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
@@ -330,6 +333,11 @@ export async function prepareSesSend(
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(payload),
 		};
+		if (env.AWS_ACCESS_KEY_ID === PRACTICE_AWS_KEY && env.PRACTICE_SES_URL) {
+			const practiceUrl = env.PRACTICE_SES_URL;
+			const headers = { "Content-Type": "application/json", "X-Practice-Domains": env.DOMAINS, Authorization: `Bearer ${env.SES_EVENT_WEBHOOK_SECRET}` };
+			return { ok: true, prepared: preparedSend((signal) => fetch(practiceUrl, { ...request, headers, signal })) };
+		}
 	} catch (error) {
 		return {
 			ok: false,

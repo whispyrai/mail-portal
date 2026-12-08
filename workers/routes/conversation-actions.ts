@@ -1,8 +1,10 @@
 import type { Context } from "hono";
 import { z } from "zod";
 import { Folders } from "../../shared/folders.ts";
+import { normalizedAddress } from "../../shared/recipient-addresses.ts";
 import { actorFromSession } from "../lib/activity.ts";
 import type { MailboxContext } from "../lib/mailbox.ts";
+import { withHandlerNames } from "./mail-lists.ts";
 
 type AppContext = Context<MailboxContext>;
 
@@ -105,4 +107,27 @@ export async function handleTrashConversation(c: AppContext) {
 		actorFromSession(c.get("session")),
 	);
 	return mutationResponse(c, result);
+}
+
+/** Every message in a conversation, each of ours with who wrote it: the teammate who sent it, else on a shared mailbox the one its sign-off names. */
+export async function handleGetThread(c: AppContext) {
+	const session = c.get("session")!;
+	const mailboxId = c.var.authorizedMailboxId;
+	const emails: Array<Record<string, any>> = await (c.var.mailboxStub as any).getThreadEmails(c.req.param("threadId")!);
+	const ours = (email: Record<string, any>) => email.folder_id !== Folders.DRAFT && normalizedAddress(email.sender) === normalizedAddress(mailboxId);
+	const named = await withHandlerNames(
+		c.env,
+		emails.map((email) => ({
+			...email,
+			last_handled_by: email.sent_by ?? null,
+			last_handled_at: null,
+			imported_signature_candidate: !email.sent_by && ours(email) ? String(email.body ?? "").slice(-1800) : null,
+		})),
+		mailboxId,
+	);
+	return c.json(named.map(({ last_handled_by: sentBy, last_handled_at: _at, last_handled_name, ...email }) => ({
+		...email,
+		sent_by_name: last_handled_name,
+		sent_by_you: sentBy ? sentBy === session.sub : !last_handled_name && ours(email) && normalizedAddress(session.mailbox) === normalizedAddress(mailboxId),
+	})));
 }

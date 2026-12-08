@@ -14,6 +14,7 @@ import {
 import { isPlainTextBody, linkPieces, plainTextToHtml, withoutViewportHeights } from "~/lib/mail-body";
 import api from "~/services/api";
 import { attachmentsApi } from "~/services/attachments-api";
+import AttachmentPreviewDialog from "~/components/attachments/AttachmentPreviewDialog";
 import type { Attachment } from "~/types";
 import type { MessageViewerReport } from "../../shared/message-viewer-diagnostics.ts";
 
@@ -177,6 +178,7 @@ body {
 a { color: #2563eb; }
 img { max-width: 100%; height: auto; }
 img:not([src]):not([srcset]) { display: none !important; }
+img[data-attachment-id] { cursor: zoom-in; }
 .mail-image-missing {
 	display: inline-block;
 	padding: 2px 8px;
@@ -265,6 +267,8 @@ export default function EmailIframe({
 	const iframeRef = useRef<HTMLIFrameElement>(null);
 	const [height, setHeight] = useState(0);
 	const [imagesForMessageId, setImagesForMessageId] = useState<string | null>(null);
+	const [previewingId, setPreviewingId] = useState<string | null>(null);
+	const previewing = inlineAttachments?.find((attachment) => attachment.id === previewingId);
 	const imagesAllowed = imagesForMessageId === messageId;
 	const onActivateRef = useRef(onActivate);
 	onActivateRef.current = onActivate;
@@ -326,6 +330,13 @@ export default function EmailIframe({
 				if (forwarded.defaultPrevented) event.preventDefault();
 			}, { signal });
 			doc.addEventListener("pointerdown", () => onActivateRef.current?.(), { signal });
+			// A picture the message carries opens in the preview, unless it is a link.
+			doc.addEventListener("click", (event) => {
+				const image = (event.target as Element).closest("img[data-attachment-id]");
+				if (!image || image.closest("a")) return;
+				event.preventDefault();
+				setPreviewingId(image.getAttribute("data-attachment-id"));
+			}, { signal });
 
 			if (imagesAllowed) {
 				doc.addEventListener("error", (event) => {
@@ -339,7 +350,8 @@ export default function EmailIframe({
 				const cidImages = [...doc.querySelectorAll<HTMLImageElement>("img[data-mail-cid]")];
 				const fill = (blobs: Map<string, Blob>) => {
 					for (const image of cidImages) {
-						const blob = blobs.get(image.getAttribute("data-mail-cid") ?? "");
+						const cid = image.getAttribute("data-mail-cid") ?? "";
+						const blob = blobs.get(cid);
 						if (!blob) {
 							markMissing(image);
 							continue;
@@ -347,6 +359,7 @@ export default function EmailIframe({
 						const url = URL.createObjectURL(blob);
 						objectUrls.push(url);
 						image.removeAttribute("data-mail-cid");
+						image.setAttribute("data-attachment-id", prepared.plannedImages.find((planned) => planned.cid === cid)!.attachmentId);
 						image.src = url;
 					}
 				};
@@ -439,10 +452,18 @@ export default function EmailIframe({
 					key={`${messageId}:${imagesAllowed}`}
 					ref={iframeRef}
 					srcDoc={srcDoc}
-					className={nothingToShow ? "hidden" : "block w-full border-0"}
+					// In dark mode the white sheet's margin is drawn outside the frame, so the frame keeps that room clear.
+						className={nothingToShow ? "hidden" : "block w-full border-0 [[data-mode=dark]_&]:my-2.5"}
 					style={{ height: `${height}px` }}
 					sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
 					aria-label="Email content"
+				/>
+			)}
+			{mailboxId && (
+				<AttachmentPreviewDialog
+					mailboxId={mailboxId}
+					attachment={previewing ? { ...previewing, emailId: messageId } : null}
+					onClose={() => setPreviewingId(null)}
 				/>
 			)}
 		</div>

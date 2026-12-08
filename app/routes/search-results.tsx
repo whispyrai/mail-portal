@@ -2,22 +2,19 @@ import { Button } from "@cloudflare/kumo";
 import { FileIcon, MagnifyingGlassIcon, XIcon } from "@phosphor-icons/react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
-import { lazy, Suspense } from "react";
 import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
 import { triageTarget, useRowOverrides, useSetConversationRead, useTriage, useUpdateEmail } from "~/queries/emails";
-import { useNavigate } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { CrossMailboxRow } from "~/components/global/CrossMailboxRow";
+import { useListConversation } from "~/components/global/list-conversation";
 import { MailListPage, MoreRows } from "~/components/global/MailPage";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
-import { searchFilterTokens, searchMailbox } from "~/lib/unified-search";
+import { searchFilterTokens, searchMailbox, searchMailboxFiles } from "~/lib/unified-search";
 import { useMailboxes } from "~/queries/mailboxes";
-import { buildMailboxAttachmentsQueryOptions } from "~/queries/attachments";
-import type { MailboxAttachmentItem } from "~/types";
 import { formatBytes } from "~/lib/utils";
 
-const AttachmentPreview = lazy(() => import("~/components/attachments/AttachmentPreview"));
 const tabs = [{ label: "Conversations", value: "conversations" }, { label: "Files", value: "files" }];
 const pageSize = 25;
 const bulkActions = new Set<BulkAction>(["archive", "trash", "read", "unread", "star"]);
@@ -30,6 +27,8 @@ export default function Search() {
 	const update = useUpdateEmail();
 	const setRead = useSetConversationRead();
 	const override = useRowOverrides();
+	const conversation = useListConversation();
+	const opened = useParams();
 	const selection = new Set(params.getAll("sel"));
 	function select(keys: Set<string>) {
 		const next = new URLSearchParams(params);
@@ -39,7 +38,6 @@ export default function Search() {
 	}
 	const q = (params.get("q") ?? "").trim();
 	const tab = params.get("tab") === "files" ? "files" : "conversations";
-	const selected = params.get("file");
 	const mailboxes = useMailboxes();
 	const ids = mailboxes.data?.map((box) => box.id) ?? [];
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -61,19 +59,15 @@ export default function Search() {
 	const files = useInfiniteQuery({
 		queryKey: ["search-files", q, ids],
 		enabled: q.length > 0 && mailboxes.isSuccess,
-		initialPageParam: Object.fromEntries(ids.map((id) => [id, null])) as Record<string, string | null>,
-		queryFn: async ({ pageParam, signal }) => {
-			const entries = await Promise.all(Object.entries(pageParam).map(async ([id, cursor]) => {
-				const options = buildMailboxAttachmentsQueryOptions(id, { q: q.replace(/^filename:/i, "").replace(/^"|"$/g, ""), kind: "", folder: "" });
-				const response = await options.queryFn!({ pageParam: { cursor, seenKeys: [], boundary: null }, signal });
-				return { id, response };
-			}));
+		initialPageParam: 1,
+		queryFn: async ({ pageParam }) => {
+			const results = await Promise.all(ids.map(async (id) => ({ id, result: await searchMailboxFiles(id, q, zone, pageParam, pageSize) })));
 			return {
-				items: entries.flatMap(({ id, response }) => response.items.map((item) => ({ id, item }))),
-				next: Object.fromEntries(entries.flatMap(({ id, response }) => response.nextCursor ? [[id, response.nextCursor]] : [])),
+				items: results.flatMap(({ id, result }) => result.files.map((item) => ({ id, item }))),
+				hasMore: results.some(({ result }) => result.totalCount > pageParam * pageSize),
 			};
 		},
-		getNextPageParam: (last) => Object.keys(last.next).length ? last.next : undefined,
+		getNextPageParam: (last, pages) => last.hasMore ? pages.length + 1 : undefined,
 	});
 	const onePerConversation = new Set<string>();
 	const hits = conversations.data?.pages.flatMap((page) => page.items).filter(({ mailboxId, email }) => {
@@ -124,18 +118,10 @@ export default function Search() {
 		const nextParams = new URLSearchParams(params);
 		if (next === "files") nextParams.set("tab", "files");
 		else nextParams.delete("tab");
-		nextParams.delete("file");
 		nextParams.delete("sel");
 		setParams(nextParams);
 	};
 	const apply = (query: string) => setParams(query ? { q: query, ...(tab === "files" ? { tab } : {}) } : {});
-	const pick = (file: string | null) => {
-		const next = new URLSearchParams(params);
-		if (file) next.set("file", file);
-		else next.delete("file");
-		setParams(next, { replace: !file });
-	};
-	const fileKey = (id: string, item: MailboxAttachmentItem) => `${id}/${item.id}`;
 	return <MailListPage title="Search" tabs={tabs} active={tab} onTab={changeTab}>
 		{q && chips.length > 0 && <div className="flex flex-wrap items-center gap-1.5 border-b border-kumo-line px-4 py-2 md:px-6">
 			{chips.map((chip, index) => <Button key={`${chip}:${index}`} variant="secondary" size="sm" onClick={() => apply(tokens.filter((value) => value !== chip).join(" "))} aria-label={`Remove filter ${chip}`}><span dir="auto" className="max-w-44 truncate">{chip}</span><XIcon size={12} /></Button>)}
@@ -163,15 +149,11 @@ export default function Search() {
 						}} note={reason && <span dir="auto" className="w-full truncate text-xs text-kumo-subtle">{reason}</span>} />;
 					})}
 					</div>
-				</> : <ul>{fileRows.map(({ id, item }) => {
-					const key = fileKey(id, item);
-					return <li key={key} className="border-b border-kumo-line">
-						<button type="button" className="flex w-full min-w-0 items-center gap-3 px-4 py-2 text-start hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:px-6" aria-expanded={selected === key} onClick={() => pick(selected === key ? null : key)}>
-							<FileIcon size={19} className="shrink-0 text-kumo-subtle" /><span className="min-w-0 flex-1"><span dir="auto" className="block truncate text-sm font-medium">{item.filename}</span><span dir="auto" className="block truncate text-xs text-kumo-subtle">{item.message.subject}</span></span><span className="shrink-0 text-xs text-kumo-subtle">{formatBytes(item.size)}</span>
-						</button>
-						{selected === key && <Suspense fallback={<SkeletonRows count={2} />}><AttachmentPreview mailboxId={id} attachment={item} showBack={false} focusHeading onBack={() => pick(null)} /></Suspense>}
-					</li>;
-				})}</ul>}
+				</> : <ul>{fileRows.map(({ id, item }) => <li key={`${id}/${item.id}`} className={`border-b border-kumo-line ${opened.mailboxId === id && opened.conversationId === item.emailId ? "bg-kumo-tint" : ""}`}>
+					<button type="button" className="flex w-full min-w-0 items-center gap-3 px-4 py-2 text-start hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:px-6" onClick={() => conversation.open(id, item.message.folderId, item.emailId)}>
+						<FileIcon size={19} className="shrink-0 text-kumo-subtle" /><span className="min-w-0 flex-1"><span dir="auto" className="block truncate text-sm font-medium">{item.filename}</span><span dir="auto" className="block truncate text-xs text-kumo-subtle">{item.message.subject}</span></span><span className="shrink-0 text-xs text-kumo-subtle">{formatBytes(item.size)}</span>
+					</button>
+				</li>)}</ul>}
 			</>}
 		{active.isFetchNextPageError && <ErrorState title="More Results Could Not Load" onRetry={() => void active.fetchNextPage()} />}
 		{active.isFetchingNextPage && <SkeletonRows count={3} />}

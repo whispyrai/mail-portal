@@ -25,7 +25,7 @@ import { toIsoDate } from "~/lib/utils";
 import { isAiHeld, useTranslation } from "~/queries/ai";
 import type { Email } from "~/types";
 import { htmlToSnippet } from "../../../shared/html-text.ts";
-import { needsTranslation } from "./conversation-facts";
+import { needsTranslation, readerLanguage } from "./conversation-facts";
 import DeliveryFailureNotice from "./DeliveryFailureNotice";
 import EmailMessageBody, { type EmailBodyLoadState } from "./EmailMessageBody";
 import MessageTrust from "./MessageTrust";
@@ -37,8 +37,6 @@ interface ThreadMessageProps {
 	email: Email;
 	mailboxId?: string;
 	isSelf: boolean;
-	/** On a shared mailbox our own sends carry the teammate who wrote them, so they are named, not "You". */
-	isShared?: boolean;
 	isLast: boolean;
 	/** The only message in this conversation: it never collapses and its attachments carry a heading. */
 	isSoleMessage?: boolean;
@@ -78,7 +76,6 @@ export default function ThreadMessage({
 	email,
 	mailboxId,
 	isSelf,
-	isShared,
 	isLast,
 	isSoleMessage,
 	isDraft,
@@ -97,7 +94,9 @@ export default function ThreadMessage({
 	bodyState,
 }: ThreadMessageProps) {
 	const [translated, setTranslated] = useState(false);
-	const translation = useTranslation(mailboxId, email.id, translated, "en");
+	const reader = readerLanguage();
+	const readerLanguageName = reader === "ar" ? "Arabic" : "English";
+	const translation = useTranslation(mailboxId, email.id, translated, reader);
 	const notice = useNotice();
 	useEffect(() => {
 		if (!translation.isError) return;
@@ -107,7 +106,7 @@ export default function ThreadMessage({
 	const containerClassName = `${FOCUS_RING} ${isLast ? "" : "border-b border-kumo-line"} ${isDraft ? "border-s-2 border-s-kumo-warning" : ""}`;
 	// A shared mailbox signs our sends "Youssef Tarek | WiserChat"; the person is the part before the bar.
 	const senderName = email.sender_name?.trim().replace(/^"(.*)"$/, "$1").split(" | ")[0]!.trim();
-	const senderLabel = isDraft ? "Draft reply" : isSelf && !(isShared && senderName) ? "You" : senderName || email.sender;
+	const senderLabel = isDraft ? "Draft reply" : email.sent_by_you ? "You" : email.sent_by_name || senderName || email.sender;
 	const showsSenderAddress = !isDraft && senderLabel !== email.sender;
 	const text = htmlToSnippet(email.body || email.snippet || "", 400);
 	const anchor = {
@@ -143,7 +142,7 @@ export default function ThreadMessage({
 
 	const held = translated && translation.data && isAiHeld(translation.data) ? translation.data.message : null;
 	const shownTranslation = translated && translation.data?.state === "ready" ? translation.data.text : null;
-	const canTranslate = !isDraft && Boolean(mailboxId) && needsTranslation(`${email.subject} ${text}`);
+	const canTranslate = !isDraft && Boolean(mailboxId) && needsTranslation(`${email.subject} ${text}`, reader);
 	const actions: PanelMenuItem[] = [
 		...(onAction
 			? [
@@ -171,7 +170,7 @@ export default function ThreadMessage({
 					</div>
 					<div className="flex shrink-0 items-center gap-0.5">
 						{canTranslate && (
-							<Tooltip content={held ?? (shownTranslation ? "Hide the English translation" : "Translate to English")} side="bottom" asChild>
+							<Tooltip content={held ?? (shownTranslation ? `Hide the ${readerLanguageName} translation` : `Translate to ${readerLanguageName}`)} side="bottom" asChild>
 								<Button
 									variant="ghost"
 									size="sm"
@@ -224,8 +223,8 @@ export default function ThreadMessage({
 					<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} onActivate={onActivate} />
 					{/* The translation sits under the message as written; the original never leaves the screen. */}
 					{shownTranslation !== null && (
-						<section aria-label="English translation" className="mt-3 rounded-lg border border-ai/25 bg-ai/5 px-3 py-2.5">
-							<p className="mb-1 text-xs font-medium text-ai">Translated to English</p>
+						<section aria-label={`${readerLanguageName} translation`} className="mt-3 rounded-lg border border-ai/25 bg-ai/5 px-3 py-2.5">
+							<p className="mb-1 text-xs font-medium text-ai">Translated to {readerLanguageName}</p>
 							<p dir="auto" className="whitespace-pre-wrap text-sm text-kumo-default">{isolateLtrRuns(shownTranslation)}</p>
 						</section>
 					)}

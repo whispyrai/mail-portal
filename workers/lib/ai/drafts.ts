@@ -2,13 +2,13 @@ import { Folders } from "../../../shared/folders.ts";
 import type { Env } from "../../types.ts";
 import type { CompanyNotes } from "../prompts.ts";
 import { aiContextAsUntrustedData } from "../ai-input-bounds.ts";
-import { LLAMA, modelJson, runTextModel, SCOUT } from "./usage.ts";
+import { modelJson, runTextModel, SCOUT } from "./usage.ts";
 import type { SentWriting, VoiceCard } from "./writing.ts";
 import { isMachineMail, readMessageHeaders } from "./mail-signals.ts";
-import { GPT_OSS } from "./model-rates.ts";
+import { GPT_OSS, QWEN } from "./model-rates.ts";
 import { z } from "zod";
 
-export const DRAFT_MODEL = LLAMA;
+export const DRAFT_MODEL = QWEN;
 
 export type MailEvidence = { id: string; sender: string; senderName?: string; subject: string; body: string; recipient?: string; folderId?: string; rawHeaders?: string | null };
 export const draftSchema = z.discriminatedUnion("kind", [
@@ -213,6 +213,40 @@ function normalizeProof(text: string) {
 	return text.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();
 }
 
+const CLAIM_CHECK_POLICY = `You check a draft reply, written from the mailbox side, before its author sees it. Check only sentences that assert something about the mailbox side ("we" or "I"): what we did, received, decided, accepted, will do, intend or plan (attending, visiting, joining, paying, investigating, sending, reviewing), what we have or offer, and our policy, strategy, reasons, prices, dates, availability or status. Such a sentence is supported when a message from the mailbox side in the thread, the author's request, or the company notes say it. A correspondent's message supports only what they said or sent, so restating or thanking them for their own message is supported. An invitation, broadcast or automated notice doesn't show that we accepted, will attend or are acting on it. Questions, thanks, greetings, sign-offs and optional offers to check are never claims. Rewrite each unsupported sentence, in the draft's language and voice, as a short question asking the recipient for what we would need, or as an offer to check ("Would you like us to confirm our attendance?"). Never ask the recipient to confirm what their own message already says. Copy each sentence exactly as it appears in the draft. Most drafts have none. Return only JSON: {"unsupported":[{"sentence":"…","rewrite":"…"}]}.`;
+const claimCheckOutput = z.object({ unsupported: z.array(z.object({ sentence: z.string().min(1), rewrite: z.string().trim().min(1).max(400) })).max(12) });
+
+/** A cheap second read: each unsupported claim becomes a question or an offer to check, in place. */
+function checkClaims(env: Env, identity: { mailboxId: string; actorUserId: string }, input: {
+	body: string; thread: ReturnType<typeof draftEvidence>; company: CompanyNotes; instruction: string;
+}) {
+	return runTextModel(env, { ...identity, feature: "draft_claim_check" }, {
+		model: SCOUT, maxTokens: 500,
+		messages: [
+			{ role: "system", content: CLAIM_CHECK_POLICY },
+			aiContextAsUntrustedData(JSON.stringify({
+				draft: input.body, request: input.instruction || undefined,
+				company: { whatWeDo: input.company.whatWeDo, facts: input.company.facts }, thread: input.thread,
+			}), { label: "EVIDENCE", maxChars: 16_000 }),
+		],
+		decode(raw) {
+			let decoded: unknown;
+			try { decoded = modelJson(raw); }
+			catch { return { ok: false as const, reason: "the claim check could not read the draft" }; }
+			const parsed = claimCheckOutput.safeParse(decoded);
+			if (!parsed.success) return { ok: false as const, reason: "the claim check could not read the draft" };
+			let body = input.body;
+			for (const { sentence, rewrite } of parsed.data.unsupported) {
+				const words = sentence.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+				const match = new RegExp(words.join("\\s+")).exec(body);
+				if (!match) return { ok: false as const, reason: `this statement was not supported by the thread or company facts: "${sentence.slice(0, 200)}"` };
+				body = body.slice(0, match.index) + rewrite + body.slice(match.index + match[0].length);
+			}
+			return { ok: true as const, body };
+		},
+	});
+}
+
 function fallbackReply(arabic: boolean, shared: boolean, followingUp: boolean) {
 	if (followingUp) {
 		if (arabic) return shared ? "بنتابع رسالتنا السابقة. هل في أي نقطة محتاجة توضيح؟" : "بتابع رسالتي السابقة. هل في أي نقطة محتاجة توضيح؟";
@@ -317,8 +351,19 @@ export async function makeDraft(env: Env, input: DraftInput) {
 		},
 	});
 
-	const first = await generate(null);
-	const candidate = first.valid ? first : await generate(first.reason);
+	const checked = async (retry: string | null) => {
+		const draft = await generate(retry);
+		if (!draft.valid || refining) return draft;
+		const check = await checkClaims(env, { mailboxId, actorUserId }, { body: draft.body, thread: facts, company, instruction });
+		if (!check.ok) return { valid: false as const, reason: check.reason };
+		if (numberTokens(check.body).some((number) => !numbers.has(number)) ||
+			(check.body.toLowerCase().match(TIME_WORD) ?? []).some((word) => !timeWords.has(word))) {
+			return { valid: false as const, reason: "the draft introduced an unsupported number or date" };
+		}
+		return { ...draft, body: check.body };
+	};
+	const first = await checked(null);
+	const candidate = first.valid ? first : await checked(first.reason);
 	if (!candidate.valid && !isThread) throw new UnsupportedDraft(undefined, candidate.reason);
 	const text = candidate.valid ? candidate.body : fallbackReply(arabic, shared, request.kind === "follow-up");
 	return {

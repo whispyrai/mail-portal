@@ -17,6 +17,7 @@ export function visibleOutboxEmails<T extends { id: string }>(
 		const delivery = deliveryByEmailId.get(email.id);
 		return (
 			status !== "sent" &&
+			status !== "bounced" &&
 			(status !== "cancelled" || delivery?.cancelRecoveryPending === true)
 		);
 	});

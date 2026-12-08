@@ -38,3 +38,14 @@ test("a cancelled snapshot stays visible while durable recovery needs retry", ()
 		[email],
 	);
 });
+
+test("a bounce stays in Sent and never shows in the Outbox", () => {
+	const emails = [{ id: "failed" }, { id: "unknown" }, { id: "bounced" }, { id: "scheduled" }];
+	const deliveries = new Map([
+		["failed", { status: "failed" }],
+		["unknown", { status: "unknown" }],
+		["bounced", { status: "bounced" }],
+		["scheduled", { status: "queued" }],
+	]);
+	assert.deepEqual(visibleOutboxEmails(emails, deliveries).map((email) => email.id), ["failed", "unknown", "scheduled"]);
+});

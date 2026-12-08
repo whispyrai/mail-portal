@@ -33,6 +33,7 @@ export default function BatchTriageToolbar({
 	loadedCount,
 	totalCount,
 	selectedCount,
+	selecting = false,
 	allowed,
 	onToggleAll,
 	onClear,
@@ -46,6 +47,8 @@ export default function BatchTriageToolbar({
 	/** Every conversation in the list, loaded or not. */
 	totalCount: number;
 	selectedCount: number;
+	/** The selection is still growing (mail from a sender that is not loaded yet); actions wait for it. */
+	selecting?: boolean;
 	allowed: ReadonlySet<BulkAction>;
 	onToggleAll(): void;
 	onClear(): void;
@@ -59,7 +62,7 @@ export default function BatchTriageToolbar({
 	const [moreOpen, setMoreOpen] = useState(false);
 	const actions = ACTIONS.filter((entry) => allowed.has(entry.action));
 	const allSelected = loadedCount > 0 && selectedCount >= loadedCount;
-	const some = selectedCount > 0;
+	const some = selectedCount > 0 && !selecting;
 	return (
 		<div className="flex min-h-10 min-w-0 items-center gap-1 border-b border-kumo-line px-2 py-1 sm:px-3" role="toolbar" aria-label="Bulk message actions">
 			<Checkbox
@@ -69,7 +72,7 @@ export default function BatchTriageToolbar({
 				aria-label={some ? "Clear visible selection" : "Select all visible conversations"}
 			/>
 			<span className="me-1 whitespace-nowrap ps-1 text-sm text-kumo-strong" role="status" aria-live="polite">
-				{some ? `${selectedCount} selected` : `${totalCount} conversation${totalCount === 1 ? "" : "s"}`}
+				{selecting ? "Selecting…" : some ? `${selectedCount} selected` : `${totalCount} conversation${totalCount === 1 ? "" : "s"}`}
 			</span>
 			{some && <div className="ms-auto flex items-center gap-1 lg:hidden">
 				{allowed.has("archive") && <Button variant="ghost" shape="square" icon={<ArchiveIcon size={16} />} aria-label="Archive" onClick={() => onAction("archive")} />}

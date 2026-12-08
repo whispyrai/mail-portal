@@ -1,24 +1,17 @@
 import { Button } from "@cloudflare/kumo";
 import { ArrowClockwiseIcon, PencilSimpleIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
-import { ApiError } from "shared/api-request";
 import { mailApi } from "shared/mail-api";
 import { useNotice } from "~/components/ui/notice";
 import { isolateLtrRuns } from "~/lib/bidi";
 import { useRetryOutboundDelivery } from "~/queries/emails";
 
-/** Why one sent message did not arrive; null when it did (the API answers 404). */
+/** Why one sent message did not arrive; null when it did. */
 function useDeliveryFailure(mailboxId: string, emailId: string, enabled: boolean) {
 	return useQuery({
 		queryKey: ["delivery-failure", mailboxId, emailId],
 		queryFn: () =>
-			mailApi.deliveryFailure(mailboxId, emailId).then(
-				({ failure }) => failure,
-				(error: unknown) => {
-					if (error instanceof ApiError && error.status === 404) return null;
-					throw error;
-				},
-			),
+			mailApi.deliveryFailure(mailboxId, emailId).then(({ failure }) => failure),
 		enabled,
 		retry: false,
 	});

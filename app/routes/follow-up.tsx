@@ -8,22 +8,13 @@ import { EmptyState } from "~/components/ui/EmptyState";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { useUIStore } from "~/hooks/useUIStore";
+import { recipientOf } from "~/lib/mail-participants";
 import { useRowOverrides } from "~/queries/emails";
 import { mailApi } from "../../shared/mail-api";
 import type { CrossMailboxRow as Row } from "../../shared/conversation";
 
 const key = ["follow-up"] as const;
 type Page = { items: Row[]; nextCursor: string | null };
-
-function recipient(value: string) {
-	const match = /(?:(.*?)\s*<)?([\w.!#$%&'*+/=?^_`{|}~-]+@[\w.-]+)/.exec(value);
-	if (!match) return { address: "", name: value };
-	const [, display, address] = match;
-	const [local, domain] = address.split("@");
-	const businessDomain = !/^(?:gmail|hotmail|outlook|yahoo|icloud)\./i.test(domain);
-	const name = display?.trim().replace(/^"|"$/g, "") || local;
-	return { address, name, company: businessDomain ? domain : null };
-}
 
 export default function FollowUp() {
 	const query = useInfiniteQuery({
@@ -53,8 +44,8 @@ export default function FollowUp() {
 		{query.isPending ? <SkeletonRows /> : query.isError && !query.data ? <ErrorState title="Follow Up Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} />
 			: !rows.length ? <EmptyState title="You Are Caught Up" description="Mail waiting three days for a reply lands here." icon={<ArrowBendUpLeftIcon size={20} />} />
 			: <div role="list" aria-label="Conversations waiting for a reply">{rows.map(({ row, email }) => <CrossMailboxRow key={`${row.mailboxId}:${row.conversation_id}`} email={email} mailboxId={row.mailboxId} folderId={row.folder_id}
-				correspondent={recipient(email.recipient)}
-				note={<span dir="ltr" className="truncate text-xs text-kumo-subtle">{recipient(email.recipient).company ?? recipient(email.recipient).address}</span>}
+				correspondent={recipientOf(email.recipient)}
+				note={recipientOf(email.recipient).company && <span dir="ltr" className="truncate text-xs text-kumo-subtle">{recipientOf(email.recipient).company}</span>}
 				action={<Button variant="ghost" size="sm" className="shrink-0 text-ai" aria-label="Draft follow-up" icon={<SparkleIcon size={15} />} onClick={(event) => {
 					event.stopPropagation();
 					conversation.open(row.mailboxId, row.folder_id, row.id);

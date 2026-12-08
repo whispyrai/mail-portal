@@ -147,7 +147,7 @@ export default function RichTextEditor({
 			attributes: {
 				"aria-label": "Message body",
 				dir: "auto",
-				class: `prose prose-sm max-w-none focus:outline-none break-words text-base sm:text-sm ${compact ? `min-h-24 px-1 py-2 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
+				class: `prose prose-sm max-w-none focus:outline-none break-words text-base leading-[1.6] sm:text-sm ${compact ? `min-h-24 px-1 py-2 max-md:min-h-0 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
 			},
 		},
 		onUpdate: ({ editor }) => {

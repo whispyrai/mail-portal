@@ -11,10 +11,13 @@ import { COMPANY_NOTES } from "../prompts.ts";
 import { pricedNeurons, readAiUsage, recordVectorize } from "./projection.ts";
 import { DRAFT_CANDIDATES, neuronCount, neuronMicros } from "./model-rates.ts";
 
-function fixture(responses: unknown[]) {
+const claimCheck = (input: unknown) => String((input as { messages?: { content: string }[] }).messages?.[0]?.content).startsWith("You check a draft reply");
+
+function fixture(responses: unknown[], claims: unknown[] = []) {
 	const database = new DatabaseSync(":memory:");
 	database.exec(readFileSync(new URL("../../../migrations/0004_create_ai_cost_controls.sql", import.meta.url), "utf8"));
 	database.exec(readFileSync(new URL("../../../migrations/0018_add_ai_usage_neurons.sql", import.meta.url), "utf8"));
+	database.exec(readFileSync(new URL("../../../migrations/0020_ai_usage_neurons_all_models.sql", import.meta.url), "utf8"));
 	const objects = new Map<string, string>();
 	let calls = 0;
 	const prompts: unknown[] = [];
@@ -24,6 +27,7 @@ function fixture(responses: unknown[]) {
 			async put(key: string, value: string) { objects.set(key, value); },
 		},
 		AI: { async run(_model: string, input: unknown) {
+			if (claimCheck(input)) return { response: claims.shift() ?? { unsupported: [] }, usage: { prompt_tokens: 300, completion_tokens: 10 } };
 			prompts.push(input);
 			if (calls >= responses.length) throw new Error("Unexpected inference");
 			return { response: responses[calls++], usage: { prompt_tokens: 300, completion_tokens: 25 } };
@@ -51,8 +55,25 @@ test("a draft uses the configured signature exactly once and reopens without ano
 	assert.deepEqual(await makeDraft(f.env, input), draft);
 	assert.equal(f.calls(), 1);
 	const ledger = f.database.prepare("SELECT feature, model, neurons FROM ai_usage_events WHERE state='completed' ORDER BY feature").all();
-	assert.deepEqual(ledger.map((r) => r.feature), ["writing_draft"]);
+	assert.deepEqual(ledger.map((r) => r.feature), ["draft_claim_check", "writing_draft"]);
 	assert.ok(ledger.every((r) => Number(r.neurons) > 0));
+});
+
+test("the claim check turns an invented attendance into a question, in place", async () => {
+	const body = "Hi Sara,\n\nThanks for the invitation. We plan to visit the evening social.\n\nBest,";
+	const f = fixture([reply(body)], [{ unsupported: [{ sentence: "We plan to visit the evening social.", rewrite: "Is the evening social open to our whole team?" }] }]);
+	const result = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, body: "You are invited to the evening social for badge holders." }] });
+	assert.equal(result.text, "Hi Sara,\n\nThanks for the invitation. Is the evening social open to our whole team?\n\nBest,");
+});
+
+test("a claim the check cannot place sends the draft back once, then to the safe reply", async () => {
+	const f = fixture([reply("We plan to visit."), reply("We plan to visit the stand.")], [
+		{ unsupported: [{ sentence: "We are visiting.", rewrite: "Should we visit?" }] },
+		{ unsupported: [{ sentence: "We are visiting.", rewrite: "Should we visit?" }] },
+	]);
+	const result = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, body: "You are invited." }] });
+	assert.equal(result.text, "Thanks for your message. Would you like me to look into this?");
+	assert.equal(f.calls(), 2);
 });
 
 test("after two invented prices, a reply still offers a next step and keeps its signature", async () => {

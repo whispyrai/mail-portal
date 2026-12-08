@@ -1,5 +1,5 @@
 import { mailboxPath } from "~/lib/mail-path";
-import { Button, Tabs } from "@cloudflare/kumo";
+import { Button, Tabs, useKumoToastManager } from "@cloudflare/kumo";
 import {
 	ArchiveIcon,
 	EnvelopeSimpleIcon,
@@ -27,12 +27,14 @@ import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { useUIStore } from "~/hooks/useUIStore";
 import { indexDeliveryHighlights } from "~/lib/delivery-highlights";
+import { explainFailedDelivery } from "../../shared/delivery-failure";
 import { type MailCommand } from "~/lib/mail-keyboard";
 import { outboxFolderView, shouldLoadOutboundState } from "~/lib/outbound-folder-state";
 import { handledToday, triageTarget, useEmailList, useOutboundDeliveries, useSetConversationRead, useTriage, useUpdateEmail, useThreadReplies } from "~/queries/emails";
 import { useFolders } from "~/queries/folders";
 import { useLabels, useMutateLabels } from "~/queries/labels";
 import { useMailboxes } from "~/queries/mailboxes";
+import api from "~/services/api";
 import type { Email, Label } from "~/types";
 import { InboxZero } from "./inbox-zero";
 
@@ -110,6 +112,11 @@ export default function EmailListRoute() {
 	const [cursorId, setCursorId] = useState<string | null>(null);
 	const [laterFor, setLaterFor] = useState<Email[] | null>(null);
 	const anchorRef = useRef<string | null>(null);
+	// "Select all from this sender" reaches conversations not loaded yet; their rows are held here.
+	const [unloaded, setUnloaded] = useState<Map<string, Email>>(new Map());
+	const [selecting, setSelecting] = useState(false);
+	const selectRun = useRef(0);
+	const toast = useKumoToastManager();
 
 	const list = useEmailList(mailboxId, { folder, ...(labelId ? { label_id: labelId } : {}), ...(tab ? { category: tab } : {}) });
 	const rawEmails = useMemo(() => list.data?.pages.flatMap((page) => page.emails) ?? [], [list.data]);
@@ -128,6 +135,11 @@ export default function EmailListRoute() {
 	const openId = conversationId
 		? directMessage ? conversationId : openRow?.id ?? linkedThread.data?.filter((email) => email.folder_id === folder).at(-1)?.id ?? null
 		: null;
+	useEffect(() => {
+		selectRun.current++;
+		setUnloaded(new Map());
+		setSelecting(false);
+	}, [mailboxId, folder, tab, labelId]);
 	const shared = mailboxes?.some((mailbox) => mailbox.id === mailboxId && mailbox.type === "SHARED") ?? false;
 	const bulk = BULK_BY_FOLDER(folder);
 	const folderName = folders.find((entry) => entry.id === folder)?.name ?? (folder.charAt(0).toUpperCase() + folder.slice(1));
@@ -151,8 +163,11 @@ export default function EmailListRoute() {
 	const openConversation = (email: Email) => {
 		setCursorId(email.id);
 		const id = directMessage ? email.id : email.conversation_id ?? email.thread_id ?? email.id;
-		navigate({ pathname: mailboxPath(mailboxId, folder, id), search: searchParams.toString() }, { replace: Boolean(conversationId), state: conversationId ? location.state : { listEntry: true }, preventScrollReset: true });
-		if (isUnread(email) && folder !== Folders.SENT && !isOutbox) {
+		const marksRead = isUnread(email) && folder !== Folders.SENT && !isOutbox;
+		// The reader's Undo of a triage puts back the unread messages this open marked read.
+		const unreadBeforeOpen = marksRead ? Math.max(1, email.thread_unread_count ?? 1) : undefined;
+		navigate({ pathname: mailboxPath(mailboxId, folder, id), search: searchParams.toString() }, { replace: Boolean(conversationId), state: { ...(conversationId ? location.state : { listEntry: true }), unreadBeforeOpen }, preventScrollReset: true });
+		if (marksRead) {
 			const target = triageTarget(email, folder);
 			if (target.conversationId) setConversationRead.mutate({ mailboxId, emailId: email.id, conversationId: target.conversationId, folderId: folder, read: true });
 			else updateEmail.mutate({ mailboxId, id: email.id, data: { read: true } });
@@ -181,6 +196,12 @@ export default function EmailListRoute() {
 	}, [list, list.hasNextPage, list.isFetchingNextPage]);
 
 	const check = (email: Email, range: boolean) => {
+		if (unloaded.has(email.id)) {
+			const rest = new Map(unloaded);
+			rest.delete(email.id);
+			setUnloaded(rest);
+			if (!selection.has(email.id)) return;
+		}
 		const next = new Set(selection);
 		if (range && anchorRef.current && byId.has(anchorRef.current)) {
 			const [from, to] = [ids.indexOf(anchorRef.current), ids.indexOf(email.id)].sort((a, b) => a - b);
@@ -190,7 +211,14 @@ export default function EmailListRoute() {
 		anchorRef.current = email.id;
 		setSelection(next);
 	};
-	const selectedEmails = [...selection].map((id) => byId.get(id)).filter((email): email is Email => Boolean(email));
+	const loadedSelected = [...selection].map((id) => byId.get(id)).filter((email): email is Email => Boolean(email));
+	const selectedEmails = [...loadedSelected, ...[...unloaded.values()].filter((row) => !selection.has(row.id))];
+	const clearSelection = () => {
+		selectRun.current++;
+		setSelecting(false);
+		setUnloaded(new Map());
+		setSelection(new Set());
+	};
 	const [ruleAction, setRuleAction] = useState<BulkAction | "move">("archive");
 	const [ruleFolder, setRuleFolder] = useState("archive");
 	const oneSender = selectedEmails.length > 0 && selectedEmails.every((email) => email.sender.toLowerCase() === selectedEmails[0].sender.toLowerCase()) ? selectedEmails[0].sender : null;
@@ -199,6 +227,7 @@ export default function EmailListRoute() {
 		const gone = new Set(rows.map((row) => row.id));
 		if (openId && gone.has(openId)) closeConversation();
 		if (selection.size) setSelection(new Set([...selection].filter((id) => !gone.has(id))));
+		if (unloaded.size) setUnloaded(new Map([...unloaded].filter(([, row]) => !gone.has(row.id))));
 	};
 
 	const runBulk = (action: BulkAction) => {
@@ -249,7 +278,21 @@ export default function EmailListRoute() {
 		selectSender: (email, scope) => {
 			const key = (row: Email) => scope === "name" ? row.sender_name?.trim().toLowerCase() : scope === "domain" ? row.sender.toLowerCase().split("@").at(-1) : row.sender.toLowerCase();
 			const value = key(email);
-			if (value) setSelection(new Set([...selection, ...emails.filter((row) => key(row) === value).map((row) => row.id)]));
+			if (!value) return;
+			setSelection(new Set([...selection, ...emails.filter((row) => key(row) === value).map((row) => row.id)]));
+			if (!list.hasNextPage) return;
+			// The rest of the list, read past what is loaded, adds every other row from them.
+			const run = ++selectRun.current;
+			setSelecting(true);
+			const page = (n: number) => api.listEmails(mailboxId, { folder, threaded: "true", limit: "100", page: String(n), ...(labelId ? { label_id: labelId } : {}), ...(tab ? { category: tab } : {}) }) as Promise<{ emails: Email[]; totalCount: number }>;
+			void page(1)
+				.then(async (first) => [first, ...await Promise.all(Array.from({ length: Math.ceil(first.totalCount / 100) - 1 }, (_, index) => page(index + 2)))])
+				.then((answers) => {
+					if (run !== selectRun.current) return;
+					const found = answers.flatMap((answer) => answer.emails).filter((row) => key(row) === value && !byId.has(row.id));
+					setUnloaded((current) => new Map([...current, ...found.map((row) => [row.id, row] as const)]));
+				}, () => toast.add({ title: "Some of their mail could not be selected", description: "Only the conversations shown are selected.", variant: "error" }))
+				.finally(() => run === selectRun.current && setSelecting(false));
 		},
 	};
 
@@ -371,10 +414,11 @@ export default function EmailListRoute() {
 				<BatchTriageToolbar
 					loadedCount={emails.length}
 					totalCount={isOutbox ? emails.length : totalCount}
-					selectedCount={selection.size}
+					selectedCount={selectedEmails.length}
+					selecting={selecting}
 					allowed={bulk}
-					onToggleAll={() => setSelection(selection.size >= emails.length ? new Set() : new Set(ids))}
-					onClear={() => setSelection(new Set())}
+					onToggleAll={() => (selectedEmails.length >= emails.length ? clearSelection() : setSelection(new Set(ids)))}
+					onClear={clearSelection}
 					onAction={runBulk}
 					moveTargets={folders.filter((entry) => entry.id !== folder && entry.id !== Folders.OUTBOX && entry.id !== Folders.DRAFT && entry.id !== Folders.SNOOZED && entry.id !== Folders.SENT)}
 					onMove={moveSelected}
@@ -402,7 +446,7 @@ export default function EmailListRoute() {
 									shared={shared}
 									current={openId === email.id}
 									keyboardTarget={cursorId === email.id && openId !== email.id}
-									checked={bulk.size > 0 ? selection.has(email.id) : undefined}
+									checked={bulk.size > 0 ? selection.has(email.id) || unloaded.has(email.id) : undefined}
 									onCheck={bulk.size > 0 ? (range) => rowCalls.current.check(email, range) : undefined}
 									onOpen={() => rowCalls.current.open(email)}
 									onLeave={() => rowCalls.current.leave([email])}
@@ -419,6 +463,12 @@ export default function EmailListRoute() {
 										icon: <UsersIcon size={16} />, run: () => rowCalls.current.selectSender(email, "name"),
 									}] : [])] : undefined}
 									trailing={isOutbox && delivery ? <Suspense><OutboundDeliveryActions mailboxId={mailboxId} delivery={delivery} compact /></Suspense> : undefined}
+									note={!isOutbox && delivery && ["bounced", "failed", "unknown"].includes(delivery.status) ? (
+										<span className="flex min-w-0 items-center gap-1.5 text-xs">
+											<span className="shrink-0 rounded-sm bg-kumo-danger/10 px-1.5 py-px text-2xs font-semibold text-kumo-danger">Not delivered</span>
+											<span dir="auto" className="truncate text-kumo-danger">{explainFailedDelivery(delivery).reason}</span>
+										</span>
+									) : undefined}
 								/>
 							);
 						})}

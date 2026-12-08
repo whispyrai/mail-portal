@@ -15,7 +15,7 @@ import { Folders } from "shared/folders";
 import { Moment } from "~/components/ui/Moment";
 import { Initials, PersonChip } from "~/components/ui/PersonChip";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
-import { formatSenderLabel } from "~/lib/mail-participants";
+import { formatSenderLabel, recipientOf } from "~/lib/mail-participants";
 import { formatListDate, getSnippetText } from "~/lib/utils";
 import { formatRelative } from "~/lib/zoned-time";
 import { triageTarget, useRestoreEmail, useSetConversationRead, useTriage, useUpdateEmail } from "~/queries/emails";
@@ -111,7 +111,7 @@ function EmailRow({
 	const presence = useConversationPresence(shared ? mailboxId : undefined, email.conversation_id);
 	const actions = rowActions(folderId);
 	const unread = isUnread(email);
-	const sentTo = correspondent ?? (folderId === Folders.OUTBOX ? { address: email.recipient.split(",")[0] ?? "", name: email.recipient } : undefined);
+	const sentTo = correspondent ?? (folderId === Folders.OUTBOX || folderId === Folders.SENT ? recipientOf(email.recipient) : undefined);
 	const sender = sentTo ? { text: sentTo.name } : formatSenderLabel(email);
 	const senderAddress = sentTo?.address ?? email.sender;
 	const primaryName = sentTo?.name ?? formatSenderLabel({ sender: email.sender, sender_name: email.sender_name }).text;
@@ -181,6 +181,7 @@ function EmailRow({
 						{email.ai_label && (
 							<span className="shrink-0 rounded-sm bg-ai/10 px-1.5 py-px text-2xs font-semibold text-ai">{AI_LABEL[email.ai_label]}</span>
 						)}
+						{sentTo && <span className="shrink-0 text-sm text-kumo-subtle">To</span>}
 						{senderAddress
 							? <PersonChip name={primaryName} displayName={nameParts} address={senderAddress} mailboxId={mailboxId} withInitials={false} className={`text-sm ${unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} />
 							: <span dir="auto" className="truncate text-sm text-kumo-strong">{highlight(sender.text)}</span>}

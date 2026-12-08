@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatSenderLabel } from "./mail-participants.ts";
+import { formatSenderLabel, recipientOf } from "./mail-participants.ts";
 
 test("thread participant names win over raw addresses", () => {
 	assert.equal(
@@ -72,4 +72,10 @@ test("rows without any sender information never render blank", () => {
 		formatSenderLabel({ participant_names: "  ,  ", sender: "a@b.com" }).text,
 		"A",
 	);
+});
+
+test("a sent row names whom it went to, by name when the address carries one", () => {
+	assert.deepEqual(recipientOf("maria@acme.co"), { address: "maria@acme.co", name: "maria@acme.co", company: "acme.co" });
+	assert.deepEqual(recipientOf('"Maria Lopez" <maria@gmail.com>, omar@acme.co'), { address: "maria@gmail.com", name: "Maria Lopez, omar@acme.co", company: null });
+	assert.deepEqual(recipientOf("محمد علي <m@wiser.ae>"), { address: "m@wiser.ae", name: "محمد علي", company: "wiser.ae" });
 });

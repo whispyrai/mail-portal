@@ -1,5 +1,6 @@
 import { InternalFolders } from "../../shared/folders.ts";
-import { hasAttachmentsSql } from "./list-projection.ts";
+import { hasAttachmentsSql, snippetSourceSql } from "./list-projection.ts";
+import { htmlToSnippet } from "../../shared/html-text.ts";
 import { foldArabic, foldArabicTerm } from "../../shared/arabic-search.ts";
 import {
 	MAIL_SEARCH_LIMITS,
@@ -44,6 +45,8 @@ export interface MailSearchPlan {
 	countParams: Array<string | number>;
 	page: number;
 	limit: number;
+	/** The free-text terms a preview centers on (searchSnippet). */
+	needles: string[];
 }
 
 class Parameters {
@@ -245,20 +248,13 @@ function explicitSort(options: MailSearchOptions): {
 	};
 }
 
-function matchCenteredSnippet(params: Parameters, needles: string[]): string {
-	if (!needles.length) return "SUBSTR(COALESCE(e.body, ''), 1, 220)";
-	const matches = needles.map((value) => {
-		const needle = params.add(value);
-		const position = `instr(lower(COALESCE(e.body, '')), lower(${needle}))`;
-		return `WHEN ${position} > 0 THEN CASE
-			WHEN ${position} <= 90 THEN SUBSTR(COALESCE(e.body, ''), 1, 220)
-			ELSE '…' || SUBSTR(COALESCE(e.body, ''), ${position} - 89, 220)
-		END`;
-	});
-	return `CASE
-		${matches.join("\n")}
-		ELSE SUBSTR(COALESCE(e.body, ''), 1, 220)
-	END`;
+/** Clean preview text for a search hit, centered on the first term it contains. */
+export function searchSnippet(source: string, needles: string[], length = 220): string {
+	const text = htmlToSnippet(source, Number.MAX_SAFE_INTEGER);
+	const lower = text.toLowerCase();
+	const at = needles.map((needle) => lower.indexOf(needle.toLowerCase())).find((position) => position >= 0) ?? -1;
+	if (at <= 90) return htmlToSnippet(text, length);
+	return `…${htmlToSnippet(text.slice(at - 89), length - 1)}`;
 }
 
 /**
@@ -276,7 +272,6 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 		: 25;
 	const dataParams = new Parameters();
 	const data = fragments(search, dataParams);
-	const snippet = matchCenteredSnippet(dataParams, search.needles);
 	const fileNeedles = [...search.needles, ...search.filename];
 	const matchedAttachment = fileNeedles.length
 		? `(SELECT MIN(result_attachment.filename) FROM attachments result_attachment
@@ -342,7 +337,7 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 			e.thread_id, e.folder_id, e.snooze_source_folder_id, e.snoozed_until,
 			EXISTS(SELECT 1 FROM email_body_objects body_object
 			       WHERE body_object.email_id = e.id) AS body_external,
-			${snippet} AS snippet,
+			${snippetSourceSql("e")} AS snippet,
 			${matchedAttachment} AS matched_attachment_filename,
 			(SELECT f.name FROM folders f WHERE f.id = e.folder_id) AS folder_name
 		FROM hits JOIN emails e ON e.id = hits.id
@@ -367,5 +362,6 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 		countParams: countParams.values,
 		page,
 		limit,
+		needles: search.needles,
 	};
 }

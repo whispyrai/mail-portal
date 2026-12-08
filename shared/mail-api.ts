@@ -30,7 +30,7 @@ export const mailApi = {
 		apiRequest<{ status: LaterMutationStatus; affectedCount: number }>("POST", `${mailboxPath(mailboxId)}/later/clear`, { conversationId }),
 
 	deliveryFailure: (mailboxId: string, emailId: string) =>
-		apiRequest<{ failure: DeliveryFailure }>("GET", `${mailboxPath(mailboxId)}/emails/${encodeURIComponent(emailId)}/delivery-failure`),
+		apiRequest<{ failure: DeliveryFailure | null }>("GET", `${mailboxPath(mailboxId)}/emails/${encodeURIComponent(emailId)}/delivery-failure`),
 
 	/** Poll this instead of every list: pass back each mailbox's nextCursor, and the open conversation as the heartbeat. */
 	changes: (input: FeedRequest) => apiRequest<{ mailboxes: Record<string, MailboxFeed> }>("POST", "/api/v1/changes", input),

@@ -16,7 +16,7 @@ import { RECIPIENT_MEMORY_LIMITS } from "../../shared/recipient-suggestions.ts";
 import { ATTACHMENT_LIMITS } from "../../shared/attachments.ts";
 import { decodeBase64Url } from "../../shared/base64url.ts";
 import { isSesAttachmentContentId } from "./ses-attachment.ts";
-import { htmlToText } from "../../shared/html-text.ts";
+import { composedHtml, htmlToText } from "../../shared/html-text.ts";
 
 // ── TypeScript Interfaces ──────────────────────────────────────────
 
@@ -206,21 +206,6 @@ export const SendEmailRequestSchema = z
 		// The plain part is read from the HTML that goes out, so the two always say the same thing.
 		text: data.html ? composedText(data.html) : data.text,
 	}));
-
-/**
- * The composer draws each paragraph as one line, with no gap. Mail clients give a bare paragraph a margin and an
- * empty one no height, so the sent message would gain a gap after every line and lose every blank one.
- * Zero margins and a line break in each empty paragraph make every reader draw what the writer saw.
- */
-export function composedHtml(html: string): string {
-	return html
-		.replace(/<p(\s[^>]*)?>\s*<\/p>/gi, "<p$1><br></p>")
-		.replace(/<p(\s[^>]*)?>/gi, (_tag, attributes: string = "") =>
-			/\sstyle="/i.test(attributes)
-				? `<p${attributes.replace(/\sstyle="/i, ' style="margin:0;')}>`
-				: `<p style="margin:0"${attributes}>`,
-		);
-}
 
 /** The plain part of composed HTML: one line per paragraph, as the composer shows it. */
 export function composedText(html: string): string {

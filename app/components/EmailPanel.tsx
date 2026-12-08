@@ -11,7 +11,7 @@ import {
 } from "@phosphor-icons/react";
 import { useQueries } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useParams } from "react-router";
+import { useLocation, useParams } from "react-router";
 import { Folders } from "shared/folders";
 import { normalizedAddress, sendableRecipients } from "shared/recipient-addresses";
 import ConversationBrief from "~/components/email-panel/ConversationBrief";
@@ -70,9 +70,11 @@ const NO_LATER = new Set<string>([Folders.TRASH, Folders.SPAM]);
 
 export default function EmailPanel({ emailId }: { emailId: string }) {
 	const { mailboxId, folder } = useParams<{ mailboxId: string; folder: string }>();
+	const unreadBeforeOpen: number | undefined = useLocation().state?.unreadBeforeOpen;
 	const emailQuery = useEmail(mailboxId, emailId);
 	const email = emailQuery.data;
-	const { data: threadRepliesRaw, isFetched: threadRepliesFetched } = useThreadReplies(mailboxId, email?.thread_id);
+	// A message with no thread is read as a thread of one, so it carries who wrote it like every other.
+	const { data: threadRepliesRaw, isFetched: threadRepliesFetched } = useThreadReplies(mailboxId, email && (email.thread_id ?? email.id));
 	const updateEmail = useUpdateEmail();
 	const setConversationRead = useSetConversationRead();
 	const triage = useTriage();
@@ -107,7 +109,8 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const allMessages = useMemo(() => {
 		if (!email) return [];
 		const replies = (threadRepliesRaw ?? []).filter((message) => message.id !== email.id);
-		return [email, ...replies].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+		const author = threadRepliesRaw?.find((message) => message.id === email.id);
+		return [{ ...email, sent_by_name: author?.sent_by_name, sent_by_you: author?.sent_by_you }, ...replies].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 	}, [threadRepliesRaw, email]);
 	const draftMessageIds = useMemo(
 		() => new Set(allMessages.filter((message) => message.folder_id === Folders.DRAFT || (isDraftFolder && message.id === emailId)).map((message) => message.id)),
@@ -151,6 +154,17 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		return body === undefined ? null : { ...message, body };
 	};
 
+	const answersThisConversation = isComposing && Boolean(composeOptions.originalEmail) && allMessages.some((message) => message.id === composeOptions.originalEmail?.id);
+	// A draft names what it answers by id, or by Message-ID once it came back from a canceled send.
+	const answeredBy = (draft: Email) => allMessages.find((message) => message.id === draft.in_reply_to || message.message_id === draft.in_reply_to);
+	// A reply already started here is picked up again, never a second one beside it.
+	const replyTo = (message: Email, mode: "reply" | "reply-all") => {
+		if (answersThisConversation) return;
+		const draft = [...allMessages].reverse().find((candidate) => draftMessageIds.has(candidate.id) && candidate.in_reply_to);
+		if (!draft) startCompose({ mode, originalEmail: message });
+		else startCompose({ mode, originalEmail: answeredBy(draft) ?? message, draftEmail: draft });
+	};
+
 	// A keyboard Reply, Reply all or Forward from the list runs here against the same newest message, once it has loaded.
 	useEffect(() => {
 		if (!pendingThreadAction || pendingThreadAction.emailId !== emailId) return;
@@ -158,7 +172,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		const { action } = pendingThreadAction;
 		if (action !== "forward") {
 			clearThreadAction();
-			startCompose({ mode: action, originalEmail: latestMessage });
+			replyTo(latestMessage, action);
 			return;
 		}
 		const complete = withCompleteBody(latestMessage);
@@ -209,7 +223,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	}, [currentEmailId, allMessages.length, expandedMessages, email?.thread_id, threadRepliesFetched, isInlineComposing]);
 
 	const conversationId = email ? (email.thread_id ?? email.id) : undefined;
-	const answersThisConversation = isComposing && Boolean(composeOptions.originalEmail) && allMessages.some((message) => message.id === composeOptions.originalEmail?.id);
 	useReportPresence(mailboxId, conversationId, answersThisConversation ? "replying" : "viewing");
 	const presence = useConversationPresence(mailboxId, conversationId);
 	const isShared = mailboxes.find((mailbox) => mailbox.id.toLowerCase() === mailboxId?.toLowerCase() || mailbox.email.toLowerCase() === mailboxId?.toLowerCase())?.type === "SHARED";
@@ -253,14 +266,13 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const showsReplyActions = !isDraftFolder && !isOutboxFolder && conversationLoaded && !isInlineComposing;
 	const latestOutbound = [...allMessages].reverse().find((message) => isSelf(message) && !draftMessageIds.has(message.id) && message.folder_id !== Folders.OUTBOX);
 	const lastReplyAt = latestOutbound && toIsoDate(latestOutbound.date);
-	const lastReply = isShared && latestOutbound && lastReplyAt && latestOutbound.sender_name
-		? { name: firstName(latestOutbound.sender_name), at: new Date(lastReplyAt) }
-		: null;
+	const lastReplier = latestOutbound?.sent_by_you ? "You" : latestOutbound?.sent_by_name && firstName(latestOutbound.sent_by_name);
+	const lastReply = isShared && lastReplier && lastReplyAt ? { name: lastReplier, at: new Date(lastReplyAt) } : null;
 
 	const answer = (message: Email, action: MessageAction) => {
 		setReadingId(message.id);
 		if (action !== "forward") {
-			startCompose({ mode: action, originalEmail: message });
+			replyTo(message, action);
 			return;
 		}
 		const complete = withCompleteBody(message);
@@ -271,7 +283,11 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const shownMessages = isInlineComposing && answersThisConversation
 		? allMessages.filter((message) => !draftMessageIds.has(message.id))
 		: allMessages;
-	const target = triageTarget({ ...email, thread_count: allMessages.length }, folderId);
+	// Unread mail is the newest in the folder, so the messages opening marked read are the last ones that came in.
+	const openedUnread = unreadBeforeOpen
+		? allMessages.filter((message) => (message.folder_id ?? folderId) === folderId && !isSelf(message) && !draftMessageIds.has(message.id)).slice(-unreadBeforeOpen).map((message) => message.id)
+		: undefined;
+	const target = { ...triageTarget({ ...email, thread_count: allMessages.length }, folderId), unreadBeforeOpen: openedUnread };
 	const leave = (kind: "archive" | "trash", done: string) => {
 		void triage({ mailboxId, targets: [target], kind, done });
 		// The row leaves the list in the first paint; the pane closes after it.
@@ -279,7 +295,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	};
 	const moveTo = (destination: Folder) => {
 		const inFolder = allMessages.filter((message) => (message.folder_id ?? folderId) === folderId && !draftMessageIds.has(message.id));
-		void triage({ mailboxId, targets: inFolder.map((message) => ({ emailId: message.id, folderId, conversationId: null })), kind: "move", toFolderId: destination.id, done: `Moved to ${destination.name}` });
+		void triage({ mailboxId, targets: inFolder.map((message, index) => ({ emailId: message.id, folderId, conversationId: null, unreadBeforeOpen: index === 0 ? openedUnread : undefined })), kind: "move", toFolderId: destination.id, done: `Moved to ${destination.name}` });
 		requestAnimationFrame(() => setTimeout(closePanel));
 	};
 	const toggleRead = () => {
@@ -311,7 +327,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	};
 
 	const handleEditDraft = (draft: Email = email) => {
-		if (draft.in_reply_to) startCompose({ mode: "reply", originalEmail: allMessages.find((message) => message.id === draft.in_reply_to), draftEmail: draft });
+		if (draft.in_reply_to) startCompose({ mode: "reply", originalEmail: answeredBy(draft), draftEmail: draft });
 		else startCompose({ mode: "new", originalEmail: undefined, draftEmail: draft });
 	};
 	const handleDeleteDraft = (draft: Email = email) =>
@@ -360,7 +376,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				// A reply draft goes through the reply route; only an original that no longer exists sends it as new.
 				const sendAsNew = () => sendEmailMut.mutateAsync({ mailboxId, email: emailData });
 				const result = draft.in_reply_to
-					? await replyMut.mutateAsync({ mailboxId, emailId: draft.in_reply_to, email: emailData }).catch((error: unknown) => {
+					? await replyMut.mutateAsync({ mailboxId, emailId: answeredBy(draft)?.id ?? draft.in_reply_to, email: emailData }).catch((error: unknown) => {
 							if (error instanceof ApiError && error.status === 404) return sendAsNew();
 							throw error;
 						})
@@ -424,6 +440,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 			<EmailPanelToolbar
 				onClose={closePanel}
 				outbox={isOutboxFolder}
+				composing={isInlineComposing}
 				triage={isDraftFolder || isOutboxFolder ? undefined : {
 					starred: email.starred,
 					read: email.read,
@@ -478,7 +495,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 								email={message}
 								mailboxId={mailboxId}
 								isSelf={isSelf(message)}
-								isShared={isShared}
 								isLast={index === shownMessages.length - 1}
 								isSoleMessage={!hasThread}
 								isDraft={isDraft}

@@ -83,7 +83,7 @@ async function calibrate(brand, lib, models) {
 		const before = rows().length;
 		try { return await lib.makeDraft(brand.env, { ...draftParams, ...input }); }
 		finally {
-			const calls = rows().slice(before).filter((row) => row.state === "completed" && row.feature === "writing_draft");
+			const calls = rows().slice(before).filter((row) => row.state === "completed" && ["writing_draft", "draft_claim_check"].includes(row.feature));
 			if (calls.length) draftCosts.push({ model: calls[0].model, neurons: calls.reduce((sum, row) => sum + row.neurons, 0) });
 		}
 	}, (x) => x?.text.endsWith(draftParams.signature));
@@ -105,14 +105,14 @@ async function calibrate(brand, lib, models) {
 const assumptions = {
 	window: "Busiest rolling 30-day window per brand by human sends plus People arrivals. Active human-owned mailboxes and shared mailboxes with an active member; real mail only. Windows are aligned for a conservative shared daily credit.",
 	headroom: 3,
-	drafts: "One draft and one rewrite per human sent message, before headroom.",
+	drafts: "One draft, one claim check and one rewrite per human sent message, before headroom.",
 	labels: "Paid only for messages the runtime rules cannot classify.",
 	briefs: "One first open for every qualifying incoming People message, even if nobody opens it.",
 	translations: "One translation per predominantly Arabic People message.",
 	voice: "Initial fit per eligible writer plus one refit for every 25 human sends.",
 	search: "One natural-language search per human send or five People arrivals, whichever is greater. One interpretation per mailbox searched. Assumes every search also embeds the query.",
 	index: "All live inbound plus human sent messages and indexed attachments. Existing stored vectors counted without headroom; writes and queries with headroom.",
-	cache: "Reopen with unchanged content is free. Projection uses the highest measured neuron count per feature and model within a brand, or the highest other-brand sample if none exists. Draft costs include any retries for that draft.",
+	cache: "Reopen with unchanged content is free. Projection uses the highest measured neuron count per feature and model within a brand, or the highest other-brand sample if none exists. Draft costs include any retries and claim checks for that draft.",
 	pricing: "Published Cloudflare neuron rates. Cached provider input is charged at the full published input rate in the projection.",
 };
 
