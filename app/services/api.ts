@@ -6,9 +6,7 @@ import type {
 	Email,
 	Folder,
 	Mailbox,
-	AttachmentRef,
 	OutboundDelivery,
-	OutboundEnqueueResponse,
 	Label,
 	LabelColor,
 	LabelMutationResult,
@@ -23,92 +21,7 @@ import type {
 	SnoozeScope,
 } from "../../shared/snooze";
 import type { MessageViewerReport } from "../../shared/message-viewer-diagnostics.ts";
-const REQUEST_TIMEOUT_MS = 30_000;
-
-export class ApiError extends Error {
-	status: number;
-	body: Record<string, unknown>;
-
-	constructor(status: number, body: Record<string, unknown>) {
-		super((body.error as string) || `Request failed: ${status}`);
-		this.name = "ApiError";
-		this.status = status;
-		this.body = body;
-	}
-}
-
-async function request<T>(
-	url: string,
-	options: RequestInit = {},
-): Promise<T> {
-	const controller = new AbortController();
-	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-	// Combine caller signal (e.g. TanStack Query abort) with our timeout signal
-	const signal = options.signal
-		? AbortSignal.any([options.signal, controller.signal])
-		: controller.signal;
-
-	try {
-		const res = await fetch(url, {
-			...options,
-			signal,
-			headers: {
-				"Content-Type": "application/json",
-				...(options.headers as Record<string, string>),
-			},
-		});
-
-		if (!res.ok) {
-			const body = await res.json().catch(() => ({}));
-			throw new ApiError(res.status, body as Record<string, unknown>);
-		}
-
-		if (res.status === 204) return undefined as T;
-
-		const contentType = res.headers.get("content-type") ?? "";
-		if (contentType.includes("application/json")) {
-			return res.json() as Promise<T>;
-		}
-		if (contentType.startsWith("text/plain")) {
-			return res.text() as Promise<T>;
-		}
-		return res.blob() as unknown as T;
-	} finally {
-		clearTimeout(timeout);
-	}
-}
-
-export function get<T>(url: string, opts?: { params?: Record<string, string>; responseType?: string; signal?: AbortSignal }) {
-	const query = opts?.params ? `?${new URLSearchParams(opts.params)}` : "";
-	return request<T>(`${url}${query}`, {
-		method: "GET",
-		signal: opts?.signal,
-		...(opts?.responseType === "blob" ? { headers: { Accept: "*/*" } } : {}),
-	});
-}
-
-function post<T>(url: string, body?: unknown, opts?: { signal?: AbortSignal }) {
-	return request<T>(url, {
-		method: "POST",
-		signal: opts?.signal,
-		body: body != null ? JSON.stringify(body) : undefined,
-	});
-}
-
-function put<T>(url: string, body?: unknown) {
-	return request<T>(url, {
-		method: "PUT",
-		body: body != null ? JSON.stringify(body) : undefined,
-	});
-}
-
-function del<T>(url: string, body?: unknown) {
-	return request<T>(url, {
-		method: "DELETE",
-		body: body === undefined ? undefined : JSON.stringify(body),
-	});
-}
+import { del, get, post, put } from "./api-request.ts";
 
 // ---------- Typed response shapes ----------
 
@@ -197,8 +110,6 @@ const api = {
 		del<void>(`/api/v1/mailboxes/${mailboxId}`),
 	listEmails: (mailboxId: string, params: Record<string, string>, opts?: { signal?: AbortSignal }) =>
 		get<EmailListResponse | Email[]>(`/api/v1/mailboxes/${mailboxId}/emails`, { params, signal: opts?.signal }),
-	sendEmail: (mailboxId: string, email: unknown) =>
-		post<OutboundEnqueueResponse>(`/api/v1/mailboxes/${mailboxId}/emails`, email),
 	listOutboundDeliveries: (
 		mailboxId: string,
 		emailIds: string[] = [],
@@ -314,113 +225,6 @@ const api = {
 			`/api/v1/mailboxes/${mailboxId}/snooze/clear`,
 			{ scope },
 		),
-	attachmentDownloadUrl: (mailboxId: string, emailId: string, attachmentId: string) =>
-		`/api/v1/mailboxes/${encodedPathPart(mailboxId)}/emails/${encodedPathPart(emailId)}/attachments/${encodedPathPart(attachmentId)}`,
-	getAttachment: (
-		mailboxId: string,
-		emailId: string,
-		attachmentId: string,
-		opts?: { signal?: AbortSignal },
-	) => get<Blob>(
-		`/api/v1/mailboxes/${encodedPathPart(mailboxId)}/emails/${encodedPathPart(emailId)}/attachments/${encodedPathPart(attachmentId)}`,
-		{ responseType: "blob", signal: opts?.signal },
-	),
-	// Upload a file to immutable staging under its browser-owned retry identity.
-	// Raw-body PUT (not the JSON helper) with no artificial timeout, since large
-	// files on slow links can exceed the default request timeout.
-	uploadAttachment: async (
-		mailboxId: string,
-		uploadId: string,
-		file: File,
-		signal?: AbortSignal,
-	): Promise<{
-		uploadId: string;
-		filename: string;
-		mimetype: string;
-		size: number;
-		replayed: boolean;
-	}> => {
-		const params = new URLSearchParams({
-			filename: file.name,
-			type: file.type || "application/octet-stream",
-		});
-		const res = await fetch(
-			`/api/v1/mailboxes/${encodedPathPart(mailboxId)}/attachment-uploads/${encodedPathPart(uploadId)}?${params.toString()}`,
-			{
-				method: "PUT",
-				body: file,
-				signal,
-				headers: { "Content-Type": file.type || "application/octet-stream" },
-			},
-		);
-		if (!res.ok) {
-			const body = await res.json().catch(() => ({}));
-			throw new ApiError(res.status, body as Record<string, unknown>);
-		}
-		const body: unknown = await res.json().catch(() => null);
-		if (
-			!body ||
-			typeof body !== "object" ||
-			!("uploadId" in body) || body.uploadId !== uploadId ||
-			!("filename" in body) || typeof body.filename !== "string" || !body.filename ||
-			!("mimetype" in body) || typeof body.mimetype !== "string" || !body.mimetype ||
-			!("size" in body) || body.size !== file.size ||
-			!("replayed" in body) || typeof body.replayed !== "boolean"
-		) {
-			throw new ApiError(502, {
-				error: "The attachment upload response could not be confirmed.",
-			});
-		}
-		return body as {
-			uploadId: string;
-			filename: string;
-			mimetype: string;
-			size: number;
-			replayed: boolean;
-		};
-	},
-	saveDraft: async (
-		mailboxId: string,
-		draft: {
-			to?: string;
-			cc?: string;
-			bcc?: string;
-			subject?: string;
-			body: string;
-			in_reply_to?: string;
-			thread_id?: string;
-			draft_id?: string;
-			draft_version?: number;
-			draft_create_key?: string;
-			draft_save_key?: string;
-			attachments?: AttachmentRef[];
-		},
-		) => {
-			const response = await post<unknown>(
-				`/api/v1/mailboxes/${mailboxId}/drafts`,
-				draft,
-			);
-			if (
-				response === null ||
-				typeof response !== "object" ||
-				!("attachment_save_scope" in response) ||
-				typeof response.attachment_save_scope !== "string" ||
-				!response.attachment_save_scope.trim()
-			) {
-				throw new ApiError(502, {
-					error: "The saved draft attachment identity could not be confirmed.",
-				});
-			}
-			return response as Email & {
-				replayed?: boolean;
-				attachment_save_scope: string;
-			};
-		},
-	replyToEmail: (mailboxId: string, emailId: string, email: unknown) =>
-		post<OutboundEnqueueResponse>(`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/reply`, email),
-	forwardEmail: (mailboxId: string, emailId: string, email: unknown) =>
-		post<OutboundEnqueueResponse>(`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/forward`, email),
-
 	// Folders
 	listFolders: (mailboxId: string) =>
 		get<Folder[]>(`/api/v1/mailboxes/${mailboxId}/folders`),

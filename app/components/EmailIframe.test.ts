@@ -137,7 +137,7 @@ test("every email renderer passes explicit message identity", () => {
 });
 
 test("inline CID bytes cross only the nonce-bound opaque iframe bridge", () => {
-	assert.match(source, /api\.getAttachment\([\s\S]*?mailboxId,[\s\S]*?messageId,[\s\S]*?planned\.attachmentId,[\s\S]*?signal/);
+	assert.match(source, /attachmentsApi\.getAttachment\([\s\S]*?mailboxId,[\s\S]*?messageId,[\s\S]*?planned\.attachmentId,[\s\S]*?signal/);
 	assert.match(source, /event\.source !== frameWindow/);
 	assert.match(source, /event\.data\.nonce !== nonce/);
 	assert.match(source, /crypto\.randomUUID\(\)/);

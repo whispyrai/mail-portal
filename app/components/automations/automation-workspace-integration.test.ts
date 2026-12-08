@@ -58,7 +58,6 @@ test("dry-run recovery preserves one operation through uncertainty and labels ex
 	assert.match(source, /<fieldset disabled=\{pending\}/);
 	assert.match(source, /<fieldset disabled=\{editorPending\} className="contents">/);
 	assert.match(source, /onPendingChange=\{setEditorPending\}/);
-	assert.match(source, /requestAnimationFrame\([\s\S]{0,180}\.focus\(\)/);
 });
 
 test("rule lifecycle history is visible and restore remains draft-only", () => {

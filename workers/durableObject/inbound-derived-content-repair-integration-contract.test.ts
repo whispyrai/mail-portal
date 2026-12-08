@@ -13,7 +13,7 @@ const terminalizerStart = source.indexOf(
 );
 const repair = source.slice(repairStart, cleanupStart);
 const terminalizerEnd = source.indexOf(
-  "async getConversationActivity(",
+  "async getAiSearchInterpreterCatalog(",
   terminalizerStart,
 );
 const terminalizer = source.slice(terminalizerStart, terminalizerEnd);

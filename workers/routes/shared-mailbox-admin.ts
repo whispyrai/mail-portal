@@ -9,7 +9,6 @@ import {
 	type SharedMailboxManagementAccess,
 } from "../lib/mailbox-access.ts";
 import { normalizeMailAddress } from "../lib/mail-address.ts";
-import { requireAgentConnectionReconciliation } from "../lib/agent-connection-revocation-outbox.ts";
 import type { Env } from "../types.ts";
 
 export type SharedMailboxAdminContext = {
@@ -74,25 +73,16 @@ const productionDependencies: SharedMailboxAdminDependencies = {
 	},
 	async revokeMemberSideEffects(env, mailboxId, userId) {
 		const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId));
-		const [agentResult, pushResult] = await Promise.allSettled([
-			requireAgentConnectionReconciliation(env, {
-				mailboxId,
-				userId,
-				scope: "ACTOR",
-			}),
-			stub.removePushSubscriptionsForUser(userId),
-		]);
-		if (pushResult.status === "rejected") {
+		try {
+			await stub.removePushSubscriptionsForUser(userId);
+		} catch (error) {
 			console.error("[shared-mailbox] push cleanup failed after revocation", {
 				mailboxId,
 				userId,
-				errorName:
-					pushResult.reason instanceof Error
-						? pushResult.reason.name
-						: "UnknownError",
+				errorName: error instanceof Error ? error.name : "UnknownError",
 			});
 		}
-		if (agentResult.status === "rejected") throw agentResult.reason;
+
 	},
 };
 

@@ -61,11 +61,11 @@ test("provisionMailbox writes settings after DO initialization succeeds", async 
 		envWith({ writes }) as never,
 		"hesham@wiserchat.ai",
 		"Hesham",
-		{ agentSystemPrompt: "Wiser prompt" },
+		{ signature: { enabled: true, text: "Thanks" } },
 	);
 
 	assert.equal(writes.length, 1);
 	assert.match(writes[0] ?? "", /^mailboxes\/hesham@wiserchat\.ai\.json:/);
 	assert.match(writes[0] ?? "", /"fromName":"Hesham"/);
-	assert.match(writes[0] ?? "", /"agentSystemPrompt":"Wiser prompt"/);
+	assert.match(writes[0] ?? "", /"signature":\{"enabled":true,"text":"Thanks"\}/);
 });

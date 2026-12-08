@@ -175,18 +175,7 @@ export const useUIStore = create<UIState>((set, get) => ({
 			),
 		})),
 
-	closePanel: () =>
-		set((state) =>
-			state.isComposing
-				? { selectedEmailId: null, pendingThreadAction: null }
-				: {
-						selectedEmailId: null,
-						pendingThreadAction: null,
-						isComposing: false,
-						_previousEmailId: null,
-						composeOptions: { mode: "new" as const, originalEmail: null },
-					},
-		),
+	closePanel: () => set({ selectedEmailId: null, pendingThreadAction: null }),
 
 	closeCompose: (restorePreviousSelection = true) =>
 		set((state) => {

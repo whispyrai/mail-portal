@@ -182,7 +182,7 @@ function BulkSend({ mailboxId }: { mailboxId: string }) {
 								{headers.map((header) => <Button key={header} type="button" size="sm" variant="secondary" onClick={() => addField(header)}><bdi dir="auto" className="max-w-40 truncate">{header}</bdi></Button>)}
 							</div>
 							<Input label="Attachments" type="file" multiple onChange={(event) => { if (event.target.files) void files.addFiles(Array.from(event.target.files)); event.target.value = ""; }} />
-							{files.attachments.map((file) => <div key={file.localId} className="flex min-w-0 flex-wrap items-center gap-2 text-sm"><bdi dir="auto" className="break-all">{file.filename}</bdi><span>{file.status === "uploading" ? "Uploading…" : file.error}</span><Button variant="ghost" size="sm" onClick={() => files.removeAttachment(file.localId)}>Remove</Button></div>)}
+							{files.attachments.map((file) => <div key={file.localId} className="flex min-w-0 flex-wrap items-center gap-2 text-sm"><bdi dir="auto" className="break-all">{file.filename}</bdi><span>{file.status === "uploading" ? "Uploading…" : file.status === "error" ? "Upload could not be confirmed." : file.error}</span>{file.status === "error" && file.file && <Button variant="secondary" size="sm" onClick={() => void files.retryAttachment(file.localId)}>Retry</Button>}<Button variant="ghost" size="sm" onClick={() => files.removeAttachment(file.localId)}>Remove</Button></div>)}
 						</Section>
 						<Section heading="Review">
 							<p className="text-sm text-kumo-subtle">{goodRows.length} ready to send{blockedCount > 0 && ` · ${blockedCount} to skip`}</p>

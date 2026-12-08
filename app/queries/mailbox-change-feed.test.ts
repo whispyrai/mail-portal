@@ -18,7 +18,6 @@ test("each feed resource invalidates only its deterministic non-AI mailbox proje
 		search: ["search", mailboxId, "invoice", 1, ""],
 		savedResults: ["saved-view-results", mailboxId, "view-1", "{}", 1],
 		recipients: ["recipient-suggestions", mailboxId, "a", 10],
-		activity: ["conversation-activity", mailboxId, "message-1"],
 		attachments: ["attachments", mailboxId, "list", { q: "", kind: "", folder: "" }],
 		attachmentDetail: ["attachments", mailboxId, "detail", "attachment-1"],
 		attachmentBytes: ["attachments", mailboxId, "bytes", "message-1", "attachment-1"],
@@ -81,7 +80,6 @@ test("each feed resource invalidates only its deterministic non-AI mailbox proje
 		keys.search,
 		keys.savedResults,
 		keys.recipients,
-		keys.activity,
 		keys.attachments,
 		keys.attachmentDetail,
 		keys.peopleList,
@@ -131,12 +129,11 @@ function change(resource: MailboxChange["resource"]): MailboxChange {
 	};
 }
 
-test("message and folder changes refresh Files metadata while attachment changes refresh Conversation Activity", async () => {
+test("message and folder changes refresh Files metadata", async () => {
 	const mailboxId = "team@example.com";
 	for (const scenario of [
 		{ resource: "message", target: ["attachments", mailboxId, "list", {}] },
 		{ resource: "folder", target: ["attachments", mailboxId, "list", {}] },
-		{ resource: "attachment", target: ["conversation-activity", mailboxId, "message-1"] },
 	] satisfies Array<{
 		resource: MailboxChange["resource"];
 		target: readonly unknown[];

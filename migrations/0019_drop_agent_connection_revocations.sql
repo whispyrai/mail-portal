@@ -1,0 +1,4 @@
+DROP TRIGGER users_enqueue_agent_connection_reconciliation;
+DROP TRIGGER mailbox_memberships_enqueue_agent_connection_reconciliation;
+DROP TRIGGER mailboxes_enqueue_agent_connection_reconciliation;
+DROP TABLE agent_connection_revocations;

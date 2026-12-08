@@ -38,7 +38,6 @@ test("deactivating a person's mailbox deactivates their sign-in, never the admin
 	assert.ok(self !== -1 && self < account, "the own-mailbox refusal comes first");
 	assert.match(handler.slice(self, account), /409/);
 	assert.match(handler.slice(account, shared), /^[^;]*;\s*else await mailboxAccess\(c\.env\)\.$/);
-	assert.match(handler.slice(shared), /requireAgentConnectionReconciliation\(c\.env, \{\s*mailboxId,\s*scope: "MAILBOX"/);
 });
 
 test("an administrator sets the password of the sign-in behind a Personal Mailbox", () => {

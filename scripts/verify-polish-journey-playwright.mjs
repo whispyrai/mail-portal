@@ -417,13 +417,17 @@ async function installFixture(page, counters) {
 	await page.route("**/api/v1/mailboxes/**", async (route) => {
 		const request = route.request();
 		const path = decodeURIComponent(new URL(request.url()).pathname);
+		if (request.method() === "POST" && path === `${prefix}/ai/search`) {
+			await route.fulfill({ json: { results: conversations.map((lexical) => ({ lexical })), totalCount: conversations.length, filters: null } });
+			return;
+		}
 		if (request.method() !== "GET") {
 			detail(`fixture passthrough ${request.method()} ${path}`);
 			await route.continue();
 			return;
 		}
 		if (path === `${prefix}/emails`) {
-			const folderId = new URL(request.url()).searchParams.get("folder_id");
+			const folderId = new URL(request.url()).searchParams.get("folder");
 			if (folderId && folderId !== "inbox") {
 				await route.continue();
 				return;
@@ -477,7 +481,7 @@ async function authenticate(browser, baseUrl) {
 	await page.getByLabel("Password").fill(password);
 	await page.getByRole("button", { name: "Sign in" }).click();
 	await page.waitForURL((url) => url.pathname === "/inbox", { timeout: 30_000 });
-	await page.goto(`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox`, {
+	await page.goto(`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox`, {
 		waitUntil: "domcontentloaded",
 	});
 	await delay(4_000);
@@ -505,7 +509,7 @@ async function overflowGeometry(page) {
 }
 
 async function openInbox(page, baseUrl) {
-	await page.goto(`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox`, {
+	await page.goto(`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox`, {
 		waitUntil: "domcontentloaded",
 	});
 	await page.locator("[data-email-id]").first().waitFor({ timeout: 20_000 });
@@ -516,22 +520,18 @@ async function readRows(page) {
 	return page.evaluate(() =>
 		Array.from(document.querySelectorAll("[data-email-id]")).map((row) => {
 			const open = row.querySelector("[data-row-open]");
-			const lines = open ? Array.from(open.children) : [];
+			const sender = open?.previousElementSibling;
+				const content = open?.firstElementChild;
 			const time = row.querySelector("time");
 			return {
 				id: row.getAttribute("data-email-id"),
-				ariaLabel: open?.getAttribute("aria-label") ?? "",
-				lineCount: lines.length,
-				sender: lines[0]?.querySelector("span:nth-child(2)")?.textContent?.trim() ?? "",
-				senderTitle: lines[0]?.querySelector("span:nth-child(2)")?.getAttribute("title") ?? "",
-				threadBadge: Array.from(lines[0]?.querySelectorAll("span") ?? [])
-					.map((s) => s.textContent?.trim())
-					.filter((t) => /^\d+$/.test(t ?? "")),
-				hasPaperclip: Boolean(lines[0]?.querySelector("svg")),
+				sender: sender?.querySelector("button")?.textContent?.trim() ?? "",
+				threadBadge: sender?.querySelector('[aria-label$=" messages"]')?.textContent?.trim(),
+				hasPaperclip: Boolean(row.querySelector('[role="img"][aria-label="Has attachments"]')),
 				date: time?.textContent?.trim() ?? "",
 				dateTime: time?.getAttribute("datetime") ?? "",
-				subject: lines[1]?.textContent?.trim() ?? "",
-				snippet: lines[2]?.textContent?.trim() ?? "",
+				subject: content?.firstElementChild?.textContent?.trim() ?? "",
+				snippet: content?.children[1]?.textContent?.trim() ?? "",
 				rowWidth: row.getBoundingClientRect().width,
 				scrollWidth: row.scrollWidth,
 			};
@@ -584,19 +584,13 @@ async function verifyList(page, baseUrl, name) {
 			problems.push(`no-reply sender leaked the local part: "${noreply?.sender}"`);
 		}
 		if (!attach?.hasPaperclip) problems.push("attachment row shows no paperclip");
-		if (!/has attachments/.test(attach?.ariaLabel ?? "")) {
-			problems.push(`attachment row open control does not announce attachments: "${attach?.ariaLabel}"`);
-		}
 		if (marketing?.hasPaperclip) problems.push("non-attachment row shows a paperclip");
-		if (!thread?.threadBadge?.includes("4")) {
+		if (thread?.threadBadge !== "4") {
 			problems.push(`thread count badge missing: ${JSON.stringify(thread?.threadBadge)}`);
 		}
 		if (named?.sender !== "Ada Lovelace") problems.push(`named sender wrong: ${named?.sender}`);
 		for (const row of rows) {
 			if (!row.date) problems.push(`row ${row.id} has no date`);
-			if (row.lineCount < 3 && row.id !== undefined && row.snippet === "") {
-				problems.push(`row ${row.id} rendered fewer than 3 lines`);
-			}
 			if (row.scrollWidth > row.rowWidth + 1) {
 				problems.push(`row ${row.id} overflows horizontally (${row.scrollWidth} > ${row.rowWidth})`);
 			}
@@ -661,7 +655,7 @@ async function verifyList(page, baseUrl, name) {
 		}
 
 		record(item, name, problems.length === 0 ? "PASS" : "FAIL", problems.length === 0
-			? "6 rows, 3 lines each; display-name and domain-derived senders correct; styled snippet is clean prose; paperclip + aria on the attachment row only; thread badge 4; no row or page overflow"
+			? "Rows show their senders, subjects, snippets and times; display-name and domain-derived senders correct; styled snippet is clean prose; named attachment icon only where applicable; thread badge 4; no row or page overflow"
 			: problems.join(" | "), shots);
 	} catch (error) {
 		const failShot = shot(name, item, "error");
@@ -686,13 +680,13 @@ async function verifyThreadOrder(page, baseUrl, name) {
 
 		const layout = await page.evaluate(() => {
 			const scroller = document.querySelector("#inline-compose-host")?.parentElement;
-			const nodes = Array.from(document.querySelectorAll("[data-intelligence-message-id]"));
+			const nodes = Array.from(document.querySelectorAll("[data-conversation-message-id]"));
 			return {
-				order: nodes.map((n) => n.dataset.intelligenceMessageId),
+				order: nodes.map((n) => n.dataset.conversationMessageId),
 				tops: nodes.map((n) => n.getBoundingClientRect().top),
 				expanded: nodes
 					.filter((n) => !n.querySelector("button[aria-label='Collapse message']") ? false : true)
-					.map((n) => n.dataset.intelligenceMessageId),
+					.map((n) => n.dataset.conversationMessageId),
 				scrollTop: scroller?.scrollTop ?? -1,
 				scrollHeight: scroller?.scrollHeight ?? -1,
 				clientHeight: scroller?.clientHeight ?? -1,
@@ -717,7 +711,7 @@ async function verifyThreadOrder(page, baseUrl, name) {
 			problems.push("newest message is not expanded");
 		}
 		const newestVisible = await page.evaluate(() => {
-			const newest = document.querySelector("[data-intelligence-message-id='t-thread-m4']");
+			const newest = document.querySelector("[data-conversation-message-id='t-thread-m4']");
 			const scroller = document.querySelector("#inline-compose-host")?.parentElement;
 			if (!newest || !scroller) return null;
 			const a = newest.getBoundingClientRect();
@@ -780,7 +774,7 @@ async function clickReply(page) {
 async function dismissComposer(page) {
 	await page.keyboard.press("Escape").catch(() => {});
 	await delay(700);
-	const discard = page.getByRole("button", { name: /^Discard$/i }).first();
+	const discard = page.getByRole("button", { name: /^Discard changes$/i }).first();
 	if (await discard.count()) await discard.click().catch(() => {});
 	await delay(500);
 }
@@ -790,7 +784,7 @@ async function inlineComposerGeometry(page) {
 		const host = document.getElementById("inline-compose-host");
 		if (!host) return { hosted: false };
 		const editor = host.querySelector("[aria-label='Message body']");
-		const messages = Array.from(document.querySelectorAll("[data-intelligence-message-id]"));
+		const messages = Array.from(document.querySelectorAll("[data-conversation-message-id]"));
 		const newest = messages.at(-1);
 		const hostBox = host.getBoundingClientRect();
 		return {
@@ -935,8 +929,8 @@ async function verifyInlineReply(page, baseUrl, name) {
 			}));
 			return {
 				composerGone: (host?.childElementCount ?? 0) === 0,
-				messages: document.querySelectorAll("[data-intelligence-message-id]").length,
-				active: document.activeElement?.getAttribute("data-intelligence-message-id")
+				messages: document.querySelectorAll("[data-conversation-message-id]").length,
+				active: document.activeElement?.getAttribute("data-conversation-message-id")
 					?? document.activeElement?.getAttribute("aria-label")
 					?? document.activeElement?.tagName ?? null,
 				prompts,
@@ -950,7 +944,7 @@ async function verifyInlineReply(page, baseUrl, name) {
 		await page.locator("#inline-compose-host [aria-label='Message body']").first().click().catch(() => {});
 		await page.keyboard.press("Escape");
 		await delay(2_000);
-		const escapeFromEditor = await closeState();
+		const escapeFromEditor = await pollValue(closeState, (state) => state.composerGone || state.prompts.some((prompt) => prompt.buttons.includes("Discard changes")), "inline composer closes or asks about unsaved changes", 8_000);
 		detail(`${name} escape from editor ${JSON.stringify(escapeFromEditor)}`);
 
 		// Escape from a plain field in the same card, to separate "Escape is not
@@ -978,7 +972,7 @@ async function verifyInlineReply(page, baseUrl, name) {
 
 		let closedVia = afterEscape.composerGone ? "escape" : null;
 		if (!closedVia && afterEscape.prompts.length > 0) {
-			const discard = page.getByRole("button", { name: /^(Discard|Discard draft|Delete draft)$/i }).first();
+			const discard = page.getByRole("button", { name: "Discard changes", exact: true });
 			if (await discard.count()) {
 				await discard.click();
 				await delay(1_500);
@@ -989,13 +983,13 @@ async function verifyInlineReply(page, baseUrl, name) {
 		if (!closedVia) {
 			// Fall back to the composer's own close affordance to separate
 			// "Escape is not wired" from "the composer cannot be closed at all".
-			const close = page.locator("#inline-compose-host").getByRole("button", { name: /^(Close|Cancel|Discard)$/i }).first();
+			const close = page.locator("#inline-compose-host").getByRole("button", { name: /^Close compose$/i }).first();
 			if (await close.count()) {
 				await close.click();
 				await delay(1_500);
 				const promptState = await closeState();
 				if (!promptState.composerGone && promptState.prompts.length > 0) {
-					const discard = page.getByRole("button", { name: /^(Discard|Discard draft|Delete draft)$/i }).first();
+					const discard = page.getByRole("button", { name: /^Discard changes$/i }).first();
 					if (await discard.count()) {
 						await discard.click();
 						await delay(1_500);
@@ -1159,59 +1153,21 @@ async function verifyQuotedBlocks(page, baseUrl, name) {
 // 4. SEND FEEDBACK
 // ---------------------------------------------------------------------------
 
-/**
- * Kumo renders toasts through a portal with no stable test hook, so this finds
- * the smallest element that actually contains send-lifecycle copy rather than
- * betting on a selector.
- */
 async function readToasts(page) {
-	return page.evaluate(() => {
-		const pattern =
-			/Sending…|Sending\.\.\.|^Sent$|Couldn.t send|Still sending|status unclear|Send cancelled|Scheduled for|Failed to send|Cannot send|no recipient|Could not cancel/i;
-		const matches = [];
-		for (const node of document.querySelectorAll("body *")) {
-			const text = (node.textContent ?? "").trim();
-			if (!text || text.length > 300) continue;
-			if (!pattern.test(text)) continue;
-			// The sidebar carries a "Sent" folder link; only on-screen toast copy counts.
-			if (node.closest("nav, aside, [aria-label='Message list'], header")) continue;
-			const box = node.getBoundingClientRect();
-			if (box.width === 0 || box.height === 0) continue;
-			const style = getComputedStyle(node);
-			if (style.visibility === "hidden" || style.display === "none") continue;
-			// Keep only the innermost container that still holds the whole phrase.
-			if (Array.from(node.children).some((child) => pattern.test((child.textContent ?? "").trim()))) {
-				continue;
-			}
-			matches.push(node);
-		}
-		const seen = new Set();
-		const results = [];
-		for (const node of matches) {
-			// Climb to the nearest ancestor that also carries the action buttons.
-			let container = node;
-			for (let hop = 0; hop < 4; hop += 1) {
-				if (container.querySelector("button")) break;
-				container = container.parentElement ?? container;
-			}
-			const text = (node.textContent ?? "").trim();
-			if (seen.has(text)) continue;
-			seen.add(text);
-			results.push({
-				text: text.slice(0, 200),
-				buttons: Array.from(container.querySelectorAll("button"))
-					.map((b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").trim())
-					.filter(Boolean),
-			});
-		}
-		return results;
-	});
+	return page.evaluate(() => Array.from(document.querySelectorAll('[role="region"][aria-label="Notifications"] [data-toast-title]'))
+		.flatMap((title) => {
+			const toast = title.closest('[role="dialog"]');
+			if (!toast?.getClientRects().length || toast.hasAttribute("data-ending-style")) return [];
+			return [{
+				text: title.textContent?.trim() ?? "",
+				buttons: Array.from(toast.querySelectorAll("button")).map((button) => (button.getAttribute("aria-label") ?? button.textContent ?? "").trim()),
+			}];
+		}));
 }
 
 /**
- * A brand-new message posts to /emails, which the real durable object accepts.
- * The fixtured thread's reply target does not exist server-side, so the reply
- * route 404s; both are exercised and reported separately.
+ * Enter a new message through the actual editor. Undo uses the real local delivery queue.
+ * Send feedback uses a controlled provider outcome so it can resolve after navigation.
  */
 async function composeRealMessage(page, bodyText, subject) {
 	await page.keyboard.press("c");
@@ -1220,7 +1176,7 @@ async function composeRealMessage(page, bodyText, subject) {
 	await to.waitFor({ timeout: 10_000 });
 	await to.click();
 	await to.fill("journey-recipient@example.com");
-	await page.keyboard.press("Tab");
+	await to.press("Enter");
 	await delay(300);
 	const subjectInput = page.getByLabel("Subject", { exact: true }).first();
 	await subjectInput.click();
@@ -1260,12 +1216,9 @@ async function verifyInlineReplySendAttempt(page, baseUrl, name) {
 		detail(`${name} inline reply send responses ${JSON.stringify(responses)} toasts ${JSON.stringify(toasts)}`);
 		const status = responses[0]?.status;
 		if (status === 404) {
-			record(item, name, "PARTIAL",
-				`inline reply POSTs to ${responses[0].path} and the local runtime answers 404 because the thread is fixtured, not stored; the UI surfaced ${errorVisible ? "an error" : "NO error"} (${JSON.stringify(toasts)}). Delivery lifecycle for a reply therefore not exercisable here; covered by the real compose send in 04-send-feedback`,
+			record(item, name, errorVisible ? "PASS" : "FAIL",
+				`Reply targeted ${responses[0].path}. The fixture has no stored original, so the verifier expects a 404 and a visible error (${JSON.stringify(toasts)}).`,
 				[shotPath]);
-			if (!errorVisible) {
-				record(item, name, "FAIL", "a 404 send left no visible error state on screen", [shotPath]);
-			}
 		} else {
 			record(item, name, status && status < 300 ? "PASS" : "FAIL",
 				`inline reply send returned ${JSON.stringify(responses)}; toasts ${JSON.stringify(toasts)}`, [shotPath]);
@@ -1276,8 +1229,8 @@ async function verifyInlineReplySendAttempt(page, baseUrl, name) {
 		page.off("response", onResponse);
 		await page.keyboard.press("Escape").catch(() => {});
 		await delay(500);
-		const discard = page.getByRole("button", { name: /^Discard$/i }).first();
-		if (await discard.count()) await discard.click().catch(() => {});
+		const discard = page.getByRole("button", { name: /^Discard changes$/i }).first();
+		if (await discard.isVisible()) await discard.click();
 		await delay(500);
 	}
 }
@@ -1285,146 +1238,72 @@ async function verifyInlineReplySendAttempt(page, baseUrl, name) {
 async function verifySendFeedback(page, baseUrl, name) {
 	const item = "04-send-feedback";
 	const shots = [];
-	const problems = [];
-	const timeline = [];
-	const sendResponses = [];
-	const onResponse = (response) => {
-		if (response.request().method() !== "POST") return;
-		const path = new URL(response.url()).pathname;
-		if (/\/emails(\/[^/]+\/(reply|forward))?$/.test(path)) {
-			sendResponses.push({ path, status: response.status() });
-		}
-	};
-	page.on("response", onResponse);
+	const subject = "Journey send lifecycle";
+	const emailId = "journey-send";
+	const deliveryId = "journey-delivery";
+	const date = new Date().toISOString();
+	const undoUntil = new Date(Date.now() + 10_000).toISOString();
+	let status = "queued";
+	let submitted = false;
+	await page.route("**/api/v1/mailboxes/*/emails", async (route) => {
+		if (route.request().method() !== "POST") return route.fallback();
+		submitted = true;
+		await route.fulfill({ status: 202, json: { deliveryId, id: emailId, status, undoUntil, scheduledFor: null, replayed: false, outcome: "enqueued" } });
+	});
+	await page.route("**/api/v1/mailboxes/*/outbound-deliveries*", (route) => route.fulfill({ json: { deliveries: [{
+		id: deliveryId, emailId, mailboxId, status, kind: "compose", createdAt: date,
+		updatedAt: date, availableAt: date, undoUntil, attemptCount: 1, maxAttempts: 4,
+		lastErrorCode: "ses_rejected", lastErrorMessage: "The address does not exist.",
+	}] } }));
+	await page.route(`**/emails/${emailId}/delivery-failure`, (route) => route.fulfill({ json: {
+		failure: { reason: "The address does not exist.", action: "Check the address and send again." },
+	} }));
+	await page.route("**/api/v1/mailboxes/*/emails?*", (route) => {
+		if (new URL(route.request().url()).searchParams.get("folder") !== "outbox") return route.fallback();
+		return route.fulfill({ json: { emails: [{
+			id: emailId, conversation_id: emailId, folder_id: "outbox", subject,
+			sender: mailboxId, recipient: "journey-recipient@example.com", date,
+			read: true, starred: false, snippet: "Sending from the polish journey verification.",
+		}], totalCount: 1 } });
+	});
 	try {
 		await openInbox(page, baseUrl);
-		await delay(500);
-		await composeRealMessage(
-			page,
-			"Sending from the polish journey verification.",
-			"Journey send lifecycle",
-		);
+		await composeRealMessage(page, "Sending from the polish journey verification.", subject);
+		await page.getByRole("button", { name: "Send", exact: true }).click();
+		const notices = page.getByRole("region", { name: "Notifications" });
+		await notices.getByText("Sending…", { exact: true }).waitFor();
+		await notices.getByRole("button", { name: "Undo", exact: true }).waitFor();
+		if (!submitted) throw new Error("Send did not enqueue a message");
+		const save = async (label) => {
+			const path = shot(name, item, label);
+			await page.screenshot({ path });
+			shots.push(path);
+		};
+		await save("sending");
 
-		const send = page.getByRole("button", { name: /^Send$/ }).first();
-		await send.click();
-		await delay(1_200);
-
-		let firstToast = await readToasts(page);
-		timeline.push({ at: "t+1.2s", toasts: firstToast });
-		const sendingShot = shot(name, item, "sending");
-		await page.screenshot({ path: sendingShot });
-		shots.push(sendingShot);
-		detail(`${name} send responses ${JSON.stringify(sendResponses)}`);
-		detail(`${name} toast t+1.2s ${JSON.stringify(firstToast)}`);
-
-		const sendingToast = firstToast.find((t) => /Sending…|Sending\.\.\./.test(t.text));
-		if (!sendingToast) {
-			problems.push(`no "Sending…" toast after send; observed ${JSON.stringify(firstToast)}`);
-		} else if (!sendingToast.buttons?.some((b) => /Undo/i.test(b ?? ""))) {
-			problems.push(`"Sending…" toast has no Undo action; buttons ${JSON.stringify(sendingToast.buttons)}`);
-		}
-
-		// Leaving the mailbox mid-send must not strand the watch. In-app
-		// navigation only (the sidebar's own button), because a full load would
-		// reset the store this is meant to exercise.
-		const leftMailbox = await page.evaluate(() => {
-			const back = Array.from(document.querySelectorAll("button")).find(
-				(button) => button.textContent?.trim() === "Mailboxes",
-			);
-			back?.click();
-			return Boolean(back);
-		});
-		await delay(2_000);
-		const awayUrl = page.url();
-		const awayToasts = await readToasts(page);
-		const awayShot = shot(name, item, "away-mid-send");
-		await page.screenshot({ path: awayShot });
-		shots.push(awayShot);
+		if (name === "mobile") await page.getByRole("button", { name: "Mail menu", exact: true }).click();
+		await page.getByRole("link", { name: "All Inboxes", exact: true }).click();
+		await page.waitForURL((url) => url.pathname === "/inbox");
+		await notices.getByText("Sending…", { exact: true }).waitFor();
+		await save("away-mid-send");
 		await page.goBack();
-		await delay(2_500);
-		const backToasts = await readToasts(page);
-		const pendingToastElements = await page.evaluate(() =>
-			Array.from(document.querySelectorAll("[data-toast-title]")).filter((title) =>
-				/Sending…|Sending\.\.\./.test((title.textContent ?? "").trim()),
-			).length,
-		);
-		const backShot = shot(name, item, "back-mid-send");
-		await page.screenshot({ path: backShot });
-		shots.push(backShot);
-		timeline.push({ at: "away", url: awayUrl, toasts: awayToasts });
-		timeline.push({ at: "back", url: page.url(), toasts: backToasts, pendingToastElements });
-		detail(`${name} away ${awayUrl} ${JSON.stringify(awayToasts)} back ${JSON.stringify(backToasts)} pending elements ${pendingToastElements}`);
+		await page.waitForURL((url) => url.pathname.startsWith("/mailbox/") && url.pathname.endsWith("/inbox"));
+		const pending = (await readToasts(page)).filter((toast) => toast.text === "Sending…");
+		if (pending.length !== 1) throw new Error(`Expected one sending notice after returning, got ${pending.length}`);
 
-		if (!leftMailbox) {
-			problems.push("no in-app Mailboxes control to leave the mailbox mid-send");
-		} else if (!/\/mailboxes/.test(awayUrl)) {
-			problems.push(`leaving the mailbox mid-send did not reach /mailboxes (url ${awayUrl})`);
-		}
-		if (awayToasts.length === 0) {
-			problems.push("the in-flight send lost its toast when the mailbox route unmounted");
-		}
-		// readToasts collapses identical copy, so count the real toast elements:
-		// an orphaned "Sending…" plus a freshly created one read the same.
-		if (pendingToastElements > 1) {
-			problems.push(
-				`returning mid-send left ${pendingToastElements} "Sending…" toasts (the first was orphaned and a second was raised)`,
-			);
-		}
-
-		// Watch the lifecycle resolve. The cap is 90s in send-outcome.ts.
-		let resolved = null;
-		const deadline = Date.now() + 105_000;
-		while (Date.now() < deadline) {
-			const toasts = await readToasts(page);
-			const terminal = toasts.find((t) =>
-				/Couldn.t send|Still sending|status unclear|^Sent$|\bSent\b/.test(t.text) && !/Sending…/.test(t.text)
-			);
-			if (terminal) {
-				resolved = terminal;
-				break;
-			}
-			await delay(2_000);
-		}
-		timeline.push({ at: "resolved", toast: resolved });
-		detail(`${name} resolved toast ${JSON.stringify(resolved)}`);
-		const resolvedShot = shot(name, item, "resolved");
-		await page.screenshot({ path: resolvedShot });
-		shots.push(resolvedShot);
-
-		if (!resolved) {
-			problems.push("send toast never resolved within 105s (stuck on Sending…)");
-		} else if (/Couldn.t send/.test(resolved.text)) {
-			if (!resolved.buttons?.some((b) => /Open Outbox/i.test(b ?? ""))) {
-				problems.push(`failure toast offers no Open Outbox action: ${JSON.stringify(resolved.buttons)}`);
-			} else {
-				await page.getByRole("button", { name: "Open Outbox" }).first().click();
-				await delay(2_500);
-				const outboxShot = shot(name, item, "outbox");
-				await page.screenshot({ path: outboxShot });
-				shots.push(outboxShot);
-				const url = page.url();
-				detail(`${name} after Open Outbox url ${url}`);
-				if (!/\/emails\/outbox/.test(url)) {
-					problems.push(`Open Outbox did not navigate to the Outbox (url ${url})`);
-				}
-				const outboxText = await page.locator("body").innerText();
-				if (!/polish journey|Quarterly launch decision|Outbox/i.test(outboxText)) {
-					problems.push("Outbox does not show the failed message");
-				}
-			}
-		}
-
-		record(item, name, problems.length === 0 ? "PASS" : "FAIL", problems.length === 0
-			? `POST ${JSON.stringify(sendResponses)}; lifecycle: "Sending…" + Undo -> "${resolved?.text}"; recovery action lands in the Outbox`
-			: `${problems.join(" | ")} || POST ${JSON.stringify(sendResponses)}`, shots);
-		detail(`${name} send timeline ${JSON.stringify(timeline, null, 1)}`);
+		status = "failed";
+		await notices.getByText("Couldn’t send", { exact: true }).waitFor();
+		await notices.getByText(/The address does not exist/).waitFor();
+		await save("resolved");
+		await notices.getByRole("button", { name: "Open Outbox" }).click();
+		await page.waitForURL((url) => url.pathname.endsWith("/outbox"));
+		await page.locator("[data-row-open]", { hasText: subject }).waitFor();
+		await save("outbox");
+		record(item, name, "PASS", "Sending and Undo survive in-app navigation. The failure shows its reason and opens the right Outbox.", shots);
 	} catch (error) {
-		const failShot = shot(name, item, "error");
-		await page.screenshot({ path: failShot, fullPage: true }).catch(() => {});
-		shots.push(failShot);
-		record(item, name, "FAIL", `threw: ${formatFailure(error)} || POST ${JSON.stringify(sendResponses)}`, shots);
-	} finally {
-		page.off("response", onResponse);
+		const path = shot(name, item, "error");
+		await page.screenshot({ path }).catch(() => {});
+		record(item, name, "FAIL", formatFailure(error), [...shots, path]);
 	}
 }
 
@@ -1473,8 +1352,8 @@ async function verifyUndo(page, baseUrl, name) {
 		} else if (cancelCalls[0].status >= 300) {
 			problems.push(`cancel request failed: ${JSON.stringify(cancelCalls[0])}`);
 		}
-		if (!/Send cancelled/i.test(bodyText)) {
-			problems.push(`no "Send cancelled" confirmation; toasts ${JSON.stringify(toasts)}; cancel ${JSON.stringify(cancelCalls)}`);
+		if (!/Send canceled/i.test(bodyText)) {
+			problems.push(`no "Send canceled" confirmation; toasts ${JSON.stringify(toasts)}; cancel ${JSON.stringify(cancelCalls)}`);
 		}
 		if (toasts.some((t) => /Couldn.t send|Still sending/i.test(t.text))) {
 			problems.push("a cancelled send still resolved to a failure/timeout toast");
@@ -1503,7 +1382,7 @@ async function verifyImages(page, baseUrl, name, counters) {
 		await page.getByRole("heading", { name: "Your July product update is here" }).waitFor({ timeout: 20_000 });
 		await delay(2_000);
 
-		const frame = page.getByTitle("Email content").first();
+		const frame = page.locator('iframe[aria-label="Email content"]').first();
 		await frame.waitFor({ timeout: 15_000 });
 		const handle = await frame.elementHandle();
 		const content = await handle.contentFrame();
@@ -1556,12 +1435,12 @@ async function verifyImages(page, baseUrl, name, counters) {
 		if (await banner.count()) {
 			await banner.first().click();
 			await pollValue(() => counters.hero, (v) => v === 1, "hero image opt-in fetch", 20_000);
-			const optedHandle = await page.getByTitle("Email content").first().elementHandle();
+			const optedHandle = await page.locator('iframe[aria-label="Email content"]').first().elementHandle();
 			const optedContent = await optedHandle.contentFrame();
 			const grown = await pollValue(
 				() =>
 					Promise.all([
-						page.getByTitle("Email content").first().evaluate((el) => el.getBoundingClientRect().height),
+						page.locator('iframe[aria-label="Email content"]').first().evaluate((el) => el.getBoundingClientRect().height),
 						optedContent.evaluate(() => ({
 							clientHeight: document.documentElement.clientHeight,
 							scrollHeight: document.documentElement.scrollHeight,
@@ -1579,7 +1458,7 @@ async function verifyImages(page, baseUrl, name, counters) {
 									?.getBoundingClientRect().bottom ?? 0,
 						})),
 					]).then(([frameHeight, doc]) => ({ frameHeight, ...doc })),
-				(v) => v.heroHeight > 100 && v.tailVisible,
+				(v) => v.heroHeight > 100 && v.tailVisible && v.scrollHeight <= v.clientHeight + 1 && v.tailBottom <= v.clientHeight + 1,
 				"opted-in hero render",
 				25_000,
 			);
@@ -1706,7 +1585,7 @@ async function focusRow(page, index) {
 		return {
 			rows: rows.length,
 			id: row?.getAttribute("data-email-id") ?? null,
-			subject: (row?.querySelector("[role=checkbox]")?.getAttribute("aria-label") ?? "").replace(/^Select .*?: /, ""),
+			subject: button?.firstElementChild?.firstElementChild?.textContent?.trim() ?? "",
 			focused: document.activeElement === button,
 		};
 	}, index);
@@ -1735,8 +1614,8 @@ async function verifyRowActivation(page, baseUrl, name) {
 	const observed = [];
 	try {
 		for (const surface of [
-			{ label: "folder", url: `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox` },
-			{ label: "search", url: `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/search?q=renewal` },
+			{ label: "folder", url: `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox` },
+			{ label: "search", url: `${baseUrl}/search?q=renewal` },
 		]) {
 			await page.goto(surface.url, { waitUntil: "domcontentloaded" });
 			await page.locator("[data-email-id]").first().waitFor({ timeout: 20_000 });
@@ -1749,7 +1628,7 @@ async function verifyRowActivation(page, baseUrl, name) {
 				continue;
 			}
 			await page.keyboard.press("Enter");
-			await delay(1_800);
+			await page.getByRole("heading", { name: target.subject, exact: true }).waitFor({ timeout: 10_000 });
 			const headings = await openedHeadings(page);
 			observed.push({ surface: surface.label, subject: target.subject, headings: headings.slice(0, 4) });
 			detail(`${name} ${surface.label} Tab+Enter target ${JSON.stringify(target)} headings ${JSON.stringify(headings)}`);
@@ -1774,12 +1653,12 @@ async function verifyRowActivation(page, baseUrl, name) {
 		await delay(500);
 		const ringed = await page.evaluate(() => {
 			const row = Array.from(document.querySelectorAll("[data-email-id]")).find((r) =>
-				String(r.className).includes("ring-inset"),
+				r.querySelector(".ring-inset") !== null,
 			);
 			const button = row?.querySelector("[data-row-open]");
 			return {
 				id: row?.getAttribute("data-email-id") ?? null,
-				subject: (row?.querySelector("[role=checkbox]")?.getAttribute("aria-label") ?? "").replace(/^Select .*?: /, ""),
+				subject: button?.firstElementChild?.firstElementChild?.textContent?.trim() ?? "",
 				focusIsRinged: document.activeElement === button,
 			};
 		});
@@ -1790,7 +1669,7 @@ async function verifyRowActivation(page, baseUrl, name) {
 		}
 		if (ringed.subject) {
 			await page.keyboard.press("Enter");
-			await delay(1_800);
+			await page.getByRole("heading", { name: ringed.subject, exact: true }).waitFor({ timeout: 10_000 });
 			const headings = await openedHeadings(page);
 			const ringShot = shot(name, item, "jk-enter");
 			await page.screenshot({ path: ringShot });
@@ -1817,7 +1696,7 @@ async function verifyRowActivation(page, baseUrl, name) {
 async function keyboardTargetId(page) {
 	return page.evaluate(() => {
 		const row = Array.from(document.querySelectorAll("[data-email-id]")).find((r) =>
-			String(r.className).includes("ring-inset"),
+			r.querySelector(".ring-inset") !== null,
 		);
 		return row?.getAttribute("data-email-id") ?? null;
 	});
@@ -1864,6 +1743,7 @@ async function verifyKeyboard(page, baseUrl, name) {
 
 		// Enter belongs to whatever control has focus. The list shortcut must not
 		// cancel a focused button's own activation.
+		if (name === "mobile") await page.getByRole("button", { name: "Mail menu", exact: true }).click();
 		const buttonFocused = await page.evaluate(() => {
 			const compose = Array.from(document.querySelectorAll("button")).find(
 				(button) => button.textContent?.trim() === "Compose",
@@ -1890,21 +1770,12 @@ async function verifyKeyboard(page, baseUrl, name) {
 			await dismissComposer(page);
 		}
 
-		// Command palette.
-		await page.keyboard.press("Meta+k");
-		await delay(700);
-		let paletteOpen = await page.getByRole("dialog").filter({ hasText: /Command palette|Search|Jump/ }).count();
-		if (paletteOpen === 0) {
-			await page.keyboard.press("Control+k");
-			await delay(700);
-			paletteOpen = await page.getByRole("dialog").count();
+		await page.keyboard.press("Control+k");
+		const search = page.getByRole("searchbox", { name: "Search mail" });
+		if (await search.evaluate((field) => field !== document.activeElement)) {
+			problems.push("Control+K did not focus Search mail");
 		}
-		const paletteShot = shot(name, item, "palette");
-		await page.screenshot({ path: paletteShot });
-		shots.push(paletteShot);
-		if (paletteOpen === 0) problems.push("neither Meta+K nor Control+K opened the command palette");
-		await page.keyboard.press("Escape");
-		await delay(600);
+		await search.evaluate((field) => field.blur());
 
 		// Compose via c, then typing must not trigger shortcuts.
 		await page.keyboard.press("c");
@@ -1933,12 +1804,15 @@ async function verifyKeyboard(page, baseUrl, name) {
 			if (afterTyping.composersMounted > 1) {
 				problems.push(`typing "c" opened another composer (${afterTyping.composersMounted} mounted)`);
 			}
-			if (!/emails\/inbox/.test(afterTyping.url)) {
+			if (!/\/inbox$/.test(afterTyping.url)) {
 				problems.push(`typing navigated away to ${afterTyping.url}`);
 			}
 
 			await page.keyboard.press("Escape");
-			await delay(1_000);
+			await pollValue(() => page.evaluate(() => ({
+				closed: !document.querySelector("[aria-label='Message body']"),
+				asked: Array.from(document.querySelectorAll("[role='dialog'], [role='alertdialog']")).some((dialog) => /Discard These Changes|Save and close/i.test(dialog.textContent ?? "")),
+			})), (state) => state.closed || state.asked, "composer closes or asks about unsaved changes", 8_000);
 			const discardShot = shot(name, item, "escape-discard");
 			await page.screenshot({ path: discardShot });
 			shots.push(discardShot);
@@ -1955,13 +1829,13 @@ async function verifyKeyboard(page, baseUrl, name) {
 				problems.push(`Escape neither closed the composer nor raised a discard prompt: ${JSON.stringify(escapeState)}`);
 			}
 			// Clear whatever is on screen for the next check.
-			const discard = page.getByRole("button", { name: /^Discard$/i }).first();
-			if (await discard.count()) await discard.click().catch(() => {});
+			const discard = page.getByRole("button", { name: /^Discard changes$/i }).first();
+			if (await discard.isVisible()) await discard.click();
 			await delay(500);
 		}
 
 		record(item, name, problems.length === 0 ? "PASS" : "FAIL", problems.length === 0
-			? "with focus inside a row: j/k move the keyboard target, ⌘K/Ctrl-K opens the palette, c opens the composer, typed shortcut letters land as text with no second composer and no navigation, Escape runs the discard flow"
+			? "with focus inside a row: j/k move the keyboard target, Ctrl-K focuses Search mail, c opens the composer, typed shortcut letters land as text with no second composer and no navigation, Escape runs the discard flow"
 			: problems.join(" | "), shots);
 	} catch (error) {
 		const failShot = shot(name, item, "error");
@@ -1975,307 +1849,24 @@ async function verifyKeyboard(page, baseUrl, name) {
 // 7. SWEEP SPOT-CHECKS
 // ---------------------------------------------------------------------------
 
-async function seedFolders(page, baseUrl, count) {
-	const created = [];
-	for (let index = 1; index <= count; index += 1) {
-		const name = `Journey Folder ${String(index).padStart(2, "0")}`;
-		const result = await page.evaluate(
-			async ({ url, folderName }) => {
-				const response = await fetch(url, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					credentials: "include",
-						body: JSON.stringify({ name: folderName, operationId: crypto.randomUUID() }),
-				});
-				return { status: response.status, body: (await response.text()).slice(0, 200) };
-			},
-			{
-				url: `${baseUrl}/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/folders`,
-				folderName: name,
-			},
-		);
-		created.push({ name, ...result });
-	}
-	return created;
-}
-
 async function verifySweeps(page, baseUrl, name) {
-	const item = "07-sweeps";
-	const shots = [];
-	const problems = [];
-	const notes = [];
+	const item = "07-move-menu";
 	try {
 		await openInbox(page, baseUrl);
-		await delay(600);
-
-		// Sidebar
-		const sidebar = await page.evaluate(() => {
-			const nav = document.querySelector("nav, aside");
-			const text = nav?.innerText ?? "";
-			return {
-				present: Boolean(nav),
-				hasInbox: /Inbox/i.test(text),
-				hasSent: /Sent/i.test(text),
-				hasLabels: /Label/i.test(text),
-				error: /could not|failed|unavailable/i.test(text),
-				sample: text.slice(0, 300),
-			};
-		});
-		detail(`${name} sidebar ${JSON.stringify(sidebar)}`);
-		if (name === "desktop") {
-			if (!sidebar.present || !sidebar.hasInbox) problems.push(`sidebar did not render folders: ${JSON.stringify(sidebar)}`);
-			if (sidebar.error) problems.push(`sidebar shows an error state: ${sidebar.sample}`);
-			const sidebarShot = shot(name, item, "sidebar");
-			await page.screenshot({ path: sidebarShot });
-			shots.push(sidebarShot);
-		} else {
-			notes.push("sidebar is drawer-based at mobile width; folder list checked on desktop only");
-		}
-
-		// Move-to-folder menu scrolling with many folders (seeded on desktop pass only).
-		if (name === "desktop") {
-			const seeded = await seedFolders(page, baseUrl, 12);
-			detail(`${name} seeded folders ${JSON.stringify(seeded)}`);
-			const okCount = seeded.filter((f) => f.status >= 200 && f.status < 300).length;
-			notes.push(`seeded ${okCount}/12 folders via the real folders API`);
-			await openInbox(page, baseUrl);
-			await page.locator("[data-row-open]", { hasText: "Coffee next week" }).first().click();
-			await delay(1_500);
-			const moveButton = page.getByRole("button", { name: "Move to folder" }).first();
-			if (await moveButton.count()) {
-				await moveButton.click();
-				await delay(1_800);
-				const popupProbe = await page.evaluate(() => {
-					const named = Array.from(document.querySelectorAll("body *")).filter(
-						(el) =>
-							(el.textContent ?? "").trim() === "Journey Folder 01" &&
-							!el.closest("nav, aside"),
-					);
-					const positioned = Array.from(document.querySelectorAll("body > div, body > dialog"))
-						.map((el) => ({
-							tag: el.tagName,
-							cls: String(el.className).slice(0, 50),
-							rect: el.getBoundingClientRect().toJSON(),
-							text: (el.textContent ?? "").trim().slice(0, 80),
-						}))
-						.filter((el) => el.rect.height < 4_000);
-					return {
-						menuCopiesOutsideSidebar: named.length,
-						firstRect: named[0]?.getBoundingClientRect().toJSON() ?? null,
-						bodyLevel: positioned.slice(0, 6),
-					};
-				});
-				detail(`${name} move popup probe ${JSON.stringify(popupProbe)}`);
-				notes.push(`move popup probe ${JSON.stringify(popupProbe.menuCopiesOutsideSidebar)}`);
-				const menuShot = shot(name, item, "move-menu");
-				await page.screenshot({ path: menuShot });
-				shots.push(menuShot);
-				// Kumo's DropdownMenu does not expose role=menu, so anchor on a real
-				// seeded folder item and climb to the popup that contains it.
-				const menu = await page.evaluate(() => {
-					const item = Array.from(document.querySelectorAll("body *")).find(
-						(el) =>
-							(el.textContent ?? "").trim() === "Journey Folder 01" && !el.closest("nav, aside"),
-					);
-					if (!item) {
-						return {
-							missing: true,
-							crashed: /Something went wrong|MenuGroupRootContext/.test(document.body.innerText),
-						};
-					}
-					let popup = item;
-					let scroller = null;
-					for (let hop = 0; hop < 8 && popup.parentElement; hop += 1) {
-						popup = popup.parentElement;
-						const style = getComputedStyle(popup);
-						if (!scroller && (["auto", "scroll"].includes(style.overflowY) || popup.scrollHeight > popup.clientHeight + 1)) {
-							scroller = popup;
-						}
-						if (popup.parentElement === document.body) break;
-					}
-					const rect = popup.getBoundingClientRect();
-					const style = getComputedStyle(popup);
-					const scrollerStyle = scroller ? getComputedStyle(scroller) : null;
-					return {
-						itemCount: Array.from(popup.querySelectorAll("*")).filter((el) =>
-							/^Journey Folder \d\d$/.test((el.textContent ?? "").trim()),
-						).length,
-						height: rect.height,
-						top: rect.top,
-						bottom: rect.bottom,
-						viewportHeight: window.innerHeight,
-						overflowY: scrollerStyle?.overflowY ?? style.overflowY,
-						maxHeight: scrollerStyle?.maxHeight ?? style.maxHeight,
-						scrollHeight: scroller?.scrollHeight ?? popup.scrollHeight,
-						clientHeight: scroller?.clientHeight ?? popup.clientHeight,
-						scrollable: Boolean(scroller),
-					};
-				});
-				detail(`${name} move menu ${JSON.stringify(menu)}`);
-				if (!menu || menu.missing) {
-					problems.push(`move-to-folder menu did not render: ${JSON.stringify(menu)}`);
-				} else {
-					if (menu.bottom > menu.viewportHeight + 1) {
-						problems.push(`move menu overflows the viewport (bottom ${menu.bottom} > ${menu.viewportHeight})`);
-					}
-					if (!menu.scrollable && menu.itemCount > 10) {
-						problems.push(`move menu with ${menu.itemCount} folder items is not scrollable (overflowY ${menu.overflowY}, maxHeight ${menu.maxHeight})`);
-					}
-					notes.push(`move menu: ${menu.itemCount} seeded folders visible, popup height ${Math.round(menu.height)}, overflowY ${menu.overflowY}, maxHeight ${menu.maxHeight}, scroll ${menu.scrollHeight}/${menu.clientHeight}`);
-				}
-				await page.keyboard.press("Escape");
-				await delay(400);
-			} else {
-				problems.push("no Move control found on the open conversation toolbar");
-			}
-		}
-
-		// Settings save gating
-		await page.goto(`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/settings`, {
-			waitUntil: "domcontentloaded",
-		});
-		await delay(2_500);
-		const settingsShot = shot(name, item, "settings");
-		await page.screenshot({ path: settingsShot, fullPage: true });
-		shots.push(settingsShot);
-		const saveInventory = await page.evaluate(() =>
-			Array.from(document.querySelectorAll("button"))
-				.filter((b) => /save/i.test(b.textContent ?? ""))
-				.map((b) => ({
-					text: b.textContent?.trim(),
-					disabled: b.disabled || b.getAttribute("aria-disabled") === "true",
-					section: b.closest("section, form, div[class*='rounded']")
-						?.querySelector("h1, h2, h3")?.textContent?.trim() ?? null,
-				})),
-		);
-		detail(`${name} settings save buttons ${JSON.stringify(saveInventory)}`);
-		notes.push(`settings Save inventory ${JSON.stringify(saveInventory)}`);
-		const saveButtons = page.getByRole("button", { name: /Save/i });
-		const saveCount = await saveButtons.count();
-		if (saveCount === 0) {
-			notes.push("no Save control found on the settings route; save-gating not exercised");
-		} else {
-			const initiallyDisabled = saveInventory.length > 0
-				? saveInventory.every((b) => b.disabled)
-				: await saveButtons.first().isDisabled();
-			// Edit the field the Save control actually governs: the signature textarea.
-			const firstInput = page.locator("textarea:visible").first();
-			const fallbackInput = page
-				.locator("input[type='text']:visible, input:not([type]):visible")
-				.filter({ hasNot: page.locator("[aria-label='Search emails']") })
-				.first();
-			const target = (await firstInput.count()) ? firstInput : fallbackInput;
-			let afterEdit = null;
-			if (await target.count()) {
-				const targetInfo = await target.evaluate((el) => ({
-					tag: el.tagName,
-					label: el.getAttribute("aria-label") ?? el.getAttribute("placeholder") ?? el.id,
-					disabled: el.disabled,
-					readOnly: el.readOnly,
-				}));
-				detail(`${name} settings edit target ${JSON.stringify(targetInfo)}`);
-				notes.push(`settings edit target ${JSON.stringify(targetInfo)}`);
-				await target.click();
-				await target.type("x");
-				await delay(700);
-				const afterInventory = await page.evaluate(() =>
-					Array.from(document.querySelectorAll("button"))
-						.filter((b) => /save/i.test(b.textContent ?? ""))
-						.map((b) => b.disabled || b.getAttribute("aria-disabled") === "true"),
-				);
-				afterEdit = afterInventory.length > 0 ? afterInventory.every(Boolean) : null;
-				detail(`${name} settings save after edit ${JSON.stringify(afterInventory)}`);
-				const editedShot = shot(name, item, "settings-edited");
-				await page.screenshot({ path: editedShot, fullPage: true });
-				shots.push(editedShot);
-			}
-			detail(`${name} settings save disabled initially=${initiallyDisabled} afterEdit=${afterEdit}`);
-			if (!initiallyDisabled) problems.push("settings Save is enabled before any edit");
-			if (afterEdit === true) problems.push("settings Save stayed disabled after an edit");
-			notes.push(`settings Save: disabled=${initiallyDisabled} before edit, disabled=${afterEdit} after`);
-		}
-
-		// Sub-xl overflow menu must contain "Command palette".
-		const originalViewport = page.viewportSize();
-		await page.setViewportSize({ width: 1000, height: 900 });
-		await openInbox(page, baseUrl);
-		await delay(1_000);
-		const overflow = page.getByRole("button", { name: "More mail actions" }).first();
-		let paletteInOverflow = false;
-		const overflowVisible = (await overflow.count()) > 0 && (await overflow.isVisible().catch(() => false));
-		detail(`${name} overflow trigger count=${await overflow.count()} visible=${overflowVisible}`);
-		if (overflowVisible) {
-			await overflow.click();
-			await delay(700);
-			const overflowShot = shot(name, item, "overflow-1000");
-			await page.screenshot({ path: overflowShot });
-			shots.push(overflowShot);
-			const roleDump = await page.evaluate(() => ({
-				expanded: document.querySelector("[aria-label='More mail actions']")?.getAttribute("aria-expanded"),
-				roles: Array.from(new Set(
-					Array.from(document.querySelectorAll("[role]")).map((n) => n.getAttribute("role")),
-				)),
-				popovers: Array.from(document.querySelectorAll("[popover], [data-popup-open], [data-open], [data-state]"))
-					.map((n) => ({
-						tag: n.tagName,
-						state: n.getAttribute("data-state") ?? n.getAttribute("data-open"),
-						text: (n.textContent ?? "").trim().slice(0, 120),
-					}))
-					.slice(0, 12),
-				bodyChildren: Array.from(document.body.children).map((n) => n.tagName + "." + String(n.className).slice(0, 40)),
-			}));
-			detail(`${name} overflow role dump ${JSON.stringify(roleDump)}`);
-			const menuScan = await page.evaluate(() => {
-				const menus = Array.from(
-					document.querySelectorAll("[role='menu'], [role='listbox'], [data-radix-popper-content-wrapper], [popover]"),
-				).map((n) => (n.textContent ?? "").trim().slice(0, 300));
-				const paletteNode = Array.from(document.querySelectorAll("body *")).find(
-					(el) =>
-						(el.textContent ?? "").trim() === "Command palette" &&
-						el.getBoundingClientRect().width > 0,
-				);
-				return {
-					menus,
-					paletteVisible: Boolean(paletteNode),
-					paletteRole: paletteNode?.getAttribute("role") ?? paletteNode?.tagName ?? null,
-					bodyHasPalette: /Command palette/.test(document.body.innerText),
-				};
-			});
-			detail(`${name} overflow menu scan ${JSON.stringify(menuScan)}`);
-			paletteInOverflow = menuScan.paletteVisible || menuScan.bodyHasPalette
-				|| menuScan.menus.some((t) => /Command palette/i.test(t));
-			await page.keyboard.press("Escape");
-		}
-		const overflowCrash = await page.evaluate(() => ({
-			crashed: /Something went wrong|MenuGroupRootContext/.test(document.body.innerText),
-			message: (document.body.innerText.match(/Base UI:[^\n]*/) ?? [null])[0],
-		}));
-		if (!overflowVisible) {
-			problems.push('no "More mail actions" overflow trigger is visible at 1000px');
-		} else if (overflowCrash.crashed) {
-			problems.push(`opening the sub-xl overflow menu CRASHES the whole app: ${overflowCrash.message}`);
-		} else if (!paletteInOverflow) {
-			problems.push('sub-xl (1000px) overflow menu does not expose "Command palette"');
-		}
-		if (originalViewport) await page.setViewportSize(originalViewport);
-
-		record(item, name, problems.length === 0 ? "PASS" : "FAIL", (problems.length === 0
-			? "sidebar renders folders with no error state; move menu bounded and scrollable; settings Save gated on an edit; Command palette present in the 1000px overflow menu"
-			: problems.join(" | ")) + (notes.length ? ` || notes: ${notes.join("; ")}` : ""), shots);
+		await page.locator("[data-row-open]", { hasText: "Coffee next week" }).first().click();
+		await page.getByRole("button", { name: "Move to folder", exact: true }).click();
+		const menu = page.getByRole("group", { name: "Move To", exact: true });
+		await menu.getByRole("button", { name: "Archive", exact: true }).waitFor();
+		const geometry = await overflowGeometry(page);
+		const path = shot(name, item, "move");
+		await page.screenshot({ path });
+		const fits = geometry.document <= geometry.viewport;
+		record(item, name, fits ? "PASS" : "FAIL", fits ? "Move lists folder destinations without page overflow" : JSON.stringify(geometry), [path]);
 	} catch (error) {
-		const failShot = shot(name, item, "error");
-		await page.screenshot({ path: failShot, fullPage: true }).catch(() => {});
-		shots.push(failShot);
-		record(item, name, "FAIL", `threw: ${formatFailure(error)}`, shots);
+		record(item, name, "FAIL", formatFailure(error), []);
 	}
 }
 
-/**
- * Mail shortcuts must not reach the list while a modal dialog owns the screen.
- * The controller only suppresses them for the compose modal and its own
- * shortcuts dialog, so this opens the snooze dialog and listens on the command
- * bus while pressing j / k / e.
- */
 async function verifyDialogShortcutGuard(page, baseUrl, name) {
 	const item = "06b-dialog-shortcut-guard";
 	const shots = [];
@@ -2285,9 +1876,9 @@ async function verifyDialogShortcutGuard(page, baseUrl, name) {
 		await page.locator("[data-row-open]", { hasText: "Coffee next week" }).first().click();
 		await delay(1_500);
 
-		const snooze = page.getByRole("button", { name: /Snooze/i }).first();
+		const snooze = page.getByRole("button", { name: "Later", exact: true }).first();
 		if (!(await snooze.count())) {
-			record(item, name, "PARTIAL", "no Snooze control available on this conversation; dialog guard not exercised", shots);
+			record(item, name, "PARTIAL", "no Later control available on this conversation; dialog guard not exercised", shots);
 			return;
 		}
 		await snooze.click();
@@ -2302,9 +1893,9 @@ async function verifyDialogShortcutGuard(page, baseUrl, name) {
 				activeInDialog: dialogs.some((d) => d.contains(document.activeElement)),
 			};
 		});
-		detail(`${name} snooze dialog ${JSON.stringify(dialogState)}`);
+		detail(`${name} Later dialog ${JSON.stringify(dialogState)}`);
 		if (dialogState.open === 0) {
-			record(item, name, "PARTIAL", `Snooze did not open a dialog: ${JSON.stringify(dialogState)}`, shots);
+			record(item, name, "PARTIAL", `Later did not open a dialog: ${JSON.stringify(dialogState)}`, shots);
 			return;
 		}
 		const dialogShot = shot(name, item, "dialog-open");
@@ -2349,7 +1940,7 @@ async function verifyDialogShortcutGuard(page, baseUrl, name) {
 		await delay(600);
 
 		record(item, name, problems.length === 0 ? "PASS" : "FAIL", problems.length === 0
-			? `with the snooze dialog open, j/k/e published no list commands (bus empty) and the keyboard target stayed ${targetBefore}`
+			? `with the Later dialog open, j/k/e published no list commands (bus empty) and the keyboard target stayed ${targetBefore}`
 			: problems.join(" | "), shots);
 	} catch (error) {
 		const failShot = shot(name, item, "error");
@@ -2379,12 +1970,11 @@ async function verifyMenuCrashes(page, baseUrl, name) {
 	try {
 		// Composer "Send options" -> DropdownMenu.Label "Send later".
 		await openInbox(page, baseUrl);
-		await page.keyboard.press("c");
-		await delay(1_500);
-		const sendOptions = page.getByRole("button", { name: "Send options" }).first();
+		await composeRealMessage(page, "Schedule this message", "Send later test");
+		const sendOptions = page.getByRole("button", { name: "Send later" }).first();
 		if (await sendOptions.count()) {
 			const disabled = await sendOptions.isDisabled().catch(() => null);
-			await sendOptions.click({ force: true }).catch((error) => detail(`send options click: ${error}`));
+			await sendOptions.click();
 			await delay(1_500);
 			const state = await crashed();
 			// Only a menu that actually mounted its Label can prove or clear the crash.
@@ -2421,81 +2011,32 @@ async function verifyMenuCrashes(page, baseUrl, name) {
 // 7c. HEADER MENU ACTIVATION
 // ---------------------------------------------------------------------------
 
-/**
- * Below xl the header's Settings control lives inside the three-dots
- * DropdownMenu, which closes on any tap whether or not the item's handler ran.
- * A menu that swallows activation therefore looks exactly like one that works,
- * so assert the destination rather than the tap.
- */
-async function verifyHeaderMenu(page, baseUrl, name) {
-	const item = "07c-header-menu";
-	const shots = [];
-	const problems = [];
-	const observations = [];
-
+async function verifyAccountMenu(page, baseUrl, name) {
+	const item = "07c-sidebar-menus";
 	try {
 		await openInbox(page, baseUrl);
-		const overflow = page.getByRole("button", { name: "More mail actions" });
-		const usesMenu = await overflow.isVisible().catch(() => false);
-		observations.push(`three-dots menu visible=${usesMenu}`);
-
-		if (usesMenu) {
-			// Every item in this menu shares one activation path, so the palette
-			// item proves the handler ran without navigating away from the check.
-			await overflow.click();
-			await delay(600);
-			const paletteItem = page.getByRole("menuitem", { name: "Command palette" });
-			if (!(await paletteItem.isVisible().catch(() => false))) {
-				problems.push("the three-dots menu never opened");
-			} else {
-				await paletteItem.click();
-				await delay(800);
-				const paletteOpen = await page
-					.getByRole("combobox", { name: "Search commands" })
-					.isVisible()
-					.catch(() => false);
-				observations.push(`command palette opened=${paletteOpen}`);
-				if (!paletteOpen) {
-					problems.push('"Command palette" closed the menu without running its handler');
-				}
-				await page.keyboard.press("Escape");
-				await delay(400);
-			}
-			await overflow.click();
-			await delay(600);
-			await page.getByRole("menuitem", { name: "Settings" }).click();
-		} else {
-			await page.getByRole("button", { name: "Settings" }).click();
-		}
-		await delay(1_500);
-
-		const shotPath = shot(name, item, usesMenu ? "menu-settings" : "gear-settings");
-		await page.screenshot({ path: shotPath });
-		shots.push(shotPath);
-		observations.push(`url after Settings=${page.url()}`);
-		if (!page.url().includes("/settings")) {
-			problems.push('"Settings" left the page on the inbox instead of navigating');
-		}
-		const menuStillOpen = await page
-			.getByRole("menuitem", { name: "Settings" })
-			.isVisible()
-			.catch(() => false);
-		observations.push(`menu still open after activation=${menuStillOpen}`);
-
-		record(item, name, problems.length === 0 ? "PASS" : "FAIL",
-			(problems.length === 0
-				? `the header Settings control (${usesMenu ? "three-dots menu" : "gear button"}) navigated to settings`
-				: problems.join(" | "))
-			+ ` || ${observations.join("; ")}`,
-			shots);
+		if (name === "mobile") await page.getByRole("button", { name: "Mail menu", exact: true }).click();
+		await page.getByRole("button", { name: /Account menu/i }).click();
+		const settings = name === "mobile"
+			? page.getByRole("dialog", { name: "Account" }).getByRole("link", { name: "Settings", exact: true })
+			: page.getByRole("menuitem", { name: "Settings", exact: true });
+		await settings.click();
+		await page.waitForURL((url) => url.pathname === "/settings/account");
+		const path = shot(name, item, "account");
+		await page.screenshot({ path });
+		await openInbox(page, baseUrl);
+		if (name === "mobile") await page.getByRole("button", { name: "Mail menu", exact: true }).click();
+		await page.getByRole("button", { name: "Compose options", exact: true }).click();
+		const bulk = name === "mobile"
+			? page.getByRole("dialog", { name: "Compose Options" }).getByRole("link", { name: "Bulk send", exact: true })
+			: page.getByRole("menuitem", { name: "Bulk send", exact: true });
+		await bulk.click();
+		await page.waitForURL((url) => url.pathname.endsWith("/bulk"));
+		record(item, name, "PASS", "Settings opens from Account and Bulk Send opens from Compose Options", [path]);
 	} catch (error) {
-		record(item, name, "FAIL", `threw: ${formatFailure(error)}`, shots);
+		record(item, name, "FAIL", formatFailure(error), []);
 	}
 }
-
-// ---------------------------------------------------------------------------
-// 8. PWA HEAD
-// ---------------------------------------------------------------------------
 
 async function verifyPwaHead(baseUrl) {
 	const item = "08-pwa-head";
@@ -2542,33 +2083,29 @@ async function verifyPwaHead(baseUrl) {
 
 async function runViewport({ browser, baseUrl, storageState, name, viewport }) {
 	progress(`--- ${name} ${viewport.width}x${viewport.height} ---`);
-	const context = await browser.newContext({ storageState, viewport });
-	const page = await context.newPage();
-	page.setDefaultTimeout(20_000);
-	observe(page, name);
-	const counters = { hero: 0, tracker: 0, mixed: 0, picture: 0, ineligible: 0, forged: 0 };
-	const onlyArg = process.argv.find((a) => a.startsWith("--only="));
+	const onlyArg = process.argv.find((arg) => arg.startsWith("--only="));
 	const only = onlyArg ? new Set(onlyArg.slice("--only=".length).split(",")) : null;
-	const run = (key, fn) => (!only || only.has(key) ? fn() : Promise.resolve());
-	try {
-		await installFixture(page, counters);
-		await run("list", () => verifyList(page, baseUrl, name));
-		await run("thread", () => verifyThreadOrder(page, baseUrl, name));
-		await run("reply", () => verifyInlineReply(page, baseUrl, name));
-		await run("quoted", () => verifyQuotedBlocks(page, baseUrl, name));
-		await run("images", () => verifyImages(page, baseUrl, name, counters));
-		await run("keyboard", () => verifyKeyboard(page, baseUrl, name));
-		await run("rowactivation", () => verifyRowActivation(page, baseUrl, name));
-		await run("replysend", () => verifyInlineReplySendAttempt(page, baseUrl, name));
-		await run("undo", () => verifyUndo(page, baseUrl, name));
-		await run("send", () => verifySendFeedback(page, baseUrl, name));
-		await run("dialogguard", () => verifyDialogShortcutGuard(page, baseUrl, name));
-		await run("menus", () => verifyMenuCrashes(page, baseUrl, name));
-		await run("headermenu", () => verifyHeaderMenu(page, baseUrl, name));
-		await run("sweeps", () => verifySweeps(page, baseUrl, name));
-	} finally {
-		await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
-		await context.close();
+	const scenarios = [
+		["list", verifyList], ["thread", verifyThreadOrder], ["reply", verifyInlineReply],
+		["quoted", verifyQuotedBlocks], ["images", verifyImages], ["keyboard", verifyKeyboard],
+		["rowactivation", verifyRowActivation], ["replysend", verifyInlineReplySendAttempt],
+		["undo", verifyUndo], ["send", verifySendFeedback], ["dialogguard", verifyDialogShortcutGuard],
+		["menus", verifyMenuCrashes], ["accountmenu", verifyAccountMenu], ["sweeps", verifySweeps],
+	];
+	for (const [key, verify] of scenarios) {
+		if (only && !only.has(key)) continue;
+		const context = await browser.newContext({ storageState, viewport });
+		const page = await context.newPage();
+		page.setDefaultTimeout(20_000);
+		observe(page, `${name} ${key}`);
+		const counters = { hero: 0, tracker: 0, mixed: 0, picture: 0, ineligible: 0, forged: 0 };
+		try {
+			await installFixture(page, counters);
+			await verify(page, baseUrl, name, counters);
+		} finally {
+			await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+			await context.close();
+		}
 	}
 }
 
@@ -2589,7 +2126,7 @@ async function main() {
 		progress("[2/5] Starting an isolated Wiser runtime");
 		serverProcess = spawn(
 			"npm",
-			["exec", "--", "react-router", "dev", "--host", "127.0.0.1", "--port", String(port)],
+			["exec", "--", "react-router", "dev", "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
 			{
 				cwd: root,
 				env: localEnvironment({

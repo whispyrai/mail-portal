@@ -54,7 +54,6 @@ async function setup() {
 		  ('pk_theirs', 'usr_other', 2, 'key', 0, 30);
 	`);
 	const env = { DB: d1(database), JWT_SECRET: SECRET, DOMAINS: "wiserchat.ai" } as unknown as Env;
-	const reconciled: string[] = [];
 	const session: SessionClaims = {
 		sub: "usr_me",
 		email: "usr_me@wiserchat.ai",
@@ -68,9 +67,7 @@ async function setup() {
 		c.set("authorizedMailboxId", "usr_me@wiserchat.ai");
 		await next();
 	});
-	app.route("/", createAccountRoutes({
-		reconcileAgentConnections: async (_env, userId) => void reconciled.push(userId),
-	}));
+	app.route("/", createAccountRoutes());
 	const call = (method: string, path: string, body?: unknown) =>
 		app.request(path, {
 			method,
@@ -80,7 +77,7 @@ async function setup() {
 	const version = () =>
 		(database.prepare("SELECT session_version FROM users WHERE id = 'usr_me'").get() as { session_version: number })
 			.session_version;
-	return { database, call, session, reconciled, version };
+	return { database, call, session, version };
 }
 
 async function cookieVersion(response: Response) {
@@ -130,7 +127,7 @@ test("preferences update partially, clear quiet hours with null and reject bad i
 });
 
 test("a wrong current password changes nothing", async () => {
-	const { call, version, reconciled } = await setup();
+	const { call, version } = await setup();
 	const response = await call("POST", "/api/v1/account/password", {
 		currentPassword: "nope",
 		newPassword: "new-password",
@@ -138,11 +135,10 @@ test("a wrong current password changes nothing", async () => {
 	assert.equal(response.status, 403);
 	assert.equal(((await response.json()) as { code: string }).code, "WRONG_PASSWORD");
 	assert.equal(version(), 2);
-	assert.deepEqual(reconciled, []);
 });
 
 test("changing the password ends other sessions and keeps this one on the new generation", async () => {
-	const { database, call, session, version, reconciled } = await setup();
+	const { database, call, session, version } = await setup();
 	const response = await call("POST", "/api/v1/account/password", {
 		currentPassword: "old-password",
 		newPassword: "new-password",
@@ -151,7 +147,6 @@ test("changing the password ends other sessions and keeps this one on the new ge
 	assert.equal(version(), 3);
 	assert.equal(await cookieVersion(response), 3);
 	assert.equal(session.sessionVersion, 3);
-	assert.deepEqual(reconciled, ["usr_me"]);
 	const user = database.prepare("SELECT password_hash, password_salt FROM users WHERE id = 'usr_me'").get() as {
 		password_hash: string;
 		password_salt: string;
@@ -160,13 +155,12 @@ test("changing the password ends other sessions and keeps this one on the new ge
 });
 
 test("signing out other devices moves to the next generation and keeps this browser in", async () => {
-	const { call, session, version, reconciled } = await setup();
+	const { call, session, version } = await setup();
 	const response = await call("POST", "/api/v1/account/sign-out-others");
 	assert.equal(response.status, 204);
 	assert.equal(version(), 3);
 	assert.equal(await cookieVersion(response), 3);
 	assert.equal(session.sessionVersion, 3);
-	assert.deepEqual(reconciled, ["usr_me"]);
 	const account = (await (await call("GET", "/api/v1/account")).json()) as { passkeys: unknown[] };
 	assert.deepEqual(account.passkeys, []);
 });

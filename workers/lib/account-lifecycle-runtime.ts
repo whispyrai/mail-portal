@@ -1,16 +1,8 @@
 import type { Env } from "../types.ts";
 import { generateMcpToken, hashPassword } from "./auth.ts";
 import { createAccountLifecycle } from "./account-lifecycle.ts";
-import { requireAgentConnectionReconciliation } from "./agent-connection-revocation-outbox.ts";
 
-export function accountLifecycle(
-  env: Env,
-  reconcileAgent: (
-    mailboxId: string,
-    userId: string,
-  ) => Promise<void> = (mailboxId, userId) =>
-    requireAgentConnectionReconciliation(env, { mailboxId, userId }),
-) {
+export function accountLifecycle(env: Env) {
   return createAccountLifecycle({
     generateReplacementPassword: () =>
       hashPassword(generateMcpToken(), env.JWT_SECRET),
@@ -84,8 +76,6 @@ export function accountLifecycle(
             input.userId,
           ),
         ]);
-        // Row count, not meta.changes: the session_version bump fires a trigger
-        // that enqueues one revocation per mailbox, inflating the change count.
         if ((results[0]?.results.length ?? 0) !== 1) {
           throw new Error("User was not found");
         }
@@ -128,9 +118,6 @@ export function accountLifecycle(
     async purgePush(userId, mailboxId) {
       const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId));
       await stub.removePushSubscriptionsForUser(userId);
-    },
-    async disconnectAgent(userId, mailboxId) {
-      await reconcileAgent(mailboxId, userId);
     },
   });
 }

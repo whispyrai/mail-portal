@@ -227,7 +227,6 @@ import {
 } from "./snooze-state.ts";
 import { finalizeCommittedSnooze } from "../lib/snooze-liveness.ts";
 import { resolveUnambiguousThreadReference } from "../lib/thread-reference.ts";
-import { readConversationActivityProjection } from "../lib/conversation-activity.ts";
 import { readAiSearchInterpreterCatalog } from "../lib/ai-search-interpreter-catalog.ts";
 import {
   InlineImageMappingError,
@@ -277,7 +276,6 @@ import {
   encodeMailboxChangeCursor,
   validateNormalizedMailboxChangeQuery,
   type MailboxFeed,
-  type NormalizedMailboxChangeQuery,
   type PresenceEntry,
 } from "../../shared/mailbox-change-feed.ts";
 import { createMailPeopleProjector } from "../lib/people/index.ts";
@@ -2581,19 +2579,6 @@ export class MailboxDO extends DurableObject<Env> {
         })
         .run();
       return { outcome: "abandoned" };
-    });
-  }
-
-  /** Read a bounded, redacted history projection without recording another event. */
-  async getConversationActivity(
-    emailId: string,
-    limit: number,
-    cursor: string | null,
-  ) {
-    return readConversationActivityProjection(this.ctx.storage.sql, {
-      emailId,
-      limit,
-      cursor,
     });
   }
 
@@ -5802,13 +5787,6 @@ export class MailboxDO extends DurableObject<Env> {
       },
       presence,
     };
-  }
-
-  async listMailboxChanges(options: NormalizedMailboxChangeQuery) {
-    return readMailboxChanges(
-      this.ctx.storage.sql,
-      validateNormalizedMailboxChangeQuery(options),
-    );
   }
 
   async claimImportedEmail(
@@ -9783,7 +9761,10 @@ export class MailboxDO extends DurableObject<Env> {
 
   async #scheduleAlarmAt(timestamp: number) {
     const existing = await this.ctx.storage.getAlarm();
-    if (existing === null || timestamp < existing) {
+    const now = Date.now();
+    if (existing !== null && existing <= now) {
+      await this.ctx.storage.setAlarm(now);
+    } else if (existing === null || timestamp < existing) {
       await this.ctx.storage.setAlarm(timestamp);
     }
   }

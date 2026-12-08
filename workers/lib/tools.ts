@@ -3,11 +3,11 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 /**
- * Shared tool business logic for the Agent and MCP server.
+ * Mailbox operations used by the MCP server.
  *
  * Each function takes an `env: Env` (or a DO stub) and tool-specific params,
  * performs the business logic (DO calls, data fetching, formatting), and
- * returns a plain object. The Agent and MCP server wrap these results in
+ * returns a plain object. The MCP server wraps these results in
  * their own response formats.
  *
  * Functions that already exist in email-helpers.ts (getFullEmail, getFullThread)

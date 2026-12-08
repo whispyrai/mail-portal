@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { WarningCircleIcon } from "@phosphor-icons/react";
@@ -67,13 +67,13 @@ export default function GlobalShell() {
 		if (account) setThemePreference(account.preferences.theme);
 	}, [account]);
 
-	const onMailboxGone = (id: string) => {
+	const onMailboxGone = useCallback((id: string) => {
 		exitRevokedMailbox({
 			queryClient, mailboxId: id,
 			storage: resolveMailboxChangeFeedStorage(() => localStorage),
 			onExit: id === mailboxId ? () => navigate("/inbox", { replace: true }) : undefined,
 		});
-	};
+	}, [mailboxId, navigate, queryClient]);
 	useMailFeed({
 		onMailboxGone,
 		onSessionLost: () => window.location.assign(`/login?${new URLSearchParams({ returnTo: pathname + search })}`),
@@ -87,7 +87,7 @@ export default function GlobalShell() {
 			<MailKeyboardController />
 			{open && <button type="button" aria-label="Close mail menu" onClick={close} className="fixed inset-0 z-30 bg-kumo-contrast/30 md:hidden" />}
 			<div id="mail-navigation" className={`${open ? "flex" : "hidden"} fixed inset-y-0 start-0 z-40 w-64 max-w-[85vw] flex-col border-e border-kumo-line bg-kumo-recessed md:static md:z-auto md:flex md:shrink-0`}>
-				<Sidebar />
+				<Sidebar backgroundReady={settled} />
 			</div>
 			<div className="flex min-w-0 flex-1 flex-col">
 				<Header />

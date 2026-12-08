@@ -15,8 +15,6 @@ import type { Context } from "hono";
 import type { MailboxDO } from "../durableObject";
 import type { Env } from "../types";
 import type { SessionClaims } from "./auth";
-import { systemPromptFor } from "./prompts.ts";
-import { resolveBrand } from "../routes/brand.ts";
 import { mailboxAccess } from "./mailbox-access.ts";
 import { hasExactLiveMailboxAccess } from "./live-mailbox-authorization.ts";
 import { replaceWithPrivateResponse } from "./response-privacy.ts";
@@ -160,8 +158,7 @@ export const requireMailbox = createMiddleware<MailboxContext>(async (c, next) =
 /**
  * Provision a mailbox: create its R2 settings doc (if missing) and initialise
  * the MailboxDO (default folders). Idempotent. Used by admin user creation and
- * the first-admin bootstrap. `settings` is merged over defaults — pass
- * `agentSystemPrompt` here to seed the active brand's AI context (D-43).
+ * the first-admin bootstrap. `settings` is merged over defaults.
  */
 export async function provisionMailbox(
 	env: Env,
@@ -180,7 +177,6 @@ export async function provisionMailbox(
 		const defaultSettings = {
 			fromName: name,
 			signature: { enabled: false, text: "" },
-			agentSystemPrompt: systemPromptFor(resolveBrand(env.BRAND).id),
 		};
 		await env.BUCKET.put(key, JSON.stringify({ ...defaultSettings, ...settings }));
 		return;

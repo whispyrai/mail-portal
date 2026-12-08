@@ -21,10 +21,10 @@ test("same-tick admission and every upload completion use the synchronous attach
 });
 
 test("upload service forwards AbortSignal and new files remain ordinary attachments", () => {
-	const api = read("../services/api.ts");
+	const api = read("../services/attachments-api.ts");
 	const hook = read("../hooks/useAttachments.ts");
 	assert.match(api, /uploadAttachment:[\s\S]*?signal\?: AbortSignal[\s\S]*?signal,/);
-	assert.match(hook, /api\.uploadAttachment\(mailboxId, localId, file, signal\)/);
+	assert.match(hook, /attachmentsApi\.uploadAttachment\(mailboxId, localId, file, signal\)/);
 	assert.match(hook, /addFiles[\s\S]*?admitFiles\(files, \(\) => "attachment"\)/);
 });
 

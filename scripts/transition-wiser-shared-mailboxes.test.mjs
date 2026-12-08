@@ -25,7 +25,6 @@ const READY_STATE = Object.freeze({
 	expected_role_memberships: 0,
 	active_role_recovery_tokens: 0,
 	unsafe_role_recovery_deliveries: 0,
-	outstanding_role_revocations: 0,
 });
 
 const APPLIED_STATE = Object.freeze({
@@ -40,12 +39,6 @@ const APPLIED_STATE = Object.freeze({
 	expected_role_memberships: 4,
 	active_role_recovery_tokens: 0,
 	unsafe_role_recovery_deliveries: 0,
-	outstanding_role_revocations: 0,
-});
-
-const COMMITTED_CLEANUP_PENDING_STATE = Object.freeze({
-	...APPLIED_STATE,
-	outstanding_role_revocations: 2,
 });
 
 function d1Result(row = {}) {
@@ -239,13 +232,13 @@ test("read-only preflight never submits the mutation batch", async () => {
 	assert.match(logger.progressLines.at(-1), /^READY /);
 });
 
-test("apply executes one guarded mutation and reports durable cleanup ownership", async () => {
+test("apply executes one guarded mutation and verifies the committed mailbox and credential state", async () => {
 	const logger = memoryLogger();
 	const commands = [];
 	const responses = [
 		d1Result(READY_STATE),
 		{ result: [{ results: [], success: true }], diagnostics: "" },
-		d1Result(COMMITTED_CLEANUP_PENDING_STATE),
+		d1Result(APPLIED_STATE),
 	];
 	const result = await runTransition({
 		argv: [
@@ -260,13 +253,13 @@ test("apply executes one guarded mutation and reports durable cleanup ownership"
 		},
 	});
 	assert.deepEqual(result, {
-		kind: "committed_cleanup_pending",
+		kind: "applied",
 		wrote: true,
 	});
 	assert.equal(commands.length, 3);
 	assert.match(commands[1], /UPDATE users/);
 	assert.doesNotMatch(commands[1], /DELETE FROM users/);
-	assert.match(logger.progressLines.at(-1), /^COMMITTED cleanup pending/);
+	assert.match(logger.progressLines.at(-1), /^PASS /);
 });
 
 test("partial production state blocks before every mutation", async () => {
@@ -307,7 +300,7 @@ test("migration-backed transition tombstones role accounts without deleting audi
 	});
 
 	assert.deepEqual(result, {
-		kind: "committed_cleanup_pending",
+		kind: "applied",
 		wrote: true,
 	});
 	assert.deepEqual(
@@ -418,7 +411,7 @@ test("migration-backed transition consumes recovery grants and cancels unsent de
 		logger: memoryLogger(),
 		runWrangler: sqliteWrangler(database),
 	});
-	assert.equal(result.kind, "committed_cleanup_pending");
+	assert.equal(result.kind, "applied");
 	assert.notEqual(
 		database
 			.prepare(
@@ -519,7 +512,6 @@ test("guarded migration-backed batch rolls back every write when final state dri
 					    WHERE address IN ('hello@wiserchat.ai', 'contact@wiserchat.ai')
 					      AND type = 'PERSONAL') AS personal_mailboxes,
 					   (SELECT COUNT(*) FROM credential_recovery_audit) AS audits,
-					   (SELECT COUNT(*) FROM agent_connection_revocations) AS revocations,
 					   (SELECT COUNT(*) FROM sqlite_master
 					    WHERE name = '_wiser_shared_mailbox_transition_guard') AS guard_objects`,
 				)
@@ -529,7 +521,6 @@ test("guarded migration-backed batch rolls back every write when final state dri
 			active_users: 3,
 			personal_mailboxes: 2,
 			audits: 2,
-			revocations: 0,
 			guard_objects: 0,
 		},
 	);
@@ -573,7 +564,7 @@ test("rerun after a lost apply response recognizes the committed tombstone state
 		runWrangler,
 	});
 	assert.deepEqual(rerun, {
-		kind: "committed_cleanup_pending",
+		kind: "applied",
 		wrote: false,
 	});
 	assert.equal(
@@ -586,32 +577,5 @@ test("rerun after a lost apply response recognizes the committed tombstone state
 			.get().count,
 		2,
 	);
-	database.close();
-});
-
-test("preflight reports PASS only after every durable Agent revocation is drained", async () => {
-	const database = migratedDatabase();
-	seedLegacyWiserAccounts(database);
-	const runWrangler = sqliteWrangler(database);
-	const committed = await runTransition({
-		argv: [
-			"--apply",
-			"--confirm",
-			"transition-wiser-role-mailboxes",
-		],
-		logger: memoryLogger(),
-		runWrangler,
-	});
-	assert.equal(committed.kind, "committed_cleanup_pending");
-
-	database.exec("DELETE FROM agent_connection_revocations");
-	const logger = memoryLogger();
-	const completed = await runTransition({
-		argv: [],
-		logger,
-		runWrangler,
-	});
-	assert.deepEqual(completed, { kind: "applied", wrote: false });
-	assert.match(logger.progressLines.at(-1), /^PASS /);
 	database.close();
 });

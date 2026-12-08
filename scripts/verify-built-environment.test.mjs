@@ -206,7 +206,6 @@ function validArtifact(brand) {
 		durable_objects: {
 			bindings: [
 				{ name: "MAILBOX", class_name: "MailboxDO" },
-				{ name: "EMAIL_AGENT", class_name: "EmailAgent" },
 				{ name: "EMAIL_MCP", class_name: "EmailMCP" },
 			],
 		},

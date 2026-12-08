@@ -1,3 +1,4 @@
+import { attachmentsApi } from "~/services/attachments-api";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
@@ -160,7 +161,7 @@ async function downloadInlineImages(
 			const planned = plannedImages[index];
 			if (!planned) return;
 			try {
-				const blob = await api.getAttachment(
+				const blob = await attachmentsApi.getAttachment(
 					mailboxId,
 					messageId,
 					planned.attachmentId,

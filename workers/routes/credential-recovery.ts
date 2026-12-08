@@ -5,9 +5,7 @@ import { recoveryRequestProcessor } from "../lib/recovery-request-runtime.ts";
 import { runCredentialRecoveryMaintenance } from "../lib/recovery-request-runtime.ts";
 import { escapeHtml } from "../lib/email-helpers.ts";
 import type { Env } from "../types.ts";
-import { privacySafeErrorName } from "../lib/privacy-safe-error.ts";
 import { brandLogo, pageShell, resolveBrand } from "./brand.ts";
-import { requireAgentConnectionReconciliation } from "../lib/agent-connection-revocation-outbox.ts";
 import { readBoundedUrlencodedForm } from "../lib/bounded-urlencoded-form.ts";
 import { isCredentialRecoveryEnabled } from "../lib/credential-recovery-control.ts";
 
@@ -31,14 +29,7 @@ export type CredentialRecoveryHandlerDependencies = {
     loginEmail: string;
     outcome: "claimed" | "recovered";
   } | null>;
-  reconcileAgentConnections(env: Env, userId: string): Promise<void>;
-  reportAgentReconciliation(input: {
-    actorUserId: string;
-    durationMs: number;
-    status: "success" | "partial_success";
-    httpStatus: 200 | 202;
-    errorName?: string;
-  }): void;
+
 };
 
 const productionDependencies: CredentialRecoveryHandlerDependencies = {
@@ -49,26 +40,7 @@ const productionDependencies: CredentialRecoveryHandlerDependencies = {
   consume(env, input) {
     return credentialRecoveryWorkflow(env).consume(input);
   },
-  reconcileAgentConnections(env, userId) {
-    return requireAgentConnectionReconciliation(env, {
-      userId,
-      scope: "ACTOR",
-    });
-  },
-  reportAgentReconciliation(input) {
-    const event = {
-      operation: "credential_recovery",
-      route: "/account/recover",
-      phase: "agent_connection_reconciliation",
-      target: "email_agent",
-      ...input,
-    };
-    if (input.status === "success") {
-      console.info("[credential-recovery] connection cleanup complete", event);
-    } else {
-      console.error("[credential-recovery] connection cleanup pending", event);
-    }
-  },
+
 };
 
 const GENERIC_RECOVERY_MESSAGE =
@@ -98,7 +70,6 @@ function recoveryPage(
     result?: {
       loginEmail: string;
       mcpToken?: string;
-      connectionCleanup: "complete" | "pending";
     };
   },
 ) {
@@ -111,7 +82,6 @@ function recoveryPage(
 			<div class="card card--auth">${brandLogo(brand, { href: "/login" })}<h1 class="auth-heading">Credentials Updated</h1>
 			<p>Your new credentials are active for ${escapeHtml(input.result.loginEmail)}. Existing sign-in sessions and the previous MCP credential are no longer valid.</p>
 			${input.result.mcpToken ? `<p>Copy your new MCP token now. It will not be shown again.</p><code class="credential-token">${escapeHtml(input.result.mcpToken)}</code>` : ""}
-			${input.result.connectionCleanup === "pending" ? `<div class="flash warn" role="status"><strong>Connection cleanup is still finishing.</strong><br>Existing mail-assistant connections are being closed. Cleanup will retry automatically. Close any other portal tabs now. Do not refresh or submit this recovery link again.</div>` : `<div class="flash ok" role="status">Existing mail-assistant connections were closed.</div>`}
 			<a class="btn" href="/login">Sign in normally</a></div></main>`,
     );
   }
@@ -357,45 +327,15 @@ export function createCredentialRecoveryHandler(
       );
     }
 
-    let reconciliationPending = false;
-    let reconciliationErrorName: string | undefined;
-    const reconciliationStartedAt = Date.now();
-    try {
-      await dependencies.reconcileAgentConnections(c.env, consumed.userId);
-    } catch (error) {
-      reconciliationPending = true;
-      reconciliationErrorName = privacySafeErrorName(error);
-    }
-    const reconciliationStatus: "success" | "partial_success" = reconciliationPending
-      ? "partial_success"
-      : "success";
-    const reconciliationHttpStatus: 200 | 202 = reconciliationPending ? 202 : 200;
-    const reconciliationReport = {
-      actorUserId: consumed.userId,
-      durationMs: Math.max(0, Date.now() - reconciliationStartedAt),
-      status: reconciliationStatus,
-      httpStatus: reconciliationHttpStatus,
-      ...(reconciliationErrorName
-        ? { errorName: reconciliationErrorName }
-        : {}),
-    };
-    try {
-      dependencies.reportAgentReconciliation(reconciliationReport);
-    } catch {
-      // Credentials are already committed. Observability must never hide the
-      // single-display MCP token or turn the authoritative result into a 500.
-    }
-
     return c.html(
       recoveryPage(c, {
         token: "",
         result: {
           loginEmail: consumed.loginEmail,
           ...(mcpToken ? { mcpToken } : {}),
-          connectionCleanup: reconciliationPending ? "pending" : "complete",
         },
       }),
-      reconciliationPending ? 202 : 200,
+      200,
     );
   };
 }

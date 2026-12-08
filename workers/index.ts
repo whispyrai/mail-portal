@@ -26,7 +26,6 @@ import { teamRoutes } from "./routes/team";
 import { feedRoutes } from "./routes/feed";
 import { mailAiRoutes } from "./lib/ai/routes";
 import { accountRoutes } from "./routes/account";
-import { conversationActivityRoutes } from "./routes/conversation-activity";
 import { searchRoutes } from "./routes/search";
 import { recipientSuggestionRoutes } from "./routes/recipient-suggestions";
 import { mailboxSignatureSettingsRoutes } from "./routes/mailbox-signature-settings";
@@ -34,7 +33,6 @@ import { mailboxAttachmentRoutes } from "./routes/mailbox-attachments";
 import { mailboxAttachmentByteRoutes } from "./routes/mailbox-attachment-bytes";
 import { mailboxEmailBodyRoutes } from "./routes/mailbox-email-body.ts";
 import { attachmentUploadRoutes } from "./routes/attachment-uploads";
-import { mailboxChangeFeedRoutes } from "./routes/mailbox-change-feed";
 import { mailPeopleRoutes } from "./routes/mail-people";
 import { relationshipBriefRoutes } from "./routes/relationship-brief";
 import { pushHealthRoutes } from "./routes/push-health";
@@ -68,7 +66,6 @@ import {
 	handleMutateLabels,
 	handleUpdateLabel,
 } from "./routes/labels";
-import { systemPromptFor } from "./lib/prompts";
 import { pwaManifestFor, resolveBrand } from "./routes/brand";
 import { mailboxAccess, unregisterMailbox } from "./lib/mailbox-access";
 import { provisionAccount } from "./lib/account-provisioning";
@@ -91,11 +88,10 @@ import {
 import {
 	MailboxSettingsConflictError,
 	MailboxSettingsNotFoundError,
-	mailboxSettingsInForce,
+	withoutRetiredMailboxSettings,
 	mergeGeneralMailboxSettings,
 	updateMailboxSettings,
 } from "./lib/mailbox-settings-store";
-import { requireAgentConnectionReconciliation } from "./lib/agent-connection-revocation-outbox.ts";
 import { listStableLiveMailboxes } from "./lib/live-mailbox-authorization.ts";
 
 type AppContext = Context<MailboxContext>;
@@ -109,7 +105,7 @@ const CreateMailboxBody = z.object({
 	// Without it the mailbox is Shared and has no sign-in of its own.
 	password: z.string().min(1).optional(),
 	administrator: z.boolean().optional(),
-	settings: z.record(z.any()).optional(), // unvalidated — agentSystemPrompt goes straight to AI
+	settings: z.record(z.any()).optional(),
 });
 
 const SetMailboxPasswordBody = z.object({ password: z.string().min(1) });
@@ -248,13 +244,11 @@ app.route("/", teamRoutes);
 app.route("/", feedRoutes);
 app.route("/", accountRoutes);
 app.route("/", mailAiRoutes);
-app.route("/", conversationActivityRoutes);
 app.route("/", searchRoutes);
 app.route("/", recipientSuggestionRoutes);
 app.route("/", mailboxSignatureSettingsRoutes);
 app.route("/", mailboxAttachmentRoutes);
 app.route("/", mailboxAttachmentByteRoutes);
-app.route("/", mailboxChangeFeedRoutes);
 
 app.get("/api/v1/mailboxes", async (c: AppContext) => {
 	const session = c.get("session");
@@ -306,9 +300,8 @@ app.post("/api/v1/mailboxes", async (c: AppContext) => {
 	const defaultSettings = {
 		fromName: name,
 		signature: { enabled: false, text: "" },
-		agentSystemPrompt: systemPromptFor(resolveBrand(c.env.BRAND).id),
 	};
-	const finalSettings = { ...defaultSettings, ...settings };
+	const finalSettings = withoutRetiredMailboxSettings({ ...defaultSettings, ...settings });
 	const access = mailboxAccess(c.env);
 	await access.requireMailboxAdministrator(session.sub);
 	if (password) {
@@ -356,7 +349,7 @@ app.get("/api/v1/mailboxes/:mailboxId", async (c) => {
 		id: mailboxId,
 		name: mailboxId,
 		email: mailboxId,
-		settings: mailboxSettingsInForce(settings, resolveBrand(c.env.BRAND).id),
+		settings: withoutRetiredMailboxSettings(settings),
 	});
 });
 
@@ -380,7 +373,7 @@ app.put("/api/v1/mailboxes/:mailboxId", async (c) => {
 			id: mailboxId,
 			name: mailboxId,
 			email: mailboxId,
-			settings: mailboxSettingsInForce(settings, resolveBrand(c.env.BRAND).id),
+			settings: withoutRetiredMailboxSettings(settings),
 		});
 	} catch (error) {
 		if (error instanceof MailboxSettingsNotFoundError) {
@@ -412,10 +405,7 @@ app.delete("/api/v1/mailboxes/:mailboxId", async (c: AppContext) => {
 	// A person's mailbox goes with their sign-in; a Shared one stands alone.
 	if (ownerId) await accountLifecycle(c.env).deactivate(ownerId);
 	else await mailboxAccess(c.env).deactivateMailbox(session.sub, mailboxId);
-	await requireAgentConnectionReconciliation(c.env, {
-		mailboxId,
-		scope: "MAILBOX",
-	});
+
 	return c.body(null, 204);
 });
 

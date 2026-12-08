@@ -39,7 +39,7 @@ import {
   removeComposeSignatures,
   replaceWithAiDraft,
 } from "~/lib/compose-signature";
-import { ApiError } from "~/services/api";
+import { ApiError } from "~/services/api-request";
 import type { MailboxSignature } from "../../shared/mailbox-signature-settings";
 import {
 	composeRecoveryLifecycleForRender,

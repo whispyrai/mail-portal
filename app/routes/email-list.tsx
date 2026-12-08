@@ -20,7 +20,6 @@ import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToo
 import EmailRow, { isUnread } from "~/components/EmailRow";
 import LabelChip from "~/components/labels/LabelChip";
 import LabelPicker from "~/components/labels/LabelPicker";
-import LaterDialog from "~/components/LaterDialog";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
 import { EmptyState } from "~/components/ui/EmptyState";
@@ -33,11 +32,12 @@ import { outboxFolderView, shouldLoadOutboundState } from "~/lib/outbound-folder
 import { handledToday, triageTarget, useEmailList, useOutboundDeliveries, useSetConversationRead, useTriage, useUpdateEmail, useThreadReplies } from "~/queries/emails";
 import { useFolders } from "~/queries/folders";
 import { useLabels, useMutateLabels } from "~/queries/labels";
-import { useMailbox } from "~/queries/mailboxes";
+import { useMailboxes } from "~/queries/mailboxes";
 import type { Email, Label } from "~/types";
 import { InboxZero } from "./inbox-zero";
 
 // Delivery actions show only on Outbox rows, after their delivery state loads; the inbox never needs them.
+const LaterDialog = lazy(() => import("~/components/LaterDialog"));
 const OutboundDeliveryActions = lazy(() => import("~/components/OutboundDeliveryActions"));
 
 export function loader({ params }: LoaderFunctionArgs) {
@@ -93,7 +93,7 @@ export default function EmailListRoute() {
 	const updateEmail = useUpdateEmail();
 	const setConversationRead = useSetConversationRead();
 	const mutateLabels = useMutateLabels();
-	const { data: mailbox } = useMailbox(mailboxId);
+	const { data: mailboxes } = useMailboxes();
 	const { data: folders = [] } = useFolders(mailboxId);
 	const { data: labels = [] } = useLabels(mailboxId);
 
@@ -127,7 +127,7 @@ export default function EmailListRoute() {
 	const openId = conversationId
 		? directMessage ? conversationId : openRow?.id ?? linkedThread.data?.filter((email) => email.folder_id === folder).at(-1)?.id ?? null
 		: null;
-	const shared = mailbox?.type === "SHARED";
+	const shared = mailboxes?.some((mailbox) => mailbox.id === mailboxId && mailbox.type === "SHARED") ?? false;
 	const bulk = BULK_BY_FOLDER(folder);
 	const folderName = folders.find((entry) => entry.id === folder)?.name ?? (folder.charAt(0).toUpperCase() + folder.slice(1));
 	useEffect(() => { document.title = folderName; }, [folderName]);
@@ -413,13 +413,13 @@ export default function EmailListRoute() {
 				)}
 			</div>
 			{laterFor && (
-				<LaterDialog
+				<Suspense><LaterDialog
 					mailboxId={mailboxId}
 					target={laterFor.map((row) => triageTarget(row, folder))}
 					open
 					onOpenChange={(open) => !open && setLaterFor(null)}
 					onDone={folder === Folders.SENT ? undefined : () => leave(laterFor)}
-				/>
+				/></Suspense>
 			)}
 		</MailboxSplitView>
 	);

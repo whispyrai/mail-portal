@@ -1,4 +1,4 @@
-import { get } from "./api.ts";
+import { get } from "./api-request.ts";
 import {
 	normalizeMailPeopleListQuery,
 	normalizeMailPersonTimelineQuery,

@@ -834,7 +834,7 @@ async function main() {
 		progress("[2/5] Starting an isolated Wiser runtime");
 		serverProcess = spawn(
 			"npm",
-			["exec", "--", "react-router", "dev", "--host", "127.0.0.1", "--port", String(port)],
+			["exec", "--", "react-router", "dev", "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
 			{
 				cwd: root,
 				env: localEnvironment({

@@ -173,7 +173,7 @@ export function useMailboxAttachmentBytes(
 		queryKey: attachment
 			? queryKeys.attachments.bytes(mailboxId, attachment.emailId, attachment.id)
 			: ["attachments", "bytes", "_disabled"],
-		queryFn: ({ signal }) => api.getAttachment(
+		queryFn: ({ signal }) => attachmentsApi.getAttachment(
 			mailboxId,
 			attachment!.emailId,
 			attachment!.id,

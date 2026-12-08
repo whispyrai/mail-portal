@@ -29,6 +29,16 @@ function houseIconWeights(): Plugin {
 }
 
 export default defineConfig({
+  server: { watch: { ignored: ["**/script-logs/**"] } },
+  optimizeDeps: {
+    // Keep cold dev sessions from replacing React's shared chunk mid-navigation.
+    include: [
+      "@cloudflare/kumo", "@phosphor-icons/react", "@tanstack/react-query", "zustand", "zod", "dompurify",
+      "@tiptap/react", "@tiptap/starter-kit", "@tiptap/extension-color", "@tiptap/extension-highlight",
+      "@tiptap/extension-image", "@tiptap/extension-link", "@tiptap/extension-text-align",
+      "@tiptap/extension-text-style", "@tiptap/extension-underline",
+    ],
+  },
   plugins: [
     cloudflare({
       viteEnvironment: { name: "ssr" },

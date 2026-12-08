@@ -1,5 +1,5 @@
+import { composeApi } from "~/services/compose-api";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import api from "~/services/api";
 import type { AttachmentRef } from "~/types";
 import { queryKeys } from "./keys";
 
@@ -31,14 +31,14 @@ function useRefreshAfterSend() {
 /** Autosave runs every few hundred milliseconds while typing, so it refreshes nothing; the change feed brings the Drafts list along. */
 export function useSaveDraft() {
 	return useMutation({
-		mutationFn: ({ mailboxId, draft }: { mailboxId: string; draft: DraftSave }) => api.saveDraft(mailboxId, draft),
+		mutationFn: ({ mailboxId, draft }: { mailboxId: string; draft: DraftSave }) => composeApi.saveDraft(mailboxId, draft),
 	});
 }
 
 export function useSendEmail() {
 	const refresh = useRefreshAfterSend();
 	return useMutation({
-		mutationFn: ({ mailboxId, email }: { mailboxId: string; email: unknown }) => api.sendEmail(mailboxId, email),
+		mutationFn: ({ mailboxId, email }: { mailboxId: string; email: unknown }) => composeApi.sendEmail(mailboxId, email),
 		onSuccess: (_data, { mailboxId }) => refresh(mailboxId),
 	});
 }
@@ -46,7 +46,7 @@ export function useSendEmail() {
 export function useReplyToEmail() {
 	const refresh = useRefreshAfterSend();
 	return useMutation({
-		mutationFn: ({ mailboxId, emailId, email }: { mailboxId: string; emailId: string; email: unknown }) => api.replyToEmail(mailboxId, emailId, email),
+		mutationFn: ({ mailboxId, emailId, email }: { mailboxId: string; emailId: string; email: unknown }) => composeApi.replyToEmail(mailboxId, emailId, email),
 		onSuccess: (_data, { mailboxId }) => refresh(mailboxId),
 	});
 }
@@ -54,7 +54,7 @@ export function useReplyToEmail() {
 export function useForwardEmail() {
 	const refresh = useRefreshAfterSend();
 	return useMutation({
-		mutationFn: ({ mailboxId, emailId, email }: { mailboxId: string; emailId: string; email: unknown }) => api.forwardEmail(mailboxId, emailId, email),
+		mutationFn: ({ mailboxId, emailId, email }: { mailboxId: string; emailId: string; email: unknown }) => composeApi.forwardEmail(mailboxId, emailId, email),
 		onSuccess: (_data, { mailboxId }) => refresh(mailboxId),
 	});
 }

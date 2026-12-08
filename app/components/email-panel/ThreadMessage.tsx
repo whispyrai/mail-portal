@@ -84,7 +84,7 @@ export default function ThreadMessage({
 	const senderLabel = isDraft ? "Draft reply" : isSelf && !(isShared && senderName) ? "You" : senderName || email.sender;
 	const showsSenderAddress = !isDraft && senderLabel !== email.sender;
 	const text = stripHtml(email.body || email.snippet || "");
-	const anchor = { "data-intelligence-message-id": email.id, tabIndex: -1, "aria-label": `Message from ${senderLabel}` };
+	const anchor = { "data-conversation-message-id": email.id, tabIndex: -1, "aria-label": `Message from ${senderLabel}` };
 
 	const failure = mailboxId && onFixDelivery && <DeliveryFailureNotice mailboxId={mailboxId} emailId={email.id} enabled onFix={onFixDelivery} />;
 

@@ -45,7 +45,6 @@ function deps(overrides: Partial<TeamDependencies> = {}): TeamDependencies {
 		mailboxName: async () => "Agent Smith",
 		addressTaken: async () => false,
 		provisionAccount: async () => userRow(),
-		reconcileAgentConnections: async () => {},
 		lifecycle: () => ({ async deactivate() {}, async activate() {} }),
 		...overrides,
 	};
@@ -187,9 +186,8 @@ test("setting a password ends the person's sessions and agent connections", asyn
 		VALUES ('agent@wiserchat.ai', 'agent@wiserchat.ai', 'PERSONAL', 'usr_agent', 1, 1, 1);
 	`);
 	const env = { ...baseEnv, DB: d1(database) } as Env;
-	const reconciled: string[] = [];
 	const response = await request(
-		deps({ getUserById, reconcileAgentConnections: async (_env, userId) => void reconciled.push(userId) }),
+		deps({ getUserById }),
 		"/api/v1/admin/people/usr_agent/password",
 		{ method: "PUT", body: JSON.stringify({ password: "new-password" }) },
 		{ env },
@@ -200,9 +198,6 @@ test("setting a password ends the person's sessions and agent connections", asyn
 	assert.notEqual(user.password_hash, "old");
 	assert.equal(user.mcp_token_hash, null);
 	assert.equal(typeof user.ownership_confirmed_at, "number");
-	const queued = database.prepare("SELECT scope, mailbox_id, user_id FROM agent_connection_revocations").all();
-	assert.deepEqual(queued.map((row) => ({ ...row })), [{ scope: "ACTOR", mailbox_id: "agent@wiserchat.ai", user_id: "usr_agent" }]);
-	assert.deepEqual(reconciled, ["usr_agent"]);
 
 	const missing = await request(deps({ getUserById }), "/api/v1/admin/people/usr_nobody/password", {
 		method: "PUT",
@@ -211,7 +206,7 @@ test("setting a password ends the person's sessions and agent connections", asyn
 	assert.equal(missing.status, 404);
 });
 
-test("deactivating a person ends sessions, web push and agent connections on every mailbox", async () => {
+test("deactivating a person ends sessions and web push on every mailbox", async () => {
 	const calls: string[] = [];
 	const lifecycle = createAccountLifecycle({
 		store: {
@@ -225,15 +220,12 @@ test("deactivating a person ends sessions, web push and agent connections on eve
 		},
 		generateReplacementPassword: async () => ({ hash: "h", salt: "s" }),
 		purgePush: async (userId, mailboxId) => void calls.push(`push:${userId}:${mailboxId}`),
-		disconnectAgent: async (userId, mailboxId) => void calls.push(`agent:${userId}:${mailboxId}`),
 	});
 	const dependencies = deps({ lifecycle: () => lifecycle });
 
 	const deactivated = await request(dependencies, "/api/v1/admin/people/usr_agent/deactivate", { method: "POST" });
 	assert.equal(deactivated.status, 204);
 	assert.deepEqual(calls.sort(), [
-		"agent:usr_agent:agent@wiserchat.ai",
-		"agent:usr_agent:support@wiserchat.ai",
 		"push:usr_agent:agent@wiserchat.ai",
 		"push:usr_agent:support@wiserchat.ai",
 		"store:usr_agent",

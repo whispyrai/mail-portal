@@ -4,7 +4,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "../types.ts";
 import {
-  AGENT_RECONCILIATION_CRON,
+  CREDENTIAL_RECOVERY_CRON,
   AI_CACHE_RETENTION_CRON,
   AI_CACHE_RETENTION_LIMITS,
   pruneExpiredAiResponseCache,
@@ -94,10 +94,6 @@ test("scheduled maintenance routes exact cron events and propagates incomplete s
       calls.push("recovery-control");
       return true;
     },
-    async drainAgentRevocations() {
-      calls.push("agent");
-      return { failedCount: 0, hasMore: false };
-    },
     async drainRecoveryRequests() {
       calls.push("recovery-requests");
       return { failedCount: 0, hasMore: false };
@@ -117,7 +113,7 @@ test("scheduled maintenance routes exact cron events and propagates incomplete s
   };
   await runScheduledMaintenance(
     {} as Env,
-    { cron: AGENT_RECONCILIATION_CRON, scheduledTime: 10 },
+    { cron: CREDENTIAL_RECOVERY_CRON, scheduledTime: 10 },
     dependencies,
   );
   await runScheduledMaintenance(
@@ -131,7 +127,6 @@ test("scheduled maintenance routes exact cron events and propagates incomplete s
     dependencies,
   );
   assert.deepEqual(calls, [
-    "agent",
     "recovery-control",
     "recovery-requests",
     "recovery-retention:10",
@@ -139,61 +134,14 @@ test("scheduled maintenance routes exact cron events and propagates incomplete s
     "cache:20",
   ]);
 
-  await assert.rejects(() =>
-    runScheduledMaintenance(
-      {} as Env,
-      { cron: AGENT_RECONCILIATION_CRON, scheduledTime: 40 },
-      {
-        ...dependencies,
-        async drainAgentRevocations() {
-          return { failedCount: 1, hasMore: true };
-        },
-      },
-    ),
-  );
-
-  const independentCalls: string[] = [];
-  await assert.rejects(
-    () =>
-      runScheduledMaintenance(
-        {} as Env,
-        { cron: AGENT_RECONCILIATION_CRON, scheduledTime: 45 },
-        {
-          ...dependencies,
-          async drainAgentRevocations() {
-            independentCalls.push("agent");
-            throw new Error("agent lane unavailable");
-          },
-          async drainRecoveryRequests() {
-            independentCalls.push("recovery-requests");
-            return { failedCount: 0, hasMore: false };
-          },
-          async drainRecoveryDeliveries() {
-            independentCalls.push("recovery-deliveries");
-            return { failedCount: 0, hasMore: false };
-          },
-        },
-      ),
-    /Security maintenance failed/,
-  );
-  assert.deepEqual(independentCalls, [
-    "agent",
-    "recovery-requests",
-    "recovery-deliveries",
-  ]);
-
   const recoveryFailureCalls: string[] = [];
   await assert.rejects(
     () =>
       runScheduledMaintenance(
         {} as Env,
-        { cron: AGENT_RECONCILIATION_CRON, scheduledTime: 46 },
+        { cron: CREDENTIAL_RECOVERY_CRON, scheduledTime: 46 },
         {
           ...dependencies,
-          async drainAgentRevocations() {
-            recoveryFailureCalls.push("agent");
-            return { failedCount: 0, hasMore: false };
-          },
           async drainRecoveryRequests() {
             recoveryFailureCalls.push("recovery-requests");
             throw new Error("request lane unavailable");
@@ -207,7 +155,6 @@ test("scheduled maintenance routes exact cron events and propagates incomplete s
     /Security maintenance failed/,
   );
   assert.deepEqual(recoveryFailureCalls, [
-    "agent",
     "recovery-requests",
     "recovery-deliveries",
   ]);
@@ -227,7 +174,7 @@ test("scheduled maintenance routes exact cron events and propagates incomplete s
   );
 });
 
-test("disabled or unreadable recovery control skips every recovery table lane without blocking agent maintenance", async () => {
+test("disabled or unreadable recovery control skips every recovery table lane ", async () => {
   for (const control of [
     async () => false,
     async () => {
@@ -237,15 +184,11 @@ test("disabled or unreadable recovery control skips every recovery table lane wi
     const calls: string[] = [];
     await runScheduledMaintenance(
       {} as Env,
-      { cron: AGENT_RECONCILIATION_CRON, scheduledTime: 10 },
+      { cron: CREDENTIAL_RECOVERY_CRON, scheduledTime: 10 },
       {
         async isRecoveryEnabled() {
           calls.push("control");
           return control();
-        },
-        async drainAgentRevocations() {
-          calls.push("agent");
-          return { failedCount: 0, hasMore: false };
         },
         async drainRecoveryRequests() {
           calls.push("recovery-requests");
@@ -264,7 +207,7 @@ test("disabled or unreadable recovery control skips every recovery table lane wi
         },
       },
     );
-    assert.deepEqual(calls.sort(), ["agent", "control"]);
+    assert.deepEqual(calls.sort(), ["control"]);
   }
 });
 
@@ -281,9 +224,6 @@ test("scheduled maintenance logs explicit privacy-safe lane and backlog summarie
   const dependencies = {
     async isRecoveryEnabled() {
       return true;
-    },
-    async drainAgentRevocations() {
-      return { failedCount: 0, hasMore: false };
     },
     async drainRecoveryRequests() {
       return {
@@ -308,13 +248,13 @@ test("scheduled maintenance logs explicit privacy-safe lane and backlog summarie
   try {
     await runScheduledMaintenance(
       {} as Env,
-      { cron: AGENT_RECONCILIATION_CRON, scheduledTime: 10 },
+      { cron: CREDENTIAL_RECOVERY_CRON, scheduledTime: 10 },
       dependencies,
     );
     await assert.rejects(() =>
       runScheduledMaintenance(
         {} as Env,
-        { cron: AGENT_RECONCILIATION_CRON, scheduledTime: 20 },
+        { cron: CREDENTIAL_RECOVERY_CRON, scheduledTime: 20 },
         {
           ...dependencies,
           async drainRecoveryRequests() {
@@ -340,10 +280,9 @@ test("scheduled maintenance logs explicit privacy-safe lane and backlog summarie
     infos
       .map((entry) => entry[1] as { lane?: string })
       .filter((entry) => entry?.lane)
-      .slice(0, 4)
+      .slice(0, 3)
       .map((entry) => entry.lane),
     [
-      "agent_connection_revocations",
       "credential_recovery_requests",
       "credential_recovery_retention",
       "credential_recovery_deliveries",
@@ -388,23 +327,13 @@ test("scheduled maintenance never logs identifier-shaped private error names", a
     await assert.rejects(() =>
       runScheduledMaintenance(
         {} as Env,
-        { cron: AGENT_RECONCILIATION_CRON, scheduledTime: 10 },
+        { cron: CREDENTIAL_RECOVERY_CRON, scheduledTime: 10 },
         {
           async isRecoveryEnabled() {
-            return false;
-          },
-          async drainAgentRevocations() {
-            throw privateError;
+            return true;
           },
           async drainRecoveryRequests() {
-            return {
-              issuedCount: 0,
-              retryCount: 0,
-              expiredCount: 0,
-              parkedCount: 0,
-              failedCount: 0,
-              hasMore: false,
-            };
+            throw privateError;
           },
           async drainRecoveryDeliveries() {
             return { acceptedCount: 0, failedCount: 0, hasMore: false };

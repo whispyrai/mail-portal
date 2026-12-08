@@ -10,8 +10,6 @@
 		"DOMAINS": "wiserchat.ai",
 		"EMAIL_ADDRESSES": [],
 		"AWS_REGION": "local-test-1",
-		"AWS_ACCESS_KEY_ID": "local-playwright-no-remote-access",
-		"AWS_SECRET_ACCESS_KEY": "local-playwright-no-remote-access",
 		"SES_CONFIGURATION_SET": "local-playwright",
 		"SES_EVENT_WEBHOOK_SECRET": "local-playwright-webhook-secret",
 		"JWT_SECRET": "local-email-body-playwright-secret-2026-only",
@@ -49,13 +47,13 @@
 	"durable_objects": {
 		"bindings": [
 			{ "name": "MAILBOX", "class_name": "MailboxDO" },
-			{ "name": "EMAIL_AGENT", "class_name": "EmailAgent" },
 			{ "name": "EMAIL_MCP", "class_name": "EmailMCP" }
 		]
 	},
 	"migrations": [
 		{ "tag": "v1", "new_sqlite_classes": ["MailboxDO"] },
 		{ "tag": "v2", "new_sqlite_classes": ["EmailAgent"] },
-		{ "tag": "v3", "new_sqlite_classes": ["EmailMCP"] }
+		{ "tag": "v3", "new_sqlite_classes": ["EmailMCP"] },
+		{ "tag": "v4", "deleted_classes": ["EmailAgent"] }
 	]
 }

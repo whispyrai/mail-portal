@@ -10,7 +10,6 @@ import {
 	type UpdateNotificationScopeRequest,
 	type UpdatePreferencesRequest,
 } from "../../shared/account.ts";
-import { requireAgentConnectionReconciliation } from "../lib/agent-connection-revocation-outbox.ts";
 import {
 	buildSessionCookie,
 	cookieDomainFor,
@@ -29,10 +28,6 @@ import { setUserPassword } from "../lib/users.ts";
 import type { Env } from "../types.ts";
 
 type Ctx = Context<MailboxContext>;
-
-export type AccountDependencies = {
-	reconcileAgentConnections: (env: Env, userId: string) => Promise<void>;
-};
 
 const HH_MM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -66,11 +61,6 @@ const ScopeBody: z.ZodType<UpdateNotificationScopeRequest> = z.object({
 	scope: z.enum(NOTIFICATION_SCOPES),
 });
 
-const productionDependencies: AccountDependencies = {
-	reconcileAgentConnections: (env, userId) =>
-		requireAgentConnectionReconciliation(env, { userId, scope: "ACTOR" }),
-};
-
 /**
  * Keep this browser signed in on the generation just started. The session object is the
  * one the auth gate holds, so its sliding renewal re-signs the same generation.
@@ -87,7 +77,7 @@ async function continueSession(c: Ctx, sessionVersion: number): Promise<void> {
 	);
 }
 
-export function createAccountRoutes(deps: AccountDependencies = productionDependencies) {
+export function createAccountRoutes() {
 	const app = new Hono<MailboxContext>();
 	const fail = (c: Ctx, status: 400 | 403 | 404 | 409, code: AccountErrorCode, error: string) =>
 		c.json({ error, code }, status);
@@ -136,7 +126,6 @@ export function createAccountRoutes(deps: AccountDependencies = productionDepend
 		}
 		const { hash, salt } = await hashPassword(parsed.data.newPassword, c.env.JWT_SECRET);
 		await setUserPassword(c.env, userId, hash, salt);
-		await deps.reconcileAgentConnections(c.env, userId);
 		await continueSession(c, user.session_version + 1);
 		return c.body(null, 204);
 	});
@@ -151,7 +140,6 @@ export function createAccountRoutes(deps: AccountDependencies = productionDepend
 			.bind(Date.now(), session.sub, current)
 			.run();
 		if (result.meta.changes !== 1) return c.json({ error: "Unauthorized" }, 401);
-		await deps.reconcileAgentConnections(c.env, session.sub);
 		await continueSession(c, current + 1);
 		return c.body(null, 204);
 	});

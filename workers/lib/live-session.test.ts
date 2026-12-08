@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SessionClaims } from "./auth.ts";
 import {
-	agentMailboxFromPath,
-	isAcceptedAgentWebSocket,
 	resolveLiveSessionUser,
 } from "./live-session.ts";
 
@@ -59,33 +57,4 @@ test("live session resolution returns only the current active credential generat
 		await resolveLiveSessionUser({} as never, claims, async () => undefined),
 		null,
 	);
-});
-
-test("only accepted Agent WebSockets skip finalized HTTP revalidation", () => {
-	assert.equal(
-		isAcceptedAgentWebSocket("/agents/mail@example.com/get-messages", "websocket", 200),
-		false,
-	);
-	assert.equal(
-		isAcceptedAgentWebSocket("/agents/mail@example.com", "websocket", 403),
-		false,
-	);
-	assert.equal(
-		isAcceptedAgentWebSocket("/api/mailboxes", "websocket", 101),
-		false,
-	);
-	assert.equal(
-		isAcceptedAgentWebSocket("/agents/mail@example.com", "WebSocket", 101),
-		true,
-	);
-});
-
-test("Agent routes resolve one canonical mailbox identity", () => {
-	assert.equal(
-		agentMailboxFromPath("/agents/email-agent/Team%40Example.COM/get-messages"),
-		"team@example.com",
-	);
-	assert.equal(agentMailboxFromPath("/api/mailboxes"), null);
-	assert.equal(agentMailboxFromPath("/agents/email-agent"), null);
-	assert.equal(agentMailboxFromPath("/agents/email-agent/%E0%A4%A"), null);
 });

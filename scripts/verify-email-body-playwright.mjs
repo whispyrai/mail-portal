@@ -705,7 +705,7 @@ async function assertNoHorizontalOverflow(page) {
 
 async function assertAuthoritativeIframe(page, messageId, expectedBody, forbiddenPreview) {
 	const iframe = page
-		.locator(`[data-intelligence-message-id="${messageId}"]`)
+		.locator(`[data-conversation-message-id="${messageId}"]`)
 		.locator('iframe[aria-label="Email content"]');
 	await iframe.waitFor();
 	const srcdoc = await pollValue(
@@ -730,7 +730,7 @@ async function verifyViewerLayout({ context, baseUrl, name }) {
 			.click();
 		await page.getByRole("heading", { name: viewerLayoutSubject }).waitFor();
 		const iframe = page
-			.locator(`[data-intelligence-message-id="${viewerLayoutId}"]`)
+			.locator(`[data-conversation-message-id="${viewerLayoutId}"]`)
 			.locator('iframe[aria-label="Email content"]');
 		await iframe.waitFor();
 		const iframeHandle = await iframe.elementHandle();
@@ -779,7 +779,7 @@ async function verifyViewerLayout({ context, baseUrl, name }) {
 			.click();
 		await page.getByRole("heading", { name: wideMailSubject }).waitFor();
 		const wideFrame = page
-			.locator(`[data-intelligence-message-id="${wideMailId}"]`)
+			.locator(`[data-conversation-message-id="${wideMailId}"]`)
 			.locator('iframe[aria-label="Email content"]');
 		await wideFrame.waitFor();
 		const wideContent = await (await wideFrame.elementHandle())?.contentFrame();
@@ -843,7 +843,7 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 		await installCidFixture(page, counters);
 		await openConversation(page, baseUrl);
 		const iframe = page
-			.locator(`[data-intelligence-message-id="${selectedId}"]`)
+			.locator(`[data-conversation-message-id="${selectedId}"]`)
 			.locator('iframe[aria-label="Email content"]');
 		await iframe.waitFor();
 		const iframeHandle = await iframe.elementHandle();
@@ -1099,7 +1099,7 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 			.click();
 		await page.getByRole("heading", { name: hostileSubject }).waitFor();
 		const hostileIframe = page
-			.locator(`[data-intelligence-message-id="${hostileId}"]`)
+			.locator(`[data-conversation-message-id="${hostileId}"]`)
 			.locator('iframe[aria-label="Email content"]');
 		await hostileIframe.waitFor();
 		const firstHostileSrcdoc = await hostileIframe.getAttribute("srcdoc");
@@ -1143,7 +1143,7 @@ async function verifyDelayedSelected({ context, baseUrl, name }) {
 			hasText: "Loading complete message from alice@example.com…",
 		}).waitFor();
 		const unavailableForward = page.getByRole("button", {
-			name: "Forward unavailable: Loading complete message",
+			name: "Forward", exact: true,
 		});
 		assert.equal(await unavailableForward.isDisabled(), true);
 		assert.equal(selectedRequests, 1);
@@ -1229,7 +1229,7 @@ async function verifyDroppedSrcdocRecovery({ context, baseUrl, name }) {
 		await openConversation(page, baseUrl);
 		await assertAuthoritativeIframe(page, selectedId, droppedSrcdocBody, selectedPreview);
 		const iframe = page
-			.locator(`[data-intelligence-message-id="${selectedId}"]`)
+			.locator(`[data-conversation-message-id="${selectedId}"]`)
 			.locator('iframe[aria-label="Email content"]');
 		const iframeHandle = await iframe.elementHandle();
 		assert.ok(iframeHandle);
@@ -1288,7 +1288,7 @@ async function verifyUnrenderedBodyRecovery({ context, baseUrl, name }) {
 		await openConversation(page, baseUrl);
 		await assertAuthoritativeIframe(page, selectedId, unrenderedBody, selectedPreview);
 		const iframe = page
-			.locator(`[data-intelligence-message-id="${selectedId}"]`)
+			.locator(`[data-conversation-message-id="${selectedId}"]`)
 			.locator('iframe[aria-label="Email content"]');
 		const iframeHandle = await iframe.elementHandle();
 		assert.ok(iframeHandle);
@@ -1348,7 +1348,7 @@ async function verifyCollapseCancellation({ context, baseUrl, name }) {
 		});
 		await openConversation(page, baseUrl);
 		await assertAuthoritativeIframe(page, selectedId, selectedFullBody, selectedPreview);
-		const older = page.locator(`[data-intelligence-message-id="${replyId}"]`);
+		const older = page.locator(`[data-conversation-message-id="${replyId}"]`);
 		await older.waitFor();
 		await older.getByRole("button").first().click();
 		await older.getByText("Loading complete message from bob@example.com…").waitFor();
@@ -1411,13 +1411,13 @@ async function verifyRetryRecovery({ context, baseUrl, name }) {
 		).waitFor();
 		assert.equal(
 			await page
-				.locator(`[data-intelligence-message-id="${selectedId}"]`)
+				.locator(`[data-conversation-message-id="${selectedId}"]`)
 				.locator('iframe[aria-label="Email content"]')
 				.count(),
 			0,
 		);
 		const unavailableForward = page.getByRole("button", {
-			name: "Forward unavailable: Complete message unavailable",
+			name: "Forward", exact: true,
 		});
 		assert.equal(await unavailableForward.isDisabled(), true);
 		assert.equal(selectedRequests, 1);
@@ -1495,7 +1495,7 @@ async function main() {
 		progress("[2/5] Starting an isolated Wiser runtime");
 		serverProcess = spawn(
 			"npm",
-			["exec", "--", "react-router", "dev", "--host", "127.0.0.1", "--port", String(port)],
+			["exec", "--", "react-router", "dev", "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
 			{
 				cwd: root,
 				env: localEnvironment({

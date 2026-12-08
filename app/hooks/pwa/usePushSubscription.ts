@@ -9,7 +9,7 @@ import {
 	useCurrentActor,
 	useRegisterPushDevice,
 } from "~/queries/push";
-import { ApiError } from "~/services/api";
+import { ApiError } from "~/services/api-request";
 import { rebindExistingPushSubscription } from "./push-rebind";
 
 const SW_READY_TIMEOUT_MS = 10_000;

@@ -250,8 +250,9 @@ function AutomationRuleEditor({
 	const [test, setTest] = useState<AutomationRuleTest | null>(null);
 	const [testRecovered, setTestRecovered] = useState(false);
 	const [acknowledgedZero, setAcknowledgedZero] = useState(false);
+	const [restoreTestFocus, setRestoreTestFocus] = useState(false);
 	const dryRunIdentity = useRef(new CreateOperationIdentity());
-	const testControl = useRef<HTMLDivElement>(null);
+	const testControl = useRef<HTMLButtonElement>(null);
 	const create = useCreateAutomationRule(mailboxId, onAccessRevoked);
 	const update = useUpdateAutomationRule(mailboxId, onAccessRevoked);
 	const dryRun = useDryRunAutomationRule(mailboxId, onAccessRevoked);
@@ -280,6 +281,11 @@ function AutomationRuleEditor({
 		rule.draftDefinition &&
 		savedDraftCanonical === editedCanonical,
 	);
+	useEffect(() => {
+		if (!restoreTestFocus || pending) return;
+		if (testReady) testControl.current?.focus();
+		setRestoreTestFocus(false);
+	}, [pending, restoreTestFocus, testReady]);
 	const nextActionKind = (["apply_labels", "star", "move_to_folder"] as const).find(
 		(kind) => !definition.actions.some((action) => action.kind === kind),
 	);
@@ -384,9 +390,7 @@ function AutomationRuleEditor({
 						: "We couldn’t confirm whether the test finished. Retry without changing the rule to recover it safely.",
 			);
 		} finally {
-			requestAnimationFrame(() => {
-				testControl.current?.querySelector<HTMLButtonElement>("button")?.focus();
-			});
+			setRestoreTestFocus(true);
 		}
 	};
 
@@ -467,7 +471,7 @@ function AutomationRuleEditor({
 					<section className="border-t border-kumo-line pt-5" aria-labelledby="dry-run-title">
 						<div className="flex items-start justify-between gap-3">
 							<div><h3 id="dry-run-title" className="text-sm font-medium text-kumo-default">Test this rule</h3><p className="mt-1 text-xs leading-5 text-kumo-subtle">Test against recent incoming mail. Nothing will change.<br />Past results do not guarantee what future mail will match.</p></div>
-							<div ref={testControl} className="shrink-0"><Button variant="secondary" icon={<FlaskIcon size={16} />} onClick={() => void runTest()} loading={dryRun.isPending} disabled={!testReady || pending}>Test</Button></div>
+							<div className="shrink-0"><Button ref={testControl} variant="secondary" icon={<FlaskIcon size={16} />} onClick={() => void runTest()} loading={dryRun.isPending} disabled={!testReady || pending}>Test</Button></div>
 						</div>
 						{!testReady && <p className="mt-2 text-xs font-medium text-kumo-subtle">Save draft before testing.</p>}
 						{testError && <p className="mt-3 rounded-md bg-kumo-danger-tint px-3 py-2 text-sm text-kumo-danger" role="alert">{testError}</p>}

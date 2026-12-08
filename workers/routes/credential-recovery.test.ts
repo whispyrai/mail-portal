@@ -23,16 +23,10 @@ function testApp(input: {
   consumed?: Awaited<
     ReturnType<CredentialRecoveryHandlerDependencies["consume"]>
   >;
-  reconciliationError?: unknown;
   consumeError?: unknown;
-  reportError?: unknown;
 }) {
   const events: string[] = [];
-  const reports: Parameters<
-    CredentialRecoveryHandlerDependencies["reportAgentReconciliation"]
-  >[0][] = [];
   let consumeCount = 0;
-  let reconcileCount = 0;
   const dependencies: CredentialRecoveryHandlerDependencies = {
     async isEnabled() {
       return true;
@@ -71,17 +65,6 @@ function testApp(input: {
           }
         : input.consumed;
     },
-    async reconcileAgentConnections(_env, userId) {
-      events.push("reconcile");
-      reconcileCount += 1;
-      assert.equal(userId, "user-1");
-      if (input.reconciliationError) throw input.reconciliationError;
-    },
-    reportAgentReconciliation(report) {
-      events.push("report-reconciliation");
-      reports.push(report);
-      if (input.reportError) throw input.reportError;
-    },
   };
   const app = new Hono<{ Bindings: Env }>();
   app.onError((_error, c) => c.text("Internal Server Error", 500));
@@ -90,9 +73,7 @@ function testApp(input: {
   return {
     app,
     events,
-    reports,
     consumeCount: () => consumeCount,
-    reconcileCount: () => reconcileCount,
   };
 }
 
@@ -121,7 +102,7 @@ function request(
   );
 }
 
-test("recovery returns complete success only after Agent reconciliation", async () => {
+test("recovery returns new credentials after the password and token are committed", async () => {
   const target = testApp({});
   const response = await request(target.app);
   const body = await response.text();
@@ -131,7 +112,6 @@ test("recovery returns complete success only after Agent reconciliation", async 
   assert.equal(response.headers.get("referrer-policy"), "no-referrer");
   assert.match(body, /Your new credentials are active/);
   assert.match(body, /person\+&lt;unsafe&gt;@example\.com/);
-  assert.match(body, /Existing mail-assistant connections were closed/);
   assert.match(body, /mcp_once_&lt;unsafe&gt;/);
   assert.match(body, /class="credential-token"/);
   assert.match(body, /Sign in normally/);
@@ -141,19 +121,9 @@ test("recovery returns complete success only after Agent reconciliation", async 
     "generate-mcp-token",
     "hash-mcp-token",
     "consume",
-    "reconcile",
-    "report-reconciliation",
   ]);
   assert.equal(target.consumeCount(), 1);
-  assert.equal(target.reconcileCount(), 1);
-  assert.equal(target.reports.length, 1);
-  assert.deepEqual(target.reports[0], {
-    actorUserId: "user-1",
-    durationMs: target.reports[0]?.durationMs,
-    status: "success",
-    httpStatus: 200,
-  });
-  assert.ok((target.reports[0]?.durationMs ?? -1) >= 0);
+
 });
 
 test("all four public recovery routes fail closed before request parsing or recovery work", async () => {
@@ -200,12 +170,6 @@ test("all four public recovery routes fail closed before request parsing or reco
       async consume() {
         calls.push("consume");
         return null;
-      },
-      async reconcileAgentConnections() {
-        calls.push("reconcile");
-      },
-      reportAgentReconciliation() {
-        calls.push("report");
       },
     }),
   );
@@ -547,56 +511,17 @@ test("queued and intentionally suppressed recovery requests are response-indisti
   assert.deepEqual(responses[0], responses[1]);
 });
 
-test("any post-commit reconciliation failure returns truthful partial success", async () => {
-  const privateFailure = new Error("rpc leaked infrastructure detail");
-  privateFailure.name = "AgentRpcUnavailableError";
-  const target = testApp({ reconciliationError: privateFailure });
-  const response = await request(target.app);
-  const body = await response.text();
-
-  assert.equal(response.status, 202);
-  assert.match(body, /Your new credentials are active/);
-  assert.match(body, /Connection cleanup is still finishing/);
-  assert.match(body, /Cleanup will retry automatically/);
-  assert.match(body, /Close any other portal tabs now/);
-  assert.match(body, /Do not refresh or submit this recovery link again/);
-  assert.match(body, /mcp_once_&lt;unsafe&gt;/);
-  assert.doesNotMatch(body, /rpc leaked infrastructure detail/);
-  assert.doesNotMatch(body, new RegExp(recoveryToken));
-  assert.deepEqual(target.events, [
-    "hash-password",
-    "generate-mcp-token",
-    "hash-mcp-token",
-    "consume",
-    "reconcile",
-    "report-reconciliation",
-  ]);
-  assert.equal(target.consumeCount(), 1);
-  assert.equal(target.reconcileCount(), 1);
-  assert.equal(target.reports.length, 1);
-  assert.deepEqual(target.reports[0], {
-    actorUserId: "user-1",
-    durationMs: target.reports[0]?.durationMs,
-    status: "partial_success",
-    httpStatus: 202,
-    errorName: "AgentRpcUnavailableError",
-  });
-});
-
-test("partial recovery without MCP issuance makes no token claim", async () => {
-  const target = testApp({ reconciliationError: new Error("pending") });
+test("recovery without MCP issuance makes no token claim", async () => {
+  const target = testApp({});
   const response = await request(target.app, { createMcp: undefined });
   const body = await response.text();
 
-  assert.equal(response.status, 202);
-  assert.match(body, /Connection cleanup is still finishing/);
+  assert.equal(response.status, 200);
   assert.doesNotMatch(body, /Copy your new MCP token now/);
   assert.doesNotMatch(body, /<code>/);
   assert.deepEqual(target.events, [
     "hash-password",
     "consume",
-    "reconcile",
-    "report-reconciliation",
   ]);
 });
 
@@ -641,44 +566,7 @@ test("consume rejects duplicate, extra, and over-bound fields before password wo
   }
 });
 
-test("partial recovery reduces untrusted error names to bounded metadata", async () => {
-  const privateFailure = new Error("secret error message");
-  privateFailure.name = "PrivateSecretValue";
-  const target = testApp({ reconciliationError: privateFailure });
-  const response = await request(target.app);
-  const body = await response.text();
-
-  assert.equal(response.status, 202);
-  assert.doesNotMatch(body, /secret error message/);
-  assert.doesNotMatch(body, new RegExp(recoveryToken));
-  assert.doesNotMatch(body, /PrivateSecretValue/);
-  assert.deepEqual(target.reports[0], {
-    actorUserId: "user-1",
-    durationMs: target.reports[0]?.durationMs,
-    status: "partial_success",
-    httpStatus: 202,
-    errorName: "UnknownError",
-  });
-});
-
-test("reporting failures cannot hide committed credentials or the one-time token", async () => {
-  const target = testApp({
-    reconciliationError: new Error("cleanup unavailable"),
-    reportError: new Error("logging unavailable"),
-  });
-  const response = await request(target.app);
-  const body = await response.text();
-
-  assert.equal(response.status, 202);
-  assert.match(body, /Your new credentials are active/);
-  assert.match(body, /Connection cleanup is still finishing/);
-  assert.match(body, /mcp_once_&lt;unsafe&gt;/);
-  assert.equal(target.consumeCount(), 1);
-  assert.equal(target.reconcileCount(), 1);
-  assert.equal(target.reports.length, 1);
-});
-
-test("invalid or consumed recovery links never start reconciliation", async () => {
+test("invalid or consumed recovery links never issue credentials", async () => {
   const target = testApp({ consumed: null });
   const response = await request(target.app);
   const body = await response.text();
@@ -687,8 +575,6 @@ test("invalid or consumed recovery links never start reconciliation", async () =
   assert.match(body, /invalid, expired, or has already been used/);
   assert.doesNotMatch(body, new RegExp(generatedMcpToken));
   assert.equal(target.consumeCount(), 1);
-  assert.equal(target.reconcileCount(), 0);
-  assert.deepEqual(target.reports, []);
 });
 
 test("pre-commit failures remain failures and never claim recovery succeeded", async () => {
@@ -699,11 +585,9 @@ test("pre-commit failures remain failures and never claim recovery succeeded", a
   assert.equal(response.status, 500);
   assert.equal(body, "Internal Server Error");
   assert.equal(target.consumeCount(), 1);
-  assert.equal(target.reconcileCount(), 0);
-  assert.deepEqual(target.reports, []);
 });
 
-test("recovery validation does not consume or reconcile malformed submissions", async () => {
+test("recovery validation does not consume malformed submissions", async () => {
   const target = testApp({});
   const response = await request(target.app, {
     password: "short",
@@ -714,5 +598,4 @@ test("recovery validation does not consume or reconcile malformed submissions", 
   assert.equal(response.status, 400);
   assert.match(body, /Passwords do not match/);
   assert.equal(target.consumeCount(), 0);
-  assert.equal(target.reconcileCount(), 0);
 });

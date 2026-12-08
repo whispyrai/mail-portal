@@ -14,7 +14,7 @@ import type {
 } from "../../../shared/mail-people.ts";
 import { formatBytes, formatDetailDate } from "~/lib/utils";
 import { useUIStore } from "~/hooks/useUIStore";
-import { ApiError } from "~/services/api";
+import { ApiError } from "~/services/api-request";
 import {
 	useMailPerson,
 	useMailPersonTimeline,

@@ -17,6 +17,7 @@ import { mailboxPath } from "~/lib/mail-path";
 import BrandLogo from "./BrandLogo";
 import { Initials } from "./ui/PersonChip";
 import { Sheet, useIsPhone } from "./ui/Sheet";
+import { ApiError } from "~/services/api-request";
 import type { Mailbox } from "~/types";
 
 const ManageLabelsDialog = lazy(() => import("./labels/ManageLabelsDialog"));
@@ -38,11 +39,11 @@ function NavRow({ to, name, icon, unread, attentionCount, active }: { to: string
 	</NavLink>;
 }
 
-function MailboxFolders({ mailbox, expanded, single }: { mailbox: Mailbox; expanded: boolean; single: boolean }) {
+function MailboxFolders({ mailbox, expanded, single, backgroundReady }: { mailbox: Mailbox; expanded: boolean; single: boolean; backgroundReady: boolean }) {
 	const { folder } = useParams();
 	const [params] = useSearchParams();
 	const labelId = params.get("label_id");
-	const boxes = useFolders(mailbox.id);
+	const boxes = useFolders(expanded || backgroundReady ? mailbox.id : undefined);
 	const { data: outbox } = useQuery<{ pending: number; failed: number }>({ queryKey: ["sidebar-outbox", mailbox.id], queryFn: skipToken });
 	const labels = useLabels(expanded ? mailbox.id : undefined);
 	const [manageLabels, setManageLabels] = useState(false);
@@ -54,6 +55,10 @@ function MailboxFolders({ mailbox, expanded, single }: { mailbox: Mailbox; expan
 	const unread = known.get(Folders.INBOX)?.unreadCount;
 	const custom = (boxes.data ?? []).filter(({ id }) => !Object.values(Folders).some((folderId) => folderId === id));
 	const inFolder = folder ?? Folders.INBOX;
+	const folderError = createFolder.error;
+	const folderErrorMessage = folderError instanceof ApiError && folderError.status < 500
+		? folderError.message
+		: "Couldn’t confirm the folder was created. Choose Create folder again to recover it.";
 	function addFolder(event: FormEvent) {
 		event.preventDefault();
 		if (!name.trim()) return;
@@ -77,11 +82,11 @@ function MailboxFolders({ mailbox, expanded, single }: { mailbox: Mailbox; expan
 			<Dialog>
 				<Dialog.Title>New Folder</Dialog.Title>
 				<form onSubmit={addFolder} className="mt-4 grid gap-3">
-					<Input label="Folder name" dir="auto" value={name} onChange={(event) => { setName(event.target.value); setOperationId(crypto.randomUUID()); createFolder.reset(); }} required />
-					{createFolder.error && <p role="alert" className="text-sm text-kumo-danger">{createFolder.error.message}</p>}
-					<div className="flex justify-end gap-2">
-						<Button type="button" variant="secondary" disabled={createFolder.isPending} onClick={() => setNewFolder(false)}>Cancel</Button>
-						<Button type="submit" variant="primary" loading={createFolder.isPending} disabled={createFolder.isPending}>Create folder</Button>
+					<Input label="Folder name" dir="auto" value={name} disabled={createFolder.isPending} onChange={(event) => { setName(event.target.value); setOperationId(crypto.randomUUID()); createFolder.reset(); }} required />
+					{folderError && <p role="alert" className="text-sm text-kumo-danger">{folderErrorMessage}</p>}
+					<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+						<Button type="button" variant="secondary" className="w-full justify-center sm:w-auto" disabled={createFolder.isPending} onClick={() => setNewFolder(false)}>Cancel</Button>
+						<Button type="submit" variant="primary" className="w-full justify-center sm:w-auto" loading={createFolder.isPending} disabled={createFolder.isPending}>Create folder</Button>
 					</div>
 				</form>
 			</Dialog>
@@ -111,18 +116,39 @@ function AccountMenu({ email, name, admin }: { email: string; name?: string; adm
 		</> : <DropdownMenu>
 			<DropdownMenu.Trigger render={<Button variant="ghost" className="w-full justify-start">{identity}</Button>} />
 			<DropdownMenu.Content side="top" align="start">
-				{actions.map(({ label, to, href }) => <DropdownMenu.Item key={label} render={to ? <Link to={to} /> : <a href={href} />}>{label}</DropdownMenu.Item>)}
+				{actions.map(({ label, to, href }) => to ? <DropdownMenu.LinkItem key={label} render={<Link to={to} />}>{label}</DropdownMenu.LinkItem> : <DropdownMenu.LinkItem key={label} href={href}>{label}</DropdownMenu.LinkItem>)}
 				<DropdownMenu.Item onClick={signOut}>Sign out</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu>}
 	</div>;
 }
 
-export default function Sidebar() {
+function ComposeMenu({ mailboxId, onCompose }: { mailboxId?: string; onCompose(): void }) {
+	const phone = useIsPhone();
+	const [open, setOpen] = useState(false);
+	const bulkPath = mailboxId ? mailboxPath(mailboxId, "bulk") : null;
+	const trigger = <Button variant="primary" shape="square" icon={<CaretDownIcon size={15} />} aria-label="Compose options" className="rounded-s-none" disabled={!mailboxId} onClick={phone ? () => setOpen(true) : undefined} />;
+	if (phone) return <>
+		{trigger}
+		<Sheet open={open} onOpenChange={setOpen} title="Compose Options">
+			<Button variant="ghost" className="w-full justify-start" onClick={() => { setOpen(false); onCompose(); }}>New email</Button>
+			{bulkPath && <Link to={bulkPath} onClick={() => setOpen(false)} className={navClass(false)}>Bulk send</Link>}
+		</Sheet>
+	</>;
+	return <DropdownMenu>
+		<DropdownMenu.Trigger render={trigger} />
+		<DropdownMenu.Content align="end">
+			<DropdownMenu.Item onClick={onCompose}>New email</DropdownMenu.Item>
+			{bulkPath && <DropdownMenu.LinkItem render={<Link to={bulkPath} />}>Bulk send</DropdownMenu.LinkItem>}
+		</DropdownMenu.Content>
+	</DropdownMenu>;
+}
+
+export default function Sidebar({ backgroundReady }: { backgroundReady: boolean }) {
 	const { mailboxId } = useParams();
 	const { data: actor } = useCurrentActor();
 	const boxes = useMailboxes();
-	const own = useMailbox(actor?.mailbox);
+	const own = useMailbox(backgroundReady ? actor?.mailbox : undefined);
 	const startCompose = useUIStore((store) => store.startCompose);
 	const close = useUIStore((store) => store.closeSidebar);
 	const ordered = [...(boxes.data ?? [])].sort((a, b) => Number(b.id === actor?.mailbox) - Number(a.id === actor?.mailbox) || Number(a.type === "SHARED") - Number(b.type === "SHARED"));
@@ -135,13 +161,7 @@ export default function Sidebar() {
 		<nav aria-label="Mail" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
 			<div className="mb-4 flex gap-px">
 				<Button variant="primary" icon={<PencilSimpleIcon size={16} />} className="min-w-0 flex-1 justify-start rounded-e-none" disabled={!selected} onClick={() => startCompose()}>Compose</Button>
-				<DropdownMenu>
-					<DropdownMenu.Trigger render={<Button variant="primary" shape="square" icon={<CaretDownIcon size={15} />} aria-label="Compose options" className="rounded-s-none" disabled={!selected} />} />
-					<DropdownMenu.Content align="end">
-						<DropdownMenu.Item onClick={() => startCompose()}>New email</DropdownMenu.Item>
-						{selected && <DropdownMenu.Item render={<Link to={mailboxPath(selected, "bulk")} />}>Bulk send</DropdownMenu.Item>}
-					</DropdownMenu.Content>
-				</DropdownMenu>
+				<ComposeMenu mailboxId={selected} onCompose={() => startCompose()} />
 			</div>
 			<div className="grid gap-0.5">
 				<NavRow to="/inbox" name="All Inboxes" icon={<TrayIcon size={17} />} />
@@ -151,7 +171,7 @@ export default function Sidebar() {
 			<div className="mt-4 grid gap-1 border-t border-kumo-line pt-3">
 				{ordered.length > 1 && <h2 className="px-2.5 pb-1 text-xs font-semibold text-kumo-subtle">Mailboxes</h2>}
 				{boxes.isError && <Button variant="ghost" size="sm" onClick={() => void boxes.refetch()}>Retry mailboxes</Button>}
-				{ordered.map((box) => <MailboxFolders key={box.id} mailbox={box} expanded={ordered.length === 1 || selected === box.id} single={ordered.length === 1} />)}
+				{ordered.map((box) => <MailboxFolders key={box.id} mailbox={box} backgroundReady={backgroundReady} expanded={ordered.length === 1 || selected === box.id} single={ordered.length === 1} />)}
 			</div>
 		</nav>
 		{actor && <AccountMenu email={actor.email} name={own.data?.settings?.fromName} admin={actor.role === "ADMIN"} />}

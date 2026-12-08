@@ -17,7 +17,6 @@ import {
 } from "../lib/auth";
 import { getUserByEmail, countUsers } from "../lib/users";
 import { provisionAccount } from "../lib/account-provisioning";
-import { systemPromptFor } from "../lib/prompts";
 import { escapeHtml } from "../lib/email-helpers";
 import { safeReturnTo } from "../lib/auth";
 import { loginThrottle } from "../lib/login-throttle-d1";
@@ -200,7 +199,6 @@ export async function handleLogin(c: Ctx) {
           role: "ADMIN",
           mailboxAddress: email,
           displayName: email.split("@")[0],
-          mailboxSettings: { agentSystemPrompt: systemPromptFor(brand.id) },
           ownershipConfirmedAt: Date.now(),
         });
       } catch (error) {

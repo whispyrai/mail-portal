@@ -51,7 +51,8 @@ import { useFolders } from "~/queries/folders";
 import { useLabels, useMutateLabels } from "~/queries/labels";
 import { useMailbox, useMailboxes } from "~/queries/mailboxes";
 import { useConversationPresence, useReportPresence } from "~/queries/presence";
-import api, { ApiError } from "~/services/api";
+import api from "~/services/api";
+import { ApiError } from "~/services/api-request";
 import type { Email, Folder, Mailbox } from "~/types";
 
 function EmailPanelSkeleton() {
@@ -194,8 +195,8 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		const container = conversationScrollRef.current;
 		if (!pendingId || !container) return;
 		if (email?.thread_id && !threadRepliesFetched) return;
-		const target = Array.from(container.querySelectorAll<HTMLElement>("[data-intelligence-message-id]")).find(
-			(element) => element.dataset.intelligenceMessageId === pendingId,
+		const target = Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-message-id]")).find(
+			(element) => element.dataset.conversationMessageId === pendingId,
 		);
 		if (!target) return;
 		target.scrollIntoView({ block: "start" });

@@ -1,4 +1,4 @@
-import { get } from "./api.ts";
+import { ApiError, get } from "./api-request.ts";
 import { decodeMailboxAttachmentCursor } from "../../shared/mailbox-attachments.ts";
 import {
 	MailboxAttachmentResponseError,
@@ -15,7 +15,74 @@ export interface MailboxAttachmentListRequest {
 	cursor?: string | null;
 }
 
+const attachmentDownloadUrl = (mailboxId: string, emailId: string, attachmentId: string) =>
+		`/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/emails/${encodeURIComponent(emailId)}/attachments/${encodeURIComponent(attachmentId)}`;
+
 export const attachmentsApi = {
+	attachmentDownloadUrl,
+	getAttachment: (
+		mailboxId: string,
+		emailId: string,
+		attachmentId: string,
+		opts?: { signal?: AbortSignal },
+	) => get<Blob>(
+		attachmentDownloadUrl(mailboxId, emailId, attachmentId),
+		{ responseType: "blob", signal: opts?.signal },
+	),
+	// Upload a file to immutable staging under its browser-owned retry identity.
+	// Raw-body PUT (not the JSON helper) with no artificial timeout, since large
+	// files on slow links can exceed the default request timeout.
+	uploadAttachment: async (
+		mailboxId: string,
+		uploadId: string,
+		file: File,
+		signal?: AbortSignal,
+	): Promise<{
+		uploadId: string;
+		filename: string;
+		mimetype: string;
+		size: number;
+		replayed: boolean;
+	}> => {
+		const params = new URLSearchParams({
+			filename: file.name,
+			type: file.type || "application/octet-stream",
+		});
+		const res = await fetch(
+			`/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/attachment-uploads/${encodeURIComponent(uploadId)}?${params.toString()}`,
+			{
+				method: "PUT",
+				body: file,
+				signal,
+				headers: { "Content-Type": file.type || "application/octet-stream" },
+			},
+		);
+		if (!res.ok) {
+			const body = await res.json().catch(() => ({}));
+			throw new ApiError(res.status, body as Record<string, unknown>);
+		}
+		const body: unknown = await res.json().catch(() => null);
+		if (
+			!body ||
+			typeof body !== "object" ||
+			!("uploadId" in body) || body.uploadId !== uploadId ||
+			!("filename" in body) || typeof body.filename !== "string" || !body.filename ||
+			!("mimetype" in body) || typeof body.mimetype !== "string" || !body.mimetype ||
+			!("size" in body) || body.size !== file.size ||
+			!("replayed" in body) || typeof body.replayed !== "boolean"
+		) {
+			throw new ApiError(502, {
+				error: "The attachment upload response could not be confirmed.",
+			});
+		}
+		return body as {
+			uploadId: string;
+			filename: string;
+			mimetype: string;
+			size: number;
+			replayed: boolean;
+		};
+	},
 	listMailboxAttachments: (
 		mailboxId: string,
 		input: MailboxAttachmentListRequest,

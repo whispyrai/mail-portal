@@ -59,7 +59,6 @@
 		"test:playwright:email-body": "node scripts/verify-email-body-playwright.mjs",
 		"pretest:playwright:email-list-errors": "npm run test:playwright:install",
 		"test:playwright:email-list-errors": "node scripts/verify-email-body-playwright.mjs --email-list-only",
-		"test:playwright:today": "node scripts/verify-email-body-playwright.mjs --today-only",
 		"pretest:playwright:polish-journey": "npm run test:playwright:install",
 		"test:playwright:polish-journey": "node scripts/verify-polish-journey-playwright.mjs",
 		"test:playwright:install": "playwright install chromium",
@@ -76,8 +75,6 @@
 		"verify:envs": "npm run verify:env:whispyr && npm run verify:env:wiser && npm run verify:env:marquista && npm run verify:env:1997visuals"
 	},
 	"dependencies": {
-		"@ai-sdk/react": "^3.0.118",
-		"@cloudflare/ai-chat": "^0.1.8",
 		"@cloudflare/kumo": "^1.13.0",
 		"@cloudflare/workers-oauth-provider": "^0.7.0",
 		"@phosphor-icons/react": "^2.1.10",
@@ -94,7 +91,6 @@
 		"@tiptap/starter-kit": "3.20.2",
 		"@zone-eu/mailsplit": "5.4.14",
 		"agents": "^0.7.6",
-		"ai": "^6.0.116",
 		"aws4fetch": "^1.0.20",
 		"dompurify": "^3.4.11",
 		"drizzle-orm": "^0.45.2",

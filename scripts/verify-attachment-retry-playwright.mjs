@@ -657,27 +657,12 @@ async function verifyBulk({ context, baseUrl, name }) {
 		await row.getByRole("button", { name: "Remove" }).waitFor();
 		await page.waitForFunction(() => !document.body.innerText.includes("Uploading…"));
 		assert.equal(await send.isDisabled(), true);
-		const failureText = (await row.innerText()).replace(filename, "").replace("Remove", "").trim();
 		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-failure.png`), fullPage: true });
 		const retry = row.getByRole("button", { name: /Retry/u });
-		const hasRetry = (await retry.count()) > 0;
-		expectProduct(hasRetry, `${name}: Bulk Send shows "${failureText}" for a file whose upload response was lost and offers only Remove; there is no Retry (useAttachments.retryAttachment is not wired in app/routes/bulk-send.tsx), so the same upload cannot be recovered`);
-		let uploadId;
-		if (hasRetry) {
-			await retry.click();
-			await retry.waitFor({ state: "hidden" });
-			uploadId = await assertRetryIdentity(requests, bytes);
-		} else {
-			// Without Retry the only path is Remove and attach again, which mints a new upload.
-			await row.getByRole("button", { name: "Remove" }).click();
-			await row.waitFor({ state: "hidden" });
-			await page.getByLabel("Attachments", { exact: true }).setInputFiles({ name: filename, mimeType: "application/pdf", buffer: bytes });
-			await page.waitForFunction(() => !document.body.innerText.includes("Uploading…"));
-			assert.equal(requests.length, 2);
-			assert.equal(requests[1].upstreamStatus, 201);
-			uploadId = requests[1].responseJson.uploadId;
-		}
-		assert.equal(await send.isEnabled(), true);
+		await retry.waitFor();
+		await retry.click();
+		await send.click({ trial: true });
+		const uploadId = await assertRetryIdentity(requests, bytes);
 		const reserveRequestPromise = page.waitForRequest((request) => request.method() === "POST" && /\/bulk\/operations\/[^/]+\/reserve$/.test(new URL(request.url()).pathname));
 		await send.click();
 		const confirm = page.getByRole("alertdialog").filter({ hasText: "Send 1 Email?" });
@@ -1016,7 +1001,7 @@ async function main() {
 		throwIfInterrupted();
 		serverProcess = spawn(
 			"npm",
-			["exec", "--", "react-router", "dev", "--host", "127.0.0.1", "--port", String(port)],
+			["exec", "--", "react-router", "dev", "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
 			{
 				cwd: root,
 				env: localEnvironment({

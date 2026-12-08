@@ -17,7 +17,8 @@ import { mailApi } from "../../shared/mail-api.ts";
 import { updateEmailFailureTitle } from "~/lib/conversation-actions";
 import { useCallback, useSyncExternalStore } from "react";
 import { countDeliveriesNeedingAttention } from "~/lib/send-outcome";
-import api, { ApiError } from "~/services/api";
+import api from "~/services/api";
+import { ApiError } from "~/services/api-request";
 import type { Email, OutboundDelivery } from "~/types";
 import {
   type BatchTriageCommand,

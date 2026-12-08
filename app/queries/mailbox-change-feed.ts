@@ -15,7 +15,6 @@ export function mailboxChangeCursorStorageKey(mailboxId: string): string {
 type InvalidatedQueryRoot =
 	| "attachments"
 	| "automations"
-	| "conversation-activity"
 	| "emails"
 	| "folders"
 	| "labels"
@@ -28,7 +27,6 @@ type InvalidatedQueryRoot =
 const INVALIDATED_ROOTS_BY_RESOURCE: Record<MailboxChange["resource"], readonly InvalidatedQueryRoot[]> = {
 	message: [
 		"attachments",
-		"conversation-activity",
 		"emails",
 		"folders",
 		"people",
@@ -38,7 +36,6 @@ const INVALIDATED_ROOTS_BY_RESOURCE: Record<MailboxChange["resource"], readonly 
 	],
 	attachment: [
 		"attachments",
-		"conversation-activity",
 		"emails",
 		"people",
 		"saved-view-results",
@@ -46,9 +43,9 @@ const INVALIDATED_ROOTS_BY_RESOURCE: Record<MailboxChange["resource"], readonly 
 	],
 	folder: ["attachments", "emails", "folders", "saved-view-results", "search"],
 	label: ["emails", "labels", "saved-view-results", "search"],
-	message_label: ["conversation-activity", "emails", "saved-view-results", "search"],
-	delivery: ["conversation-activity", "emails", "outbound"],
-	delivery_attempt: ["conversation-activity", "emails", "outbound"],
+	message_label: ["emails", "saved-view-results", "search"],
+	delivery: ["emails", "outbound"],
+	delivery_attempt: ["emails", "outbound"],
 	automation_rule: ["automations"],
 	automation_run: ["automations"],
 };

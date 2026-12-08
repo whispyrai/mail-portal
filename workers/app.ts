@@ -6,7 +6,6 @@
 // Access gate with hand-rolled email+password sessions and per-mailbox / role
 // authorization (locked-decisions D-20..25, D-62..64).
 
-import { routeAgentRequest } from "agents";
 import { Hono, type Context } from "hono";
 import { createRequestHandler } from "react-router";
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
@@ -57,11 +56,8 @@ import {
   type SessionClaims,
 } from "./lib/auth";
 import {
-  agentMailboxFromPath,
-  isAcceptedAgentWebSocket,
   resolveLiveSessionUser,
 } from "./lib/live-session.ts";
-import { hasExactLiveMailboxAccess } from "./lib/live-mailbox-authorization.ts";
 import { handleSesEvent } from "./routes/ses-events";
 import {
   credentialRecoveryPage,
@@ -84,7 +80,6 @@ import { raiseAlert, sweepAdminAlerts } from "./lib/admin-alerts.ts";
 import type { Env } from "./types";
 
 export { MailboxDO } from "./durableObject";
-export { EmailAgent } from "./agent";
 export { EmailMCP } from "./mcp";
 
 declare module "react-router" {
@@ -127,11 +122,11 @@ function isAppHost(host: string): boolean {
 
 /** Paths that never require a session: auth pages and static assets. */
 function isPublicPath(path: string): boolean {
-  // API and agent routes are ALWAYS session-gated. Never treat them as public:
+  // API routes are ALWAYS session-gated. Never treat them as public:
   // a mailbox id in the path is an email address ending in ".com", which would
   // otherwise match the static-asset extension heuristic below and silently skip
   // auth, leaving requireMailbox with no session and returning 401.
-  if (path.startsWith("/api/") || path.startsWith("/agents/")) return false;
+  if (path.startsWith("/api/")) return false;
   return (
     path === "/login" ||
     path === "/login/passkey" ||
@@ -185,7 +180,7 @@ app.use("*", async (c, next) => {
   const returnTo =
     c.req.method === "GET" ? safeReturnTo(path + url.search) : null;
   const respondUnauthorized = () =>
-    path.startsWith("/api/") || path.startsWith("/agents/")
+    path.startsWith("/api/")
       ? c.json({ error: "Unauthorized" }, 401)
       : c.redirect(
           returnTo && returnTo !== "/"
@@ -213,13 +208,6 @@ app.use("*", async (c, next) => {
   c.set("session", liveClaims);
 
   await next();
-  if (
-    isAcceptedAgentWebSocket(
-      path,
-      c.req.header("upgrade"),
-      c.res.status,
-    )
-  ) return;
   // Sliding renewal, set once the response exists: a page is a raw Response,
   // which drops any header staged before its handler ran.
   if (shouldRenewSession(liveClaims.exp, Math.floor(Date.now() / 1000))) {
@@ -246,24 +234,6 @@ app.use("*", async (c, next) => {
           : c.text("Unauthorized", 401),
       );
       return;
-    }
-    if (path.startsWith("/agents/")) {
-      const agentMailbox = agentMailboxFromPath(path);
-      if (
-        !agentMailbox ||
-        !(await hasExactLiveMailboxAccess(
-          c.env,
-          agentMailbox,
-          liveClaims.sub,
-          liveClaims.sessionVersion,
-        ))
-      ) {
-        replaceWithPrivateResponse(
-          c,
-          c.json({ error: "Forbidden" }, 403),
-        );
-        return;
-      }
     }
   } catch (error) {
     console.error("[auth] live session check failed", {
@@ -297,57 +267,6 @@ app.route("/admin", adminApp);
 
 // ── API routes (per-mailbox authz enforced in requireMailbox) ──
 app.route("/", apiApp);
-
-// ── Agent WebSocket routing, scoped to the caller's mailbox ──
-app.all("/agents/*", async (c) => {
-  const session = c.get("session");
-  // Agent instances are named by mailbox address: /agents/<class>/<name>/...
-  const agentName = agentMailboxFromPath(new URL(c.req.url).pathname) ?? "";
-  if (
-    !session ||
-    !agentName ||
-    !(await hasExactLiveMailboxAccess(
-      c.env,
-      agentName,
-      session.sub,
-      session.sessionVersion,
-    ))
-  ) {
-    return c.json({ error: "Forbidden" }, 403);
-  }
-  const headers = new Headers(c.req.raw.headers);
-  headers.set("X-Mail-Actor-User-Id", session.sub);
-  headers.set("X-Mail-Actor-Email", session.email);
-  headers.set("X-Mail-Actor-Session-Version", String(session.sessionVersion ?? 1));
-  const agentRequest = new Request(c.req.raw, { headers });
-  const response = await routeAgentRequest(agentRequest, c.env, {
-    // Per Cloudflare Agents' connection lifecycle, this runs immediately before
-    // the Durable Object accepts the WebSocket. The DO also guards every frame.
-    onBeforeConnect: async () => {
-      try {
-        const currentUser = await resolveLiveSessionUser(c.env, session);
-        if (
-          !currentUser ||
-          !(await hasExactLiveMailboxAccess(
-            c.env,
-            agentName,
-            session.sub,
-            session.sessionVersion,
-          ))
-        ) {
-          return Response.json({ error: "Forbidden" }, { status: 403 });
-        }
-      } catch {
-        return Response.json(
-          { error: "Authorization unavailable" },
-          { status: 500 },
-        );
-      }
-    },
-  });
-  if (response) return response;
-  return c.text("Agent not found", 404);
-});
 
 // ── Catch-all: apex landing page, otherwise the React SPA ──
 app.all("*", (c) => {

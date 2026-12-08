@@ -10,7 +10,7 @@ import {
 	resolveMailboxChangeFeedStorage,
 } from "~/queries/mailbox-change-feed";
 import { useMailbox } from "~/queries/mailboxes";
-import { ApiError } from "~/services/api";
+import { ApiError } from "~/services/api-request";
 
 function isSupportingAccessRevoked(error: unknown): boolean {
 	return error instanceof ApiError && error.status === 403;

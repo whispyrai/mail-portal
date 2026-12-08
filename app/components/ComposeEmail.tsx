@@ -94,9 +94,18 @@ function ComposeChrome({
     </div>
   );
 
+  function closeFromEditor(event: ReactKeyboardEvent<HTMLElement>) {
+    if (
+      event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing ||
+      closeDisabled || !(event.target instanceof HTMLElement) || !event.target.isContentEditable
+    ) return;
+    event.preventDefault();
+    onRequestClose();
+  }
+
   if (variant === "inline" && inlineHost) {
     return createPortal(
-      <section ref={surfaceRef} aria-label={title} onKeyDown={onKeyDown} className="border-t border-kumo-line bg-kumo-base">
+      <section ref={surfaceRef} data-compose-surface aria-label={title} onKeyDownCapture={closeFromEditor} onKeyDown={onKeyDown} className="border-t border-kumo-line bg-kumo-base">
         {header}
         {children}
       </section>,
@@ -108,9 +117,11 @@ function ComposeChrome({
   return (
     <section
       ref={surfaceRef}
+      data-compose-surface
       aria-label={title}
+      onKeyDownCapture={closeFromEditor}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented && !closeDisabled) onRequestClose();
+        if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && !closeDisabled) onRequestClose();
         onKeyDown(event);
       }}
       className="fixed inset-x-0 top-14 bottom-0 flex min-w-0 flex-col overflow-hidden bg-kumo-base shadow-xl sm:inset-x-auto sm:top-auto sm:end-4 sm:h-[min(40rem,calc(100dvh-5rem))] sm:w-[min(38rem,calc(100vw-2rem))] sm:rounded-t-lg sm:border sm:border-b-0 sm:border-kumo-line"
@@ -370,7 +381,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   // The docked panel takes Escape on its section; the inline card owns its own.
   // Nested overlays (combobox, menus) mark the event handled before it reaches here.
   const handleInlineKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (!isInline || event.key !== "Escape" || event.defaultPrevented) return;
+    if (!isInline || event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (isSending || isResolvingClose) return;
     event.preventDefault();
     void requestClose();

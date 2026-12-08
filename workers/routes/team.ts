@@ -12,7 +12,6 @@ import {
 	provisionAccount,
 	type ProvisionAccountInput,
 } from "../lib/account-provisioning.ts";
-import { requireAgentConnectionReconciliation } from "../lib/agent-connection-revocation-outbox.ts";
 import { hashPassword, type SessionClaims } from "../lib/auth.ts";
 import {
 	isAddressInConfiguredMailDomains,
@@ -37,7 +36,6 @@ export type TeamDependencies = {
 	mailboxName: (env: Env, address: string) => Promise<string | null>;
 	addressTaken: (env: Env, address: string) => Promise<boolean>;
 	provisionAccount: (env: Env, input: ProvisionAccountInput) => Promise<User>;
-	reconcileAgentConnections: (env: Env, userId: string) => Promise<void>;
 	lifecycle: (env: Env) => {
 		deactivate(userId: string): Promise<unknown>;
 		activate(userId: string): Promise<void>;
@@ -73,8 +71,6 @@ const productionDependencies: TeamDependencies = {
 		return Boolean(user || mailbox);
 	},
 	provisionAccount,
-	reconcileAgentConnections: (env, userId) =>
-		requireAgentConnectionReconciliation(env, { userId, scope: "ACTOR" }),
 	lifecycle: (env) => accountLifecycle(env),
 };
 
@@ -144,7 +140,6 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 		if (!user) return fail(c, 404, "NOT_FOUND", "Person not found");
 		const { hash, salt } = await hashPassword(parsed.data.password, c.env.JWT_SECRET);
 		await setUserPassword(c.env, user.id, hash, salt);
-		await deps.reconcileAgentConnections(c.env, user.id);
 		return c.body(null, 204);
 	});
 

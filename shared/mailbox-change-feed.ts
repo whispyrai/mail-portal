@@ -125,39 +125,6 @@ export function validateNormalizedMailboxChangeQuery(
 	};
 }
 
-function one(params: URLSearchParams, key: string): string | null {
-	const values = params.getAll(key);
-	if (values.length > 1) {
-		throw new MailboxChangeQueryError(`${key} cannot be repeated`);
-	}
-	return values[0] ?? null;
-}
-
-export function normalizeMailboxChangeQuery(
-	params: URLSearchParams,
-): NormalizedMailboxChangeQuery {
-	for (const key of params.keys()) {
-		if (key !== "after" && key !== "limit") {
-			throw new MailboxChangeQueryError(`Unsupported mailbox change query parameter: ${key}`);
-		}
-	}
-	const rawLimit = one(params, "limit");
-	if (rawLimit !== null && !/^[1-9]\d*$/.test(rawLimit)) {
-		throw new MailboxChangeQueryError("limit must be a whole number from 1 through 100");
-	}
-	const limit = rawLimit === null
-		? MAILBOX_CHANGE_LIMITS.defaultPageSize
-		: Number(rawLimit);
-	if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAILBOX_CHANGE_LIMITS.maxPageSize) {
-		throw new MailboxChangeQueryError("limit must be a whole number from 1 through 100");
-	}
-	const rawAfter = one(params, "after");
-	return validateNormalizedMailboxChangeQuery({
-		after: rawAfter === null ? null : decodeMailboxChangeCursor(rawAfter),
-		limit,
-	});
-}
-
 function invalidPage(): never {
 	throw new MailboxChangeQueryError("Mailbox change page is invalid");
 }

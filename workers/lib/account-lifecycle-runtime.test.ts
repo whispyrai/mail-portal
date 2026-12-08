@@ -84,6 +84,7 @@ test("D1 deactivation stays revoked after reactivation and purges every mailbox 
     "0010_create_agent_connection_revocations.sql",
     "0012_create_credential_recovery_jobs.sql",
     "0013_revoke_admin_agent_connections.sql",
+    "0019_drop_agent_connection_revocations.sql",
   ]) {
     db.exec(
       readFileSync(
@@ -133,7 +134,6 @@ test("D1 deactivation stays revoked after reactivation and purges every mailbox 
   ).run();
 
   const purged: string[] = [];
-  const disconnected: string[] = [];
   const env = {
     DB: d1(db),
     JWT_SECRET: "test-secret",
@@ -150,9 +150,8 @@ test("D1 deactivation stays revoked after reactivation and purges every mailbox 
       },
     },
   } as unknown as Env;
-  const lifecycle = accountLifecycle(env, async (mailboxId, userId) => {
-    disconnected.push(`${mailboxId}:${userId}`);
-  });
+
+  const lifecycle = accountLifecycle(env);
   await lifecycle.deactivate("usr_member");
   await lifecycle.activate("usr_member");
 
@@ -195,16 +194,6 @@ test("D1 deactivation stays revoked after reactivation and purges every mailbox 
     "member@wiserchat.ai:usr_member",
     "team@wiserchat.ai:usr_member",
   ]);
-  assert.deepEqual(disconnected.sort(), [
-    "member@wiserchat.ai:usr_member",
-    "team@wiserchat.ai:usr_member",
-  ]);
-  assert.equal(
-    db.prepare(
-      "SELECT COUNT(*) AS count FROM agent_connection_revocations",
-    ).get()!.count,
-    3,
-  );
   assert.equal(
     db
       .prepare(
@@ -227,6 +216,7 @@ test("deactivating an administrator cleans up every active mailbox they could re
     "0010_create_agent_connection_revocations.sql",
     "0012_create_credential_recovery_jobs.sql",
     "0013_revoke_admin_agent_connections.sql",
+    "0019_drop_agent_connection_revocations.sql",
   ]) {
     db.exec(
       readFileSync(
@@ -257,7 +247,6 @@ test("deactivating an administrator cleans up every active mailbox they could re
   ).run();
 
   const purged: string[] = [];
-  const disconnected: string[] = [];
   const env = {
     DB: d1(db),
     JWT_SECRET: "test-secret",
@@ -274,34 +263,15 @@ test("deactivating an administrator cleans up every active mailbox they could re
       },
     },
   } as unknown as Env;
-  const lifecycle = accountLifecycle(env, async (mailboxId, userId) => {
-    disconnected.push(`${mailboxId}:${userId}`);
-  });
+
+  const lifecycle = accountLifecycle(env);
   await lifecycle.deactivate("usr_admin");
 
-  assert.deepEqual(disconnected.sort(), [
-    "admin@wiserchat.ai:usr_admin",
-    "member@wiserchat.ai:usr_admin",
-    "team@wiserchat.ai:usr_admin",
-  ]);
   assert.deepEqual(purged.sort(), [
     "admin@wiserchat.ai:usr_admin",
     "member@wiserchat.ai:usr_admin",
     "team@wiserchat.ai:usr_admin",
   ]);
-  // The durable outbox saw the same reach, without duplicating the mailbox the
-  // administrator also owns.
-  assert.deepEqual(
-    db
-      .prepare(
-        `SELECT mailbox_id FROM agent_connection_revocations
-         WHERE scope = 'ACTOR' AND user_id = 'usr_admin'
-         ORDER BY mailbox_id`,
-      )
-      .all()
-      .map((row) => row.mailbox_id),
-    ["admin@wiserchat.ai", "member@wiserchat.ai", "team@wiserchat.ai"],
-  );
   db.close();
 });
 
@@ -316,6 +286,7 @@ test("a Shared Mailbox tombstone cannot be reactivated as a login account", asyn
     "0010_create_agent_connection_revocations.sql",
     "0012_create_credential_recovery_jobs.sql",
     "0013_revoke_admin_agent_connections.sql",
+    "0019_drop_agent_connection_revocations.sql",
   ]) {
     db.exec(
       readFileSync(

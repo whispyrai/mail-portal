@@ -20,7 +20,7 @@ import {
 	useDeletePushDevice,
 	usePushHealth,
 } from "~/queries/push";
-import { ApiError } from "~/services/api";
+import { ApiError } from "~/services/api-request";
 import type { PushDeviceHealth } from "~/services/push-health.ts";
 import {
 	detectPwaInstallEnvironment,

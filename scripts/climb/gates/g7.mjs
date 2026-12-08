@@ -52,8 +52,13 @@ export default {
 		const app = await ctx.privateApp(poisonBulkLane);
 		const list = (folder) => api(app.baseUrl, app.cookie, `${app.mailboxPath}/emails?folder=${folder}&threaded=true&limit=1&page=1`).then((page) => page.emails[0]);
 		await api(app.baseUrl, app.cookie, `${app.mailboxPath}/emails`, { method: "POST", body: { to: "waiting@partner.example", from: app.mailbox, subject: "G7 follow up", text: "Any news?", idempotency_key: `g7-${randomUUID()}` } });
-		let anchor;
-		while (!(anchor = await list("sent"))) await delay(500);
+		const anchorDeadline = Date.now() + ALLOWED_MS;
+		let anchor = await list("sent");
+		while (!anchor && Date.now() < anchorDeadline) {
+			await delay(500);
+			anchor = await list("sent");
+		}
+		if (!anchor) throw new Error("G7 setup send never reached Sent");
 		const snoozed = await list("inbox");
 		const due = new Date(Date.now() + LEAD_MS).toISOString();
 		const later = (row, onlyIfNoReply) => api(app.baseUrl, app.cookie, `${app.mailboxPath}/later`, { method: "POST", body: { conversationId: row.conversation_id, emailId: row.id, folderId: row.folder_id, until: due, onlyIfNoReply } });

@@ -15,7 +15,7 @@ import {
   canonicalCollapsedCreateName,
   CreateOperationIdentity,
 } from "~/lib/create-operation-identity";
-import { ApiError } from "~/services/api";
+import { ApiError } from "~/services/api-request";
 
 const COLORS: LabelColor[] = ["gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 

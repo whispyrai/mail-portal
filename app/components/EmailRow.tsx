@@ -10,9 +10,8 @@ import {
 	StarIcon,
 	TrashIcon,
 } from "@phosphor-icons/react";
-import { memo, type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { lazy, memo, Suspense, type PointerEvent, type ReactNode, useRef, useState } from "react";
 import { Folders } from "shared/folders";
-import LaterDialog from "~/components/LaterDialog";
 import { Moment } from "~/components/ui/Moment";
 import { Initials, PersonChip } from "~/components/ui/PersonChip";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
@@ -23,6 +22,8 @@ import { triageTarget, useRestoreEmail, useSetConversationRead, useTriage, useUp
 import { useConversationPresence } from "~/queries/presence";
 import type { Email } from "~/types";
 import type { AiLabel } from "../../shared/conversation";
+
+const LaterDialog = lazy(() => import("~/components/LaterDialog"));
 
 const AI_LABEL: Record<AiLabel, string> = { needs_reply: "Needs Reply", waiting: "Waiting", fyi: "FYI" };
 const SWIPE_COMMIT = 0.3;
@@ -139,6 +140,7 @@ function EmailRow({
 		actions.restore && { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => restore.mutate({ mailboxId, id: email.id }) },
 	].filter(Boolean) as RowAction[];
 	const menu = [...quick, ...(menuExtra ?? [])];
+	const hoverActions = trailing ? [] : quick.filter(({ key }) => key !== "trash" && key !== "restore");
 
 	return (
 		<div
@@ -173,7 +175,7 @@ function EmailRow({
 						{email.sender
 							? <PersonChip name={sender.text} address={email.sender} mailboxId={mailboxId} withInitials={false} className={`text-sm ${unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} />
 							: <span dir="auto" className="truncate text-sm text-kumo-strong">{highlight(sender.text)}</span>}
-						{count > 1 && <span className="shrink-0 text-xs text-kumo-subtle">{count}</span>}
+						{count > 1 && <span aria-label={`${count} messages`} className="shrink-0 text-xs text-kumo-subtle">{count}</span>}
 						{handled && <span className="min-w-0 shrink-[2] truncate text-xs text-kumo-subtle">· {handled}</span>}
 					</span>
 				<button
@@ -202,14 +204,14 @@ function EmailRow({
 				</div>
 				{action}
 				<div className="relative flex shrink-0 flex-col items-end gap-1 self-stretch justify-center bg-inherit">
-					<span className="flex items-center gap-1.5 text-xs text-kumo-subtle pointer-fine:group-hover:invisible pointer-fine:group-focus-within:invisible">
-						{email.has_attachments && <PaperclipIcon size={14} aria-label="Has attachments" />}
+					<span className={`flex items-center gap-1.5 text-xs text-kumo-subtle ${hoverActions.length ? "pointer-fine:group-hover:invisible pointer-fine:group-focus-within:invisible" : ""}`}>
+						{email.has_attachments && <PaperclipIcon size={14} role="img" aria-label="Has attachments" />}
 						{email.starred && <StarIcon size={14} weight="fill" className="text-kumo-warning" aria-label="Starred" />}
 						{trailing ?? <Moment date={new Date(email.date)} short={formatListDate(email.date)} className={unread ? "font-semibold text-kumo-default" : ""} />}
 					</span>
-					{quick.length > 0 && (
+					{hoverActions.length > 0 && (
 						<div className="absolute inset-y-0 end-0 hidden items-center gap-0.5 bg-inherit ps-1 pointer-fine:group-hover:flex pointer-fine:group-focus-within:flex">
-							{quick.filter((action) => action.key !== "trash" && action.key !== "restore").map((action) => (
+							{hoverActions.map((action) => (
 								<Tooltip key={action.key} content={action.hint ? `${action.label} (${action.hint})` : action.label} asChild>
 									<Button variant="ghost" shape="square" size="sm" tabIndex={-1} icon={action.icon} aria-label={action.label} onClick={action.run} />
 								</Tooltip>
@@ -253,7 +255,7 @@ function EmailRow({
 						</DropdownMenu>
 					))}
 			</div>
-			{laterOpen && <LaterDialog mailboxId={mailboxId} target={target} open onOpenChange={setLaterOpen} onDone={folderId === Folders.SENT ? undefined : onLeave} />}
+			{laterOpen && <Suspense><LaterDialog mailboxId={mailboxId} target={target} open onOpenChange={setLaterOpen} onDone={folderId === Folders.SENT ? undefined : onLeave} /></Suspense>}
 		</div>
 	);
 }

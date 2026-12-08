@@ -4,7 +4,6 @@ import {
 	MailboxChangeQueryError,
 	decodeMailboxChangeCursor,
 	encodeMailboxChangeCursor,
-	normalizeMailboxChangeQuery,
 	validateMailboxChangePage,
 	validateNormalizedMailboxChangeQuery,
 } from "../../shared/mailbox-change-feed.ts";
@@ -72,33 +71,6 @@ test("public mailbox change pages have exact keys, closed values, and strictly a
 		})) },
 	]) {
 		assert.throws(() => validateMailboxChangePage(invalid, 7));
-	}
-});
-
-test("mailbox change query accepts one cursor and a bounded limit and rejects every extra shape", () => {
-	assert.deepEqual(normalizeMailboxChangeQuery(new URLSearchParams()), {
-		after: null,
-		limit: 100,
-	});
-	assert.deepEqual(
-		normalizeMailboxChangeQuery(
-			new URLSearchParams({ after: encodeMailboxChangeCursor(7), limit: "25" }),
-		),
-		{ after: 7, limit: 25 },
-	);
-	for (const query of [
-		"?unknown=true",
-		"?after=a&after=b",
-		"?limit=1&limit=2",
-		"?limit=0",
-		"?limit=101",
-		"?limit=1.5",
-		"?limit=01",
-	]) {
-		assert.throws(
-			() => normalizeMailboxChangeQuery(new URL(`https://mail.example${query}`).searchParams),
-			(error) => error instanceof MailboxChangeQueryError,
-		);
 	}
 });
 
