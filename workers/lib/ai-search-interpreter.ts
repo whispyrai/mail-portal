@@ -50,6 +50,26 @@ export type ParsedAiSearchInterpreterModelOutput = {
 };
 
 const encoder = new TextEncoder();
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august",
+	"september", "october", "november", "december"];
+const FILE_QUERY = new RegExp(`^(.+?)\\s+(pdf|docx|xlsx|pptx)\\s+(?:from|in)\\s+(?:(early|late)\\s+)?(${MONTHS.join("|")})(?:\\s+(20\\d{2}))?$`, "i");
+
+export function interpretDatedFileQuery(query: string, localDate: string): AiSearchFilters | null {
+	const match = FILE_QUERY.exec(query.trim().replace(/^(?:please +)?(?:find|show(?: me)?) +(?:the +)?/i, ""));
+	if (!match) return null;
+	const [, text, extension, part, month, statedYear] = match;
+	const monthIndex = MONTHS.indexOf(month!.toLowerCase());
+	const [currentYear, currentMonth] = localDate.split("-").map(Number);
+	if (!currentYear || !currentMonth) return null;
+	const year = statedYear ? Number(statedYear) : currentYear - Number(monthIndex + 1 > currentMonth);
+	const end = new Date(Date.UTC(year, monthIndex + (part?.toLowerCase() === "early" ? 0 : 1), part?.toLowerCase() === "early" ? 11 : 1));
+	return parseAiSearchFilters({
+		terms: [...new Set(text!.normalize("NFC").match(/[\p{L}\p{N}]+/gu) ?? [])].slice(0, AI_SEARCH_INTERPRETER_LIMITS.modelValuesPerField), phrases: [], from: [], to: [], subject: [],
+		filename: [`.${extension!.toLowerCase()}`], folders: [], isRead: null, isStarred: null, hasAttachment: true,
+		after: new Date(Date.UTC(year, monthIndex, part?.toLowerCase() === "late" ? 21 : 1)).toISOString().slice(0, 10),
+		before: end.toISOString().slice(0, 10),
+	});
+}
 const ACTIVE_MARKUP =
 	/<\/?[a-z][^>\n]*>|(?:^|\s)[#*_`]{1,3}\S|(?:^|\n)\s{0,3}(?:[-+*]\s|\d+\.\s|>\s|```|~~~)|\[[^\]\n]+\]\([^\)\n]+\)/im;
 
@@ -420,7 +440,7 @@ function completeSearchModelFilters(value: unknown) {
 export function isPlainLanguageMailSearch(query: string) {
 	const text = query.trim();
 	if (/\b(?:from|to|cc|bcc|subject|has|is|after|before|folder|label|filename):/i.test(text)) return false;
-	return /^(?:please\s+)?(?:find|show(?: me)?|look for|where (?:is|are)|what (?:did|was|were)|do (?:we|i) have|any|all)\b/i.test(text) ||
+	return FILE_QUERY.test(text) || /^(?:please\s+)?(?:find|show(?: me)?|look for|where (?:is|are)|what (?:did|was|were)|do (?:we|i) have|any|all)\b/i.test(text) ||
 		/\b(?:last (?:week|month|year)|(?:weeks?|months?|years?) ago|sent (?:by|from)|with (?:a |an )?attachments?)\b/i.test(text) ||
 		/^(?:فين|أين|اعرض|ابحث|وريني|دور\s+على)/u.test(text);
 }

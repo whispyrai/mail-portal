@@ -8,7 +8,7 @@ const domainOf = (address: string) => normalizedAddress(address).split("@")[1] ?
 function Person({ address, outside }: { address: string; outside: boolean }) {
 	const name = recipientName(address);
 	return (
-		<span className="whitespace-nowrap">
+		<span className="[overflow-wrap:anywhere]">
 			{name ? <span dir="auto">{name}</span> : <span dir="ltr">{address}</span>}
 			{outside && <span className="text-kumo-warning"> (outside)</span>}
 		</span>

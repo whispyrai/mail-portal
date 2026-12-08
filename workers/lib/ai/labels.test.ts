@@ -33,18 +33,30 @@ async function world(responses: string[]) {
 
 test("live People mail is labelled by the alarm; imports and Updates never pay for a label", async () => {
 	const w = await world(["needs_reply\nThey asked for a demo slot.", "waiting\nWe asked them to confirm."]);
-	w.insert({ id: "in1", folder_id: "inbox", thread_id: "t1", sender: "lead@prospect.example", subject: "Demo?", body: "<p>Can we book a demo?</p>", date: "2026-01-01", recipient_memory_origin: "live_inbound" });
+	w.insert({ id: "in1", folder_id: "inbox", thread_id: "t1", sender: "lead@prospect.example", subject: "Demo", body: "<p>Monday is open.</p>", date: "2026-01-01", recipient_memory_origin: "live_inbound" });
 	w.insert({ id: "old", folder_id: "inbox", thread_id: "t2", sender: "lead@prospect.example", subject: "Old", body: "Hello", date: "2025-01-01", recipient_memory_origin: "admin_import" });
 	w.insert({ id: "news", folder_id: "inbox", thread_id: "t3", sender: "no-reply@shop.example", subject: "Sale", body: "Sale", date: "2026-01-01", recipient_memory_origin: "live_inbound", raw_headers: "[]" });
 
 	assert.equal(await processAiLabelQueue(w.env, w.sql, "rep@whispyr.example"), false);
 	assert.equal(w.label("t1"), "needs_reply");
-	assert.equal(w.label("t2"), null);
+	assert.equal(w.label("t2"), "fyi");
 	assert.equal(w.label("t3"), null);
 	assert.equal(w.calls(), 1);
 
 	w.insert({ id: "out1", folder_id: "sent", thread_id: "t1", sender: "rep@whispyr.example", subject: "Re: Demo?", body: "Does Tuesday work?", date: "2026-01-02", recipient_memory_origin: "accepted_outbound" });
 	assert.equal(await processAiLabelQueue(w.env, w.sql, "rep@whispyr.example"), false);
 	assert.equal(w.label("t1"), "waiting");
-	assert.equal(w.calls(), 2);
+	assert.equal(w.calls(), 1);
+});
+
+test("historical automation goes to Updates while imported buyer questions get Needs Reply", async () => {
+	const w = await world([]);
+	w.insert({ id: "1", folder_id: "inbox", thread_id: "reminder", sender: "projects@whispyrcrm.com",
+		subject: "Don’t forget to check in", date: "2026-01-01", recipient_memory_origin: "admin_import" });
+	w.insert({ id: "2", folder_id: "inbox", thread_id: "buyer", sender: "buyer@example.com",
+		subject: "مساء الخير", body: "ممكن تفاصيل الشقة؟", date: "2026-01-01", recipient_memory_origin: "admin_import" });
+	assert.equal(w.label("reminder"), null);
+	assert.equal(w.sql.exec<{category: string}>("SELECT category FROM conversations WHERE id='reminder'").one().category, "updates");
+	assert.equal(w.label("buyer"), "needs_reply");
+	assert.equal(w.calls(), 0);
 });

@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
-import { MailPage, MoreRows } from "~/components/global/MailPage";
+import { Navigate, useSearchParams } from "react-router";
+import { MailListPage, MoreRows } from "~/components/global/MailPage";
 import { asEmail, CrossMailboxRow } from "~/components/global/CrossMailboxRow";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
@@ -8,6 +8,8 @@ import { handledToday, useRowOverrides } from "~/queries/emails";
 import { mailApi } from "../../shared/mail-api";
 import { InboxZero } from "./inbox-zero";
 import { EmptyState } from "~/components/ui/EmptyState";
+import { useMailboxes } from "~/queries/mailboxes";
+import { mailboxPath } from "~/lib/mail-path";
 import { TrayIcon } from "@phosphor-icons/react";
 
 const tabs = [{ value: "people", label: "People" }, { value: "updates", label: "Updates" }];
@@ -15,7 +17,10 @@ const tabs = [{ value: "people", label: "People" }, { value: "updates", label: "
 export default function AllInboxes() {
 	const [params, setParams] = useSearchParams();
 	const tab = params.get("tab") === "updates" ? "updates" : "people";
+	const { data: mailboxes } = useMailboxes();
+	const single = mailboxes?.length === 1 ? mailboxes[0] : null;
 	const query = useInfiniteQuery({
+		enabled: !single,
 		queryKey: ["all-inboxes", tab],
 		queryFn: ({ pageParam }) => mailApi.allInboxes({ category: tab, cursor: pageParam }),
 		initialPageParam: null as string | null,
@@ -27,17 +32,18 @@ export default function AllInboxes() {
 		return email ? [{ row, email }] : [];
 	});
 	const counts = query.data?.pages[0]?.counts;
-	return <MailPage title="All Inboxes" tabs={tabs.map((item) => {
+	if (single) return <Navigate to={mailboxPath(single.id)} replace />;
+	return <MailListPage title="All Inboxes" tabs={tabs.map((item) => {
 		const unread = counts?.[item.value === "updates" ? "updates" : "people"].unread;
 		return { ...item, label: unread ? `${item.label} · ${unread} unread` : item.label };
 	})} active={tab} onTab={(next) => setParams(next === "updates" ? { tab: next } : {})}>
 		{query.isPending ? <SkeletonRows /> : query.isError && !query.data ? <ErrorState title="All Inboxes Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} /> : !rows.length
 			? tab === "people" ? <InboxZero handled={handledToday()} /> : <EmptyState title="You Are Caught Up" description="Newsletters, receipts, and notifications land here." icon={<TrayIcon size={20} />} />
 			: <div role="list" aria-label="All Inboxes conversations">
-				{rows.map(({ row, email }) => <CrossMailboxRow key={`${row.mailboxId}:${row.conversation_id}`} email={email} mailboxId={row.mailboxId} folderId={row.folder_id} />)}
+				{rows.map(({ row, email }) => <CrossMailboxRow key={`${row.mailboxId}:${row.conversation_id}`} email={email} showMailbox mailboxId={row.mailboxId} folderId={row.folder_id} />)}
 			</div>}
 		{query.isFetchNextPageError && <ErrorState title="More Conversations Could Not Load" onRetry={() => void query.fetchNextPage()} />}
 		{query.isFetchingNextPage && <SkeletonRows count={3} label="Loading more conversations" />}
 		<MoreRows enabled={query.hasNextPage && !query.isFetching && !query.isFetchNextPageError} load={() => void query.fetchNextPage()} />
-	</MailPage>;
+	</MailListPage>;
 }

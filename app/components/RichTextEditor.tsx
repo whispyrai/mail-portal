@@ -2,10 +2,12 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { Button, Tooltip } from "@cloudflare/kumo";
+import { Button, DropdownMenu, Input, Popover, Tooltip } from "@cloudflare/kumo";
 import {
 	ArrowClockwiseIcon,
 	ArrowCounterClockwiseIcon,
+	DotsThreeIcon,
+	type Icon,
 	LinkBreakIcon,
 	LinkSimpleIcon,
 	ListBulletsIcon,
@@ -20,13 +22,11 @@ import {
 } from "@phosphor-icons/react";
 import { Color } from "@tiptap/extension-color";
 import Highlight from "@tiptap/extension-highlight";
-import LinkExtension from "@tiptap/extension-link";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
-import Underline from "@tiptap/extension-underline";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { consumeComposeEditorFileTransfer } from "~/lib/compose-file-transfer";
 import {
 	MANAGED_INLINE_IMAGE_VERSION,
@@ -75,6 +75,7 @@ export default function RichTextEditor({
 	const editorRef = useRef<Editor | null>(null);
 	const initialValueRef = useRef(value);
 	const imageInputRef = useRef<HTMLInputElement>(null);
+	const toolbarRef = useRef<HTMLDivElement>(null);
 	const previewRegistryRef = useRef<InlineImagePreviewRegistry | null>(null);
 	if (!previewRegistryRef.current) {
 		previewRegistryRef.current = new InlineImagePreviewRegistry();
@@ -119,11 +120,10 @@ export default function RichTextEditor({
 	const editor = useEditor({
 		autofocus: autoFocus ? "start" : false,
 		extensions: [
-			StarterKit,
+			// StarterKit brings Underline and Link; registering them again makes TipTap warn and doubles their shortcuts.
+			StarterKit.configure({ link: { openOnClick: false } }),
 			MailMarkedBlock,
-			Underline,
 			TextAlign.configure({ types: ["heading", "paragraph"] }),
-			LinkExtension.configure({ openOnClick: false }),
 				ManagedInlineImage.configure({
 					inline: true,
 					previewRegistry,
@@ -147,7 +147,7 @@ export default function RichTextEditor({
 			attributes: {
 				"aria-label": "Message body",
 				dir: "auto",
-				class: `prose prose-sm max-w-none focus:outline-none break-words text-base sm:text-sm ${compact ? `min-h-10 px-1 py-2 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
+				class: `prose prose-sm max-w-none focus:outline-none break-words text-base sm:text-sm ${compact ? `min-h-24 px-1 py-2 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
 			},
 		},
 		onUpdate: ({ editor }) => {
@@ -181,137 +181,86 @@ export default function RichTextEditor({
 		}
 	}, [value, editor]);
 
-	const setLink = useCallback(() => {
-		if (!editor) return;
-		const previousUrl = editor.getAttributes("link").href;
-		const url = window.prompt("URL", previousUrl);
-		if (url === null) return;
-		if (url === "") {
-			editor.chain().focus().extendMarkRange("link").unsetLink().run();
-			return;
-		}
-		editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
-	}, [editor]);
-
 	if (!editor) return null;
 
 	if (compact) return <EditorContent editor={editor} />;
 
+	const chain = () => editor.chain().focus();
+	// On a phone the strip keeps what is used most and the rest sits in More, so it never scrolls sideways.
+	const tools: Array<{ label: string; icon: Icon; active?: string; run: () => void; disabled?: boolean; phone?: boolean; groupEnd?: boolean }> = [
+		{ label: "Bold", icon: TextBIcon, active: "bold", run: () => chain().toggleBold().run(), phone: true },
+		{ label: "Italic", icon: TextItalicIcon, active: "italic", run: () => chain().toggleItalic().run(), phone: true },
+		{ label: "Underline", icon: TextUnderlineIcon, active: "underline", run: () => chain().toggleUnderline().run(), phone: true },
+		{ label: "Strikethrough", icon: TextStrikethroughIcon, active: "strike", run: () => chain().toggleStrike().run(), groupEnd: true },
+		{ label: "Bullet list", icon: ListBulletsIcon, active: "bulletList", run: () => chain().toggleBulletList().run(), phone: true },
+		{ label: "Numbered list", icon: ListNumbersIcon, active: "orderedList", run: () => chain().toggleOrderedList().run(), phone: true, groupEnd: true },
+		{ label: "Quote", icon: QuotesIcon, active: "blockquote", run: () => chain().toggleBlockquote().run() },
+		{ label: "Horizontal line", icon: MinusIcon, run: () => chain().setHorizontalRule().run() },
+		{ label: "Undo", icon: ArrowCounterClockwiseIcon, run: () => chain().undo().run(), disabled: !editor.can().undo() },
+		{ label: "Redo", icon: ArrowClockwiseIcon, run: () => chain().redo().run(), disabled: !editor.can().redo() },
+	];
+	const tool = (item: (typeof tools)[number]) => (
+		<Tooltip key={item.label} content={item.label} side="bottom" asChild>
+			<Button
+				type="button"
+				variant={item.active && editor.isActive(item.active) ? "secondary" : "ghost"}
+				shape="square"
+				size="sm"
+				icon={<item.icon size={16} />}
+				onClick={item.run}
+				disabled={item.disabled}
+				aria-label={item.label}
+				aria-pressed={item.active ? editor.isActive(item.active) : undefined}
+				className={item.phone ? undefined : "max-sm:hidden"}
+				tabIndex={-1}
+			/>
+		</Tooltip>
+	);
+	const toolbarButtons = () =>
+		[...(toolbarRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])].filter((button) => button.offsetParent !== null);
+	const walkToolbar = (event: React.KeyboardEvent<HTMLDivElement>) => {
+		const buttons = toolbarButtons();
+		const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+		if (at < 0) return;
+		const forward = getComputedStyle(event.currentTarget).direction === "rtl" ? "ArrowLeft" : "ArrowRight";
+		const backward = forward === "ArrowRight" ? "ArrowLeft" : "ArrowRight";
+		const next: number | undefined = { [forward]: at + 1, [backward]: at - 1, Home: 0, End: buttons.length - 1 }[event.key];
+		if (event.key === "Escape") {
+			event.preventDefault();
+			editor.commands.focus();
+		} else if (next !== undefined) {
+			event.preventDefault();
+			buttons[(next + buttons.length) % buttons.length]?.focus();
+		}
+	};
+	const divider = (className = "") => <div className={`mx-1 h-5 w-px shrink-0 bg-kumo-fill ${className}`} />;
+
 	return (
-		<div className="flex h-full flex-col overflow-hidden rounded-lg border border-kumo-line focus-within:ring-2 focus-within:ring-kumo-ring">
-			{/* Toolbar */}
-			<div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-kumo-line bg-kumo-recessed px-2 py-1" role="toolbar" aria-label="Message formatting">
-				{/* Text formatting */}
-				<Tooltip content="Bold" side="bottom" asChild>
-					<Button
-						variant={editor.isActive("bold") ? "secondary" : "ghost"}
-						shape="square"
-						size="sm"
-						icon={<TextBIcon size={16} />}
-						onClick={() => editor.chain().focus().toggleBold().run()}
-						aria-label="Bold"
-					/>
-				</Tooltip>
-				<Tooltip content="Italic" side="bottom" asChild>
-					<Button
-						variant={editor.isActive("italic") ? "secondary" : "ghost"}
-						shape="square"
-						size="sm"
-						icon={<TextItalicIcon size={16} />}
-						onClick={() => editor.chain().focus().toggleItalic().run()}
-						aria-label="Italic"
-					/>
-				</Tooltip>
-				<Tooltip content="Underline" side="bottom" asChild>
-					<Button
-						variant={editor.isActive("underline") ? "secondary" : "ghost"}
-						shape="square"
-						size="sm"
-						icon={<TextUnderlineIcon size={16} />}
-						onClick={() => editor.chain().focus().toggleUnderline().run()}
-						aria-label="Underline"
-					/>
-				</Tooltip>
-				<Tooltip content="Strikethrough" side="bottom" asChild>
-					<Button
-						variant={editor.isActive("strike") ? "secondary" : "ghost"}
-						shape="square"
-						size="sm"
-						icon={<TextStrikethroughIcon size={16} />}
-						onClick={() => editor.chain().focus().toggleStrike().run()}
-						aria-label="Strikethrough"
-					/>
-				</Tooltip>
-
-				<div className="mx-1 h-5 w-px bg-kumo-fill" />
-
-				{/* Lists */}
-				<Tooltip content="Bullet list" side="bottom" asChild>
-					<Button
-						variant={editor.isActive("bulletList") ? "secondary" : "ghost"}
-						shape="square"
-						size="sm"
-						icon={<ListBulletsIcon size={16} />}
-						onClick={() => editor.chain().focus().toggleBulletList().run()}
-						aria-label="Bullet list"
-					/>
-				</Tooltip>
-				<Tooltip content="Numbered list" side="bottom" asChild>
-					<Button
-						variant={editor.isActive("orderedList") ? "secondary" : "ghost"}
-						shape="square"
-						size="sm"
-						icon={<ListNumbersIcon size={16} />}
-						onClick={() => editor.chain().focus().toggleOrderedList().run()}
-						aria-label="Numbered list"
-					/>
-				</Tooltip>
-
-				<div className="mx-1 h-5 w-px bg-kumo-fill" />
-
-				{/* Block formatting */}
-				<Tooltip content="Blockquote" side="bottom" asChild>
-					<Button
-						variant={editor.isActive("blockquote") ? "secondary" : "ghost"}
-						shape="square"
-						size="sm"
-						icon={<QuotesIcon size={16} />}
-						onClick={() => editor.chain().focus().toggleBlockquote().run()}
-						aria-label="Blockquote"
-					/>
-				</Tooltip>
-				<Tooltip content="Link" side="bottom" asChild>
-					<Button
-						variant={editor.isActive("link") ? "secondary" : "ghost"}
-						shape="square"
-						size="sm"
-						icon={<LinkSimpleIcon size={16} />}
-						onClick={setLink}
-						aria-label="Link"
-					/>
-				</Tooltip>
-				{editor.isActive("link") && (
-					<Tooltip content="Remove link" side="bottom" asChild>
-						<Button
-							variant="ghost"
-							shape="square"
-							size="sm"
-							icon={<LinkBreakIcon size={16} />}
-							onClick={() => editor.chain().focus().unsetLink().run()}
-							aria-label="Remove link"
-						/>
-					</Tooltip>
-				)}
-				<Tooltip content="Horizontal rule" side="bottom" asChild>
-					<Button
-						variant="ghost"
-						shape="square"
-						size="sm"
-						icon={<MinusIcon size={16} />}
-						onClick={() => editor.chain().focus().setHorizontalRule().run()}
-						aria-label="Horizontal rule"
-					/>
-				</Tooltip>
+		<div
+			className="flex h-full flex-col overflow-hidden rounded-lg border border-kumo-line focus-within:ring-2 focus-within:ring-kumo-ring"
+			onKeyDown={(event) => {
+				if (event.altKey && event.key === "F10") {
+					event.preventDefault();
+					toolbarButtons()[0]?.focus();
+				}
+			}}
+		>
+			{/* Tab goes from Subject straight to the body; the strip is reached with Alt+F10 and walked with the arrow keys. */}
+			<div
+				ref={toolbarRef}
+				className="flex shrink-0 items-center gap-0.5 border-b border-kumo-line bg-kumo-recessed px-2 py-1"
+				role="toolbar"
+				aria-label="Message formatting"
+				aria-keyshortcuts="Alt+F10"
+				onKeyDown={walkToolbar}
+			>
+				{tools.slice(0, 6).map((item) => (
+					<span key={item.label} className="contents">
+						{tool(item)}
+						{item.groupEnd && divider(item.phone ? "" : "max-sm:hidden")}
+					</span>
+				))}
+				<LinkTool editor={editor} />
 				<Tooltip content="Insert image" side="bottom" asChild>
 					<Button
 						type="button"
@@ -322,8 +271,26 @@ export default function RichTextEditor({
 						onClick={() => imageInputRef.current?.click()}
 						aria-label="Insert image"
 						disabled={fileTransfersDisabled}
+						tabIndex={-1}
 					/>
 				</Tooltip>
+				{tools.slice(6, 8).map(tool)}
+				{divider("max-sm:hidden")}
+				{tools.slice(8).map(tool)}
+				<DropdownMenu>
+					<DropdownMenu.Trigger
+						render={
+							<Button type="button" variant="ghost" shape="square" size="sm" icon={<DotsThreeIcon size={16} weight="bold" />} aria-label="More formatting" className="sm:hidden" tabIndex={-1} />
+						}
+					/>
+					<DropdownMenu.Content side="bottom" align="end">
+						{tools.filter((item) => !item.phone).map((item) => (
+							<DropdownMenu.Item key={item.label} icon={item.icon} disabled={item.disabled} onClick={item.run}>
+								{item.label}
+							</DropdownMenu.Item>
+						))}
+					</DropdownMenu.Content>
+				</DropdownMenu>
 				<input
 					ref={imageInputRef}
 					type="file"
@@ -344,38 +311,60 @@ export default function RichTextEditor({
 						event.target.value = "";
 					}}
 				/>
-
-				<div className="mx-1 h-5 w-px bg-kumo-fill" />
-
-				{/* Undo/Redo */}
-				<Tooltip content="Undo" side="bottom" asChild>
-					<Button
-						variant="ghost"
-						shape="square"
-						size="sm"
-						icon={<ArrowCounterClockwiseIcon size={16} />}
-						onClick={() => editor.chain().focus().undo().run()}
-						disabled={!editor.can().undo()}
-						aria-label="Undo"
-					/>
-				</Tooltip>
-				<Tooltip content="Redo" side="bottom" asChild>
-					<Button
-						variant="ghost"
-						shape="square"
-						size="sm"
-						icon={<ArrowClockwiseIcon size={16} />}
-						onClick={() => editor.chain().focus().redo().run()}
-						disabled={!editor.can().redo()}
-						aria-label="Redo"
-					/>
-				</Tooltip>
 			</div>
 
-			{/* Editor content */}
 			<div className="flex-1 overflow-y-auto">
 				<EditorContent editor={editor} />
 			</div>
 		</div>
+	);
+}
+
+/** Link: the address is typed in place, beside the button, and an empty address removes the link. */
+function LinkTool({ editor }: { editor: Editor }) {
+	const [open, setOpen] = useState(false);
+	const [href, setHref] = useState("");
+	const active = editor.isActive("link");
+	const apply = () => {
+		const url = href.trim();
+		const link = editor.chain().focus().extendMarkRange("link");
+		if (url) link.setLink({ href: /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}` }).run();
+		else link.unsetLink().run();
+		setOpen(false);
+	};
+	return (
+		<Popover
+			open={open}
+			onOpenChange={(next) => {
+				if (next) setHref(editor.getAttributes("link").href ?? "");
+				setOpen(next);
+			}}
+		>
+			<Popover.Trigger asChild>
+				<Button type="button" variant={active ? "secondary" : "ghost"} shape="square" size="sm" icon={<LinkSimpleIcon size={16} />} aria-label="Link" aria-pressed={active} tabIndex={-1} />
+			</Popover.Trigger>
+			<Popover.Content side="bottom" align="start" className="w-72 p-3">
+				<form
+					className="grid gap-2"
+					onSubmit={(event) => {
+						event.preventDefault();
+						event.stopPropagation();
+						apply();
+					}}
+				>
+					<Input aria-label="Link address" placeholder="Paste or type a link" value={href} onChange={(event) => setHref(event.target.value)} autoFocus inputMode="url" className="text-base sm:text-sm" />
+					<div className="flex justify-end gap-2">
+						{active && (
+							<Button type="button" variant="ghost" size="sm" icon={<LinkBreakIcon size={16} />} onClick={() => { setHref(""); editor.chain().focus().extendMarkRange("link").unsetLink().run(); setOpen(false); }}>
+								Remove link
+							</Button>
+						)}
+						<Button type="submit" variant="primary" size="sm">
+							Apply
+						</Button>
+					</div>
+				</form>
+			</Popover.Content>
+		</Popover>
 	);
 }

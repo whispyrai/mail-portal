@@ -11,7 +11,7 @@ export function Section({ heading, description, children }: { heading: string; d
 
 export function SubmitForm({ submit, saved, label = "Save", children, cancel }: { submit(data: FormData): Promise<unknown>; saved?: string; label?: string; children: ReactNode; cancel?: () => void }) {
 	const toast = useKumoToastManager();
-	const change = useMutation({ mutationFn: submit, onSuccess: () => { if (saved) toast.add({ title: saved }); } });
+	const change = useMutation({ mutationFn: submit, onSuccess: () => { if (saved) toast.add({ title: saved, timeout: 3500 }); } });
 	const onSubmit = (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		change.mutate(new FormData(event.currentTarget));

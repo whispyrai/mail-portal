@@ -1,8 +1,8 @@
 import { Button, Dialog, Input, useKumoToastManager } from "@cloudflare/kumo";
 import { BellIcon, UsersIcon } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
-import { Navigate, useNavigate, useParams } from "react-router";
+import { useEffect, useState, type ReactNode } from "react";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { teamApi } from "../../shared/team-api";
 import type { Person, PersonRole } from "../../shared/team";
 import { MailPage } from "~/components/global/MailPage";
@@ -15,6 +15,7 @@ import { Initials } from "~/components/ui/PersonChip";
 import { RecordTable } from "~/components/ui/RecordTable";
 import { Select } from "~/components/ui/Select";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
+import { mailboxPath } from "~/lib/mail-path";
 import { useCurrentActor } from "~/queries/shell";
 import { teamSettings } from "~/queries/team-settings";
 
@@ -37,14 +38,15 @@ function AdminDialog({ title, children }: { title: string; children: ReactNode }
 
 const roles = [{ value: "AGENT", label: "Member" }, { value: "ADMIN", label: "Admin" }] as const;
 
-function AddPerson({ close }: { close(): void }) {
+function AddPerson({ close, added }: { close(): void; added(): void }) {
 	const [role, setRole] = useState<PersonRole>("AGENT");
 	const cache = useQueryClient();
 	return <AdminDialog title="Add Teammate">
-		<SubmitForm label="Add teammate" cancel={close} saved="Teammate added" submit={async (data) => {
+		<SubmitForm label="Add teammate" cancel={close} submit={async (data) => {
 			await teamApi.createPerson({ address: String(data.get("address")), name: String(data.get("name")), password: String(data.get("password")), role });
 			void cache.invalidateQueries({ queryKey: peopleKey });
 			void cache.invalidateQueries({ queryKey: ["mailboxes"] });
+			added();
 			close();
 		}}>
 			<Input name="name" label="Name" dir="auto" required />
@@ -59,7 +61,12 @@ function People({ actorEmail }: { actorEmail: string }) {
 	const people = useQuery({ queryKey: peopleKey, queryFn: teamApi.people });
 	const cache = useQueryClient();
 	const ask = useConfirm();
-	const toast = useKumoToastManager();
+	const [status, setStatus] = useState("");
+	useEffect(() => {
+		if (!status) return;
+		const timer = window.setTimeout(() => setStatus(""), 3800);
+		return () => window.clearTimeout(timer);
+	}, [status]);
 	const [add, setAdd] = useState(false);
 	const [password, setPassword] = useState<Person | null>(null);
 	const refresh = () => {
@@ -67,33 +74,40 @@ function People({ actorEmail }: { actorEmail: string }) {
 		void cache.invalidateQueries({ queryKey: ["mailboxes"] });
 	};
 	const rows = people.data?.people ?? [];
-	return <>
-		<div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-			{people.data && <p className="text-sm text-kumo-subtle">{rows.length} {rows.length === 1 ? "teammate" : "teammates"}</p>}
-			<Button variant="primary" onClick={() => setAdd(true)} className="w-full sm:ms-auto sm:w-auto">Add teammate</Button>
-		</div>
-		{people.isPending ? <SkeletonRows count={4} /> : people.isError ? <ErrorState title="People Could Not Load" onRetry={() => void people.refetch()} /> :
-			!rows.length ? <EmptyState title="Your Team Starts Here" icon={<UsersIcon size={20} />} /> :
-			<RecordTable label="Teammates" rows={rows} rowKey={(row) => row.id} columns={[
-				{ label: "Teammate", width: "w-2/5", render: (row) => <div className="flex items-center gap-2"><Initials name={row.name || row.email} /><span className="min-w-0">{row.name && <span dir="auto" className="block font-medium">{row.name}</span>}<span dir="ltr" className="block break-all text-start text-sm text-kumo-subtle">{row.email}</span></span></div> },
+	const columns: { label: string; width?: string; render(row: Person): ReactNode }[] = [
+				{ label: "Teammate", width: "w-1/3", render: (row) => <div className="flex items-center gap-2"><Initials name={row.name || row.email} /><span className="min-w-0">{row.name && <span dir="auto" className="block font-medium">{row.name}</span>}<span dir="ltr" className="block break-all text-start text-sm text-kumo-subtle">{row.email}</span></span></div> },
 				{ label: "Role", render: (row) => row.role === "ADMIN" ? "Admin" : "Member" },
-				{ label: "Status", render: (row) => row.isActive ? "Active" : "Deactivated" },
-				{ label: "Actions", render: (row) => row.email !== actorEmail && <div className="flex flex-wrap gap-1">
-					{row.isActive && <Button variant="ghost" size="sm" onClick={() => setPassword(row)}>Set password</Button>}
+				{ label: "Status", render: (row) => row.isActive ? "Active" : <><p>Deactivated</p><p className="text-xs text-kumo-subtle">Signed out · Notifications off</p></> },
+				{ label: "Actions", width: "w-1/3", render: (row) => row.email !== actorEmail && <div className="flex flex-wrap items-center gap-1">
+					{row.isActive ? <Button variant="ghost" size="sm" onClick={() => setPassword(row)}>Set password</Button> : <Link className="rounded-md px-2 py-1 text-sm hover:bg-kumo-tint" to={mailboxPath(row.mailboxAddress)}>Open mail</Link>}
 					<Button variant="ghost" size="sm" onClick={() => ask({
 						title: row.isActive ? "Deactivate Teammate?" : "Reactivate Teammate?",
-						description: row.isActive ? `${row.name || row.email} will lose access. Admins can still read their mail.` : `${row.name || row.email} can sign in again.`,
+						description: row.isActive ? `${row.name || row.email} will be signed out on every device and stop receiving mail notifications. Admins can still read their mail.` : `${row.name || row.email} can sign in again.`,
 						confirmLabel: row.isActive ? "Deactivate" : "Reactivate",
 						destructive: row.isActive,
 						action: async () => {
 							await (row.isActive ? teamApi.deactivate(row.id) : teamApi.reactivate(row.id));
 							refresh();
-							toast.add({ title: row.isActive ? "Teammate deactivated" : "Teammate reactivated" });
+							cache.setQueryData<{ people: Person[] }>(peopleKey, (previous) => previous && ({ people: previous.people.map((person) => person.id === row.id ? { ...person, isActive: !row.isActive } : person) }));
+							setStatus(row.isActive ? "Teammate deactivated. Signed out on every device. Notifications are off." : "Teammate reactivated.");
 						},
 					})}>{row.isActive ? "Deactivate" : "Reactivate"}</Button>
 				</div> },
-			]} />}
-		{add && <AddPerson close={() => setAdd(false)} />}
+	];
+	return <>
+		<div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+			{people.data && <p className="text-sm text-kumo-subtle">{rows.length} {rows.length === 1 ? "teammate" : "teammates"}</p>}
+			<p role="status" className="text-sm text-kumo-success">{status}</p>
+			<Button variant="primary" onClick={() => setAdd(true)} className="w-full sm:ms-auto sm:w-auto">Add teammate</Button>
+		</div>
+		{people.isPending ? <SkeletonRows count={4} /> : people.isError ? <ErrorState title="People Could Not Load" onRetry={() => void people.refetch()} /> :
+			!rows.length ? <EmptyState title="Your Team Starts Here" icon={<UsersIcon size={20} />} /> :
+			<RecordTable label="Teammates" rows={rows} rowKey={(row) => row.id} columns={columns} renderMobile={(row) => <div className="grid gap-1.5">
+				{columns[0].render(row)}
+				<div className="flex flex-wrap items-start gap-x-2 gap-y-1 text-xs text-kumo-subtle"><span>{columns[1].render(row)}</span><span>{columns[2].render(row)}</span></div>
+				{columns[3].render(row)}
+			</div>} />}
+		{add && <AddPerson close={() => setAdd(false)} added={() => setStatus("Teammate added.")} />}
 		{password && <AdminDialog title="Set Password">
 			<p dir="auto" className="mb-3 break-all text-sm text-kumo-subtle">{password.name || password.email}</p>
 			<SubmitForm label="Set password" saved="Password changed" cancel={() => setPassword(null)} submit={async (data) => { await teamApi.setPassword(password.id, String(data.get("password"))); setPassword(null); }}>
@@ -124,7 +138,7 @@ function Members({ mailboxId }: { mailboxId: string }) {
 		{available.length > 0 && <div><Button variant="secondary" onClick={() => { setMember(available[0].id); setAdding(true); }}>Add member</Button></div>}
 		<RecordTable label="Mailbox members" rows={members} rowKey={(row) => row.id} columns={[
 			{ label: "Email", render: (row) => <bdi dir="ltr" className="break-all">{row.email}</bdi> },
-			{ label: "Access", render: (row) => row.isActive ? "Active" : "Deactivated" },
+			{ label: "Access", render: (row) => row.isActive ? "Active" : <><p>Deactivated</p><p className="text-xs text-kumo-subtle">Signed out · Notifications off</p></> },
 			{ label: "Actions", render: (row) => <Button variant="ghost" size="sm" onClick={() => ask({
 				title: "Remove Mailbox Member?", description: `${row.email} will lose access to this mailbox.`, confirmLabel: "Remove", destructive: true,
 				action: async () => { await teamSettings.removeMember(mailboxId, row.id); refresh(); },
@@ -224,7 +238,7 @@ function Alerts() {
 	const rows = query.data?.alerts ?? [];
 	return <>
 		<Select<"open" | "resolved"> label="Show alerts" className="mb-4 max-w-xs" value={status} options={[{ value: "open", label: "Open" }, { value: "resolved", label: "Resolved" }]} onChange={setStatus} />
-		{query.isPending ? <SkeletonRows count={4} /> : query.isError ? <ErrorState title="Alerts Could Not Load" onRetry={() => void query.refetch()} /> :
+		{query.isPending ? <SkeletonRows count={4} /> : query.isError ? <ErrorState title="Alerts Could Not Load" description="The team’s alert history could not be opened." onRetry={() => void query.refetch()} /> :
 			!rows.length ? <EmptyState title={status === "open" ? "All Clear" : "Resolved Alerts"} description={status === "open" ? "Mail delivery and AI alerts appear here." : "Alerts you resolve appear here."} icon={<BellIcon size={20} />} /> :
 			<RecordTable label="Team alerts" rows={rows} rowKey={(row) => row.id} columns={[
 				{ label: "Alert", render: (row) => <><p dir="auto" className="font-semibold">{row.title}</p><p dir="auto" className="mt-1 text-sm text-kumo-subtle">{row.detail}</p></> },

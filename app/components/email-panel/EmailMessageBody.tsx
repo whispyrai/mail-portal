@@ -14,7 +14,7 @@ type EmailMessageBodyProps = {
 	mailboxId?: string;
 	bodyState?: EmailBodyLoadState;
 	senderLabel: string;
-	autoSize?: boolean;
+	onActivate?: () => void;
 };
 
 export default function EmailMessageBody({
@@ -22,7 +22,7 @@ export default function EmailMessageBody({
 	mailboxId,
 	bodyState,
 	senderLabel,
-	autoSize,
+	onActivate,
 }: EmailMessageBodyProps) {
 	const authoritativeBody = email.body_external ? bodyState?.data : email.body ?? "";
 
@@ -82,7 +82,7 @@ export default function EmailMessageBody({
 			folderId={email.folder_id}
 			bodyExternal={email.body_external ?? false}
 			inlineAttachments={email.attachments}
-			autoSize={autoSize}
+			onActivate={onActivate}
 		/>
 	);
 }

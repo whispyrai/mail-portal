@@ -11,8 +11,6 @@ import {
 	EnvelopeOpenIcon,
 	EnvelopeSimpleIcon,
 	FolderSimpleIcon,
-	PaperPlaneTiltIcon,
-	PencilSimpleIcon,
 	StarIcon,
 	TagIcon,
 	TrashIcon,
@@ -44,24 +42,14 @@ type Triage = {
 };
 
 /** One toolbar for the open conversation: the leave-actions, then Move, Label, read and Star; replies live at its end. */
-export default function EmailPanelToolbar({ onClose, draft, outbox, triage }: {
+export default function EmailPanelToolbar({ onClose, outbox, triage }: {
 	onClose(): void;
-	draft?: { onSend(): void; onEdit(): void; onDiscard(): void; isSending: boolean };
 	outbox?: boolean;
 	triage?: Triage;
 }) {
 	return (
 		<div className="flex shrink-0 items-center gap-0.5 border-b border-kumo-line px-2 py-1.5 md:px-4">
 			<Button variant="ghost" shape="square" size="sm" icon={<ArrowLeftIcon size={18} className="rtl:-scale-x-100" />} onClick={onClose} aria-label="Back to list" className="shrink-0 md:hidden" />
-			{draft && (
-				<div className="flex items-center gap-1.5">
-					<Button variant="primary" size="sm" icon={<PaperPlaneTiltIcon size={16} className="rtl:-scale-x-100" />} onClick={draft.onSend} loading={draft.isSending}>
-						{draft.isSending ? "Sending…" : "Send"}
-					</Button>
-					<Button variant="secondary" size="sm" icon={<PencilSimpleIcon size={16} />} onClick={draft.onEdit}>Edit</Button>
-					<Tool label="Discard draft" icon={<TrashIcon size={18} />} onClick={draft.onDiscard} />
-				</div>
-			)}
 			{outbox && <span className="px-2 text-sm font-medium text-kumo-subtle">Delivery Details</span>}
 			{triage && (
 				<>

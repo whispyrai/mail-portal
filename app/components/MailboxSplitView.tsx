@@ -3,6 +3,8 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { lazy, Suspense, type ReactNode } from "react";
+import { Button } from "@cloudflare/kumo";
+import { XIcon } from "@phosphor-icons/react";
 import LazyLoadBoundary from "~/components/LazyLoadBoundary";
 import { useUIStore } from "~/hooks/useUIStore";
 
@@ -69,8 +71,8 @@ export default function MailboxSplitView({ selectedEmailId, children }: MailboxS
 	const isPanelOpen = selectedEmailId !== null;
 	const closePanel = useUIStore((store) => store.closePanel);
 	return (
-		<div className="flex h-full min-h-0 min-w-0 overflow-hidden">
-			<section aria-label="Message list" className={`min-h-0 min-w-0 flex-col overflow-hidden ${isPanelOpen ? "hidden xl:flex xl:w-2/5 xl:shrink-0 xl:border-e xl:border-kumo-line" : "flex flex-1"}`}>
+		<div className="relative flex h-full min-h-0 min-w-0 overflow-hidden">
+			<section aria-label="Message list" className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${isPanelOpen ? "invisible pointer-events-none absolute inset-0 xl:visible xl:pointer-events-auto xl:static xl:w-2/5 xl:shrink-0 xl:border-e xl:border-kumo-line" : "flex-1"}`}>
 				{children}
 			</section>
 			{isPanelOpen && selectedEmailId && (
@@ -78,17 +80,9 @@ export default function MailboxSplitView({ selectedEmailId, children }: MailboxS
 					aria-label="Conversation"
 					className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
 				>
-					{(
-						<div className="hidden shrink-0 items-center border-b border-kumo-line px-3 md:flex xl:hidden">
-							<button
-								type="button"
-								onClick={closePanel}
-								className="rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
-							>
-								Back to messages
-							</button>
-						</div>
-					)}
+					<div className="hidden shrink-0 justify-end border-b border-kumo-line px-2 py-1 md:flex">
+						<Button variant="ghost" size="sm" shape="square" icon={<XIcon size={16} />} aria-label="Close conversation" onClick={closePanel} />
+					</div>
 					<LazyLoadBoundary
 						fallback={<EmailPanelLoadError onBack={closePanel} />}
 						resetKey={selectedEmailId}

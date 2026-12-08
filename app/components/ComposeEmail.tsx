@@ -17,7 +17,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { useBlocker, useParams } from "react-router";
+import { useBlocker, useLocation, useParams } from "react-router";
 import { useComposeForm } from "~/hooks/useComposeForm";
 import { useUIStore } from "~/hooks/useUIStore";
 import { planComposeShortcut, type ComposeShortcutOrigin } from "~/lib/compose-shortcuts";
@@ -33,6 +33,10 @@ import {
 } from "~/lib/recipient-input";
 import type { AiDraftRequest } from "~/queries/ai";
 import { useMailboxes } from "~/queries/mailboxes";
+import { useQueries } from "@tanstack/react-query";
+import api from "~/services/api";
+import { queryKeys } from "~/queries/keys";
+import type { Mailbox } from "~/types";
 import { useReportPresence } from "~/queries/presence";
 import { normalizedAddress, parseRecipientText } from "../../shared/recipient-addresses";
 import RichTextEditor from "./RichTextEditor";
@@ -159,7 +163,6 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   const isInline = wantsInline && inlineHost !== null;
   const variant: ComposeSurface = isInline ? "inline" : "modal";
   const [editor, setEditor] = useState<Editor | null>(null);
-  const isNewCompose = composeOptions.mode === "new" && !composeOptions.draftEmail;
   // Replying starts in the message. Everything else starts at the recipient
   // the writer still has to choose or confirm.
   const focusesBody =
@@ -226,13 +229,9 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     addresses.forEach((address, index) => rememberRecipientName(address.trim(), names[index]));
   }, [original]);
 
-  // Sending as another mailbox: offered for new mail when the person can send as more than one.
+  // Sending as another mailbox: offered on every composer when the person can send as more than one.
   const { data: mailboxes = [] } = useMailboxes();
-  const fromOptions = useMemo(
-    () => mailboxes.map((mailbox) => ({ value: mailbox.id, label: mailbox.name || mailbox.email, detail: mailbox.email })),
-    [mailboxes],
-  );
-  const showsFrom = isNewCompose && fromOptions.length > 1;
+  const showsFrom = mailboxes.length > 1;
 
   // Cc and Bcc open on demand. A field that holds anyone is always shown, so
   // no recipient is ever hidden, and it stays open once it has held someone.
@@ -262,9 +261,19 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   const revealRecipientField = (field: "cc" | "bcc") => {
     if (field === "cc") setOpenedCc(true);
     else setOpenedBcc(true);
+    setEditingRecipients(true);
     window.requestAnimationFrame(() =>
       document.getElementById(`compose-${field}`)?.focus(),
     );
+  };
+  // Cc and Bcc stay out of the Tab path (To goes straight to Subject, or to the message in a reply);
+  // a click opens them, and so do the keys every mail app uses.
+  const revealByKey = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return;
+    const field = event.key.toLowerCase() === "c" ? "cc" : event.key.toLowerCase() === "b" ? "bcc" : null;
+    if (!field) return;
+    event.preventDefault();
+    revealRecipientField(field);
   };
 
   // A plain reply on a conversation with other people offers to bring them
@@ -365,11 +374,13 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
       });
       if (action === "ignore" || action === "ai-generate") return;
       event.preventDefault();
+      event.stopPropagation();
       if (action === "submit") composeFormRef.current?.requestSubmit();
       else if (action === "save") void handleSaveDraft();
     };
-    window.addEventListener("keydown", handleShortcut);
-    return () => window.removeEventListener("keydown", handleShortcut);
+    // Captured before the editor sees it: the editor's own Mod-Enter would otherwise insert a line break and swallow Send.
+    window.addEventListener("keydown", handleShortcut, true);
+    return () => window.removeEventListener("keydown", handleShortcut, true);
   }, [closePrompt, handleSaveDraft, isComposing, isMissingAttachmentWarningOpen, isResolvingClose]);
 
   const handleKeepEditing = () => {
@@ -377,6 +388,17 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     cancelQueuedCompose();
     if (navigationBlocker.state === "blocked") navigationBlocker.reset();
   };
+
+  // A question about this message belongs to the page it was asked on: moving to another page answers "keep editing".
+  const { pathname } = useLocation();
+  const askedOnRef = useRef(pathname);
+  useEffect(() => {
+    if (!closePrompt) {
+      askedOnRef.current = pathname;
+      return;
+    }
+    if (pathname !== askedOnRef.current && !isResolvingClose) keepEditing();
+  }, [closePrompt, isResolvingClose, keepEditing, pathname]);
 
   // The docked panel takes Escape on its section; the inline card owns its own.
   // Nested overlays (combobox, menus) mark the event handled before it reaches here.
@@ -471,6 +493,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
           ref={composeFormRef}
           data-compose-shortcut-surface="primary"
           onSubmit={(e) => handleSend(e)}
+          onKeyDown={revealByKey}
           onPaste={handleOuterPaste}
           onDragEnter={handleOuterDragEnter}
           onDragOver={handleOuterDragOver}
@@ -495,18 +518,12 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
             )}
 
             {showsFrom && (
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="w-10 shrink-0 text-sm text-kumo-subtle">From</span>
-                <Select
-                  aria-label="From"
-                  value={originMailboxId ?? ""}
-                  onChange={changeFrom}
-                  options={fromOptions}
-                  size="sm"
-                  className="flex-1"
-                  disabled={attachments.length > 0 || isSending}
-                />
-              </div>
+              <FromPicker
+                mailboxes={mailboxes}
+                value={originMailboxId ?? ""}
+                onChange={changeFrom}
+                disabled={attachments.length > 0 || isSending}
+              />
             )}
 
             {showRecipientFields ? (
@@ -516,12 +533,12 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                   (!showCc || !showBcc) && (
                     <>
                       {!showCc && (
-                        <Button type="button" variant="ghost" size="xs" onClick={() => revealRecipientField("cc")}>
+                        <Button type="button" variant="ghost" size="xs" tabIndex={-1} aria-keyshortcuts="Control+Shift+C Meta+Shift+C" onClick={() => revealRecipientField("cc")}>
                           Cc
                         </Button>
                       )}
                       {!showBcc && (
-                        <Button type="button" variant="ghost" size="xs" onClick={() => revealRecipientField("bcc")}>
+                        <Button type="button" variant="ghost" size="xs" tabIndex={-1} aria-keyshortcuts="Control+Shift+B Meta+Shift+B" onClick={() => revealRecipientField("bcc")}>
                           Bcc
                         </Button>
                       )}
@@ -532,9 +549,11 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                 {showBcc && recipientField("bcc")}
               </>
             ) : (
-              <div className="flex min-w-0 items-center gap-1">
-                <WhoGetsIt to={to} cc={cc} bcc={bcc} mailboxAddress={originMailboxId ?? ""} />
-                <Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={() => setEditingRecipients(true)}>
+              <div className="flex min-w-0 items-start gap-1">
+                <div className="min-w-0 flex-1">
+                  <WhoGetsIt to={to} cc={cc} bcc={bcc} mailboxAddress={originMailboxId ?? ""} />
+                </div>
+                <Button type="button" variant="ghost" size="xs" className="-my-1 shrink-0" onClick={() => setEditingRecipients(true)}>
                   Change
                 </Button>
               </div>
@@ -547,7 +566,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                     ? `${recipientName(replyAllOffer.missing[0]!) ?? replyAllOffer.missing[0]} is also in this conversation.`
                     : `${replyAllOffer.missing.length} more people are in this conversation.`}
                 </span>
-                <Button type="button" variant="ghost" size="xs" onClick={addEveryoneOnThread}>
+                <Button type="button" variant="ghost" size="xs" tabIndex={-1} onClick={addEveryoneOnThread}>
                   Reply all
                 </Button>
               </div>
@@ -737,4 +756,41 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
 function ReportReplying({ mailboxId, conversationId }: { mailboxId: string; conversationId: string | null }) {
   useReportPresence(mailboxId, conversationId, "replying");
   return null;
+}
+
+/**
+ * From, for a person who can send as more than one mailbox: each mailbox by its sending name with its address once
+ * under it. The names live in each mailbox's settings, read from the same cache the rest of the app uses.
+ */
+function FromPicker({ mailboxes, value, onChange, disabled }: {
+  mailboxes: Mailbox[];
+  value: string;
+  onChange(next: string): void;
+  disabled: boolean;
+}) {
+  const details = useQueries({
+    queries: mailboxes.map((mailbox) => ({
+      queryKey: queryKeys.mailboxes.detail(mailbox.id),
+      queryFn: () => api.getMailbox(mailbox.id) as Promise<Mailbox>,
+      staleTime: 5 * 60_000,
+    })),
+  });
+  const options = mailboxes.map((mailbox, index) => {
+    const named = details[index]?.data?.settings?.fromName?.trim() || mailbox.name?.trim();
+    const name = named && named.toLowerCase() !== mailbox.email.toLowerCase() ? named : null;
+    return name ? { value: mailbox.id, label: name, detail: mailbox.email } : { value: mailbox.id, label: mailbox.email };
+  });
+  const chosen = options.find((option) => option.value === value);
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <span className="w-10 shrink-0 text-sm text-kumo-subtle">From</span>
+      {/* The house select keeps a row for its hidden label; taking it out of the flow lines the select up with "From". */}
+      <Select aria-label="From" value={value} onChange={onChange} options={options} size="sm" className="min-w-0 flex-1 [&_label]:absolute" disabled={disabled} />
+      {chosen?.detail && (
+        <span dir="ltr" className="min-w-0 shrink truncate text-xs text-kumo-subtle max-sm:hidden">
+          {chosen.detail}
+        </span>
+      )}
+    </div>
+  );
 }

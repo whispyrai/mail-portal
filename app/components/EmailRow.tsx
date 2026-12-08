@@ -10,7 +10,7 @@ import {
 	StarIcon,
 	TrashIcon,
 } from "@phosphor-icons/react";
-import { lazy, memo, Suspense, type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { lazy, memo, Suspense, Fragment, type PointerEvent, type ReactNode, useRef, useState } from "react";
 import { Folders } from "shared/folders";
 import { Moment } from "~/components/ui/Moment";
 import { Initials, PersonChip } from "~/components/ui/PersonChip";
@@ -71,6 +71,7 @@ type RowProps = {
 	/** One quiet line under the snippet (why a search hit matched, when Later brings it back). */
 	note?: ReactNode;
 	action?: ReactNode;
+	correspondent?: { address: string; name: string };
 	/** Called once the row leaves this list through its own action (archive, later, delete). */
 	onLeave?(): void;
 };
@@ -97,6 +98,7 @@ function EmailRow({
 	trailing,
 	note,
 	action,
+	correspondent,
 	onLeave,
 }: RowProps) {
 	const phone = useIsPhone();
@@ -109,7 +111,14 @@ function EmailRow({
 	const presence = useConversationPresence(shared ? mailboxId : undefined, email.conversation_id);
 	const actions = rowActions(folderId);
 	const unread = isUnread(email);
-	const sender = formatSenderLabel(email);
+	const sentTo = correspondent ?? (folderId === Folders.OUTBOX ? { address: email.recipient.split(",")[0] ?? "", name: email.recipient } : undefined);
+	const sender = sentTo ? { text: sentTo.name } : formatSenderLabel(email);
+	const senderAddress = sentTo?.address ?? email.sender;
+	const primaryName = sentTo?.name ?? formatSenderLabel({ sender: email.sender, sender_name: email.sender_name }).text;
+	const participants = sender.text.split(", ");
+	const nameParts = participants.length > 1 ? participants.map((name, index) => <Fragment key={index}>
+		{index > 0 && ", "}<bdi dir="auto">{name}</bdi>
+	</Fragment>) : undefined;
 	const snippet = getSnippetText(email.snippet, 160);
 	const count = email.thread_count ?? 1;
 	const target = triageTarget(email, folderId);
@@ -140,7 +149,7 @@ function EmailRow({
 		actions.restore && { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => restore.mutate({ mailboxId, id: email.id }) },
 	].filter(Boolean) as RowAction[];
 	const menu = [...quick, ...(menuExtra ?? [])];
-	const hoverActions = trailing ? [] : quick.filter(({ key }) => key !== "trash" && key !== "restore");
+	const hoverActions = trailing || phone ? [] : quick.filter(({ key }) => key !== "trash" && key !== "restore");
 
 	return (
 		<div
@@ -166,17 +175,17 @@ function EmailRow({
 						className="shrink-0"
 					/>
 				)}
-				<Initials name={sender.text} className={unread ? "bg-kumo-brand/15 text-kumo-brand" : undefined} />
+				<Initials name={primaryName} className={unread ? "bg-kumo-brand/15 text-kumo-brand" : undefined} />
 				<div className="grid min-w-0 flex-1 gap-0.5">
 					<span className="flex w-full min-w-0 items-center gap-1.5">
 						{email.ai_label && (
 							<span className="shrink-0 rounded-sm bg-ai/10 px-1.5 py-px text-2xs font-semibold text-ai">{AI_LABEL[email.ai_label]}</span>
 						)}
-						{email.sender
-							? <PersonChip name={sender.text} address={email.sender} mailboxId={mailboxId} withInitials={false} className={`text-sm ${unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} />
+						{senderAddress
+							? <PersonChip name={primaryName} displayName={nameParts} address={senderAddress} mailboxId={mailboxId} withInitials={false} className={`text-sm ${unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} />
 							: <span dir="auto" className="truncate text-sm text-kumo-strong">{highlight(sender.text)}</span>}
 						{count > 1 && <span aria-label={`${count} messages`} className="shrink-0 text-xs text-kumo-subtle">{count}</span>}
-						{handled && <span className="min-w-0 shrink-[2] truncate text-xs text-kumo-subtle">· {handled}</span>}
+						{handled && <span className="hidden min-w-0 shrink-[2] truncate text-xs text-kumo-subtle sm:inline">· {handled}</span>}
 					</span>
 				<button
 					type="button"
@@ -199,18 +208,19 @@ function EmailRow({
 							{highlight(snippet)}
 						</span>
 					)}
+					{handled && <span dir="auto" className="truncate text-xs text-kumo-subtle sm:hidden">{handled}</span>}
 					{note}
 				</button>
 				</div>
 				{action}
 				<div className="relative flex shrink-0 flex-col items-end gap-1 self-stretch justify-center bg-inherit">
-					<span className={`flex items-center gap-1.5 text-xs text-kumo-subtle ${hoverActions.length ? "pointer-fine:group-hover:invisible pointer-fine:group-focus-within:invisible" : ""}`}>
+					<span className={`flex items-center gap-1.5 text-xs text-kumo-subtle ${hoverActions.length ? "pointer-fine:group-hover:hidden" : ""}`}>
 						{email.has_attachments && <PaperclipIcon size={14} role="img" aria-label="Has attachments" />}
 						{email.starred && <StarIcon size={14} weight="fill" className="text-kumo-warning" aria-label="Starred" />}
 						{trailing ?? <Moment date={new Date(email.date)} short={formatListDate(email.date)} className={unread ? "font-semibold text-kumo-default" : ""} />}
 					</span>
 					{hoverActions.length > 0 && (
-						<div className="absolute inset-y-0 end-0 hidden items-center gap-0.5 bg-inherit ps-1 pointer-fine:group-hover:flex pointer-fine:group-focus-within:flex">
+						<div className="hidden items-center gap-0.5 bg-inherit ps-1 pointer-fine:group-hover:flex">
 							{hoverActions.map((action) => (
 								<Tooltip key={action.key} content={action.hint ? `${action.label} (${action.hint})` : action.label} asChild>
 									<Button variant="ghost" shape="square" size="sm" tabIndex={-1} icon={action.icon} aria-label={action.label} onClick={action.run} />
@@ -247,7 +257,7 @@ function EmailRow({
 							<DropdownMenu.Trigger render={<Button variant="ghost" shape="square" size="sm" icon={<DotsThreeIcon size={18} weight="bold" />} aria-label="Conversation actions" />} />
 							<DropdownMenu.Content align="end">
 								{menu.map((action) => (
-									<DropdownMenu.Item key={action.key} icon={action.icon} onClick={action.run}>
+									<DropdownMenu.Item key={action.key} className="gap-2" icon={action.icon} onClick={action.run}>
 										{action.label}
 									</DropdownMenu.Item>
 								))}

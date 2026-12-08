@@ -3,15 +3,24 @@ import { ClockIcon, TrayIcon } from "@phosphor-icons/react";
 import { type InfiniteData, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { CrossMailboxRow } from "~/components/global/CrossMailboxRow";
-import { MailPage, MoreRows } from "~/components/global/MailPage";
+import { MailListPage, MoreRows } from "~/components/global/MailPage";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { ErrorState } from "~/components/ui/ErrorState";
-import { Moment } from "~/components/ui/Moment";
+import { formatClock, wallTime } from "~/lib/zoned-time";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { mailApi } from "../../shared/mail-api";
 import type { LaterItem } from "../../shared/conversation";
 
 const key = ["later"] as const;
+const returnDay = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "Africa/Cairo" });
+function ReturnTime({ row }: { row: LaterItem }) {
+	const date = new Date(row.until);
+	const { hour, minute } = wallTime(date);
+	return <time dateTime={date.toISOString()} className="grid gap-0.5 text-end">
+		<span>{row.state === "due" ? "Due" : "Back"} {returnDay.format(date)}</span>
+		<span className="font-medium text-kumo-strong">{formatClock(hour, minute)} Cairo time</span>
+	</time>;
+}
 type Page = { items: LaterItem[]; nextCursor: string | null };
 
 export default function Later() {
@@ -40,17 +49,17 @@ export default function Later() {
 		onError: (error) => toast.add({ title: "Conversation could not be brought back", description: error.message, variant: "error" }),
 	});
 	const rows = query.data?.pages.flatMap((page) => page.items) ?? [];
-	return <MailPage title="Later">
+	return <MailListPage title="Later">
 		{query.isPending ? <SkeletonRows /> : query.isError && !query.data ? <ErrorState title="Later Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} />
-			: !rows.length ? <EmptyState title="Later Is Clear" description="Mail you set aside and follow-up reminders wait here." icon={<ClockIcon size={20} />} />
+			: !rows.length ? <EmptyState title="Later Is Clear" description="Mail you set aside returns to your inbox at the time you choose." icon={<ClockIcon size={20} />} />
 			: <div role="list" aria-label="Conversations for later">{rows.map((row) => <CrossMailboxRow key={`${row.mailboxId}:${row.conversationId}`}
 				email={{ id: row.latestEmailId, conversation_id: row.conversationId, sender: row.sender ?? "", sender_name: row.senderName, subject: row.subject ?? "", snippet: row.snippet, date: row.date ?? "", read: true, recipient: "", starred: false }}
 				mailboxId={row.mailboxId} folderId={row.folderId}
 				note={row.onlyIfNoReply ? <span className="text-xs text-kumo-subtle">Only if nobody replies</span> : undefined}
-				trailing={<><span>{row.state === "due" ? "Due" : "Back"}</span><Moment date={new Date(row.until)} /></>}
+				trailing={<ReturnTime row={row} />}
 				menuExtra={[{ key: "clear-later", label: "Bring back now", icon: <TrayIcon size={16} />, run: () => { if (!clear.isPending) clear.mutate(row); } }]} />)}</div>}
 		{query.isFetchNextPageError && <ErrorState title="More Conversations Could Not Load" onRetry={() => void query.fetchNextPage()} />}
 		{query.isFetchingNextPage && <SkeletonRows count={3} label="Loading more conversations" />}
 		<MoreRows enabled={query.hasNextPage && !query.isFetching && !query.isFetchNextPageError} load={() => void query.fetchNextPage()} />
-	</MailPage>;
+	</MailListPage>;
 }

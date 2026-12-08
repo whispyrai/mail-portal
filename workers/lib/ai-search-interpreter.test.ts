@@ -248,3 +248,13 @@ test("provider sparse structured output becomes a validated filename and date se
 	assert.deepEqual(result.filters.folders, []);
 	assert.equal(result.filters.after, "2026-11-01");
 });
+
+test("a dated PDF request preserves the keywords and searches files in the right month", async () => {
+	const { interpretDatedFileQuery } = await import("./ai-search-interpreter.ts");
+	const filters = interpretDatedFileQuery("City Edge referral contract pdf from August", "2026-12-08");
+	assert.deepEqual(filters?.terms, ["City", "Edge", "referral", "contract"]);
+	assert.deepEqual(filters?.filename, [".pdf"]);
+	assert.equal(filters?.after, "2026-08-01");
+	assert.equal(filters?.before, "2026-09-01");
+	assert.equal(filters?.hasAttachment, true);
+});

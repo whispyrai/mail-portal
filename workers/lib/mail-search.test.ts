@@ -120,7 +120,7 @@ test("mail search treats repeated structured values as OR and different filters 
 	db.close();
 });
 
-test("mail search lists newest first, ties by arrival, with stable pagination", () => {
+test("mail search ranks a subject hit first, then ties by arrival, with stable pagination", () => {
 	const db = database();
 	db.exec(`
 		INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
@@ -133,10 +133,10 @@ test("mail search lists newest first, ties by arrival, with stable pagination", 
 	`);
 	assert.deepEqual(
 		run(db, { terms: ["apollo"] }).rows.map((row) => row.id),
-		["b", "a", "older-subject"],
+		["older-subject", "b", "a"],
 	);
-	assert.deepEqual(run(db, { terms: ["apollo"], page: 1, limit: 1 }).rows.map((row) => row.id), ["b"]);
-	assert.deepEqual(run(db, { terms: ["apollo"], page: 2, limit: 1 }).rows.map((row) => row.id), ["a"]);
+	assert.deepEqual(run(db, { terms: ["apollo"], page: 1, limit: 1 }).rows.map((row) => row.id), ["older-subject"]);
+	assert.deepEqual(run(db, { terms: ["apollo"], page: 2, limit: 1 }).rows.map((row) => row.id), ["b"]);
 	db.close();
 });
 

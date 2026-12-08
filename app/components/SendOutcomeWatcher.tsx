@@ -3,32 +3,32 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { useKumoToastManager } from "@cloudflare/kumo";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { Folders } from "shared/folders";
 import { mailApi } from "../../shared/mail-api.ts";
-import { useCancelOutboundDelivery, useOutboundDeliveries } from "~/queries/emails";
+import api from "~/services/api";
+import { useCancelOutboundDelivery } from "~/queries/emails";
 import { useUIStore, type PendingSend } from "~/hooks/useUIStore";
 import ComposeRecoveryOffer from "~/components/compose/ComposeRecoveryOffer";
 import {
+	BOUNCE_WATCH_MS,
 	canUndoSend,
+	nextSendCheckMs,
 	resolveSendOutcome,
-	SEND_OUTCOME_POLL_MS,
 	SEND_OUTCOME_WATCH_MS,
+	sendFailureToast,
 	sendOutcomeToast,
 	sendPendingToast,
-	type SendOutcome,
+	type SendToastCopy,
 } from "~/lib/send-outcome";
 
 /**
  * Watches every accepted send through to a truthful outcome, and offers back a message a killed tab left behind.
  *
- * Mounted once at the app root, inside the toast and query providers it needs.
- * Nothing here is route-scoped - the in-flight sends live in the store and each
- * watch reads only `send.*` - and anywhere lower unmounts mid-send: the
- * composer closes on acceptance, and the mailbox route unmounts the moment the
- * reader steps out to /mailboxes. Either one strands the permanent "Sending…"
- * toast with no owner and raises a second one on the way back.
+ * Mounted once at the app root, inside the toast and query providers it needs: the composer closes on acceptance and
+ * the mailbox route can unmount mid-send, and either would strand the "Sending…" toast with no owner.
  */
 export default function SendOutcomeWatcher() {
 	const pendingSends = useUIStore((state) => state.pendingSends);
@@ -42,27 +42,74 @@ export default function SendOutcomeWatcher() {
 	);
 }
 
+/**
+ * One send, from "Sending…" with Undo through its 10 seconds, to "Sent" the moment it leaves, and to a failure if
+ * it bounces in the minute after. The watch, not its toast, decides when it is over: closing the toast early only
+ * means the outcome arrives as a fresh one.
+ */
 function SendWatch({ send }: { send: PendingSend }) {
 	const toastManager = useKumoToastManager();
 	const navigate = useNavigate();
 	const resolveSend = useUIStore((state) => state.resolveSend);
 	const cancelOutbound = useCancelOutboundDelivery();
-	// A scheduled send is already settled at acceptance; there is nothing to poll.
-	const [settled, setSettled] = useState(Boolean(send.scheduledFor));
-	const [showsUndo, setShowsUndo] = useState(send.canUndo);
 	const toastIdRef = useRef<string | null>(null);
 	const startedAtRef = useRef(Date.now());
+	const sentAtRef = useRef<number | null>(null);
+	const finishedRef = useRef(Boolean(send.scheduledFor));
+	const [finished, setFinished] = useState(Boolean(send.scheduledFor));
+	const [showsUndo, setShowsUndo] = useState(send.canUndo);
+	const [, setTick] = useState(0);
 
-	const { data: deliveries = [] } = useOutboundDeliveries(
-		send.mailboxId,
-		settled ? [] : [send.emailId],
-		!settled,
-		false,
-		SEND_OUTCOME_POLL_MS,
-	);
-	const status = deliveries.find(
-		(delivery) => delivery.id === send.deliveryId,
-	)?.status;
+	const { data: delivery } = useQuery({
+		queryKey: ["send-outcome", send.mailboxId, send.deliveryId],
+		queryFn: async () =>
+			(await api.listOutboundDeliveries(send.mailboxId, [send.emailId])).deliveries.find(
+				(candidate) => candidate.id === send.deliveryId,
+			) ?? null,
+		enabled: !finished,
+		refetchInterval: (query) =>
+			nextSendCheckMs({ status: query.state.data?.status, undoUntil: query.state.data?.undoUntil, now: Date.now() }),
+		refetchIntervalInBackground: true,
+	});
+	const status = delivery?.status;
+
+	const finish = () => {
+		finishedRef.current = true;
+		setFinished(true);
+		if (!toastIdRef.current) resolveSend(send.deliveryId);
+	};
+
+	const show = (copy: SendToastCopy) => {
+		const content = {
+			title: copy.title,
+			description: copy.description,
+			variant: copy.variant,
+			timeout: copy.timeout,
+			actions: copy.open
+				? [
+						{
+							children: copy.open === "outbox" ? "Open Outbox" : "Open Message",
+							variant: "secondary" as const,
+							size: "sm" as const,
+							onClick: () =>
+								navigate(
+									copy.open === "outbox"
+										? `/mailbox/${encodeURIComponent(send.mailboxId)}/emails/${Folders.OUTBOX}`
+										: `/mailbox/${encodeURIComponent(send.mailboxId)}/open/${encodeURIComponent(send.emailId)}`,
+								),
+						},
+					]
+				: undefined,
+		};
+		if (toastIdRef.current) toastManager.update(toastIdRef.current, content);
+		else toastIdRef.current = toastManager.add({ ...content, onClose: onToastClosed });
+	};
+
+	// A toast closed by the person, or by its own timer, ends the watch only when there is nothing left to say.
+	const onToastClosed = () => {
+		toastIdRef.current = null;
+		if (finishedRef.current) resolveSend(send.deliveryId);
+	};
 
 	useEffect(() => {
 		if (toastIdRef.current) return;
@@ -70,6 +117,7 @@ function SendWatch({ send }: { send: PendingSend }) {
 		toastIdRef.current = toastManager.add({
 			title: send.title ?? pending.title,
 			timeout: pending.timeout,
+			onClose: onToastClosed,
 			actions: send.canUndo
 				? [
 						{
@@ -78,19 +126,16 @@ function SendWatch({ send }: { send: PendingSend }) {
 							size: "sm" as const,
 							onClick: () =>
 								cancelOutbound.mutate(
+									{ mailboxId: send.mailboxId, deliveryId: send.deliveryId },
 									{
-										mailboxId: send.mailboxId,
-										deliveryId: send.deliveryId,
-									},
-									{
-										onSuccess: () =>
-											toastManager.add({ title: "Send canceled" }),
+										onSuccess: (result) =>
+											toastManager.add({
+												title: "Send canceled",
+												description: "recoveredDraftId" in result ? "It’s back in Drafts." : undefined,
+											}),
 										onError: (error) =>
 											toastManager.add({
-												title:
-													error instanceof Error
-														? error.message
-														: "Could not cancel send",
+												title: error instanceof Error ? error.message : "Couldn’t cancel the send",
 												variant: "error",
 											}),
 									},
@@ -98,77 +143,55 @@ function SendWatch({ send }: { send: PendingSend }) {
 						},
 					]
 				: undefined,
-			// The watch outlives the composer but not its own toast: dismissing the
-			// toast is what releases this watcher.
-			onClose: () => resolveSend(send.deliveryId),
 		});
-	}, [cancelOutbound, resolveSend, send, toastManager]);
+		// Mount only: the toast belongs to this send for the life of the watch.
+	}, []);
 
 	useEffect(() => {
-		const toastId = toastIdRef.current;
-		if (settled || !toastId) return;
-		const settle = (outcome: SendOutcome) => {
-			setSettled(true);
-			if (outcome === "cancelled") {
-				// The cancel mutation raises its own confirmation toast.
-				toastManager.close(toastId);
+		if (finished) return;
+		const elapsed = Date.now() - startedAtRef.current;
+		const outcome = resolveSendOutcome({ status, elapsedMs: elapsed });
+		if (outcome === "pending") {
+			if (showsUndo && status && !canUndoSend(status) && toastIdRef.current) {
+				toastManager.update(toastIdRef.current, { actions: undefined });
+				setShowsUndo(false);
+			}
+			// Wake once the watch runs out, in case no answer ever comes.
+			const timer = setTimeout(() => setTick((tick) => tick + 1), Math.max(0, SEND_OUTCOME_WATCH_MS - elapsed));
+			return () => clearTimeout(timer);
+		}
+		if (outcome === "sent") {
+			if (sentAtRef.current === null) {
+				sentAtRef.current = Date.now();
+				show(sendOutcomeToast("sent"));
+			}
+			// A bounce that has not come back within the minute is no longer waited for here.
+			const left = sentAtRef.current + BOUNCE_WATCH_MS - Date.now();
+			if (left <= 0) {
+				finish();
 				return;
 			}
-			if (outcome === "pending") return;
-			if (outcome === "failed") {
-				// Say why in the server's words; the toast stays up while it is fetched.
-				void mailApi
-					.deliveryFailure(send.mailboxId, send.emailId)
-					.then(({ failure }) => `${failure.reason} ${failure.action}`.trim(), () => undefined)
-					.then((reason) => show(sendOutcomeToast("failed", reason)));
-				return;
-			}
-			show(sendOutcomeToast(outcome));
-		};
-		const show = (copy: ReturnType<typeof sendOutcomeToast>) => {
-			toastManager.update(toastId, {
-				title: copy.title,
-				description: copy.description,
-				variant: copy.variant,
-				timeout: copy.timeout,
-				actions: copy.openOutbox
-					? [
-							{
-								children: "Open Outbox",
-								variant: "secondary" as const,
-								size: "sm" as const,
-								onClick: () =>
-									navigate(
-										`/mailbox/${send.mailboxId}/emails/${Folders.OUTBOX}`,
-									),
-							},
-						]
-					: undefined,
-			});
-		};
-
-		const outcome = resolveSendOutcome({
-			status,
-			elapsedMs: Date.now() - startedAtRef.current,
-		});
-		if (outcome !== "pending") {
-			settle(outcome);
+			const timer = setTimeout(() => setTick((tick) => tick + 1), left);
+			return () => clearTimeout(timer);
+		}
+		if (outcome === "cancelled") {
+			// The Undo confirmation says it; the pending toast goes.
+			if (toastIdRef.current) toastManager.close(toastIdRef.current);
+			finish();
 			return;
 		}
-		// ponytail: the poll drives Undo removal, so the button can outlive its
-		// window by up to one poll. Status is authoritative where a client-side
-		// undoUntil timer would drift; the server rejects a late undo cleanly.
-		if (showsUndo && status && !canUndoSend(status)) {
-			toastManager.update(toastId, { actions: undefined });
-			setShowsUndo(false);
+		if (outcome === "failed") {
+			finish();
+			// Said in the conversation's own words: who it missed and why.
+			void mailApi
+				.deliveryFailure(send.mailboxId, send.emailId)
+				.then(({ failure }) => failure, () => null)
+				.then((failure) => show(sendFailureToast(failure)));
 			return;
 		}
-		const timer = setTimeout(
-			() => settle("timeout"),
-			Math.max(0, startedAtRef.current + SEND_OUTCOME_WATCH_MS - Date.now()),
-		);
-		return () => clearTimeout(timer);
-	}, [navigate, send, settled, showsUndo, status, toastManager]);
+		show(sendOutcomeToast(outcome));
+		finish();
+	});
 
 	return null;
 }

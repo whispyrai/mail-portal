@@ -121,6 +121,14 @@ export function createMailboxAccess(store: MailboxAccessStore) {
 		return mailbox;
 	}
 
+	async function adminCanOpen(mailbox: MailboxRow | undefined) {
+		if (!mailbox) return false;
+		if (mailbox.is_active === 1) return true;
+		if (mailbox.type !== "PERSONAL" || mailbox.id !== mailbox.address || !mailbox.owner_user_id) return false;
+		const former = await store.getUser(mailbox.owner_user_id);
+		return former?.is_active === 0 && former.mailbox_address === mailbox.id;
+	}
+
 	return {
 		async canManageAutomationRules(
 			userId: string,
@@ -162,9 +170,10 @@ export function createMailboxAccess(store: MailboxAccessStore) {
 			const user = await store.getUser(userId);
 			if (!user || user.is_active !== 1) return [];
 			if (user.role === "ADMIN") {
-				return (await store.listMailboxes()).filter(
-					(mailbox) => mailbox.is_active === 1,
-				);
+				const listed = await store.listMailboxes();
+				const grants = await Promise.all(listed.map(adminCanOpen));
+				return listed.filter((_, i) => grants[i]);
+
 			}
 
 			const rows = await store.listMailboxAccessRows(userId);
@@ -177,7 +186,7 @@ export function createMailboxAccess(store: MailboxAccessStore) {
 			const user = await store.getUser(userId);
 			if (!user || user.is_active !== 1) return false;
 			if (user.role === "ADMIN") {
-				return (await store.getMailbox(mailboxId))?.is_active === 1;
+				return adminCanOpen(await store.getMailbox(mailboxId));
 			}
 
 			const row = await store.getMailboxAccessRow(userId, mailboxId);

@@ -5,10 +5,6 @@ import test from "node:test";
 
 const appDirectory = fileURLToPath(new URL("../", import.meta.url));
 const indexStyleSheet = readFileSync(`${appDirectory}/index.css`, "utf8");
-const emailPanelDialogs = readFileSync(
-	`${appDirectory}/components/email-panel/EmailPanelDialogs.tsx`,
-	"utf8",
-);
 const emailListRoute = readFileSync(
 	`${appDirectory}/routes/email-list.tsx`,
 	"utf8",
@@ -51,34 +47,3 @@ test("toast feedback renders above open dialogs", () => {
 		/body > \[data-base-ui-portal\]:has\(> \[role="region"\]\[aria-label="Notifications"\]\)\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*70;/s,
 	);
 });
-
-test("source headers become wrapping cards below the desktop breakpoint", () => {
-	assert.match(emailPanelDialogs, /className="[^"]*space-y-2[^"]*sm:hidden/);
-	assert.match(emailPanelDialogs, /className="[^"]*hidden[^"]*sm:table/);
-	assert.match(emailPanelDialogs, /break-all/);
-	assert.doesNotMatch(emailPanelDialogs, /<Dialog\.Close[^>]*>\s*<Button/);
-});
-
-test("email panel dialogs preserve titles and actions in short viewports", () => {
-	assert.equal(
-		(emailPanelDialogs.match(/max-h-\[calc\(100dvh-1rem\)\]/g) ?? []).length,
-		2,
-	);
-	assert.match(
-		emailPanelDialogs,
-		/<Dialog\.Title className="min-w-0 shrink-0 break-all">[\s\S]*?previewImage\?\.filename/,
-	);
-	assert.match(
-		emailPanelDialogs,
-		/h-\[min\(744px,calc\(100dvh-1rem\)\)\]/,
-	);
-	assert.match(
-		emailPanelDialogs,
-		/className="relative h-full min-h-0 w-full"[\s\S]*?className="absolute inset-0 h-full w-full rounded object-contain shadow-sm"/,
-	);
-	assert.equal(
-		(emailPanelDialogs.match(/mt-4 flex shrink-0/g) ?? []).length,
-		2,
-	);
-});
-

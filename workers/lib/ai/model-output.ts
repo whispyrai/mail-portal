@@ -1,3 +1,5 @@
+import { GPT_OSS, QWEN } from "./model-rates.ts";
+
 type ModelResult = {
 	response?: unknown;
 	choices?: Array<{ message?: { content?: unknown } }>;
@@ -53,5 +55,7 @@ export type ModelMessage = { role: "user" | "system"; content: string };
 export function runChatModel(ai: Ai, model: string, inputs: {
 	messages: ModelMessage[]; max_tokens: number; temperature: number;
 }): Promise<unknown> {
-	return ai.run(model as keyof AiModels, inputs);
+	const options = model === GPT_OSS ? { reasoning_effort: "low" }
+		: model === QWEN ? { chat_template_kwargs: { enable_thinking: false } } : {};
+	return ai.run(model as keyof AiModels, { ...inputs, ...options });
 }

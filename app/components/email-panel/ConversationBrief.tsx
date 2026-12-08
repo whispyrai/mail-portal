@@ -2,6 +2,7 @@ import { Button, Input } from "@cloudflare/kumo";
 import { ArrowRightIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { AiSurface } from "~/components/ui/AiSurface";
+import { Sheet } from "~/components/ui/Sheet";
 import { useNotice } from "~/components/ui/notice";
 import { isolateLtrRuns } from "~/lib/bidi";
 import { useConversationBrief, useCorrectBrief, type BriefLine } from "~/queries/ai";
@@ -9,10 +10,6 @@ import { firstName } from "./conversation-facts";
 
 type Cited = { id: string; sender: string };
 
-/**
- * The AI brief at the top of a conversation: what it is about, what is owed and by whom, the next step.
- * It appears only once it is ready; a brief that is not needed, held or missing renders nothing (law 8.7).
- */
 export default function ConversationBrief({ mailboxId, conversationId, latestMessageId, messages, onCite, onNextStep }: {
 	mailboxId: string;
 	conversationId: string;
@@ -24,46 +21,44 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 	const { data } = useConversationBrief(mailboxId, conversationId, latestMessageId);
 	const [fixing, setFixing] = useState(false);
 	if (data?.state !== "ready") return null;
-	const { about, owed, next } = data.brief;
-	const citations = (line: BriefLine) =>
-		line.citations.flatMap((id) => {
-			const message = messages.find((candidate) => candidate.id === id);
-			if (!message) return [];
-			const name = firstName(message.sender);
-			return [
-				<button
-					key={id}
-					type="button"
-					onClick={() => onCite(id)}
-					aria-label={`Go to ${name}'s message`}
-					className="ms-1 rounded-sm px-1 text-xs font-medium text-ai hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
-				>
-					{name}
-				</button>,
-			];
-		});
+	const { about, owedByUs, owedByThem, next } = data.brief;
+	const citations = (line: BriefLine) => line.citations.flatMap((id) => {
+		const index = messages.findIndex((candidate) => candidate.id === id);
+		if (index < 0) return [];
+		const name = firstName(messages[index]!.sender);
+		return <button
+			key={id}
+			type="button"
+			onClick={() => onCite(id)}
+			aria-label={`Go to message ${index + 1} from ${name}`}
+			className="ms-1 inline rounded-sm px-1 text-xs font-medium text-ai underline decoration-ai/50 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+		>
+			<bdi>{name} · {index + 1}</bdi>
+		</button>;
+	});
+	const line = (entry: BriefLine) => <p dir="auto" className="min-w-0 break-words">{isolateLtrRuns(entry.text)}{citations(entry)}</p>;
 	return (
 		<AiSurface
 			title="Brief"
-			className="mx-4 mt-3 md:mx-6"
-			action={!fixing && (
-				<button type="button" onClick={() => setFixing(true)} className="rounded-sm px-1 text-xs font-medium text-kumo-subtle hover:text-ai focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
-					Fix Brief
-				</button>
-			)}
+			className="mx-4 mt-3 overflow-anchor-none md:mx-6"
+			action={<Button type="button" size="sm" variant="ghost" onClick={() => setFixing(true)} className="text-ai">Fix Brief</Button>}
 		>
-			<p>{isolateLtrRuns(about.text)}{citations(about)}</p>
-			{owed.text && <p>{isolateLtrRuns(owed.text)}{citations(owed)}</p>}
-			{next.text && (
-				<p>
-					<button type="button" onClick={onNextStep} className="inline-flex items-baseline gap-1 rounded-sm text-start font-medium text-ai hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
-						{isolateLtrRuns(next.text)}
-						<ArrowRightIcon size={12} aria-hidden="true" className="shrink-0 self-center rtl:-scale-x-100" />
+			<div className="grid gap-1">
+				{line(about)}
+				{(owedByUs || owedByThem) && <div className="grid gap-1 sm:grid-cols-2">
+					{owedByUs && <div className="min-w-0"><span className="text-xs font-medium text-kumo-subtle">Our side</span>{line(owedByUs)}</div>}
+					{owedByThem && <div className="min-w-0"><span className="text-xs font-medium text-kumo-subtle">Their side</span>{line(owedByThem)}</div>}
+				</div>}
+				{next && <p dir="auto" className="min-w-0 break-words">
+					<button type="button" dir="auto" onClick={onNextStep} className="rounded-sm text-start font-medium text-ai hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
+						{isolateLtrRuns(next.text)} <ArrowRightIcon size={12} aria-hidden="true" className="inline rtl:-scale-x-100" />
 					</button>
 					{citations(next)}
-				</p>
-			)}
-			{fixing && <BriefCorrection mailboxId={mailboxId} conversationId={conversationId} onClose={() => setFixing(false)} />}
+				</p>}
+			</div>
+			<Sheet open={fixing} onOpenChange={setFixing} title="Fix Brief">
+				{fixing && <BriefCorrection mailboxId={mailboxId} conversationId={conversationId} onClose={() => setFixing(false)} />}
+			</Sheet>
 		</AiSurface>
 	);
 }
@@ -72,40 +67,18 @@ function BriefCorrection({ mailboxId, conversationId, onClose }: { mailboxId: st
 	const [correction, setCorrection] = useState("");
 	const correct = useCorrectBrief();
 	const notice = useNotice();
-	const save = () =>
-		correct.mutate(
-			{ mailboxId, conversationId, correction: correction.trim() },
-			{
-				onSuccess: () => {
-					notice.done("Thanks. The next brief uses your correction.");
-					onClose();
-				},
-				onError: (error) => notice.failed("Couldn't save the correction", error, save),
-			},
-		);
-	return (
-		<form
-			className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center"
-			onSubmit={(event) => {
-				event.preventDefault();
-				if (correction.trim()) save();
-			}}
-		>
-			<Input
-				aria-label="What the brief got wrong"
-				placeholder="What should it say?"
-				value={correction}
-				onChange={(event) => setCorrection(event.target.value)}
-				dir="auto"
-				className="min-w-0 flex-1 max-sm:text-base"
-				autoFocus
-			/>
-			<div className="flex gap-2">
-				<Button type="button" size="sm" variant="ghost" onClick={onClose} className="max-sm:flex-1">Cancel</Button>
-				<Button type="submit" size="sm" variant="primary" loading={correct.isPending} disabled={!correction.trim() || correct.isPending} className="max-sm:flex-1">
-					Save
-				</Button>
-			</div>
-		</form>
-	);
+	return <form className="grid gap-3 p-2" onSubmit={(event) => {
+		event.preventDefault();
+		if (!correction.trim()) return;
+		correct.mutate({ mailboxId, conversationId, correction: correction.trim() }, {
+			onSuccess: () => { notice.done("Brief correction saved."); onClose(); },
+		});
+	}}>
+		<Input label="What should the Brief say?" maxLength={900} value={correction} onChange={(event) => setCorrection(event.target.value)} dir="auto" className="max-sm:text-base" />
+		{correct.isError && <p role="alert" className="text-sm text-kumo-danger">Something went wrong. Please try again.</p>}
+		<div className="flex justify-end gap-2">
+			<Button type="button" size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
+			<Button type="submit" size="sm" variant="primary" loading={correct.isPending} disabled={!correction.trim() || correct.isPending}>Save</Button>
+		</div>
+	</form>;
 }

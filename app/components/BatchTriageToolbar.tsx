@@ -2,6 +2,7 @@ import { Button, Checkbox, DropdownMenu, Tooltip } from "@cloudflare/kumo";
 import {
 	ArchiveIcon,
 	ClockIcon,
+	DotsThreeIcon,
 	EnvelopeOpenIcon,
 	EnvelopeSimpleIcon,
 	FlowArrowIcon,
@@ -10,7 +11,8 @@ import {
 	TrashIcon,
 	XIcon,
 } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { Sheet } from "~/components/ui/Sheet";
 
 export type BulkAction = "archive" | "later" | "read" | "unread" | "star" | "trash";
 
@@ -54,6 +56,8 @@ export default function BatchTriageToolbar({
 	/** Present when the selection is all from one sender. */
 	onMakeRule?: () => void;
 }) {
+	const [moreOpen, setMoreOpen] = useState(false);
+	const actions = ACTIONS.filter((entry) => allowed.has(entry.action));
 	const allSelected = loadedCount > 0 && selectedCount >= loadedCount;
 	const some = selectedCount > 0;
 	return (
@@ -61,15 +65,28 @@ export default function BatchTriageToolbar({
 			<Checkbox
 				checked={allSelected}
 				indeterminate={some && !allSelected}
-				onCheckedChange={onToggleAll}
-				aria-label={allSelected ? "Clear visible selection" : "Select all visible conversations"}
+				onCheckedChange={some ? onClear : onToggleAll}
+				aria-label={some ? "Clear visible selection" : "Select all visible conversations"}
 			/>
 			<span className="me-1 whitespace-nowrap ps-1 text-sm text-kumo-strong" role="status" aria-live="polite">
 				{some ? `${selectedCount} selected` : `${totalCount} conversation${totalCount === 1 ? "" : "s"}`}
 			</span>
+			{some && <div className="ms-auto flex items-center gap-1 lg:hidden">
+				{allowed.has("archive") && <Button variant="ghost" shape="square" icon={<ArchiveIcon size={16} />} aria-label="Archive" onClick={() => onAction("archive")} />}
+				<Button variant="ghost" shape="square" icon={<DotsThreeIcon size={18} />} aria-label="More bulk actions" onClick={() => setMoreOpen(true)} />
+				<Button variant="ghost" shape="square" icon={<XIcon size={16} />} aria-label="Clear selection" onClick={onClear} />
+				<Sheet open={moreOpen} onOpenChange={setMoreOpen} title="Bulk Actions">
+					<div className="grid gap-1">
+						{actions.filter(({ action }) => action !== "archive").map(({ action, icon, label }) => <Button key={action} variant="ghost" icon={icon} className="justify-start" onClick={() => { setMoreOpen(false); onAction(action); }}>{label}</Button>)}
+						{moveTargets.map(({ id, name }) => <Button key={id} variant="ghost" icon={<FolderSimpleIcon size={16} />} className="justify-start" onClick={() => { setMoreOpen(false); onMove(id); }}>Move to {name}</Button>)}
+						{labelControl}
+						{onMakeRule && <Button variant="ghost" icon={<FlowArrowIcon size={16} />} className="justify-start" onClick={() => { setMoreOpen(false); onMakeRule(); }}>Make a rule from this…</Button>}
+					</div>
+				</Sheet>
+			</div>}
 			{some && (
-				<div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
-					{ACTIONS.filter((entry) => allowed.has(entry.action)).map((entry) => (
+				<div className="hidden min-w-0 flex-1 flex-wrap items-center gap-0.5 lg:flex">
+					{actions.map((entry) => (
 						<Tooltip key={entry.action} content={entry.label} asChild>
 							<Button variant="ghost" shape="square" size="sm" icon={entry.icon} aria-label={entry.label} onClick={() => onAction(entry.action)} />
 						</Tooltip>

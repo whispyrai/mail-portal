@@ -360,3 +360,19 @@ test("global disclosure permits stable ordering and an active empty roster, but 
 	);
 	db.close();
 });
+
+test("offboarding keeps the canonical personal mailbox in the active administrator's history", async () => {
+	const { db, env } = fixture();
+	db.prepare(`INSERT INTO users
+		(id, email, password_hash, password_salt, session_version, role, is_active, mailbox_address, created_at, updated_at)
+		VALUES ('admin', 'admin@example.com', 'hash', 'salt', 3, 'ADMIN', 1, 'admin@example.com', 1, 1)`).run();
+	db.exec(`UPDATE users SET is_active = 0, session_version = 8 WHERE id = 'user-1';
+		UPDATE mailboxes SET is_active = 0`);
+	assert.equal(await hasExactLiveMailboxAccess(env, "one@example.com", "admin", 3), true);
+	assert.equal(await hasExactLiveMailboxAccess(env, "team@example.com", "admin", 3), false);
+	assert.equal(await hasExactLiveMailboxAccess(env, "one@example.com", "admin", 2), false);
+	assert.equal(await hasExactLiveMailboxAccess(env, "one@example.com", "user-1", 7), false);
+	assert.equal(await hasExactLiveMailboxAccess(env, "one@example.com", "user-1", 8), false);
+	assert.deepEqual(await loadExactLiveMailboxRoster(env, "admin", 3), { mailboxIds: ["one@example.com"] });
+	assert.deepEqual((await listStableLiveMailboxes(env, "admin", 3)).map((box) => box.id), ["one@example.com"]);
+});

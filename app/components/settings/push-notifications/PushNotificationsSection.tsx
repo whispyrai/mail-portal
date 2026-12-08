@@ -27,6 +27,7 @@ import {
 	type PwaInstallEnvironment,
 } from "~/utils/pwa/detectPlatform";
 import { Guidance } from "./Guidance";
+import { installMailApp, useInstallPrompt } from "./install-prompt";
 import { InstallGuidance } from "./InstallGuidance";
 import { NotificationCard } from "./NotificationCard";
 import {
@@ -35,14 +36,6 @@ import {
 	type PushHealthTone,
 } from "./push-health-view.ts";
 import { derivePushSetupState } from "./push-setup-state";
-
-type BeforeInstallPromptEvent = Event & {
-	prompt: () => Promise<void>;
-};
-
-function isBeforeInstallPromptEvent(event: Event): event is BeforeInstallPromptEvent {
-	return "prompt" in event && typeof event.prompt === "function";
-}
 
 function isStandaloneNavigator(value: Navigator): value is Navigator & { standalone: boolean } {
 	return "standalone" in value;
@@ -179,20 +172,11 @@ export function PushNotificationsSection({
 	const statusHeadingRef = useRef<HTMLParagraphElement>(null);
 	const removeButtonRefs = useRef(new Map<string, HTMLButtonElement>());
 	const [mounted, setMounted] = useState(false);
-	const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+	const installPrompt = useInstallPrompt();
 	const [statusAnnouncement, setStatusAnnouncement] = useState("");
 	const [permissionRefused, setPermissionRefused] = useState(false);
 
 	useEffect(() => setMounted(true), []);
-	useEffect(() => {
-		function onPrompt(event: Event) {
-			if (!isBeforeInstallPromptEvent(event)) return;
-			event.preventDefault();
-			setInstallPrompt(event);
-		}
-		window.addEventListener("beforeinstallprompt", onPrompt);
-		return () => window.removeEventListener("beforeinstallprompt", onPrompt);
-	}, []);
 
 	const hasVapidKey = !!configQuery.data?.vapidPublicKey;
 	const environment = detectPwaInstallEnvironment();
@@ -205,7 +189,7 @@ export function PushNotificationsSection({
 		hasQueryError:
 			configQuery.isError || actorQuery.isError || healthQuery.isError,
 		hasVapidKey,
-		installed: mounted && isStandalone(),
+		installed: mounted && (environment.platform !== "ios" || isStandalone()),
 		pushSupported,
 		attemptDenied: permissionRefused,
 	});
@@ -255,12 +239,6 @@ export function PushNotificationsSection({
 			}
 			toast.add({ title: "Couldn’t remove device", variant: "error" });
 		}
-	}
-
-	async function handleInstall() {
-		if (!installPrompt) return;
-		await installPrompt.prompt();
-		setInstallPrompt(null);
 	}
 
 	async function handleRefresh() {
@@ -321,9 +299,14 @@ export function PushNotificationsSection({
 	return (
 		<NotificationCard>
 			<div className="space-y-4">
-				<TruthBoundary />
+				{!isStandalone() && <InstallGuidance
+					environment={environment}
+					forNotifications={setupState === "install" && !effectiveNotConfigured}
+					installPromptAvailable={Boolean(installPrompt)}
+					onInstall={() => void installMailApp()}
+				/>}
 
-				{overall ? (
+				{overall && !effectiveNotConfigured ? (
 					<div className="flex items-start gap-2.5" role="status">
 						<HealthIcon tone={overall.tone} />
 						<div className="min-w-0">
@@ -360,19 +343,13 @@ export function PushNotificationsSection({
 
 				{effectiveNotConfigured ? (
 					<Guidance title="Notifications temporarily unavailable">
-						Notification handoff is not configured for this portal. Mail remains available in your Inbox.
+						Mail notifications are unavailable on this portal. You can still install the app for quick access to your inbox.
 					</Guidance>
 				) : setupState === "unsupported" ? (
 					<Guidance title="Notifications unavailable">
 						This installed app does not support push notifications on this device.
 					</Guidance>
-				) : setupState === "install" ? (
-					<InstallGuidance
-						environment={environment}
-						installPromptAvailable={!!installPrompt}
-						onInstall={handleInstall}
-					/>
-				) : (
+				) : setupState === "install" ? null : (
 					// "blocked" keeps the button: a refusal is recoverable by re-adding
 					// the app, and hiding the only retry is what stranded this before.
 					<div className="space-y-2">
@@ -389,7 +366,7 @@ export function PushNotificationsSection({
 								onClick={handleEnable}
 								loading={isSubscribing}
 							>
-								{health?.devices.length ? "Enable on this device" : "Enable notifications"}
+								{health?.devices.length ? "Enable on this device" : "Turn on notifications"}
 							</Button>
 						</div>
 					</div>

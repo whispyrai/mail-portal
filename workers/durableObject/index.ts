@@ -88,7 +88,7 @@ import type {
 import { normalizeLaterRequest, type LegacyReminder } from "../lib/later";
 import { pushDeliveryPreferences } from "../lib/push/delivery-preferences";
 import { explainDeliveryFailure } from "../lib/delivery-failure";
-import type { DeliveryFailure } from "../../shared/delivery-failure";
+import type { BounceDetail, DeliveryFailure } from "../../shared/delivery-failure";
 import { parseRecipientText } from "../../shared/recipient-addresses";
 import { ALARM_LANE_ALERT_FAILURES, raiseAlert } from "../lib/admin-alerts";
 import {
@@ -343,6 +343,10 @@ function lastHandledSql(column: "actor_id" | "sent_at") {
 	 ORDER BY d.sent_at DESC LIMIT 1)`;
 }
 
+const lastSentSql = (column: "date" | "body") => `(SELECT s.${column} FROM emails s
+	WHERE COALESCE(s.thread_id, s.id) = +page.conversation_id AND s.folder_id = '${Folders.SENT}'
+	ORDER BY s.date DESC LIMIT 1)`;
+
 /** Conversations parked by a reply of ours this long without an answer show in Follow Up. */
 const FOLLOW_UP_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -364,7 +368,9 @@ const CONVERSATION_ROW_COLUMNS = `
 	EXISTS(SELECT 1 FROM conversation_folders d
 	 WHERE d.conversation_id = page.conversation_id AND d.folder_id = '${Folders.DRAFT}') AS has_draft,
 	${lastHandledSql("actor_id")} AS last_handled_by,
-	${lastHandledSql("sent_at")} AS last_handled_at`;
+	${lastHandledSql("sent_at")} AS last_handled_at,
+	CASE WHEN ${lastHandledSql("actor_id")} IS NULL THEN ${lastSentSql("date")} END AS imported_sent_at,
+	CASE WHEN ${lastHandledSql("actor_id")} IS NULL THEN substr(${lastSentSql("body")}, -1800) END AS imported_signature_candidate`;
 
 const ALLOWED_SORT_COLUMNS = [
   "id",
@@ -1000,10 +1006,10 @@ export class MailboxDO extends DurableObject<Env> {
     return this.#conversationRows(rows);
   }
 
-  /** One keyset page of this mailbox's Inbox for All Inboxes, newest first; `ties` admits rows at `at` after `after`. */
   async getInboxPage(input: {
     category: MailCategory | null;
     at: string | null;
+    priority?: number;
     ties: boolean;
     after: string;
     limit: number;
@@ -1011,20 +1017,28 @@ export class MailboxDO extends DurableObject<Env> {
     await this.#selfHealSnoozes();
     return this.#conversationRows([
       ...this.ctx.storage.sql.exec(
-        `WITH page AS MATERIALIZED (
-				SELECT conversation_id, latest_at, latest_email_id FROM conversation_folders
-				WHERE folder_id = ?1 AND (?2 IS NULL OR category = ?2)
-				  AND (?3 IS NULL OR latest_at < ?3 OR (?4 = 1 AND latest_at = ?3 AND conversation_id > ?5))
-				ORDER BY latest_at DESC, conversation_id ASC LIMIT ?6)
+        `WITH ranked AS (
+				SELECT f.conversation_id, f.latest_at, f.latest_email_id,
+				       CASE WHEN c.ai_label = 'needs_reply' THEN 0 ELSE 1 END AS priority
+				FROM conversation_folders f JOIN conversations c ON c.id = f.conversation_id
+				WHERE f.folder_id = ?1 AND (?2 IS NULL OR f.category = ?2)
+			), page AS MATERIALIZED (
+				SELECT * FROM ranked
+				WHERE ?3 IS NULL OR priority > ?7 OR (
+					priority = ?7 AND (latest_at < ?3 OR (?4 = 1 AND latest_at = ?3 AND conversation_id > ?5))
+				)
+				ORDER BY priority, latest_at DESC, conversation_id LIMIT ?6
+			)
 			SELECT ${CONVERSATION_ROW_COLUMNS}, page.latest_at
 			FROM page JOIN emails e ON e.id = page.latest_email_id JOIN conversations c ON c.id = page.conversation_id
-			ORDER BY page.latest_at DESC, page.conversation_id ASC`,
+			ORDER BY page.priority, page.latest_at DESC, page.conversation_id`,
         Folders.INBOX,
         input.category,
         input.at,
         input.ties ? 1 : 0,
         input.after,
         Math.min(Math.max(input.limit, 1), 100),
+        input.priority ?? 1,
       ),
     ]);
   }
@@ -1037,8 +1051,21 @@ export class MailboxDO extends DurableObject<Env> {
     return this.#conversationRows([
       ...this.ctx.storage.sql.exec(
         `WITH page AS MATERIALIZED (
-				SELECT c.id AS conversation_id, c.latest_at, c.latest_email_id FROM conversations c
+				SELECT c.id AS conversation_id, c.latest_at, c.latest_email_id
+				FROM conversations c JOIN emails outbound ON outbound.id = c.latest_email_id
 				WHERE c.latest_folder_id = ?1 AND c.latest_at < ?2
+				  AND c.category <> 'updates'
+				  AND lower(outbound.recipient) NOT LIKE '%no-reply@%'
+				  AND lower(outbound.recipient) NOT LIKE '%noreply@%'
+				  AND lower(outbound.recipient) NOT LIKE '%mailer-daemon@%'
+				  AND lower(COALESCE(outbound.subject, '')) NOT LIKE 'fwd:%invoice%'
+				  AND lower(COALESCE(outbound.subject, '')) NOT LIKE 'fwd:%فاتورة%'
+				  AND lower(COALESCE(outbound.subject, '')) NOT LIKE 'fwd:%alert%'
+				  AND NOT EXISTS (
+					SELECT 1 FROM emails newer
+					WHERE newer.date > c.latest_at AND newer.sender = outbound.recipient COLLATE NOCASE
+					  AND newer.folder_id IN ('inbox', 'archive') AND newer.category <> 'updates'
+				  )
 				  AND (c.follow_up_dismissed_at IS NULL OR c.follow_up_dismissed_at < c.latest_at)
 				  AND NOT EXISTS (SELECT 1 FROM conversation_folders f WHERE f.conversation_id = c.id AND f.folder_id IN (?3, ?4, ?5))
 				  AND NOT EXISTS (SELECT 1 FROM later l WHERE l.conversation_id = c.id)
@@ -4883,7 +4910,17 @@ export class MailboxDO extends DurableObject<Env> {
     expectedVersion: number,
     actor: ActivityActor = { kind: "system" },
   ) {
-    return this.ctx.storage.transactionSync(() => {
+    return this.ctx.storage.transactionSync(() =>
+      this.#consumeDraftVersionSync(id, expectedVersion, actor),
+    );
+  }
+
+  /** Removes one exact draft version and retires its files; the caller owns the transaction. */
+  #consumeDraftVersionSync(
+    id: string,
+    expectedVersion: number,
+    actor: ActivityActor,
+  ) {
       const draft = this.db
         .select({
           id: schema.emails.id,
@@ -4950,7 +4987,6 @@ export class MailboxDO extends DurableObject<Env> {
         status: "consumed" as const,
         attachments: draftAttachments,
       };
-    });
   }
 
   #nextDraftSaveCleanupAt() {
@@ -5773,9 +5809,10 @@ export class MailboxDO extends DurableObject<Env> {
     if (after && page.changes.length === 0) return { ...page, presence };
     const outbox = [
       ...this.ctx.storage.sql.exec<{ pending: number; failed: number }>(
+        // A bounce was accepted and lives in Sent, flagged there; the Outbox counts only what it lists.
         `SELECT COALESCE(SUM(status IN ('queued', 'sending', 'retrying')), 0) AS pending,
-				COALESCE(SUM(status IN ('failed', 'bounced', 'unknown')), 0) AS failed
-				 FROM outbound_deliveries WHERE status IN ('queued', 'sending', 'retrying', 'failed', 'bounced', 'unknown')`,
+				COALESCE(SUM(status IN ('failed', 'unknown')), 0) AS failed
+				 FROM outbound_deliveries WHERE status IN ('queued', 'sending', 'retrying', 'failed', 'unknown')`,
       ),
     ][0]!;
     return {
@@ -8276,6 +8313,10 @@ export class MailboxDO extends DurableObject<Env> {
 			});
 		}
 		onCommittedSync?.(committed);
+		// The send takes the draft's place at once, so the conversation never shows both; Undo restores it from the snapshot.
+		if (!committed.replayed && committed.delivery.draftId && committed.delivery.draftVersion !== undefined) {
+		  this.#consumeDraftVersionSync(committed.delivery.draftId, committed.delivery.draftVersion, command.actor);
+		}
 		this.#recordActivity(
           command.actor,
 		  committed.replayed ? "outbound_enqueue_replayed" : "outbound_enqueued",
@@ -9206,6 +9247,8 @@ export class MailboxDO extends DurableObject<Env> {
     sesMessageId: string;
 	eventType: "delivery" | "bounce" | "complaint";
 	recipientHashes: string[];
+	/** For a bounce, what the other side said; kept as the delivery's failure detail. */
+	bounceDetail?: BounceDetail;
 	occurredAt: string;
 	receivedAt: string;
   }) {
@@ -9423,7 +9466,10 @@ export class MailboxDO extends DurableObject<Env> {
 						: hasBounce
 							? "ses_partial_bounce"
 							: null,
-				last_error_message: null,
+				last_error_message:
+					aggregateStatus === "bounced"
+						? input.bounceDetail ?? deliveryRow.last_error_message
+						: null,
 				updated_at: input.receivedAt,
 			})
 			.where(eq(schema.outboundDeliveries.id, input.deliveryId))
@@ -10786,6 +10832,8 @@ export class MailboxDO extends DurableObject<Env> {
 		  ? deliveryEvidence.duplicate_acceptance_at
 		  : acceptedAttempts[acceptedAttempts.length - 2]!.finished_at
 		: null;
+	  // A bounce keeps what the other side said about it; every other accepted outcome carries no message.
+	  const keptBounceDetail = aggregateStatus === "bounced" ? deliveryEvidence.last_error_message : null;
 	  const deliveryPreservesAcceptedTruth =
 		deliveryEvidence.status === aggregateStatus &&
 		deliveryEvidence.retry_origin_status === null &&
@@ -10801,7 +10849,7 @@ export class MailboxDO extends DurableObject<Env> {
 		deliveryEvidence.failed_at === null &&
 		deliveryEvidence.cancelled_at === null &&
 		deliveryEvidence.last_error_code === aggregateErrorCode &&
-		deliveryEvidence.last_error_message === null &&
+		deliveryEvidence.last_error_message === keptBounceDetail &&
 		(aggregateStatus === "unknown"
 		  ? isCanonicalUtcTimestamp(deliveryEvidence.unknown_at)
 		  : deliveryEvidence.unknown_at === null);
@@ -10829,7 +10877,7 @@ export class MailboxDO extends DurableObject<Env> {
 			  cancelled_at: null,
 			  duplicate_acceptance_at: duplicateAcceptanceAt,
 			  last_error_code: aggregateErrorCode,
-			  last_error_message: null,
+			  last_error_message: keptBounceDetail,
 			  accepted_attempt_count: acceptedAttempts.length,
 			  updated_at: now,
 			})

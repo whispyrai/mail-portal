@@ -583,6 +583,14 @@ test(
 			assert.equal(reparking.generation, 3);
 			assert.equal(reparking.parkedActivities, 2);
 
+			// One row after Send: the draft is consumed with the send, and Undo brings it back as a draft.
+			assert.deepEqual(await request("/exercise-send-consumes-draft"), {
+				status: "queued",
+				draftsWhileSending: [],
+				recoveredDraftId: "draft_recovered_email-draft-send",
+				draftsAfterUndo: ["draft_recovered_email-draft-send"],
+			});
+
 			const cancelled = await request<{
 				delivery: { lastErrorCode?: string };
 				recoveredDraftId?: string;

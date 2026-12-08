@@ -93,7 +93,7 @@ test("attachment byte route derives the key from authoritative metadata and emit
 	assert.equal(response.headers.get("cross-origin-resource-policy"), "same-origin");
 	assert.equal(
 		response.headers.get("content-disposition"),
-		`attachment; filename="Q3 _proposal_.pdf"; filename*=UTF-8''Q3%20%22proposal%22.pdf`,
+		`inline; filename="Q3 _proposal_.pdf"; filename*=UTF-8''Q3%20%22proposal%22.pdf`,
 	);
 	assert.deepEqual(new Uint8Array(await response.arrayBuffer()), new Uint8Array([1, 2, 3]));
 });
@@ -170,7 +170,7 @@ test("attachment byte route keeps Unicode in filename-star with an ASCII fallbac
 	assert.deepEqual(keys, [`attachments/mail-1/attachment-1/${filename}`]);
 	assert.equal(
 		response.headers.get("content-disposition"),
-		`attachment; filename="___ __ _____.pdf"; filename*=UTF-8''${encodeAttachmentFilenameStar(filename)}`,
+		`inline; filename="___ __ _____.pdf"; filename*=UTF-8''${encodeAttachmentFilenameStar(filename)}`,
 	);
 });
 
@@ -184,4 +184,20 @@ test("attachment byte route preserves authorized Draft and inline raster-image r
 		.request("/api/v1/mailboxes/team%40example.com/emails/draft-1/attachments/attachment-1");
 	assert.equal(visible.status, 200);
 	assert.equal(visible.headers.get("content-type"), "image/png");
+});
+
+test("attachment byte route opens only matching PDF and raster-image pairs in place", async () => {
+	const disposition = async (filename: string, mimetype: string) => {
+		const response = await app(
+			{ async exact() { return { ...stored, filename, mimetype }; } },
+			async () => ({ body: "bytes" }),
+		).request("/api/v1/mailboxes/team%40example.com/emails/mail-1/attachments/attachment-1");
+		return response.headers.get("content-disposition")?.split(";", 1)[0];
+	};
+	assert.equal(await disposition("photo.jpg", "image/jpeg"), "inline");
+	assert.equal(await disposition("brief.pdf", "application/pdf"), "inline");
+	assert.equal(await disposition("brief.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"), "attachment");
+	assert.equal(await disposition("page.html", "text/html"), "attachment");
+	assert.equal(await disposition("vector.svg", "image/svg+xml"), "attachment");
+	assert.equal(await disposition("renamed.pdf", "text/html"), "attachment");
 });

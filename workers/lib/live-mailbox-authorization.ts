@@ -28,6 +28,14 @@ export type ExactLiveMailboxRosterLoader = (
 	sessionVersion: number | undefined,
 ) => Promise<ExactLiveMailboxRoster | null>;
 
+// Deactivation stops delivery and sign-in; an active admin keeps access to the person's canonical mail history.
+const browserMailboxAvailable = `(m.is_active = 1 OR (
+	u.role = 'ADMIN' AND m.type = 'PERSONAL' AND m.id = m.address AND EXISTS (
+		SELECT 1 FROM users former WHERE former.id = m.owner_user_id
+		AND former.mailbox_address = m.id AND former.is_active = 0
+	)
+))`;
+
 export async function hasExactLiveMailboxAccess(
 	env: Env,
 	mailboxId: string,
@@ -43,7 +51,7 @@ export async function hasExactLiveMailboxAccess(
 			 WHERE u.id = ?
 			   AND u.is_active = 1
 			   AND u.session_version = ?
-			   AND m.is_active = 1
+			   AND ${browserMailboxAvailable}
 			   AND (
 			     u.role = 'ADMIN'
 			     OR (m.type = 'PERSONAL' AND m.owner_user_id = u.id)
@@ -94,7 +102,7 @@ export async function loadExactLiveMailboxRoster(
 		`SELECT u.id AS user_id, m.id AS mailbox_id
 		 FROM users u
 		 LEFT JOIN mailboxes m
-		   ON m.is_active = 1
+		   ON ${browserMailboxAvailable}
 		  AND (
 		    u.role = 'ADMIN'
 		    OR (m.type = 'PERSONAL' AND m.owner_user_id = u.id)
@@ -153,7 +161,7 @@ export async function listExactLiveMailboxes(
 		`SELECT m.id, m.address, m.type, m.owner_user_id, m.is_active,
 		        m.created_at, m.updated_at
 		 FROM users u
-		 JOIN mailboxes m ON m.is_active = 1
+		 JOIN mailboxes m ON ${browserMailboxAvailable}
 		 WHERE u.id = ?
 		   AND u.is_active = 1
 		   AND u.session_version = ?

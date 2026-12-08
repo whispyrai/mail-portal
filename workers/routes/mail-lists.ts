@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { isMailCategory, type ConversationListRow, type CrossMailboxRow, type MailCategory } from "../../shared/conversation.ts";
+import { signedByTeammate } from "../lib/imported-mail-handler.ts";
 import type { SessionClaims } from "../lib/auth.ts";
 import { getMailboxStub } from "../lib/email-helpers.ts";
 import { listStableLiveMailboxes } from "../lib/live-mailbox-authorization.ts";
@@ -15,7 +16,7 @@ type ListContext = {
 const MAX_MAILBOXES = 50;
 
 /** Where a cross-mailbox page ended: the sort time, the mailbox and conversation of its last row, and for Later whether it was due. */
-export type Cursor = { at: string; m: string; c: string; d?: boolean };
+export type Cursor = { at: string; m: string; c: string; d?: boolean; p?: 0 | 1 };
 
 export const encodeCursor = (cursor: Cursor) => btoa(JSON.stringify(cursor)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -23,7 +24,7 @@ export function decodeCursor(value: string | undefined): Cursor | null {
 	if (!value) return null;
 	try {
 		const parsed = JSON.parse(atob(value.replace(/-/g, "+").replace(/_/g, "/")));
-		return typeof parsed.at === "string" && typeof parsed.m === "string" && typeof parsed.c === "string" && (parsed.d === undefined || typeof parsed.d === "boolean") ? parsed : null;
+		return typeof parsed.at === "string" && typeof parsed.m === "string" && typeof parsed.c === "string" && (parsed.d === undefined || typeof parsed.d === "boolean") && (parsed.p === undefined || parsed.p === 0 || parsed.p === 1) ? parsed : null;
 	} catch {
 		return null;
 	}
@@ -35,24 +36,66 @@ export function decodeCursor(value: string | undefined): Cursor | null {
  */
 export const pageLimit = (value: string | undefined) => Math.min(Math.max(Number(value) || 50, 1), 99);
 
-/** Fill in who handled each conversation last, by name. */
-export async function withHandlerNames<T extends Pick<ConversationListRow, "last_handled_by">>(env: Env, rows: T[]): Promise<(T & { last_handled_name?: string | null })[]> {
-	const ids = [...new Set(rows.flatMap((row) => (row.last_handled_by ? [row.last_handled_by] : [])))];
-	if (!ids.length) return rows;
-	const { results } = await env.DB.prepare(
-		`SELECT id, email, mailbox_address FROM users WHERE id IN (${ids.map(() => "?").join(", ")})`,
-	)
-		.bind(...ids)
-		.all<{ id: string; email: string; mailbox_address: string }>();
-	const names = new Map(
-		await Promise.all(
-			results.map(async (user) => {
-				const settings = await env.BUCKET.get(`mailboxes/${user.mailbox_address}.json`).then((object) => object?.json<{ fromName?: string }>());
-				return [user.id, settings?.fromName?.trim() || user.email] as const;
-			}),
-		),
-	);
-	return rows.map((row) => ({ ...row, last_handled_name: row.last_handled_by ? (names.get(row.last_handled_by) ?? null) : null }));
+type HandlerEvidence = Pick<ConversationListRow, "last_handled_by" | "last_handled_at"> & {
+	mailboxId?: string;
+	imported_sent_at?: string | null;
+	imported_signature_candidate?: string | null;
+};
+
+async function mailboxDisplayName(env: Env, address: string) {
+	const document = await env.BUCKET.get(`mailboxes/${address}.json`);
+	const settings = await document?.json<{ fromName?: string }>();
+	return settings?.fromName?.trim();
+}
+
+async function teammateName(env: Env, user: { email: string; mailbox_address: string }) {
+	return await mailboxDisplayName(env, user.mailbox_address) || user.email.split("@")[0];
+}
+
+export async function withHandlerNames<T extends HandlerEvidence>(env: Env, rows: T[], mailboxId?: string) {
+	const users = new Map<string, { id: string; email: string; mailbox_address: string }>();
+	const ids = [...new Set(rows.flatMap((row) => row.last_handled_by ? [row.last_handled_by] : []))];
+	if (ids.length) {
+		const { results } = await env.DB.prepare(
+			`SELECT id, email, mailbox_address FROM users WHERE id IN (${ids.map(() => "?").join(", ")})`,
+		).bind(...ids).all<{ id: string; email: string; mailbox_address: string }>();
+		for (const user of results) users.set(user.id, user);
+	}
+	const candidateBoxes = [...new Set(rows.flatMap((row) => {
+		const box = row.mailboxId ?? mailboxId;
+		return row.imported_signature_candidate && box ? [box] : [];
+	}))];
+	const roster = new Map<string, string[]>();
+	if (candidateBoxes.length) {
+		const { results } = await env.DB.prepare(
+			`SELECT m.id AS mailbox, u.id, u.email, u.mailbox_address FROM mailboxes m
+			JOIN users u ON u.role = 'ADMIN' OR EXISTS (
+				SELECT 1 FROM mailbox_memberships mm WHERE mm.mailbox_id = m.id AND mm.user_id = u.id
+			)
+			WHERE m.type = 'SHARED' AND m.id IN (${candidateBoxes.map(() => "?").join(", ")})`,
+		).bind(...candidateBoxes).all<{ mailbox: string; id: string; email: string; mailbox_address: string }>();
+		for (const user of results) {
+			users.set(user.id, user);
+			const members = roster.get(user.mailbox) ?? [];
+			members.push(user.id);
+			roster.set(user.mailbox, members);
+		}
+	}
+	const [names, teamNames] = await Promise.all([
+		Promise.all([...users.values()].map(async (user) => [user.id, await teammateName(env, user)] as const)).then((names) => new Map(names)),
+		Promise.all([...roster.keys()].map(async (box) => [box, await mailboxDisplayName(env, box)] as const)).then((names) => new Map(names)),
+	]);
+	return rows.map(({ imported_signature_candidate, imported_sent_at, ...row }) => {
+		const box = row.mailboxId ?? mailboxId ?? "";
+		const memberNames = (roster.get(box) ?? []).flatMap((id) => names.get(id) ?? []);
+		const aliases = [teamNames.get(box), box.split("@")[1]?.split(".")[0]].filter((name): name is string => Boolean(name));
+		const credited = !row.last_handled_by && imported_signature_candidate ? signedByTeammate(imported_signature_candidate, memberNames, aliases) : null;
+		return {
+			...row,
+			last_handled_at: row.last_handled_at ?? (credited ? imported_sent_at : null),
+			last_handled_name: row.last_handled_by ? names.get(row.last_handled_by) ?? null : credited,
+		};
+	});
 }
 
 async function sidebarMailboxes(env: Env, session: SessionClaims) {
@@ -62,6 +105,8 @@ async function sidebarMailboxes(env: Env, session: SessionClaims) {
 /** Newest first across mailboxes; equal times order by mailbox, then conversation. */
 const newestFirst = (a: CrossMailboxRow, b: CrossMailboxRow) =>
 	b.latest_at.localeCompare(a.latest_at) || a.mailboxId.localeCompare(b.mailboxId) || a.conversation_id.localeCompare(b.conversation_id);
+
+const inboxPriority = (row: CrossMailboxRow) => row.ai_label === "needs_reply" ? 0 : 1;
 
 export const mailListRoutes = new Hono<ListContext>();
 
@@ -83,6 +128,7 @@ mailListRoutes.get("/api/v1/inbox", async (c) => {
 				stub.getInboxPage({
 					category,
 					at: cursor?.at ?? null,
+					priority: cursor?.p,
 					ties: !cursor || mailboxId >= cursor.m,
 					after: cursor && mailboxId === cursor.m ? cursor.c : "",
 					limit: limit + 1,
@@ -92,7 +138,7 @@ mailListRoutes.get("/api/v1/inbox", async (c) => {
 			return { rows: rows.map((row) => ({ ...(row as CrossMailboxRow), mailboxId })), counts };
 		}),
 	);
-	const merged = pages.flatMap((page) => page.rows).sort(newestFirst);
+	const merged = pages.flatMap((page) => page.rows).sort((a, b) => inboxPriority(a) - inboxPriority(b) || newestFirst(a, b));
 	const items = await withHandlerNames(c.env, merged.slice(0, limit));
 	const last = items.at(-1);
 	const counts = { people: { conversations: 0, unread: 0 }, updates: { conversations: 0, unread: 0 } };
@@ -105,7 +151,7 @@ mailListRoutes.get("/api/v1/inbox", async (c) => {
 	return c.json({
 		items,
 		counts,
-		nextCursor: merged.length > limit && last ? encodeCursor({ at: last.latest_at, m: last.mailboxId, c: last.conversation_id }) : null,
+		nextCursor: merged.length > limit && last ? encodeCursor({ at: last.latest_at, m: last.mailboxId, c: last.conversation_id, p: inboxPriority(last) }) : null,
 	});
 });
 

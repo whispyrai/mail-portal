@@ -24,7 +24,7 @@ type RunParams<T> = AiIdentity & {
 const inflight = new WeakMap<D1Database, Map<string, Promise<unknown>>>();
 export async function costedCached<T>(env: Env, input: RunParams<T>): Promise<T> {
 	const base = resolveAiCostControlConfig(env);
-	const tier = input.model === LLAMA ? "strong" : "cheap";
+	const tier = input.model === LLAMA || (input.feature === "writing_draft" && input.model !== SCOUT) ? "strong" : "cheap";
 	const config = { ...base, [tier === "strong" ? "strongModel" : "cheapModel"]: input.model };
 	const cacheScope = JSON.stringify([input.mailboxId, input.actorUserId]);
 	const cacheKey = await buildAiCacheKey({

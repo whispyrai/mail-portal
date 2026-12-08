@@ -6,7 +6,7 @@ import { BellIcon } from "@phosphor-icons/react";
 
 export function NotificationCard({ children }: { children: React.ReactNode }) {
 	return (
-		<div className="rounded-lg border border-kumo-line bg-kumo-base p-5">
+		<div className="border-t border-kumo-line py-4">
 			<div className="mb-4 flex items-center gap-2">
 				<BellIcon size={16} weight="duotone" className="text-kumo-subtle" />
 				<span className="text-sm font-medium text-kumo-default">Notifications</span>

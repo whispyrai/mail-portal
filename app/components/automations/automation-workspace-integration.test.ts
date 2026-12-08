@@ -21,7 +21,7 @@ test("Automations exposes URL-owned Rules and Run history without action replay"
 });
 
 test("Shared read-only and safety copy remain visible product contracts", () => {
-	assert.match(source, /They never send messages or contact external services/);
+	assert.match(source, /Sending stays with you/);
 	assert.match(source, /These rules are shared by everyone with access/);
 	assert.match(source, /You have read-only access/);
 	assert.match(source, /Nothing will change/);

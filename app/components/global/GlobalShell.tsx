@@ -1,7 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
-import { WarningCircleIcon } from "@phosphor-icons/react";
+import { PencilSimpleIcon, WarningCircleIcon } from "@phosphor-icons/react";
+import { Button } from "@cloudflare/kumo";
+import { MailWelcome } from "./MailWelcome";
+import { useCaptureInstallPrompt } from "~/components/settings/push-notifications/install-prompt";
 import Header from "~/components/Header";
 import Sidebar from "~/components/Sidebar";
 import MailKeyboardController from "~/components/MailKeyboardController";
@@ -51,8 +54,9 @@ function AdminBanner() {
 }
 
 export default function GlobalShell() {
+	useCaptureInstallPrompt();
 	const { pathname, search } = useLocation();
-	const { mailboxId } = useParams();
+	const { mailboxId, conversationId, folder } = useParams();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const { data: actor } = useCurrentActor();
@@ -61,8 +65,16 @@ export default function GlobalShell() {
 	const open = useUIStore((store) => store.isSidebarOpen);
 	const close = useUIStore((store) => store.closeSidebar);
 	const composing = useUIStore((store) => store.isComposing);
+	const startCompose = useUIStore((store) => store.startCompose);
+	const isMailList = !conversationId && (/^\/(inbox|follow-up|later|search)$/.test(pathname) || Boolean(folder));
+	const phoneCompose = isMailList && actor && !composing;
 
-	useEffect(() => { close(); }, [pathname, search, close]);
+	const route = pathname + search;
+	const previousRoute = useRef(route);
+	useEffect(() => {
+		if (previousRoute.current !== route) close();
+		previousRoute.current = route;
+	}, [route, close]);
 	useEffect(() => {
 		if (account) setThemePreference(account.preferences.theme);
 	}, [account]);
@@ -91,10 +103,14 @@ export default function GlobalShell() {
 			</div>
 			<div className="flex min-w-0 flex-1 flex-col">
 				<Header />
+				{actor && isMailList && <MailWelcome key={actor.email} email={actor.email} />}
 				{settled && actor?.role === "ADMIN" && <AdminBanner />}
 				<main className="min-h-0 min-w-0 flex-1 overflow-hidden">
 					<Outlet />
 				</main>
+				{phoneCompose && <div className="flex shrink-0 justify-end border-t border-kumo-line bg-kumo-base px-3 pt-2 pb-safe md:hidden">
+					<Button variant="primary" icon={<PencilSimpleIcon size={17} />} onClick={() => startCompose()}>Compose</Button>
+				</div>}
 			</div>
 			{composing && <Suspense fallback={<div className="fixed inset-x-0 bottom-0 z-30 bg-kumo-base p-4 md:start-auto md:end-4 md:w-96"><SkeletonRows count={3} /></div>}><ComposeEmail mailboxId={mailboxId ?? actor?.mailbox} /></Suspense>}
 		</div>

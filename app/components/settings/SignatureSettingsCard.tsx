@@ -1,4 +1,6 @@
 import { Button, Loader } from "@cloudflare/kumo";
+import { useQuery } from "@tanstack/react-query";
+import { apiRequest, mailboxPath } from "../../../shared/api-request";
 import { EnvelopeSimpleIcon } from "@phosphor-icons/react";
 import { useEffect, useReducer, useRef } from "react";
 import { MAILBOX_SIGNATURE_LIMITS } from "../../../shared/mailbox-signature-settings.ts";
@@ -34,6 +36,14 @@ export function SignatureSettingsCard({ mailboxId }: { mailboxId: string }) {
 		? state
 		: initialSignatureFormState(mailboxId);
 	const canManage = query.data?.canManage === true;
+	const suggestion = useQuery({
+		queryKey: ["signature-suggestion", mailboxId],
+		queryFn: () => apiRequest<{ signature: string }>("GET", `${mailboxPath(mailboxId)}/ai/signature-suggestion`),
+		enabled: canManage && !query.data?.signature.text,
+		staleTime: 300_000,
+		retry: false,
+	});
+	const suggestedText = suggestion.data?.signature.slice(0, MAILBOX_SIGNATURE_LIMITS.textCharacters);
 
 	async function save() {
 		const saveMailboxId = mailboxId;
@@ -93,6 +103,14 @@ export function SignatureSettingsCard({ mailboxId }: { mailboxId: string }) {
 							This signature is managed for this shared mailbox. You can preview it, but only an administrator can change it.
 						</p>
 					)}
+					{canManage && !scoped.dirty && !scoped.text && suggestedText && <div className="grid gap-2 text-sm">
+						<p className="font-medium">From your sent mail</p>
+						<p dir="auto" className="whitespace-pre-wrap break-words text-kumo-subtle">{suggestedText}</p>
+						<div><Button variant="secondary" size="sm" onClick={() => {
+							dispatch({ type: "edit_text", mailboxId, text: suggestedText });
+							dispatch({ type: "edit_enabled", mailboxId, enabled: true });
+						}}>Use this signature</Button></div>
+					</div>}
 					<label className="flex items-center gap-3 text-sm font-medium text-kumo-default">
 						<input
 							type="checkbox"

@@ -19,7 +19,7 @@ import { firstName, presenceLines } from "~/components/email-panel/conversation-
 import EmailPanelDialogs from "~/components/email-panel/EmailPanelDialogs";
 import EmailPanelHeader from "~/components/email-panel/EmailPanelHeader";
 import EmailPanelToolbar from "~/components/email-panel/EmailPanelToolbar";
-import ThreadMessage from "~/components/email-panel/ThreadMessage";
+import ThreadMessage, { type MessageAction } from "~/components/email-panel/ThreadMessage";
 import LaterDialog from "~/components/LaterDialog";
 import OutboundDeliveryActions from "~/components/OutboundDeliveryActions";
 import { useConfirm } from "~/components/ui/Confirm";
@@ -32,7 +32,6 @@ import { LogicalSendIdentity } from "~/lib/compose-send-identity";
 import { composeSurface, INLINE_COMPOSE_HOST_ID } from "~/lib/compose-surface";
 import { planComposeEnqueueResult } from "~/lib/outbound-enqueue-outcome";
 import { recipientProblem, replyRecipientFields } from "~/lib/recipient-input";
-import { htmlToPlainText } from "~/lib/html-to-plain-text";
 import { toEmailListValue, toIsoDate } from "~/lib/utils";
 import { buildEmailBodyQueryOptions } from "~/queries/email-body";
 import {
@@ -98,7 +97,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const [expandedMessages, setExpandedMessages] = useState<Set<string>>(new Set());
 	const conversationScrollRef = useRef<HTMLDivElement>(null);
 	const pendingMessageFocusRef = useRef<string | null>(null);
-	const [previewImage, setPreviewImage] = useState<{ url: string; filename: string } | null>(null);
 	const [isLaterOpen, setIsLaterOpen] = useState(false);
 	const isDraftFolder = folder === Folders.DRAFT;
 	const isOutboxFolder = folder === Folders.OUTBOX || email?.folder_id === Folders.OUTBOX;
@@ -119,13 +117,17 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const selfAddress = normalizedAddress(currentMailbox?.email ?? mailboxId ?? "");
 	const isSelf = (message: Email) => selfAddress !== "" && normalizedAddress(message.sender) === selfAddress;
 
-	// What Reply, Reply all and Forward answer: the newest message that is part of the conversation (not a draft, not still in the Outbox).
-	const latestMessage = useMemo(
-		() => allMessages.filter((message) => !draftMessageIds.has(message.id) && message.folder_id !== Folders.OUTBOX).at(-1) ?? email,
-		[allMessages, draftMessageIds, email],
+	// Messages that can be answered: part of the conversation, not a draft, not still in the Outbox.
+	const answerable = useMemo(
+		() => allMessages.filter((message) => !draftMessageIds.has(message.id) && message.folder_id !== Folders.OUTBOX),
+		[allMessages, draftMessageIds],
 	);
+	// What Reply, Reply all, Forward and their keys answer: the message being read (last clicked, focused or typed
+	// in), else the newest one.
+	const [readingId, setReadingId] = useState<string | null>(null);
+	const latestMessage = answerable.find((message) => message.id === readingId) ?? answerable.at(-1) ?? email;
 
-	// Forward quotes the newest message, so its body is fetched even while collapsed.
+	// Forward quotes the message being read, so its body is fetched even while collapsed.
 	const latestBodyId = latestMessage?.body_external ? latestMessage.id : undefined;
 	const activeExternalBodyIds = useMemo(() => {
 		if (!email) return [];
@@ -177,6 +179,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		if (!currentEmailId) return;
 		pendingMessageFocusRef.current = currentEmailId;
 		seededSelectionRef.current = null;
+		setReadingId(null);
 		setExpandedMessages(new Set([currentEmailId]));
 	}, [currentEmailId]);
 	useEffect(() => {
@@ -195,11 +198,12 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		const container = conversationScrollRef.current;
 		if (!pendingId || !container) return;
 		if (email?.thread_id && !threadRepliesFetched) return;
-		const target = Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-message-id]")).find(
-			(element) => element.dataset.conversationMessageId === pendingId,
-		);
+		const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-message-id]"));
+		const target = messages.find((element) => element.dataset.conversationMessageId === pendingId);
 		if (!target) return;
-		target.scrollIntoView({ block: "start" });
+		// The first message keeps the subject above it in view.
+		if (target === messages[0]) container.scrollTop = 0;
+		else target.scrollIntoView({ block: "start" });
 		target.focus({ preventScroll: true });
 		pendingMessageFocusRef.current = null;
 	}, [currentEmailId, allMessages.length, expandedMessages, email?.thread_id, threadRepliesFetched, isInlineComposing]);
@@ -240,9 +244,12 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const isTrash = folderId === Folders.TRASH;
 	const conversationLoaded = !email.thread_id || threadRepliesFetched;
 	const canForwardLatest = conversationLoaded && withCompleteBody(latest) !== null;
-	const replyAll = replyRecipientFields({ original: latest, mailboxAddress: currentMailbox?.email ?? mailboxId, all: true });
-	const replyOne = replyRecipientFields({ original: latest, mailboxAddress: currentMailbox?.email ?? mailboxId, all: false });
-	const latestHasOthers = replyAll.to !== replyOne.to || replyAll.cc !== "";
+	const reachesOthers = (message: Email) => {
+		const all = replyRecipientFields({ original: message, mailboxAddress: currentMailbox?.email ?? mailboxId, all: true });
+		const one = replyRecipientFields({ original: message, mailboxAddress: currentMailbox?.email ?? mailboxId, all: false });
+		return all.to !== one.to || all.cc !== "";
+	};
+	const latestHasOthers = reachesOthers(latest);
 	const showsReplyActions = !isDraftFolder && !isOutboxFolder && conversationLoaded && !isInlineComposing;
 	const latestOutbound = [...allMessages].reverse().find((message) => isSelf(message) && !draftMessageIds.has(message.id) && message.folder_id !== Folders.OUTBOX);
 	const lastReplyAt = latestOutbound && toIsoDate(latestOutbound.date);
@@ -250,11 +257,20 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		? { name: firstName(latestOutbound.sender_name), at: new Date(lastReplyAt) }
 		: null;
 
-	const reply = (all: boolean) => startCompose({ mode: all ? "reply-all" : "reply", originalEmail: latest });
-	const forward = () => {
-		const complete = withCompleteBody(latest);
+	const answer = (message: Email, action: MessageAction) => {
+		setReadingId(message.id);
+		if (action !== "forward") {
+			startCompose({ mode: action, originalEmail: message });
+			return;
+		}
+		const complete = withCompleteBody(message);
 		if (complete) startCompose({ mode: "forward", originalEmail: complete });
+		else toastManager.add({ title: "This message is still loading. Forward it again in a moment." });
 	};
+	// While the composer is open on this conversation, its own autosaved draft is the composer: no second "Draft reply" row.
+	const shownMessages = isInlineComposing && answersThisConversation
+		? allMessages.filter((message) => !draftMessageIds.has(message.id))
+		: allMessages;
 	const target = triageTarget({ ...email, thread_count: allMessages.length }, folderId);
 	const leave = (kind: "archive" | "trash", done: string) => {
 		void triage({ mailboxId, targets: [target], kind, done });
@@ -338,7 +354,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 					from,
 					subject: draft.subject || "(no subject)",
 					html: draft.body || "",
-					text: draft.body ? htmlToPlainText(draft.body) : "",
 					attachments: attachmentPolicy.refs,
 				};
 				const emailData = { ...sendPayload, idempotency_key: draftSendIdentityRef.current.keyFor(sendPayload) };
@@ -359,9 +374,9 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				target = await saveDraftMut.mutateAsync({
 					mailboxId,
 					draft: {
-						to: target.recipient,
-						cc: target.cc,
-						bcc: target.bcc,
+						to: target.recipient ?? "",
+						cc: target.cc ?? "",
+						bcc: target.bcc ?? "",
 						subject: target.subject,
 						body: target.body || "",
 						in_reply_to: target.in_reply_to || undefined,
@@ -409,7 +424,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 			<EmailPanelToolbar
 				onClose={closePanel}
 				outbox={isOutboxFolder}
-				draft={isDraftFolder ? { onSend: () => void handleSendDraft(), onEdit: () => handleEditDraft(), onDiscard: () => handleDeleteDraft(), isSending } : undefined}
 				triage={isDraftFolder || isOutboxFolder ? undefined : {
 					starred: email.starred,
 					read: email.read,
@@ -454,8 +468,9 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 					/>
 				)}
 				<div className="mt-2 border-t border-kumo-line">
-					{allMessages.map((message, index) => {
+					{shownMessages.map((message, index) => {
 						const isDraft = draftMessageIds.has(message.id);
+						const canAnswer = !isDraftFolder && !isOutboxFolder && answerable.includes(message);
 						const sentByUs = isSelf(message) && !isDraft;
 						return (
 							<ThreadMessage
@@ -464,7 +479,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 								mailboxId={mailboxId}
 								isSelf={isSelf(message)}
 								isShared={isShared}
-								isLast={index === allMessages.length - 1}
+								isLast={index === shownMessages.length - 1}
 								isSoleMessage={!hasThread}
 								isDraft={isDraft}
 								isSending={isDraft && isSending}
@@ -480,8 +495,11 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 								onEditDraft={isDraft ? () => handleEditDraft(message) : undefined}
 								onDeleteDraft={isDraft ? () => handleDeleteDraft(message) : undefined}
 								onViewSource={() => setSourceViewEmail(message)}
+								onAction={canAnswer ? (action) => answer(message, action) : undefined}
+								canReplyAll={canAnswer && reachesOthers(message)}
+								onActivate={canAnswer ? () => setReadingId(message.id) : undefined}
+								onReported={closePanel}
 								onFixDelivery={sentByUs ? fixDelivery(message) : undefined}
-								onPreviewImage={(url, filename) => setPreviewImage({ url, filename })}
 								bodyState={externalBodyQueriesById.get(message.id)}
 							/>
 						);
@@ -491,18 +509,16 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				<div id={INLINE_COMPOSE_HOST_ID} />
 				{showsReplyActions && (
 					<div className="flex gap-2 border-t border-kumo-line px-4 py-3 md:px-6">
-						<ReplyButton label="Reply" keyName="R" icon={<ArrowBendUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => reply(false)} />
-						{latestHasOthers && <ReplyButton label="Reply all" keyName="A" icon={<ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => reply(true)} />}
-						<ReplyButton label="Forward" keyName="F" icon={<ArrowBendUpRightIcon size={16} className="rtl:-scale-x-100" />} onClick={forward} disabled={!canForwardLatest} />
+						<ReplyButton label="Reply" keyName="R" icon={<ArrowBendUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "reply")} />
+						{latestHasOthers && <ReplyButton label="Reply all" keyName="A" icon={<ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "reply-all")} />}
+						<ReplyButton label="Forward" keyName="F" icon={<ArrowBendUpRightIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "forward")} disabled={!canForwardLatest} />
 					</div>
 				)}
 			</div>
 
 			<EmailPanelDialogs
 				sourceViewEmail={sourceViewEmail}
-				previewImage={previewImage}
 				onCloseSource={() => setSourceViewEmail(null)}
-				onClosePreview={() => setPreviewImage(null)}
 			/>
 
 			{isLaterOpen && (

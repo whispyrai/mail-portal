@@ -116,12 +116,21 @@ export default function RecipientCombobox({
 		}),
 		[query.data, recipients, mailboxId],
 	);
-	const ready = focused && query.ready && query.debouncedToken === token;
+	// Results for exactly what is typed now; until they land the last ones stay up, so the list never flickers.
+	const fresh = focused && query.ready && query.debouncedToken === token && !query.isFetching;
+	// Suggestions answer what is being typed: nothing shows before the first letter, and no list says "no one".
 	const expanded =
-		ready &&
+		focused &&
 		!disabled &&
 		!dismissed &&
-		(token.length > 0 || suggestions.length > 0);
+		token.length > 0 &&
+		suggestions.length > 0;
+	// A list that just appeared or changed under the pointer never takes the click meant for the field it pushed down.
+	const shownAtRef = useRef(0);
+	const pickArmedRef = useRef(false);
+	useEffect(() => {
+		if (expanded) shownAtRef.current = Date.now();
+	}, [expanded, suggestions]);
 	const activeSuggestion = activeIndex >= 0 ? suggestions[activeIndex] : undefined;
 	// A half-typed name picks its best match on Enter. Once there is an "@" the
 	// writer is typing an address, which is taken exactly as typed.
@@ -141,25 +150,18 @@ export default function RecipientCombobox({
 	}, [token]);
 
 	useEffect(() => {
-		if (!expanded || query.isFetching) {
-			setActiveIndex(-1);
-			return;
-		}
-		setActiveIndex(preselectsSuggestion && suggestions.length > 0 ? 0 : -1);
-	}, [expanded, query.isFetching, preselectsSuggestion, suggestions.length, token]);
+		// Enter picks the best match only once the matches are for what is typed now.
+		setActiveIndex(expanded && fresh && preselectsSuggestion ? 0 : -1);
+	}, [expanded, fresh, preselectsSuggestion, suggestions.length, token]);
 
 	useEffect(() => {
-		if (!expanded || query.isFetching) return;
-		if (query.isError) {
-			setAnnouncement("Type the full address.");
-		} else if (suggestions.length === 0) {
-			setAnnouncement("Type the full address.");
-		} else {
-			setAnnouncement(
-				`${suggestions.length} recipient suggestion${suggestions.length === 1 ? "" : "s"} available.`,
-			);
-		}
-	}, [expanded, query.isFetching, query.isError, suggestions.length]);
+		if (!fresh || token.length === 0) return;
+		setAnnouncement(
+			suggestions.length === 0 || query.isError
+				? "Type the full address."
+				: `${suggestions.length} recipient suggestion${suggestions.length === 1 ? "" : "s"} available.`,
+		);
+	}, [fresh, query.isError, suggestions.length, token.length]);
 
 	function focusInput() {
 		window.requestAnimationFrame(() => inputRef.current?.focus());
@@ -469,18 +471,15 @@ export default function RecipientCombobox({
 				</p>
 			)}
 
+			{/* In the flow of the form, not over it: the list pushes the fields below down and never covers them or Send. */}
 			{expanded && (
 				<div
 					id={listboxId}
 					role="listbox"
 					aria-label={`${label} suggestions`}
-					className="absolute inset-x-0 z-50 mt-1 max-h-72 overflow-y-auto rounded-lg border border-kumo-line bg-kumo-elevated p-1 shadow-lg"
+					className="mt-1 max-h-56 overflow-y-auto rounded-lg border border-kumo-line bg-kumo-elevated p-1 shadow-sm"
 				>
-					{query.isFetching ? (
-						<p role="status" className="flex items-center px-3 py-1.5 text-sm text-kumo-subtle">Finding people…</p>
-					) : query.isError || suggestions.length === 0 ? (
-						<p role="status" className="flex items-center px-3 py-1.5 text-sm text-kumo-subtle">Type the full address</p>
-					) : suggestions.map((suggestion, index) => (
+					{suggestions.map((suggestion, index) => (
 						<button
 							key={suggestion.address}
 							id={`${listboxId}-option-${index}`}
@@ -488,9 +487,15 @@ export default function RecipientCombobox({
 							role="option"
 							aria-selected={index === activeIndex}
 							tabIndex={-1}
-							onMouseDown={keepInputFocus}
+							onMouseDown={(event) => {
+								keepInputFocus(event);
+								pickArmedRef.current = Date.now() - shownAtRef.current > 350;
+							}}
 							onMouseMove={() => setActiveIndex(index)}
-							onClick={() => addRecipients(suggestion.address)}
+							onClick={() => {
+								if (pickArmedRef.current) addRecipients(suggestion.address);
+								pickArmedRef.current = false;
+							}}
 							className={`flex w-full min-w-0 flex-col items-start rounded-md px-3 py-1.5 text-start text-sm text-kumo-default ${index === activeIndex ? "bg-kumo-fill" : "hover:bg-kumo-tint"}`}
 						>
 							{recipientName(suggestion.address) && (

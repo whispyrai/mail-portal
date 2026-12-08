@@ -14,7 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { redirect, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { redirect, useLocation, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { Folders } from "shared/folders";
 import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
 import EmailRow, { isUnread } from "~/components/EmailRow";
@@ -87,6 +87,7 @@ export default function EmailListRoute() {
 	const { mailboxId = "", folder = Folders.INBOX, conversationId } = useParams<{ mailboxId: string; folder: string; conversationId: string }>();
 	const [searchParams, setSearchParams] = useSearchParams();
 	const navigate = useNavigate();
+	const location = useLocation();
 	const queryClient = useQueryClient();
 	const { startCompose, requestThreadAction, clearThreadAction } = useUIStore();
 	const triage = useTriage();
@@ -150,21 +151,21 @@ export default function EmailListRoute() {
 	const openConversation = (email: Email) => {
 		setCursorId(email.id);
 		const id = directMessage ? email.id : email.conversation_id ?? email.thread_id ?? email.id;
-		navigate({ pathname: mailboxPath(mailboxId, folder, id), search: searchParams.toString() }, { replace: Boolean(conversationId) });
+		navigate({ pathname: mailboxPath(mailboxId, folder, id), search: searchParams.toString() }, { replace: Boolean(conversationId), state: conversationId ? location.state : { listEntry: true }, preventScrollReset: true });
 		if (isUnread(email) && folder !== Folders.SENT && !isOutbox) {
 			const target = triageTarget(email, folder);
 			if (target.conversationId) setConversationRead.mutate({ mailboxId, emailId: email.id, conversationId: target.conversationId, folderId: folder, read: true });
 			else updateEmail.mutate({ mailboxId, id: email.id, data: { read: true } });
 		}
 	};
-	const closeConversation = () => navigate({ pathname: mailboxPath(mailboxId, folder), search: searchParams.toString() }, { replace: true });
+	const closeConversation = () => location.state?.listEntry ? navigate(-1) : navigate({ pathname: mailboxPath(mailboxId, folder), search: searchParams.toString() }, { replace: true, preventScrollReset: true });
 
 	useEffect(() => {
 		useUIStore.getState().selectEmail(openId);
 	}, [openId]);
 	useEffect(() => useUIStore.subscribe((next, previous) => {
 		if (openId && previous.selectedEmailId === openId && !next.selectedEmailId && !next.isComposing && next.composeOptions === previous.composeOptions) closeConversation();
-	}), [openId, mailboxId, folder, searchParams, navigate]);
+	}), [openId, mailboxId, folder, searchParams, navigate, location.state]);
 	useEffect(() => () => clearThreadAction(), [clearThreadAction, folder, mailboxId]);
 
 	// Endless scroll: the next page loads as the end of the list comes near.
@@ -190,6 +191,8 @@ export default function EmailListRoute() {
 		setSelection(next);
 	};
 	const selectedEmails = [...selection].map((id) => byId.get(id)).filter((email): email is Email => Boolean(email));
+	const [ruleAction, setRuleAction] = useState<BulkAction | "move">("archive");
+	const [ruleFolder, setRuleFolder] = useState("archive");
 	const oneSender = selectedEmails.length > 0 && selectedEmails.every((email) => email.sender.toLowerCase() === selectedEmails[0].sender.toLowerCase()) ? selectedEmails[0].sender : null;
 
 	const leave = (rows: Email[]) => {
@@ -199,6 +202,7 @@ export default function EmailListRoute() {
 	};
 
 	const runBulk = (action: BulkAction) => {
+		setRuleAction(action);
 		const rows = selectedEmails;
 		if (rows.length === 0) return;
 		const targets = rows.map((row) => triageTarget(row, folder));
@@ -217,6 +221,8 @@ export default function EmailListRoute() {
 		}
 	};
 	const moveSelected = (toFolderId: string) => {
+		setRuleAction("move");
+		setRuleFolder(toFolderId);
 		const rows = selectedEmails;
 		const name = folders.find((entry) => entry.id === toFolderId)?.name ?? toFolderId;
 		void triage({ mailboxId, targets: rows.map((row) => triageTarget(row, folder)), kind: "move", toFolderId, done: `Moved to ${name}` });
@@ -235,13 +241,16 @@ export default function EmailListRoute() {
 	const labelsOnAll = new Set(labels.filter((label) => selectedEmails.length > 0 && selectedEmails.every((row) => row.labels?.some((own) => own.id === label.id))).map((label) => label.id));
 
 	// Rows are memoized; they call through this ref so they always act on the current selection and URL.
-	const rowCalls = useRef({ open: openConversation, leave, check, selectSender: (_email: Email) => {} });
+	const rowCalls = useRef({ open: openConversation, leave, check, selectSender: (_email: Email, _scope: "address" | "domain" | "name") => {} });
 	rowCalls.current = {
 		open: openConversation,
 		leave,
 		check,
-		selectSender: (email: Email) =>
-			setSelection(new Set([...selection, ...emails.filter((row) => row.sender.toLowerCase() === email.sender.toLowerCase()).map((row) => row.id)])),
+		selectSender: (email, scope) => {
+			const key = (row: Email) => scope === "name" ? row.sender_name?.trim().toLowerCase() : scope === "domain" ? row.sender.toLowerCase().split("@").at(-1) : row.sender.toLowerCase();
+			const value = key(email);
+			if (value) setSelection(new Set([...selection, ...emails.filter((row) => key(row) === value).map((row) => row.id)]));
+		},
 	};
 
 	// The keyboard acts on the row under the cursor (j/k), or the open one.
@@ -329,7 +338,7 @@ export default function EmailListRoute() {
 	if (conversationId && !openId && linkedThread.isSuccess) {
 		return <EmptyState icon={<EnvelopeSimpleIcon size={20} />} title="Conversation Moved" action={<Button variant="secondary" onClick={closeConversation}>Back to the list</Button>} />;
 	}
-	if (conversationId && !openId) return <SkeletonRows count={4} label="Opening conversation" />;
+	if (conversationId && !openId && !list.data) return <SkeletonRows count={4} label="Opening conversation" />;
 
 	return (
 		<MailboxSplitView selectedEmailId={openId}>
@@ -370,7 +379,7 @@ export default function EmailListRoute() {
 					moveTargets={folders.filter((entry) => entry.id !== folder && entry.id !== Folders.OUTBOX && entry.id !== Folders.DRAFT && entry.id !== Folders.SNOOZED && entry.id !== Folders.SENT)}
 					onMove={moveSelected}
 					labelControl={labels.length > 0 ? <LabelPicker labels={labels} selectedIds={labelsOnAll} onToggle={toggleLabel} buttonLabel="Label selected" /> : undefined}
-					onMakeRule={oneSender ? () => navigate(`/settings/rules?from=${encodeURIComponent(oneSender)}`) : undefined}
+					onMakeRule={oneSender ? () => navigate(`/settings/rules?${new URLSearchParams({ mailbox: mailboxId, from: oneSender, action: ruleAction, folder: ruleFolder })}`, { state: { rulePreview: selectedEmails.slice(0, 5).map((row) => row.subject), selectionCount: selectedEmails.length } }) : undefined}
 				/>
 			)}
 			<div className="min-h-0 flex-1 overflow-y-auto" aria-busy={list.isFetching}>
@@ -401,8 +410,14 @@ export default function EmailListRoute() {
 										key: "sender",
 										label: "Select all from this sender",
 										icon: <UsersIcon size={16} />,
-										run: () => rowCalls.current.selectSender(email),
-									}] : undefined}
+										run: () => rowCalls.current.selectSender(email, "address"),
+									}, ...(email.sender.includes("@") ? [{
+										key: "sender-domain", label: `Select from ${email.sender.split("@").at(-1)}`,
+										icon: <UsersIcon size={16} />, run: () => rowCalls.current.selectSender(email, "domain"),
+									}] : []), ...(email.sender_name ? [{
+										key: "sender-name", label: `Select from ${email.sender_name}`,
+										icon: <UsersIcon size={16} />, run: () => rowCalls.current.selectSender(email, "name"),
+									}] : [])] : undefined}
 									trailing={isOutbox && delivery ? <Suspense><OutboundDeliveryActions mailboxId={mailboxId} delivery={delivery} compact /></Suspense> : undefined}
 								/>
 							);

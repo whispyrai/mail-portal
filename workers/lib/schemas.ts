@@ -16,6 +16,7 @@ import { RECIPIENT_MEMORY_LIMITS } from "../../shared/recipient-suggestions.ts";
 import { ATTACHMENT_LIMITS } from "../../shared/attachments.ts";
 import { decodeBase64Url } from "../../shared/base64url.ts";
 import { isSesAttachmentContentId } from "./ses-attachment.ts";
+import { htmlToText } from "../../shared/html-text.ts";
 
 // ── TypeScript Interfaces ──────────────────────────────────────────
 
@@ -55,6 +56,10 @@ export interface AttachmentInfo {
 }
 
 // ── Zod Schemas ────────────────────────────────────────────────────
+
+/** A stored draft says "none" as null or an empty string; both mean the same as leaving the field out. */
+const orNone = <T extends z.ZodTypeAny>(schema: T) =>
+	z.preprocess((value) => (value === null || value === "" ? undefined : value), schema.optional());
 
 const RecipientFieldSchema = z.union([
 	z.string().email(),
@@ -121,13 +126,13 @@ export const AttachmentRefSchema = z.union([
 
 export const SaveDraftRequestSchema = z
 	.object({
-		to: z.string().optional(),
-		cc: z.string().optional(),
-		bcc: z.string().optional(),
-		subject: z.string().optional(),
+		to: orNone(z.string()),
+		cc: orNone(z.string()),
+		bcc: orNone(z.string()),
+		subject: orNone(z.string()),
 		body: z.string(),
-		in_reply_to: z.string().optional(),
-			thread_id: z.string().optional(),
+		in_reply_to: orNone(z.string()),
+		thread_id: orNone(z.string()),
 			draft_create_key: z.string().min(1).max(128).optional(),
 			draft_save_key: z.string().uuid().optional(),
 			draft_id: z.string().optional(),
@@ -154,23 +159,23 @@ export const SaveDraftRequestSchema = z
 export const SendEmailRequestSchema = z
 	.object({
 		to: RecipientFieldSchema,
-		cc: RecipientFieldSchema.optional(),
-		bcc: RecipientFieldSchema.optional(),
+		cc: orNone(RecipientFieldSchema),
+		bcc: orNone(RecipientFieldSchema),
 		from: z.union([
 			z.string().email(),
 			z.object({ email: z.string().email(), name: z.string() }),
 		]),
-		subject: z.string(),
-		html: z.string().optional(),
-		text: z.string().optional(),
-		attachments: z.array(AttachmentRefSchema).max(ATTACHMENT_LIMITS.maxFiles).optional(),
-		in_reply_to: z.string().optional(),
-		references: z.array(z.string().min(1)).optional(),
-		thread_id: z.string().optional(),
+		subject: z.string().nullish().transform((value) => value ?? ""),
+		html: orNone(z.string()),
+		text: orNone(z.string()),
+		attachments: orNone(z.array(AttachmentRefSchema).max(ATTACHMENT_LIMITS.maxFiles)),
+		in_reply_to: orNone(z.string()),
+		references: orNone(z.array(z.string().min(1))),
+		thread_id: orNone(z.string()),
 		source_draft_id: z.string().optional(),
 		source_draft_version: z.number().int().min(1).optional(),
 		idempotency_key: z.string().min(8),
-		scheduled_for: z.string().datetime().optional(),
+		scheduled_for: orNone(z.string().datetime()),
 	})
 	.refine((data) => data.html || data.text, {
 		message: "Either 'html' or 'text' must be provided",
@@ -194,7 +199,33 @@ export const SendEmailRequestSchema = z
 			message: "Source draft ID and version must be provided together",
 			path: ["source_draft_version"],
 		},
-	);
+	)
+	.transform((data) => ({
+		...data,
+		html: data.html === undefined ? undefined : composedHtml(data.html),
+		// The plain part is read from the HTML that goes out, so the two always say the same thing.
+		text: data.html ? composedText(data.html) : data.text,
+	}));
+
+/**
+ * The composer draws each paragraph as one line, with no gap. Mail clients give a bare paragraph a margin and an
+ * empty one no height, so the sent message would gain a gap after every line and lose every blank one.
+ * Zero margins and a line break in each empty paragraph make every reader draw what the writer saw.
+ */
+export function composedHtml(html: string): string {
+	return html
+		.replace(/<p(\s[^>]*)?>\s*<\/p>/gi, "<p$1><br></p>")
+		.replace(/<p(\s[^>]*)?>/gi, (_tag, attributes: string = "") =>
+			/\sstyle="/i.test(attributes)
+				? `<p${attributes.replace(/\sstyle="/i, ' style="margin:0;')}>`
+				: `<p style="margin:0"${attributes}>`,
+		);
+}
+
+/** The plain part of composed HTML: one line per paragraph, as the composer shows it. */
+export function composedText(html: string): string {
+	return htmlToText(html.replace(/<\/p>\s*<p\b[^>]*>/gi, "<br>"));
+}
 
 export const SendEmailResponseSchema = z.object({
 	deliveryId: z.string(),

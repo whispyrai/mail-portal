@@ -222,6 +222,7 @@ function fragments(search: NormalizedSearch, params: Parameters) {
 	if (!fts) return { from: "emails e", where: `WHERE ${conditions.join(" AND ")}`, indexed: false };
 	const match = `emails_fts MATCH ${params.add(fts)}`;
 	return {
+		fts, match,
 		from: conditions.length
 			? "emails_fts JOIN email_search_docs d ON d.doc = emails_fts.rowid JOIN emails e ON e.id = d.email_id"
 			: "emails_fts",
@@ -297,19 +298,44 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 	const order = selectedSort
 		? `${sortColumns[selectedSort.column]} ${selectedSort.direction}, e.id ASC`
 		: "e.date DESC, e.id ASC";
-	const indexedNewestFirst = data.indexed && !selectedSort;
+	const byRelevance = data.indexed && !selectedSort;
 	const limitParameter = dataParams.add(limit);
 	const offsetParameter = dataParams.add((page - 1) * limit);
-	// The page is chosen first from the index and sort key alone; the costly
-	// columns (snippet, attachment match) are computed for those rows only.
-	const dataSql = `
-		WITH hits AS MATERIALIZED (
-			SELECT ${data.indexed ? "d.email_id AS id, emails_fts.rowid AS doc" : "e.id, NULL AS doc"}
-			FROM ${data.indexed ? "emails_fts JOIN email_search_docs d ON d.doc = emails_fts.rowid JOIN emails e ON e.id = d.email_id" : data.from}
-			${data.where}
-			ORDER BY ${indexedNewestFirst ? "emails_fts.rowid DESC" : order}
+	const indexFrom = "emails_fts JOIN email_search_docs d ON d.doc = emails_fts.rowid JOIN emails e ON e.id = d.email_id";
+	const matchName = [...search.needles, ...search.subject, ...search.from, ...search.filename]
+		.map((needle) => ftsPhrase(needle, !search.phrases.has(needle))).filter(Boolean).join(" OR ");
+	const ranked = byRelevance && !!data.fts && !!matchName;
+	const bound = ranked ? dataParams.add(page * limit) : null;
+	const strongMatch = ranked
+		? data.where.replace(data.match!, `emails_fts MATCH ${dataParams.add(`(${data.fts}) AND {subject sender files}: (${matchName})`)}`)
+		: "";
+	// Keep two index-ordered windows. A subject, sender or file match outranks
+	// a body-only match even if it is older. Each window can stop at the page boundary.
+	const candidates = ranked ? `
+		strong AS MATERIALIZED (
+			SELECT d.email_id AS id, emails_fts.rowid AS doc, 0 AS relevance FROM ${indexFrom}
+			${strongMatch} ORDER BY emails_fts.rowid DESC LIMIT ${bound}
+		),
+		recent AS MATERIALIZED (
+			SELECT d.email_id AS id, emails_fts.rowid AS doc, 1 AS relevance FROM ${indexFrom}
+			${data.where} ORDER BY emails_fts.rowid DESC LIMIT ${bound}
+		),
+		hits AS MATERIALIZED (
+			SELECT id, doc, relevance FROM strong
+			UNION ALL
+			SELECT id, doc, relevance FROM recent WHERE doc NOT IN (SELECT doc FROM strong)
+			ORDER BY relevance, doc DESC
 			LIMIT ${limitParameter} OFFSET ${offsetParameter}
-		)
+		)` : `
+		hits AS MATERIALIZED (
+			SELECT ${data.indexed ? "d.email_id AS id, emails_fts.rowid AS doc" : "e.id, NULL AS doc"}
+			FROM ${data.indexed ? indexFrom : data.from}
+			${data.where}
+			ORDER BY ${byRelevance ? "emails_fts.rowid DESC" : order}
+			LIMIT ${limitParameter} OFFSET ${offsetParameter}
+		)`;
+	const dataSql = `
+		WITH ${candidates}
 		SELECT e.id, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date,
 			e.read, e.starred, e.in_reply_to, e.email_references,
 			${hasAttachmentsSql("e")} AS has_attachments,
@@ -320,7 +346,7 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 			${matchedAttachment} AS matched_attachment_filename,
 			(SELECT f.name FROM folders f WHERE f.id = e.folder_id) AS folder_name
 		FROM hits JOIN emails e ON e.id = hits.id
-		ORDER BY ${indexedNewestFirst ? "hits.doc DESC" : order}`;
+		ORDER BY ${ranked ? "hits.relevance, hits.doc DESC" : byRelevance ? "hits.doc DESC" : order}`;
 
 	const countParams = new Parameters();
 	const count = fragments(search, countParams);

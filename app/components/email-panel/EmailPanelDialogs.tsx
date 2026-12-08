@@ -3,19 +3,13 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { Button, Dialog } from "@cloudflare/kumo";
-import { downloadFile } from "~/lib/utils";
+import { XIcon } from "@phosphor-icons/react";
+import { decodeWords } from "postal-mime";
 import type { Email } from "~/types";
-
-interface PreviewImage {
-	url: string;
-	filename: string;
-}
 
 interface EmailPanelDialogsProps {
 	sourceViewEmail: Email | null;
-	previewImage: PreviewImage | null;
 	onCloseSource: () => void;
-	onClosePreview: () => void;
 }
 
 function getSourceHeaders(msg: Email): { key: string; value: string }[] {
@@ -55,133 +49,61 @@ function getSourceHeaders(msg: Email): { key: string; value: string }[] {
 	return headers;
 }
 
+/** The message's headers, as sent, with encoded words (=?UTF-8?B?…?=) shown as text. */
 export default function EmailPanelDialogs({
 	sourceViewEmail,
-	previewImage,
 	onCloseSource,
-	onClosePreview,
 }: EmailPanelDialogsProps) {
 	const sourceHeaders = sourceViewEmail ? getSourceHeaders(sourceViewEmail) : [];
 
 	return (
-		<>
-			<Dialog.Root
-				open={sourceViewEmail !== null}
-				onOpenChange={(open) => {
-					if (!open) onCloseSource();
-				}}
+		<Dialog.Root
+			open={sourceViewEmail !== null}
+			onOpenChange={(open) => {
+				if (!open) onCloseSource();
+			}}
+		>
+			<Dialog
+				size="lg"
+				className="flex min-w-0 max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] flex-col p-0 sm:min-w-[32rem] sm:w-[min(48rem,calc(100vw-3rem))]"
 			>
-				<Dialog
-					size="lg"
-					className="flex min-w-0 max-h-[calc(100dvh-1rem)] flex-col overflow-hidden sm:min-w-[32rem]"
-				>
-					<Dialog.Title className="min-w-0 shrink-0 break-words">
-						Email Source Headers
-						{sourceViewEmail && (
-							<span className="block min-w-0 break-words text-sm font-normal text-kumo-subtle sm:ms-2 sm:inline">
+				<div className="flex shrink-0 items-start justify-between gap-3 border-b border-kumo-line px-4 py-4 sm:px-6">
+					<div className="min-w-0">
+						<Dialog.Title className="text-base font-semibold text-kumo-default">
+							Message Source
+						</Dialog.Title>
+						{sourceViewEmail?.subject && (
+							<Dialog.Description dir="auto" className="mt-0.5 text-sm text-kumo-subtle [overflow-wrap:anywhere]">
 								{sourceViewEmail.subject}
-							</span>
+							</Dialog.Description>
 						)}
-					</Dialog.Title>
-					{sourceViewEmail && (
-						<div className="mt-4 min-h-0 flex-1 overflow-y-auto">
-							<dl className="space-y-2 sm:hidden">
-								{sourceHeaders.map((header, idx) => (
-									<div
-										key={`${header.key}-${idx}`}
-										className="min-w-0 rounded-lg bg-kumo-tint/50 px-3 py-2.5"
-									>
-										<dt className="break-all text-xs font-semibold text-kumo-default">
-											{header.key}
-										</dt>
-										<dd className="mt-1 break-all text-sm text-kumo-subtle">
-											{header.value}
-										</dd>
-									</div>
-								))}
-							</dl>
-							<table className="hidden w-full border-collapse text-sm sm:table">
-								<tbody>
-									{sourceHeaders.map((header, idx) => (
-										<tr
-											key={`${header.key}-${idx}`}
-											className={idx % 2 === 0 ? "bg-kumo-tint/50" : ""}
-										>
-											<td className="py-1.5 px-3 font-semibold text-kumo-default whitespace-nowrap align-top w-[160px]">
-												{header.key}
-											</td>
-											<td className="py-1.5 px-3 text-kumo-subtle break-all">
-												{header.value}
-											</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
-							{sourceHeaders.length === 0 && (
-								<p className="text-sm text-kumo-subtle text-center py-8">
-									No header data available for this email.
-								</p>
-							)}
-						</div>
-					)}
-					<div className="mt-4 flex shrink-0 justify-end">
-						<Dialog.Close
-							render={(props) => (
-								<Button {...props} variant="secondary" size="sm">
-									Close
-								</Button>
-							)}
-						/>
 					</div>
-				</Dialog>
-			</Dialog.Root>
-
-			<Dialog.Root
-				open={previewImage !== null}
-				onOpenChange={(open) => {
-					if (!open) onClosePreview();
-				}}
-			>
-				<Dialog
-					size="lg"
-					className="flex min-w-0 h-[min(744px,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] flex-col overflow-hidden sm:min-w-[32rem]"
-				>
-					<Dialog.Title className="min-w-0 shrink-0 break-all">
-						{previewImage?.filename}
-					</Dialog.Title>
-					{previewImage && (
-						<div className="mt-4 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg bg-kumo-tint/30 p-4">
-							<div className="relative h-full min-h-0 w-full">
-								<img
-									src={previewImage.url}
-									alt={previewImage.filename}
-									className="absolute inset-0 h-full w-full rounded object-contain shadow-sm"
-								/>
-							</div>
+					<Dialog.Close
+						render={(props) => (
+							<Button {...props} variant="ghost" size="sm" shape="square" icon={<XIcon size={18} />} aria-label="Close message source" />
+						)}
+					/>
+				</div>
+				<dl className="min-h-0 flex-1 divide-y divide-kumo-line overflow-y-auto px-4 sm:px-6">
+					{sourceHeaders.map((header, idx) => (
+						<div key={`${header.key}-${idx}`} className="grid gap-x-4 gap-y-0.5 py-2.5 sm:grid-cols-[10rem_1fr]">
+							<dt className="text-xs font-semibold text-kumo-default [overflow-wrap:anywhere] sm:text-sm">{header.key.replace(/(^|-)[a-z]/g, (start) => start.toUpperCase())}</dt>
+							<dd dir="auto" className="whitespace-pre-wrap text-sm text-kumo-strong [overflow-wrap:anywhere]">
+								{decodeWords(header.value)}
+							</dd>
 						</div>
-					)}
-					<div className="mt-4 flex shrink-0 items-center justify-between gap-2">
-						<Button
-							variant="secondary"
-							size="sm"
-							onClick={() => {
-								if (previewImage) {
-									downloadFile(previewImage.url, previewImage.filename);
-								}
-							}}
-						>
-							Download Original
-						</Button>
-						<Dialog.Close
-							render={(props) => (
-								<Button {...props} variant="primary" size="sm">
-									Close
-								</Button>
-							)}
-						/>
-					</div>
-				</Dialog>
-			</Dialog.Root>
-		</>
+					))}
+				</dl>
+				<div className="flex shrink-0 justify-end border-t border-kumo-line px-4 py-3 sm:px-6">
+					<Dialog.Close
+						render={(props) => (
+							<Button {...props} variant="secondary" size="sm">
+								Close
+							</Button>
+						)}
+					/>
+				</div>
+			</Dialog>
+		</Dialog.Root>
 	);
 }

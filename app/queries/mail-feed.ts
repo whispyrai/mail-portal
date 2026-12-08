@@ -4,7 +4,7 @@ import api from "../services/api.ts";
 import { ApiError } from "../../shared/api-request.ts";
 import { mailApi } from "../../shared/mail-api.ts";
 import type { MailboxFeed, PresenceHeartbeat } from "../../shared/mailbox-change-feed.ts";
-import { currentHeartbeat, publishPresence } from "./presence.ts";
+import { currentHeartbeat, publishPresence, REPLY_PRESENCE_CHANGE } from "./presence.ts";
 import { invalidateMailboxChangeQueries } from "./mailbox-change-feed.ts";
 import { queryKeys } from "./keys.ts";
 
@@ -16,7 +16,7 @@ const FOLLOWER_VISIBLE_PING_MS = 20_000;
 type FeedResult = { mailboxes: Record<string, MailboxFeed>; cursors: Record<string, string> };
 type Message =
 	| { type: "result"; result: FeedResult }
-	| { type: "visible"; heartbeat: PresenceHeartbeat | null }
+	| { type: "visible"; heartbeat: PresenceHeartbeat | null; replyChanged?: boolean }
 	| { type: "lost-session" };
 
 export type FeedEvents = {
@@ -43,7 +43,10 @@ export function applyFeedResult(queryClient: QueryClient, result: FeedResult, pr
 				void queryClient.invalidateQueries({ queryKey: ["search-files"] });
 			}
 		}
-		if (feed.counts) queryClient.setQueryData(["sidebar-outbox", mailboxId], feed.counts.outbox);
+		if (feed.counts) {
+			queryClient.setQueryData(queryKeys.folders.list(mailboxId), feed.counts.folders);
+			queryClient.setQueryData(["sidebar-outbox", mailboxId], feed.counts.outbox);
+		}
 		const before = previous?.mailboxes[mailboxId]?.counts;
 		if (feed.counts && before && JSON.stringify(feed.counts.outbox) !== JSON.stringify(before.outbox)) {
 			void queryClient.invalidateQueries({ queryKey: ["outbound", mailboxId] });
@@ -87,12 +90,18 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 			const wasLooking = anyoneLooking();
 			followerVisibleUntil = Date.now() + FOLLOWER_VISIBLE_PING_MS * 2;
 			followerHeartbeat = message.heartbeat;
-			if (!wasLooking) wake?.();
+			if (!wasLooking || message.replyChanged) wake?.();
 		}
 	};
 
 	const anyoneLooking = () => document.visibilityState === "visible" || Date.now() < followerVisibleUntil;
-	const heartbeat = () => (document.visibilityState === "visible" ? currentHeartbeat() : followerHeartbeat ?? currentHeartbeat());
+	const heartbeat = () => {
+		const here = currentHeartbeat();
+		const elsewhere = Date.now() < followerVisibleUntil ? followerHeartbeat : null;
+		if (here?.state === "replying") return here;
+		if (elsewhere?.state === "replying") return elsewhere;
+		return document.visibilityState === "visible" ? here : elsewhere ?? here;
+	};
 
 	async function lead() {
 		let failures = 0;
@@ -141,6 +150,16 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 	const ping = () => {
 		if (document.visibilityState === "visible") channel.postMessage({ type: "visible", heartbeat: currentHeartbeat() } satisfies Message);
 	};
+	let pulse: number | undefined;
+	const onReply = () => {
+		window.clearTimeout(pulse);
+		pulse = window.setTimeout(() => {
+			if (document.visibilityState !== "visible") return;
+			channel.postMessage({ type: "visible", heartbeat: currentHeartbeat(), replyChanged: true } satisfies Message);
+			wake?.();
+		}, 150);
+	};
+	window.addEventListener(REPLY_PRESENCE_CHANGE, onReply);
 	const pinger = window.setInterval(ping, FOLLOWER_VISIBLE_PING_MS);
 	document.addEventListener("visibilitychange", ping);
 	ping();
@@ -154,6 +173,8 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 		wake?.();
 		releaseLock.abort();
 		window.clearInterval(pinger);
+		window.clearTimeout(pulse);
+		window.removeEventListener(REPLY_PRESENCE_CHANGE, onReply);
 		document.removeEventListener("visibilitychange", ping);
 		channel.close();
 	};

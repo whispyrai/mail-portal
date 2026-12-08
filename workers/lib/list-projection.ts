@@ -11,11 +11,12 @@
  * The prose-bearing slice of a stored body. Bodies are raw HTML, so this
  * anchors at `<body` when present: otherwise a large `<head>` of `<style>`
  * rules eats the whole budget and the list renders a blank snippet. The slice
- * stays generous because `htmlToSnippet` does the real text extraction; SQL
- * only keeps the row payload bounded.
+ * stays generous (designed newsletters carry 10 KB of layout before their first
+ * sentence) because `htmlToSnippet` does the real text extraction; SQL only
+ * keeps the row payload bounded.
  */
 export const snippetSourceSql = (alias: string) =>
-	`SUBSTR(${alias}.body, CASE WHEN INSTR(LOWER(${alias}.body), '<body') > 0 THEN INSTR(LOWER(${alias}.body), '<body') ELSE 1 END, 4000)`;
+	`SUBSTR(${alias}.body, CASE WHEN INSTR(LOWER(${alias}.body), '<body') > 0 THEN INSTR(LOWER(${alias}.body), '<body') ELSE 1 END, 16000)`;
 
 /**
  * Attachment presence for one message, served by idx_attachments_email_id_id.

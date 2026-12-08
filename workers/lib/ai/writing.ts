@@ -10,6 +10,8 @@ export const companySchema = z.object({
 	whatWeDo: z.string().trim().max(800),
 	whoWeWriteTo: z.string().trim().max(800),
 	neverSay: z.string().trim().max(800),
+	rulesForFirstReplies: z.string().trim().max(800).optional(),
+	tone: z.string().trim().max(800).optional(),
 	howWeSignOff: z.string().trim().max(800),
 	facts: z.string().trim().max(1200),
 }).strict();
@@ -53,11 +55,12 @@ function parseLearnedVoice(raw: unknown) {
 type StoredVoice = { atSendCount: number; card: VoiceCard; edited: boolean; qualified?: true };
 
 export function mailWritingText(value: string) {
-	const text = decodeHtmlEntities(value.replace(/<(style|script|blockquote)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+	const text = decodeHtmlEntities(value.replace(/<(head|style|script|blockquote)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
 		.replace(/<br\b[^>]*>|<\/(?:div|li|tr|h[1-6])\s*>/gi, "\n")
-		.replace(/<\/p\s*>/gi, "\n\n").replace(/<[a-z!/][^>]*>/gi, ""))
+		.replace(/<\/p\s*>/gi, "\n\n").replace(/<(?:\/?[a-z][\w:-]*(?=[\s/>])|!)[^>]*>/gi, ""))
+		.replace(/[\u00ad\u034f\u200b\ufeff]/g, "")
 		.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-	const quote = /(?:^|\n)(?:[^\n]{0,250}\bwrote:\s*\n(?=>)|-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}|>[^\n]*\n>)/im.exec(text);
+	const quote = /(?:^|\n)(?:[^\n]{0,250}\bwrote:\s*\n(?=>)|-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}|>[^\n]*\n>|From:[^\n]*\n\s*(?:Sent|Date):[^\n]*\n\s*To:)/im.exec(text);
 	return quote ? text.slice(0, quote.index).trim() : text;
 }
 
@@ -77,7 +80,8 @@ export function readOwnSentWriting(sql: SqlStorage, userId: string): SentWriting
 
 const companyKey = (env: Env) => `ai/company/${resolveBrand(env.BRAND).id}.json`;
 const voiceKey = (mailbox: string, user: string) => `ai/voices/${mailbox}/${encodeURIComponent(user)}.json`;
-const correctionKey = (mailbox: string) => `ai/brief-correction/${mailbox}.json`;
+const correctionKey = (mailbox: string, conversationId?: string) =>
+	`ai/brief-correction/${mailbox}${conversationId ? "/" + encodeURIComponent(conversationId) : ""}.json`;
 async function readAiSetting<T>(env: Env, key: string): Promise<T | null> {
 	return (await env.BUCKET.get(key))?.json<T>() ?? null;
 }
@@ -92,11 +96,11 @@ export async function writeVoiceCard(env: Env, mailbox: string, user: string, at
 	await env.BUCKET.put(voiceKey(mailbox, user), JSON.stringify({ atSendCount, card, edited: true }));
 	return card;
 }
-export function readBriefCorrection(env: Env, mailbox: string) {
-	return readAiSetting<string>(env, correctionKey(mailbox));
+export async function readBriefCorrection(env: Env, mailbox: string, conversationId: string) {
+	return await readAiSetting<string>(env, correctionKey(mailbox, conversationId)) ?? readAiSetting<string>(env, correctionKey(mailbox));
 }
-export async function writeBriefCorrection(env: Env, mailbox: string, correction: string) {
-	await env.BUCKET.put(correctionKey(mailbox), JSON.stringify(correction));
+export async function writeBriefCorrection(env: Env, mailbox: string, correction: string, conversationId?: string) {
+	await env.BUCKET.put(correctionKey(mailbox, conversationId), JSON.stringify(correction));
 }
 
 export async function learnVoice(
@@ -136,4 +140,30 @@ export async function learnVoice(
 	if (written !== null) return learned(next);
 	const current = await readAiSetting<StoredVoice>(env, key);
 	return current?.edited ? { ...fromSettings, card: current.card, edited: true } : learned(current);
+}
+
+const DRAFT_CLOSE = /^(?:best(?: regards)?|kind regards|warm regards|regards|cheers|thanks(?: again)?|thank you|sincerely|many thanks|مع التحية|تحياتي|شكرا|شكراً)[,،.!]*$/iu;
+
+/** Offer a recurring, explicitly separated footer from this mailbox's sent writing. */
+export function extractSentSignature(samples: SentWriting[], mailbox = ""): string {
+	const local = mailbox.split("@")[0]?.toLowerCase().split(/[._-]/)[0];
+	const seen = new Map<string, { text: string; threads: Set<string> }>();
+	for (const { body, threadId, id } of samples) {
+		const lines = mailWritingText(body).split("\n").map((line) => line.trim()).filter(Boolean);
+		let start = lines.length - 1;
+		while (start > 0 && !DRAFT_CLOSE.test(lines[start]!) && lines[start] !== "--") start--;
+		const final = lines.at(-1);
+		const firstNameOnly = local && local.length > 2 && final?.toLowerCase() === local && lines.length > 1;
+		if (firstNameOnly && start < 1) start = lines.length - 1;
+		if (start < 1 || (!firstNameOnly && start >= lines.length - 1) || lines.length - start > 7) continue;
+		const footer = lines.slice(start + Number(lines[start] === "--"));
+		if (footer.some((line) => line.length > 95) || !footer.some((line) => /\p{L}/u.test(line))) continue;
+		const text = footer.join("\n");
+		const key = text.toLowerCase();
+		const item = seen.get(key) ?? { text, threads: new Set<string>() };
+		item.threads.add(threadId || id);
+		seen.set(key, item);
+	}
+	return [...seen.values()].filter((item) => item.threads.size >= 2)
+		.sort((a, b) => b.threads.size - a.threads.size)[0]?.text ?? "";
 }

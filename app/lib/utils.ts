@@ -8,10 +8,10 @@
  * Date formatting has been consolidated into `shared/dates.ts`.
  * Re-export for backwards compatibility with existing imports.
  */
-import { decodeHtmlEntities } from "../../shared/html-entities.ts";
+import { htmlToSnippet } from "../../shared/html-text.ts";
 import type { Attachment } from "~/types";
 
-export { escapeHtml, stripHtml } from "./html-text.ts";
+export { escapeHtml } from "./html-text.ts";
 
 export {
 	formatListDate,
@@ -40,24 +40,8 @@ export function toEmailListValue(addresses: string[]): string | string[] | undef
 	return addresses.length === 1 ? addresses[0] : addresses;
 }
 
-export function getSnippetText(
-	snippet?: string | null,
-	maxLength = 100,
-): string {
-	if (!snippet) return "";
-
-	const clean = decodeHtmlEntities(
-		snippet
-			.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
-			.replace(/<style[^>]*>[\s\S]*/gi, "")
-			.replace(/<[^>]*>/g, " ")
-			.replace(/<[^>]*$/g, ""),
-	)
-		.replace(/\s+/g, " ")
-		.trim();
-
-	if (!clean) return "";
-	return clean.length > maxLength ? `${clean.slice(0, maxLength)}…` : clean;
+export function getSnippetText(snippet?: string | null, maxLength = 100): string {
+	return htmlToSnippet(snippet, maxLength);
 }
 
 export function getNonInlineAttachments(attachments?: Attachment[]): Attachment[] {

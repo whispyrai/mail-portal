@@ -6,6 +6,7 @@ import { ApiError } from "../../shared/api-request";
 import { MailPage } from "~/components/global/MailPage";
 import { Section } from "~/components/settings/SettingsFields";
 import { useConfirm } from "~/components/ui/Confirm";
+import { FilePicker } from "~/components/ui/FilePicker";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { RecordTable } from "~/components/ui/RecordTable";
 import { Select } from "~/components/ui/Select";
@@ -28,6 +29,7 @@ function BulkSend({ mailboxId }: { mailboxId: string }) {
 	const [job, setJob] = useState<string | null>(null);
 	const [submission, setSubmission] = useState<BulkRequest | null>(null);
 	const [csv, setCsv] = useState<ReturnType<typeof parseBulkCsv> | null>(null);
+	const [csvName, setCsvName] = useState("");
 	const [emailColumn, setEmailColumn] = useState("");
 	const [subject, setSubject] = useState("");
 	const [body, setBody] = useState("");
@@ -156,13 +158,12 @@ function BulkSend({ mailboxId }: { mailboxId: string }) {
 				</Section>}
 				{!job && <fieldset disabled={isLocked} className="min-w-0">
 					<Section heading="Recipients" description="Upload a CSV with one email address per recipient.">
-						<Input label="Recipient CSV" type="file" accept=".csv,text/csv" className="max-w-full" onChange={async (event) => {
-							const file = event.target.files?.[0];
-							if (!file) return;
+						<FilePicker label={csv ? "Replace CSV" : "Choose CSV"} accept=".csv,text/csv" onFiles={async ([file]) => {
 							try {
 								if (file.size > bulkLimits.bytes) throw new Error("Choose a CSV smaller than 256 KB.");
 								const next = parseBulkCsv(await file.text());
 								setCsv(next);
+								setCsvName(file.name);
 								setEmailColumn(next.headers.find((header) => /^e.?mail( address)?$/i.test(header)) ?? "");
 								setError("");
 							} catch (cause) {
@@ -170,6 +171,7 @@ function BulkSend({ mailboxId }: { mailboxId: string }) {
 								setError(cause instanceof Error ? cause.message : "Choose another CSV.");
 							}
 						}} />
+						{csv && <p dir="auto" className="break-all text-sm text-kumo-default">{csvName}</p>}
 						{error && <p className="text-sm text-kumo-danger" role="alert">{error}</p>}
 						{csv && <Select label="Column with email addresses" value={emailColumn} options={headers.map((value) => ({ value, label: value }))} onChange={setEmailColumn} className="max-w-sm" />}
 					</Section>
@@ -181,12 +183,12 @@ function BulkSend({ mailboxId }: { mailboxId: string }) {
 								<span className="me-1 text-sm text-kumo-subtle">Insert a field</span>
 								{headers.map((header) => <Button key={header} type="button" size="sm" variant="secondary" onClick={() => addField(header)}><bdi dir="auto" className="max-w-40 truncate">{header}</bdi></Button>)}
 							</div>
-							<Input label="Attachments" type="file" multiple onChange={(event) => { if (event.target.files) void files.addFiles(Array.from(event.target.files)); event.target.value = ""; }} />
+							<FilePicker label="Add attachments" multiple onFiles={(picked) => void files.addFiles(picked)} />
 							{files.attachments.map((file) => <div key={file.localId} className="flex min-w-0 flex-wrap items-center gap-2 text-sm"><bdi dir="auto" className="break-all">{file.filename}</bdi><span>{file.status === "uploading" ? "Uploading…" : file.status === "error" ? "Upload could not be confirmed." : file.error}</span>{file.status === "error" && file.file && <Button variant="secondary" size="sm" onClick={() => void files.retryAttachment(file.localId)}>Retry</Button>}<Button variant="ghost" size="sm" onClick={() => files.removeAttachment(file.localId)}>Remove</Button></div>)}
 						</Section>
 						<Section heading="Review">
 							<p className="text-sm text-kumo-subtle">{goodRows.length} ready to send{blockedCount > 0 && ` · ${blockedCount} to skip`}</p>
-							<RecordTable label="Personalized emails" rows={rows} rowKey={(row) => String(row.line)} pageSize={10} columns={[
+							<RecordTable label="Personalized emails" rows={[...rows].sort((a, b) => Number(Boolean(b.error)) - Number(Boolean(a.error)))} rowKey={(row) => String(row.line)} pageSize={10} columns={[
 								{ label: "Recipient", render: (row) => <bdi dir="ltr" className="break-all">{row.email || `CSV line ${row.line}`}</bdi> },
 								{ label: "Preview", render: (row) => row.error ? <span className="text-kumo-danger">{row.error}</span> : <div className="grid gap-1"><strong dir="auto">{mergePreview(ts, row.recipient)}</strong><p dir="auto" className="whitespace-pre-wrap">{mergePreview(tb, row.recipient)}</p></div> },
 							]} />

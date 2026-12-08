@@ -138,6 +138,58 @@ const UPDATES_SIGNAL_SQL = (row: string) => `(
 	)
 )`;
 
+const AUTOMATED_MAIL_SQL = (row: string) => {
+	const sender = `lower(COALESCE(${row}.sender, ''))`;
+	const subject = `lower(COALESCE(${row}.subject, ''))`;
+	return `(${row}.folder_id NOT IN ('sent', 'draft', 'outbox', '_cancelled_outbound') AND (
+		${UPDATES_SIGNAL_SQL(row)}
+		OR ${sender} GLOB 'testflight*@*'
+		OR ${sender} GLOB '*@testflight.apple.com'
+		OR ${sender} GLOB 'notification*@*'
+		OR ${sender} GLOB 'alerts*@*'
+		OR ${sender} GLOB 'receipt*@*'
+		OR ${sender} GLOB 'billing@*'
+		OR ${sender} GLOB 'upcoming-invoice@*'
+		OR ${sender} GLOB 'invoice+statements@*'
+		OR ${sender} GLOB 'failed-payments@*'
+		OR ${sender} GLOB '*@workos-mail.com'
+		OR ${sender} GLOB '*@healthchecks.io'
+		OR ${sender} GLOB '*@*.grafana.net'
+		OR ${sender} GLOB '*@axiom.co'
+		OR ${sender} GLOB '*@facebookmail.com'
+		OR ${sender} GLOB '*@accounts.google.com'
+		OR ${subject} GLOB 'automatic reply*'
+		OR ${subject} GLOB 'out of office*'
+		OR ${subject} GLOB 'out of the office*'
+		OR ${subject} GLOB 'delivery status notification*'
+		OR ${subject} GLOB 'mail delivery fail*'
+		OR ${subject} GLOB 'undeliverable*'
+		OR ${subject} GLOB 'receipt for*'
+		OR ${subject} GLOB 'payment receipt*'
+		OR ${subject} GLOB 'your * receipt*'
+		OR ${subject} GLOB 'verification code*'
+		OR ${subject} GLOB '*sign-in code*'
+		OR ${subject} GLOB 'sign in to *'
+		OR ${subject} GLOB 'log in to *'
+		OR ${subject} GLOB 'verify your email address*'
+		OR ${subject} GLOB '*one-time code*'
+		OR ((${sender} GLOB '*@whispyrcrm.com' OR ${sender} GLOB '*@whispyrai.com') AND replace(${subject}, '’', char(39)) LIKE 'don''t forget%')
+		OR (${subject} LIKE '%whatsapp%' AND (
+			${subject} LIKE '%account%disable%' OR ${subject} LIKE '%review%account%' OR ${subject} LIKE '%policy%notice%'
+		))
+	))`;
+};
+
+const HISTORICAL_PEOPLE_LABEL_SQL = (row: string) => `CASE
+	WHEN ${row}.category = 'updates' THEN NULL
+	WHEN ${row}.folder_id = 'sent' THEN 'waiting'
+	WHEN (COALESCE(${row}.subject, '') || ' ' || substr(COALESCE(${row}.body, ''), 1, 1500))
+		GLOB '*[?؟]*' THEN 'needs_reply'
+	WHEN lower(substr(COALESCE(${row}.body, ''), 1, 1500)) LIKE '%please confirm%'
+		OR lower(substr(COALESCE(${row}.body, ''), 1, 1500)) LIKE '%let me know%'
+		OR substr(COALESCE(${row}.body, ''), 1, 1500) LIKE '%ممكن%' THEN 'needs_reply'
+	ELSE 'fyi' END`;
+
 /**
  * Rebuild the list summary of one conversation from its messages. Every list
  * and count reads these two tables, so they are kept by triggers on every
@@ -2802,4 +2854,41 @@ export const mailboxMigrations: Migration[] = [
 				WHERE actor_kind = 'user' AND sent_at IS NOT NULL AND kind != 'bulk';
 		`),
 	},
+	{
+		name: "48_backfill_mail_triage",
+		sql: txn(`
+			DROP TRIGGER emails_conversation_update;
+			UPDATE emails SET category = 'updates' WHERE category = 'people' AND ${AUTOMATED_MAIL_SQL("emails")};
+			UPDATE conversations AS c SET category = 'updates'
+				WHERE NOT EXISTS (
+					SELECT 1 FROM emails e WHERE COALESCE(e.thread_id, e.id) = c.id
+						AND e.folder_id <> '_cancelled_outbound' AND e.category = 'people'
+				);
+			UPDATE conversation_folders SET category = 'updates'
+				WHERE conversation_id IN (SELECT id FROM conversations WHERE category = 'updates');
+			DROP TRIGGER conversation_label_changes;
+			UPDATE conversations AS c SET ai_label = (
+				SELECT ${HISTORICAL_PEOPLE_LABEL_SQL("e")} FROM emails e WHERE e.id = c.latest_email_id
+			) WHERE c.ai_label IS NULL OR c.category = 'updates';
+			CREATE TRIGGER conversation_label_changes
+			AFTER UPDATE OF ai_label, follow_up_dismissed_at ON conversations BEGIN
+				INSERT INTO mailbox_changes(schema_version, committed_at, resource, entity_id, parent_id, operation)
+				VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'message', NEW.latest_email_id, NULL, 'updated');
+			END;
+			CREATE TRIGGER emails_conversation_update
+			AFTER UPDATE OF folder_id, read, date, thread_id, category ON emails BEGIN
+				${RECOMPUTE_CONVERSATION_SQL("COALESCE(NEW.thread_id, NEW.id)")}
+			END;
+			DROP TRIGGER emails_conversation_insert;
+			CREATE TRIGGER emails_conversation_insert AFTER INSERT ON emails BEGIN
+				UPDATE emails SET category = 'updates' WHERE id = NEW.id AND ${AUTOMATED_MAIL_SQL("NEW")};
+				${RECOMPUTE_CONVERSATION_SQL("COALESCE(NEW.thread_id, NEW.id)")}
+				UPDATE conversations SET ai_label = (
+					SELECT ${HISTORICAL_PEOPLE_LABEL_SQL("e")} FROM emails e WHERE e.id = NEW.id
+				) WHERE latest_email_id = NEW.id AND
+					(NEW.recipient_memory_origin = 'admin_import' OR category = 'updates');
+			END;
+		`),
+	},
+
 ];

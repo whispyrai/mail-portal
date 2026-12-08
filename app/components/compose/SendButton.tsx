@@ -116,7 +116,8 @@ export default function SendButton({
 				<>
 					<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 						<DropdownMenu.Trigger render={caret} />
-						<DropdownMenu.Content>
+						{/* Send sits at the foot of the composer, so the choices open upward, inside the screen and above the composer's sticky foot. */}
+						<DropdownMenu.Content side="top" align="end" collisionPadding={8} style={{ zIndex: 50 }}>
 							<DropdownMenu.Group>
 								<DropdownMenu.Label>Send later</DropdownMenu.Label>
 								{presets.map((preset) => (

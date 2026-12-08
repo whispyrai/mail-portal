@@ -67,11 +67,12 @@ export function accountLifecycle(env: Env) {
           env.DB.prepare(
             `INSERT INTO credential_recovery_audit
 						 (id, user_id, event_type, actor_user_id, created_at)
-						 SELECT ?, ?, 'account_deactivated', NULL, ?
+						 SELECT ?, ?, 'account_deactivated', ?, ?
 						 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)`,
           ).bind(
             `audit_${crypto.randomUUID()}`,
             input.userId,
+            input.adminId ?? null,
             input.at,
             input.userId,
           ),

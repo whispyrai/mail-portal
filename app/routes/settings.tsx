@@ -52,7 +52,7 @@ function Account({ own, email }: { own: string; email: string }) {
 	const passkey = usePasskeyDevice();
 	const [editing, setEditing] = useState<"name" | "password" | null>(null);
 	const refresh = () => { void cache.invalidateQueries({ queryKey: accountKey }); };
-	if (account.isError || box.isError) return <ErrorState title="Account Could Not Load" onRetry={() => { void account.refetch(); void box.refetch(); }} />;
+	if (account.isError || box.isError) return <ErrorState title="Account Could Not Load" description={box.isError ? "Your mailbox details could not be opened." : "Your account preferences and passkeys could not be opened."} onRetry={() => { void account.refetch(); void box.refetch(); }} />;
 	if (!account.data || !box.data) return <SkeletonRows count={4} />;
 	const name = box.data.settings?.fromName;
 	return <>
@@ -94,7 +94,7 @@ function Appearance() {
 		["light", "Light", "Use a light background."],
 		["dark", "Dark", "Use a dark background."],
 	] as const;
-	if (account.isError) return <ErrorState title="Appearance Could Not Load" onRetry={() => void account.refetch()} />;
+	if (account.isError) return <ErrorState title="Appearance Could Not Load" description="Your saved theme could not be opened." onRetry={() => void account.refetch()} />;
 	if (!account.data) return <SkeletonRows count={3} />;
 	return <Section heading="Theme">
 		<fieldset disabled={save.isPending} className="grid gap-1">
@@ -219,15 +219,15 @@ export default function Settings() {
 	const picker = ["writing", "notifications", "rules"].includes(tab);
 	return <MailPage title="Settings" tabs={tabs} active={tab} onTab={(next) => navigate(`/settings/${next}`)}>
 		{actor.isError ? <ErrorState title="Settings Could Not Load" onRetry={() => void actor.refetch()} /> : !actor.data || !mailboxId ? <SkeletonRows count={5} /> : <>
-			<div className="mx-auto w-full max-w-3xl px-4 py-4 md:px-6">
-				{picker && boxes.data && boxes.data.length > 1 && <Select label="Mailbox" className="mb-4 max-w-sm" options={boxes.data.map((box) => ({ value: box.id, label: box.email }))} value={mailboxId} onChange={(value) => { const next = new URLSearchParams(params); next.set("mailbox", value); setParams(next); }} />}
+			<div className={tab === "rules" ? "flex h-full min-h-0 flex-col" : "mx-auto w-full max-w-3xl px-4 py-4 md:px-6"}>
+				{picker && boxes.data && boxes.data.length > 1 && <div className={tab === "rules" ? "shrink-0 px-4 py-3 md:px-6" : "mb-4"}><Select label="Mailbox" className="max-w-sm" options={boxes.data.map((box) => ({ value: box.id, label: box.email }))} value={mailboxId} onChange={(value) => { const next = new URLSearchParams(params); next.set("mailbox", value); setParams(next); }} /></div>}
+				{tab === "rules" && <div className="min-h-0 flex-1"><Rules key={mailboxId} mailboxId={mailboxId} /></div>}
 				{tab === "account" && <Account own={actor.data.mailbox} email={actor.data.email} />}
 				{tab === "appearance" && <Appearance />}
 				{tab === "writing" && <Writing key={mailboxId} mailboxId={mailboxId} />}
 				{tab === "notifications" && <Notifications key={mailboxId} mailboxId={mailboxId} email={actor.data.email} />}
 				{tab === "connections" && actor.data.role === "ADMIN" && <MCPPanel />}
 			</div>
-			{tab === "rules" && <Rules key={mailboxId} mailboxId={mailboxId} />}
 		</>}
 	</MailPage>;
 }

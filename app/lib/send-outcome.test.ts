@@ -4,20 +4,34 @@ import test from "node:test";
 import {
 	canUndoSend,
 	countDeliveriesNeedingAttention,
-	deliveryNeedsAttention,
+	nextSendCheckMs,
 	resolveSendOutcome,
-	SEND_OUTCOME_POLL_MS,
 	SEND_OUTCOME_WATCH_MS,
+	sendFailureToast,
 	sendOutcomeToast,
 	sendPendingToast,
 } from "./send-outcome.ts";
 
-test("the watch outlives the undo window and polls fast enough to feel live", () => {
-	assert.equal(SEND_OUTCOME_POLL_MS, 2_000);
-	assert.ok(
-		SEND_OUTCOME_WATCH_MS > 10_000,
-		"the watch must survive the undo window that precedes dispatch",
-	);
+test("the watch outlives the undo window that precedes dispatch", () => {
+	assert.ok(SEND_OUTCOME_WATCH_MS > 10_000);
+});
+
+test("the next check lands just after the undo window closes, so Sent shows right after it", () => {
+	const now = Date.parse("2026-12-08T10:00:00.000Z");
+	const undoUntil = "2026-12-08T10:00:10.000Z";
+	assert.equal(nextSendCheckMs({ status: "queued", undoUntil, now }), 10_300);
+	assert.equal(nextSendCheckMs({ status: "queued", undoUntil, now: now + 9_900 }), 400);
+	assert.equal(nextSendCheckMs({ status: "queued", undoUntil, now: now + 11_000 }), 1_000, "a closed window checks every second");
+	assert.equal(nextSendCheckMs({ status: "sending", undoUntil, now }), 1_000);
+	assert.equal(nextSendCheckMs({ status: undefined, now }), 1_000);
+});
+
+test("after Sent the watch keeps listening for a bounce, and stops once the outcome is final", () => {
+	const now = Date.now();
+	assert.equal(nextSendCheckMs({ status: "sent", now }), 3_000);
+	for (const status of ["failed", "bounced", "unknown", "cancelled"] as const) {
+		assert.equal(nextSendCheckMs({ status, now }), false, status);
+	}
 });
 
 test("an accepted delivery stays pending until the provider answers", () => {
@@ -79,13 +93,13 @@ test("send copy is specific and never describes a queue", () => {
 	assert.equal(sendPendingToast().title, "Sending…");
 	assert.equal(sendPendingToast().timeout, 0, "pending must outlive the undo window");
 	assert.equal(sendOutcomeToast("sent").title, "Sent");
-	assert.match(sendOutcomeToast("failed").title, /^Couldn’t send/);
+	assert.match(sendFailureToast(null).title, /^Couldn’t send/);
 	assert.match(sendOutcomeToast("unclear").title, /^Send status unclear/);
 	assert.match(sendOutcomeToast("timeout").title, /^Still sending/);
 	for (const copy of [
 		sendPendingToast(),
 		sendOutcomeToast("sent"),
-		sendOutcomeToast("failed"),
+		sendFailureToast(null),
 		sendOutcomeToast("unclear"),
 		sendOutcomeToast("timeout"),
 	]) {
@@ -95,14 +109,14 @@ test("send copy is specific and never describes a queue", () => {
 });
 
 test("unresolved outcomes stay open and route the user to recovery", () => {
-	for (const outcome of ["failed", "unclear"] as const) {
-		assert.equal(sendOutcomeToast(outcome).timeout, 0, outcome);
-		assert.equal(sendOutcomeToast(outcome).openOutbox, true, outcome);
-		assert.equal(sendOutcomeToast(outcome).variant, "error", outcome);
+	for (const copy of [sendFailureToast(null), sendOutcomeToast("unclear")]) {
+		assert.equal(copy.timeout, 0, copy.title);
+		assert.equal(copy.open, "outbox", copy.title);
+		assert.equal(copy.variant, "error", copy.title);
 	}
-	assert.equal(sendOutcomeToast("timeout").openOutbox, true);
+	assert.equal(sendOutcomeToast("timeout").open, "outbox");
 	assert.ok(sendOutcomeToast("timeout").timeout > 0);
-	assert.equal(sendOutcomeToast("sent").openOutbox, false);
+	assert.equal(sendOutcomeToast("sent").open, undefined);
 	assert.ok(sendOutcomeToast("sent").timeout > 0);
 });
 
@@ -110,24 +124,35 @@ test("a scheduled send is announced with its time and settles immediately", () =
 	const copy = sendPendingToast("2026-07-28T12:30:00.000Z");
 	assert.match(copy.title, /^Scheduled for /);
 	assert.ok(copy.timeout > 0, "a scheduled send has nothing left to watch");
-	assert.equal(copy.openOutbox, false);
+	assert.equal(copy.open, undefined);
 });
 
-test("only deliveries the user must act on are counted for attention", () => {
-	assert.equal(deliveryNeedsAttention("failed"), true);
-	assert.equal(deliveryNeedsAttention("bounced"), true);
-	assert.equal(deliveryNeedsAttention("unknown"), true);
-	for (const status of ["queued", "sending", "retrying", "sent", "cancelled"] as const) {
-		assert.equal(deliveryNeedsAttention(status), false, status);
-	}
+test("the Outbox badge counts the sends that never left, not a bounce that lives in Sent", () => {
 	assert.equal(
 		countDeliveriesNeedingAttention([
-			{ status: "sent" },
 			{ status: "failed" },
-			{ status: "queued" },
+			{ status: "unknown" },
 			{ status: "bounced" },
+			{ status: "sent" },
+			{ status: "queued" },
 		]),
 		2,
 	);
-	assert.equal(countDeliveriesNeedingAttention([]), 0);
+});
+
+test("a bounce names who it missed and why, in the words the conversation uses", () => {
+	const copy = sendFailureToast({
+		status: "bounced",
+		recipients: ["bounce-test@invalid-domain.example"],
+		reason: "The domain after the @ doesn't exist.",
+		action: "Check the spelling of the address and send again.",
+	});
+	assert.equal(copy.title, "Couldn’t deliver to bounce-test@invalid-domain.example");
+	assert.equal(copy.description, "The domain after the @ doesn't exist. Check the spelling of the address and send again.");
+	assert.equal(copy.open, "message", "a bounce was accepted and lives in Sent, so the toast opens the message, not the Outbox");
+	assert.equal(
+		sendFailureToast({ status: "failed", recipients: ["a@b.co"], reason: "The message could not be sent.", action: "Send it again." }).title,
+		"Couldn’t send",
+		"a send that never left did not reach the recipient's server, so it is not called a delivery",
+	);
 });

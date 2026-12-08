@@ -3,8 +3,11 @@ import { FileIcon, MagnifyingGlassIcon, XIcon } from "@phosphor-icons/react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { lazy, Suspense } from "react";
+import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
+import { triageTarget, useRowOverrides, useSetConversationRead, useTriage, useUpdateEmail } from "~/queries/emails";
+import { useNavigate } from "react-router";
 import { CrossMailboxRow } from "~/components/global/CrossMailboxRow";
-import { MailPage, MoreRows } from "~/components/global/MailPage";
+import { MailListPage, MoreRows } from "~/components/global/MailPage";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
@@ -17,9 +20,23 @@ import { formatBytes } from "~/lib/utils";
 const AttachmentPreview = lazy(() => import("~/components/attachments/AttachmentPreview"));
 const tabs = [{ label: "Conversations", value: "conversations" }, { label: "Files", value: "files" }];
 const pageSize = 25;
+const bulkActions = new Set<BulkAction>(["archive", "trash", "read", "unread", "star"]);
+const hitKey = (mailboxId: string, id: string) => `${mailboxId}/${id}`;
 
 export default function Search() {
+	const navigate = useNavigate();
 	const [params, setParams] = useSearchParams();
+	const triage = useTriage();
+	const update = useUpdateEmail();
+	const setRead = useSetConversationRead();
+	const override = useRowOverrides();
+	const selection = new Set(params.getAll("sel"));
+	function select(keys: Set<string>) {
+		const next = new URLSearchParams(params);
+		next.delete("sel");
+		for (const key of keys) next.append("sel", key);
+		setParams(next, { replace: true, preventScrollReset: true });
+	}
 	const q = (params.get("q") ?? "").trim();
 	const tab = params.get("tab") === "files" ? "files" : "conversations";
 	const selected = params.get("file");
@@ -64,7 +81,38 @@ export default function Search() {
 		if (onePerConversation.has(id)) return false;
 		onePerConversation.add(id);
 		return true;
+	}).flatMap((hit) => {
+		const email = override(hit.email);
+		return email ? [{ ...hit, email }] : [];
 	}) ?? [];
+	const picked = hits.filter(({ mailboxId, email }) => selection.has(hitKey(mailboxId, email.id)));
+	const makeRule = picked.length && picked.every((hit) => hit.mailboxId === picked[0].mailboxId && hit.email.sender === picked[0].email.sender)
+		? () => navigate(`/settings/rules?${new URLSearchParams({ mailbox: picked[0].mailboxId, from: picked[0].email.sender, action: "archive" })}`, { state: { rulePreview: picked.slice(0, 5).map(({ email }) => email.subject), selectionCount: picked.length } })
+		: undefined;
+	function runBulk(action: BulkAction) {
+		const boxes = new Map<string, typeof picked>();
+		for (const hit of picked) {
+			const rows = boxes.get(hit.mailboxId) ?? [];
+			rows.push(hit);
+			boxes.set(hit.mailboxId, rows);
+		}
+		for (const [mailboxId, rows] of boxes) {
+			const targets = rows.map(({ email }) => triageTarget(email, email.folder_id ?? "inbox"));
+			if (action === "archive" || action === "trash") {
+				const movable = targets.filter(({ folderId }) => folderId !== "draft" && folderId !== "outbox" && folderId !== "trash" && (action !== "archive" || !["archive", "sent", "snoozed"].includes(folderId)));
+				if (movable.length) void triage({ mailboxId, targets: movable, kind: action, done: action === "archive" ? "Archived" : "Moved to Trash" });
+			} else if (action === "star") {
+				for (const { email } of rows) update.mutate({ mailboxId, id: email.id, data: { starred: true } });
+			} else {
+				for (const target of targets) {
+					const read = action === "read";
+					if (target.conversationId) setRead.mutate({ mailboxId, emailId: target.emailId, conversationId: target.conversationId, folderId: target.folderId, read });
+					else update.mutate({ mailboxId, id: target.emailId, data: { read } });
+				}
+			}
+		}
+		if (action === "archive" || action === "trash") select(new Set());
+	}
 	const fileRows = files.data?.pages.flatMap((page) => page.items) ?? [];
 	const active = tab === "files" ? files : conversations;
 	const activeCount = tab === "files" ? fileRows.length : hits.length;
@@ -77,6 +125,7 @@ export default function Search() {
 		if (next === "files") nextParams.set("tab", "files");
 		else nextParams.delete("tab");
 		nextParams.delete("file");
+		nextParams.delete("sel");
 		setParams(nextParams);
 	};
 	const apply = (query: string) => setParams(query ? { q: query, ...(tab === "files" ? { tab } : {}) } : {});
@@ -87,7 +136,7 @@ export default function Search() {
 		setParams(next, { replace: !file });
 	};
 	const fileKey = (id: string, item: MailboxAttachmentItem) => `${id}/${item.id}`;
-	return <MailPage title="Search" tabs={tabs} active={tab} onTab={changeTab}>
+	return <MailListPage title="Search" tabs={tabs} active={tab} onTab={changeTab}>
 		{q && chips.length > 0 && <div className="flex flex-wrap items-center gap-1.5 border-b border-kumo-line px-4 py-2 md:px-6">
 			{chips.map((chip, index) => <Button key={`${chip}:${index}`} variant="secondary" size="sm" onClick={() => apply(tokens.filter((value) => value !== chip).join(" "))} aria-label={`Remove filter ${chip}`}><span dir="auto" className="max-w-44 truncate">{chip}</span><XIcon size={12} /></Button>)}
 			<Button variant="ghost" size="sm" onClick={() => apply(filters ? "" : tokens.filter((token) => !chips.includes(token)).join(" "))}>Clear filters</Button>
@@ -99,9 +148,22 @@ export default function Search() {
 			!activeCount ? <EmptyState title={`No matching ${tab}`} description={otherCount > 0 ? `Matches are in ${tab === "files" ? "Conversations" : "Files"}.` : undefined} icon={<MagnifyingGlassIcon size={20} />} onClear={chips.length ? () => apply("") : undefined} /> :
 			<>
 				<p aria-live="polite" className="px-4 py-2 text-sm text-kumo-subtle md:px-6">{activeCount} {activeCount === 1 ? tab.slice(0, -1) : tab} found</p>
-				{tab === "conversations" ? <div role="list" aria-label="Matching conversations">
-					{hits.map(({ mailboxId, email, reason }) => <CrossMailboxRow key={`${mailboxId}:${email.id}`} email={email} mailboxId={mailboxId} folderId={email.folder_id ?? "inbox"} note={reason && <span dir="auto" className="w-full truncate text-xs text-kumo-subtle">{reason}</span>} />)}
-				</div> : <ul>{fileRows.map(({ id, item }) => {
+				{tab === "conversations" ? <>
+					<BatchTriageToolbar loadedCount={hits.length} totalCount={conversations.data?.pages[0]?.count ?? hits.length} selectedCount={picked.length} allowed={bulkActions}
+						onToggleAll={() => select(new Set(hits.map(({ mailboxId, email }) => hitKey(mailboxId, email.id))))} onClear={() => select(new Set())} onAction={runBulk}
+						moveTargets={[]} onMove={() => {}} onMakeRule={makeRule} />
+					<div role="list" aria-label="Matching conversations">
+					{hits.map(({ mailboxId, email, reason }) => {
+						const key = hitKey(mailboxId, email.id);
+						return <CrossMailboxRow key={key} email={email} mailboxId={mailboxId} folderId={email.folder_id ?? "inbox"} checked={selection.has(key)} onCheck={() => {
+							const next = new Set(selection);
+							if (next.has(key)) next.delete(key);
+							else next.add(key);
+							select(next);
+						}} note={reason && <span dir="auto" className="w-full truncate text-xs text-kumo-subtle">{reason}</span>} />;
+					})}
+					</div>
+				</> : <ul>{fileRows.map(({ id, item }) => {
 					const key = fileKey(id, item);
 					return <li key={key} className="border-b border-kumo-line">
 						<button type="button" className="flex w-full min-w-0 items-center gap-3 px-4 py-2 text-start hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:px-6" aria-expanded={selected === key} onClick={() => pick(selected === key ? null : key)}>
@@ -114,5 +176,5 @@ export default function Search() {
 		{active.isFetchNextPageError && <ErrorState title="More Results Could Not Load" onRetry={() => void active.fetchNextPage()} />}
 		{active.isFetchingNextPage && <SkeletonRows count={3} />}
 		<MoreRows enabled={active.hasNextPage && !active.isFetching && !active.isFetchNextPageError} load={() => void active.fetchNextPage()} />
-	</MailPage>;
+	</MailListPage>;
 }

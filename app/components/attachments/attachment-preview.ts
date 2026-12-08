@@ -11,6 +11,11 @@ export function previewTypeForAttachment(
 	return normalizedMime === "application/pdf" ? "pdf" : "image";
 }
 
+/** The file's type as people name it ("PDF", "DOCX"), read from its extension. */
+export function fileTypeLabel(filename: string): string | null {
+	return filename.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toUpperCase() ?? null;
+}
+
 interface ObjectUrlApi {
 	createObjectURL(blob: Blob): string;
 	revokeObjectURL(url: string): void;

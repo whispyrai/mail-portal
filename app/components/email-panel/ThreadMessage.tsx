@@ -3,19 +3,35 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { Badge, Button, Tooltip } from "@cloudflare/kumo";
-import { CaretUpIcon, CodeIcon, PaperPlaneTiltIcon, PencilSimpleIcon, TranslateIcon, TrashIcon } from "@phosphor-icons/react";
+import {
+	ArrowBendDoubleUpLeftIcon,
+	ArrowBendUpLeftIcon,
+	ArrowBendUpRightIcon,
+	CaretUpIcon,
+	CodeIcon,
+	DotsThreeIcon,
+	PaperPlaneTiltIcon,
+	PencilSimpleIcon,
+	TranslateIcon,
+	TrashIcon,
+} from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import EmailAttachmentList from "~/components/EmailAttachmentList";
 import { Moment } from "~/components/ui/Moment";
 import { useNotice } from "~/components/ui/notice";
 import { Initials, PersonChip } from "~/components/ui/PersonChip";
 import { isolateLtrRuns } from "~/lib/bidi";
-import { stripHtml, toIsoDate } from "~/lib/utils";
+import { toIsoDate } from "~/lib/utils";
 import { isAiHeld, useTranslation } from "~/queries/ai";
 import type { Email } from "~/types";
+import { htmlToSnippet } from "../../../shared/html-text.ts";
 import { needsTranslation } from "./conversation-facts";
 import DeliveryFailureNotice from "./DeliveryFailureNotice";
 import EmailMessageBody, { type EmailBodyLoadState } from "./EmailMessageBody";
+import MessageTrust from "./MessageTrust";
+import PanelMenu, { type PanelMenuItem } from "./PanelMenu";
+
+export type MessageAction = "reply" | "reply-all" | "forward";
 
 interface ThreadMessageProps {
 	email: Email;
@@ -34,9 +50,16 @@ interface ThreadMessageProps {
 	onEditDraft?: () => void;
 	onDeleteDraft?: () => void;
 	onViewSource?: () => void;
+	/** Reply, Reply all or Forward answering this message. */
+	onAction?: (action: MessageAction) => void;
+	/** Reply all reaches someone Reply does not. */
+	canReplyAll?: boolean;
+	/** The reader clicked, focused or typed in this message: it is the one being read. */
+	onActivate?: () => void;
+	/** Report phishing moved this message to Spam. */
+	onReported?: () => void;
 	/** Set on a message we sent: Fix and resend opens the composer on its content with this address selected. */
 	onFixDelivery?: (badAddress: string) => void;
-	onPreviewImage?: (url: string, filename: string) => void;
 	bodyState?: EmailBodyLoadState;
 }
 
@@ -66,8 +89,11 @@ export default function ThreadMessage({
 	onEditDraft,
 	onDeleteDraft,
 	onViewSource,
+	onAction,
+	canReplyAll,
+	onActivate,
+	onReported,
 	onFixDelivery,
-	onPreviewImage,
 	bodyState,
 }: ThreadMessageProps) {
 	const [translated, setTranslated] = useState(false);
@@ -83,8 +109,14 @@ export default function ThreadMessage({
 	const senderName = email.sender_name?.trim().replace(/^"(.*)"$/, "$1").split(" | ")[0]!.trim();
 	const senderLabel = isDraft ? "Draft reply" : isSelf && !(isShared && senderName) ? "You" : senderName || email.sender;
 	const showsSenderAddress = !isDraft && senderLabel !== email.sender;
-	const text = stripHtml(email.body || email.snippet || "");
-	const anchor = { "data-conversation-message-id": email.id, tabIndex: -1, "aria-label": `Message from ${senderLabel}` };
+	const text = htmlToSnippet(email.body || email.snippet || "", 400);
+	const anchor = {
+		"data-conversation-message-id": email.id,
+		tabIndex: -1,
+		"aria-label": `Message from ${senderLabel}`,
+		onPointerDownCapture: onActivate,
+		onFocusCapture: onActivate,
+	};
 
 	const failure = mailboxId && onFixDelivery && <DeliveryFailureNotice mailboxId={mailboxId} emailId={email.id} enabled onFix={onFixDelivery} />;
 
@@ -100,7 +132,7 @@ export default function ThreadMessage({
 					>
 						<Avatar isDraft={isDraft} sender={senderLabel} />
 						<span dir="auto" className="w-40 shrink-0 truncate text-sm font-medium text-kumo-default max-sm:w-auto max-sm:max-w-[45%]">{senderLabel}</span>
-						<span dir="auto" className="min-w-0 flex-1 truncate text-sm text-kumo-subtle">{isolateLtrRuns(text.slice(0, 160))}</span>
+						<span dir="auto" className="min-w-0 flex-1 truncate text-sm text-kumo-subtle">{isolateLtrRuns(text)}</span>
 					</button>
 					<MessageTime date={email.date} />
 				</div>
@@ -112,6 +144,16 @@ export default function ThreadMessage({
 	const held = translated && translation.data && isAiHeld(translation.data) ? translation.data.message : null;
 	const shownTranslation = translated && translation.data?.state === "ready" ? translation.data.text : null;
 	const canTranslate = !isDraft && Boolean(mailboxId) && needsTranslation(`${email.subject} ${text}`);
+	const actions: PanelMenuItem[] = [
+		...(onAction
+			? [
+					{ key: "reply", label: "Reply", icon: <ArrowBendUpLeftIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => onAction("reply") },
+					...(canReplyAll ? [{ key: "reply-all", label: "Reply all", icon: <ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => onAction("reply-all") }] : []),
+					{ key: "forward", label: "Forward", icon: <ArrowBendUpRightIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => onAction("forward") },
+				]
+			: []),
+		...(onViewSource ? [{ key: "source", label: "View source", icon: <CodeIcon size={16} />, onSelect: onViewSource }] : []),
+	];
 
 	return (
 		<div className={containerClassName} {...anchor}>
@@ -129,7 +171,7 @@ export default function ThreadMessage({
 					</div>
 					<div className="flex shrink-0 items-center gap-0.5">
 						{canTranslate && (
-							<Tooltip content={held ?? (shownTranslation ? "Show the message as it was written" : "Translate to English")} side="bottom" asChild>
+							<Tooltip content={held ?? (shownTranslation ? "Hide the English translation" : "Translate to English")} side="bottom" asChild>
 								<Button
 									variant="ghost"
 									size="sm"
@@ -139,15 +181,13 @@ export default function ThreadMessage({
 									disabled={Boolean(held)}
 									className="text-ai"
 								>
-									<span className="max-sm:sr-only">{shownTranslation ? "Show original" : "Translate"}</span>
+									<span className="max-sm:sr-only">{shownTranslation ? "Hide translation" : "Translate"}</span>
 								</Button>
 							</Tooltip>
 						)}
 						<MessageTime date={email.date} />
-						{onViewSource && (
-							<Tooltip content="View source" side="bottom" asChild>
-								<Button variant="ghost" shape="square" size="sm" icon={<CodeIcon size={14} />} onClick={onViewSource} aria-label="View source" />
-							</Tooltip>
+						{actions.length > 0 && (
+							<PanelMenu label="Message actions" hint="Reply, forward or view source" icon={<DotsThreeIcon size={16} weight="bold" />} title="This message" items={actions} />
 						)}
 						{!isSoleMessage && (
 							<Tooltip content="Collapse" side="bottom" asChild>
@@ -180,12 +220,14 @@ export default function ThreadMessage({
 
 				<div className="md:ms-10.5">
 					{failure}
-					{shownTranslation !== null ? (
-						<div className="rounded-lg border border-ai/25 bg-ai/5 px-3 py-2.5">
+					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} messageId={email.id} onReported={onReported} />}
+					<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} onActivate={onActivate} />
+					{/* The translation sits under the message as written; the original never leaves the screen. */}
+					{shownTranslation !== null && (
+						<section aria-label="English translation" className="mt-3 rounded-lg border border-ai/25 bg-ai/5 px-3 py-2.5">
+							<p className="mb-1 text-xs font-medium text-ai">Translated to English</p>
 							<p dir="auto" className="whitespace-pre-wrap text-sm text-kumo-default">{isolateLtrRuns(shownTranslation)}</p>
-						</div>
-					) : (
-						<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} autoSize />
+						</section>
 					)}
 				</div>
 
@@ -209,7 +251,6 @@ export default function ThreadMessage({
 					mailboxId={mailboxId}
 					emailId={email.id}
 					attachments={email.attachments}
-					onPreviewImage={onPreviewImage}
 					className="mt-3 md:ms-10.5"
 					showHeading={isSoleMessage}
 				/>

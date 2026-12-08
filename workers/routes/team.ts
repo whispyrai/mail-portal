@@ -37,7 +37,7 @@ export type TeamDependencies = {
 	addressTaken: (env: Env, address: string) => Promise<boolean>;
 	provisionAccount: (env: Env, input: ProvisionAccountInput) => Promise<User>;
 	lifecycle: (env: Env) => {
-		deactivate(userId: string): Promise<unknown>;
+		deactivate(userId: string, adminId: string): Promise<unknown>;
 		activate(userId: string): Promise<void>;
 	};
 };
@@ -147,7 +147,7 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 		const user = await deps.getUserById(c.env, c.req.param("id"));
 		if (!user) return fail(c, 404, "NOT_FOUND", "Person not found");
 		if (user.id === c.var.session!.sub) return fail(c, 409, "SELF_DEACTIVATION", "You cannot deactivate yourself");
-		await deps.lifecycle(c.env).deactivate(user.id);
+		await deps.lifecycle(c.env).deactivate(user.id, c.var.session!.sub);
 		return c.body(null, 204);
 	});
 

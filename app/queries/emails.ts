@@ -446,13 +446,15 @@ export function triageTarget(email: Email, folderId: string) {
   const conversationId = email.conversation_id ?? email.thread_id ?? null;
   return {
     emailId: email.id,
+    /** The row as the list showed it, so a pending Later can be drawn where it is going. */
+    row: email as Email | undefined,
     folderId,
     unreadCount: email.thread_unread_count ?? Number(!email.read),
     conversationId:
       conversationId && (email.thread_count ?? 1) > 1 ? conversationId : null,
   };
 }
-export type TriageTarget = Omit<ReturnType<typeof triageTarget>, "unreadCount"> & { unreadCount?: number };
+export type TriageTarget = Omit<ReturnType<typeof triageTarget>, "unreadCount" | "row"> & { unreadCount?: number; row?: Email };
 
 export type TriageRequest = {
   mailboxId: string;
@@ -470,6 +472,19 @@ export type TriageRequest = {
 const UNDO_MS = 5_000;
 /** Writes still inside their undo window, flushed at once if the page goes away. */
 const held = new Set<() => void>();
+/** Later requests still inside their Undo window or awaiting the refetch that brings them into the Later list. */
+const pendingLater = new Set<TriageRequest>();
+
+export type PendingLater = { row: Email; until?: string; onlyIfNoReply?: boolean };
+
+/** Later entries the list does not have yet: shown at once, gone on Undo or failure, and merged once fetched. */
+export function usePendingLater(mailboxId: string | undefined): PendingLater[] {
+  useSyncExternalStore(subscribeOverrides, () => overrideVersion, () => 0);
+  return [...pendingLater]
+    .filter((request) => request.mailboxId === mailboxId)
+    .flatMap((request) => request.targets.flatMap((target) =>
+      target.row ? [{ row: target.row, until: request.until, onlyIfNoReply: request.onlyIfNoReply }] : []));
+}
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => {
     for (const flush of [...held]) flush();
@@ -584,6 +599,9 @@ export function useTriage() {
       const unread = target.unreadCount ?? 0;
       return [{ folder: target.folderId, count: -unread }, ...(to ? [{ folder: to, count: unread }] : [])];
     }));
+    const isLater = request.kind === "later";
+    if (isLater) { pendingLater.add(request); bump(); }
+    const settleLater = () => { if (pendingLater.delete(request)) bump(); };
     const rollback = () => { rollbackRows(); restoreCounts(); };
     let toastId = "";
     const flush = () => {
@@ -594,11 +612,11 @@ export function useTriage() {
         () => {
           countHandled(request.targets.length);
           void invalidate(request.mailboxId).finally(rollback);
-          if (request.kind === "later")
-            qc.invalidateQueries({ queryKey: ["later"] });
+          if (isLater) void qc.invalidateQueries({ queryKey: ["later"] }).finally(settleLater);
         },
         (error: unknown) => {
           rollback();
+          settleLater();
           toastManager.add({
             title: TRIAGE_FAILED[request.kind],
             description: failureReason(error),
@@ -626,6 +644,7 @@ export function useTriage() {
                 window.clearTimeout(timer);
                 held.delete(flush);
                 rollback();
+                settleLater();
                 toastManager.close(toastId);
               },
             },

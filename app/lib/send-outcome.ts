@@ -3,15 +3,17 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import type { OutboundDeliveryStatus } from "~/types";
+import type { DeliveryFailure } from "../../shared/delivery-failure.ts";
 import { formatWallTime } from "./zoned-time.ts";
 
 /**
  * A dispatch runs once the undo window closes, so a truthful outcome normally
- * lands within seconds. Past this cap we stop the dedicated poll and hand the
- * user to the Outbox rather than claim an outcome we do not have.
+ * lands within seconds. Past this cap we stop watching and hand the user to
+ * the Outbox rather than claim an outcome we do not have.
  */
 export const SEND_OUTCOME_WATCH_MS = 90_000;
-export const SEND_OUTCOME_POLL_MS = 2_000;
+/** A bounce comes back after the message left; the watch keeps listening this long after "Sent". */
+export const BOUNCE_WATCH_MS = 60_000;
 
 export type SendOutcome =
 	| "pending"
@@ -21,7 +23,7 @@ export type SendOutcome =
 	| "cancelled"
 	| "timeout";
 
-export type ResolvedSendOutcome = Exclude<SendOutcome, "pending" | "cancelled">;
+export type ResolvedSendOutcome = Exclude<SendOutcome, "pending" | "cancelled" | "failed">;
 
 export type SendToastCopy = {
 	title: string;
@@ -29,8 +31,8 @@ export type SendToastCopy = {
 	variant?: "error";
 	/** A zero timeout keeps the toast up until the user dismisses it. */
 	timeout: number;
-	/** Whether the toast should offer the Outbox as the recovery route. */
-	openOutbox: boolean;
+	/** Where the toast's one action leads: the Outbox for what never left, the message for a bounce. */
+	open?: "outbox" | "message";
 };
 
 export function resolveSendOutcome({
@@ -55,22 +57,38 @@ export function resolveSendOutcome({
 	}
 }
 
+/**
+ * When to ask the server again: the moment the undo window closes (the message leaves then), every second until it
+ * has an outcome, then every few seconds while a bounce may still come back. `false` once there is nothing to learn.
+ */
+export function nextSendCheckMs({
+	status,
+	undoUntil,
+	now,
+}: {
+	status: OutboundDeliveryStatus | undefined;
+	undoUntil?: string;
+	now: number;
+}): number | false {
+	if (status === "sent") return 3_000;
+	if (status === "failed" || status === "bounced" || status === "unknown" || status === "cancelled") return false;
+	const closesAt = undoUntil ? Date.parse(undoUntil) : Number.NaN;
+	if (status === "queued" && Number.isFinite(closesAt) && closesAt > now) return Math.max(250, closesAt - now + 300);
+	return 1_000;
+}
+
 /** Undo is only honoured while the delivery has not been handed to the provider. */
 export function canUndoSend(status: OutboundDeliveryStatus | undefined): boolean {
 	return status === "queued" || status === "retrying";
 }
 
-export function deliveryNeedsAttention(
-	status: OutboundDeliveryStatus,
-): boolean {
-	return status === "failed" || status === "bounced" || status === "unknown";
+/** What the Outbox badge counts: sends that never left and need the person. A bounce lives in Sent. */
+export function deliveryNeedsAttention(status: OutboundDeliveryStatus): boolean {
+	return status === "failed" || status === "unknown";
 }
 
-export function countDeliveriesNeedingAttention(
-	deliveries: ReadonlyArray<{ status: OutboundDeliveryStatus }>,
-): number {
-	return deliveries.filter((delivery) => deliveryNeedsAttention(delivery.status))
-		.length;
+export function countDeliveriesNeedingAttention(deliveries: Array<{ status: OutboundDeliveryStatus }>): number {
+	return deliveries.filter((delivery) => deliveryNeedsAttention(delivery.status)).length;
 }
 
 export function sendPendingToast(scheduledFor?: string): SendToastCopy {
@@ -78,38 +96,41 @@ export function sendPendingToast(scheduledFor?: string): SendToastCopy {
 		? {
 				title: `Scheduled for ${formatWallTime(new Date(scheduledFor))}`,
 				timeout: 15_000,
-				openOutbox: false,
-			}
-		: { title: "Sending…", timeout: 0, openOutbox: false };
+							}
+		: { title: "Sending…", timeout: 0 };
 }
 
-/** What the toast says once the delivery settles; a failure carries the server's reason in plain words. */
-export function sendOutcomeToast(outcome: ResolvedSendOutcome, reason?: string): SendToastCopy {
+/** What the toast says once the delivery settles without a failure. */
+export function sendOutcomeToast(outcome: ResolvedSendOutcome): SendToastCopy {
 	switch (outcome) {
 		case "sent":
-			return { title: "Sent", timeout: 4_000, openOutbox: false };
-		case "failed":
-			return {
-				title: "Couldn’t send",
-				description: reason ?? "Open the Outbox to see why and send it again.",
-				variant: "error",
-				timeout: 0,
-				openOutbox: true,
-			};
+			return { title: "Sent", timeout: 6_000 };
 		case "unclear":
 			return {
 				title: "Send status unclear",
 				description: "Open the Outbox to check it.",
 				variant: "error",
 				timeout: 0,
-				openOutbox: true,
+				open: "outbox",
 			};
 		case "timeout":
 			return {
 				title: "Still sending",
 				description: "It stays in the Outbox until it goes.",
 				timeout: 8_000,
-				openOutbox: true,
+				open: "outbox",
 			};
 	}
+}
+
+/** A send that failed or bounced, said the way the conversation says it: who it missed, why, and what to do. */
+export function sendFailureToast(failure: Pick<DeliveryFailure, "status" | "recipients" | "reason" | "action"> | null): SendToastCopy {
+	const who = failure?.recipients.join(", ");
+	return {
+		title: failure?.status === "bounced" && who ? `Couldn’t deliver to ${who}` : "Couldn’t send",
+		description: failure ? `${failure.reason} ${failure.action}` : "Open the Outbox to see why and send it again.",
+		variant: "error",
+		timeout: 0,
+		open: failure?.status === "bounced" ? "message" : "outbox",
+	};
 }

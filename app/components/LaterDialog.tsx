@@ -50,7 +50,7 @@ export default function LaterDialog({
 						className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 					>
 						<span className="font-medium text-kumo-default">{preset.label}</span>
-						<span className="text-kumo-subtle">{formatWallTime(preset.at)}</span>
+						<span className="text-kumo-subtle">{formatWallTime(preset.at)} Cairo</span>
 					</button>
 				))}
 				{!picking && (

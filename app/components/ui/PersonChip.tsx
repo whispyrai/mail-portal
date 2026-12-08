@@ -7,7 +7,11 @@ const PersonCardDetails = lazy(() => import("~/components/people/PersonCardDetai
 
 export function initialsOf(name: string): string {
 	const words = name.replace(/[<>"@].*$/, "").trim().split(/\s+/).filter(Boolean);
-	return words.slice(0, 2).map((word) => [...word][0]).join("").toUpperCase() || "?";
+	const first = words[0];
+	if (!first) return "?";
+	const arabic = /\p{Script=Arabic}/u.test(first);
+	return words.filter((word) => /\p{Script=Arabic}/u.test(word) === arabic)
+		.slice(0, 2).map((word) => [...word][0]).join("").toUpperCase();
 }
 
 export function Initials({ name, className }: { name: string; className?: string }) {
@@ -19,13 +23,13 @@ export function Initials({ name, className }: { name: string; className?: string
 }
 
 /** A person, named: initials and name, opening their card with the address and whatever the caller adds (law 4.4). */
-export function PersonChip({ name, address, withInitials = true, className, mailboxId, children }: { name: string; address: string; withInitials?: boolean; className?: string; mailboxId?: string; children?: ReactNode }) {
+export function PersonChip({ name, address, withInitials = true, className, mailboxId, children, displayName }: { name: string; address: string; withInitials?: boolean; className?: string; mailboxId?: string; children?: ReactNode; displayName?: ReactNode }) {
 	return (
 		<Popover>
 			<Popover.Trigger asChild>
 				<button type="button" className={`inline-flex min-w-0 items-center gap-2 rounded-sm text-start hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring ${className ?? ""}`}>
 					{withInitials && <Initials name={name} />}
-					<span dir="auto" className="truncate">{name}</span>
+					<span dir={displayName ? "ltr" : "auto"} className="truncate">{displayName ?? name}</span>
 				</button>
 			</Popover.Trigger>
 			<Popover.Content align="start" className="grid w-72 gap-3 p-3">

@@ -52,7 +52,7 @@ export function useAttachmentDownload(mailboxId: string) {
 		controller?.abort();
 	}, []);
 
-	const download = async (attachment: MailboxAttachmentItem) => {
+	const download = async (attachment: Pick<MailboxAttachmentItem, "id" | "emailId" | "filename">) => {
 		controllerRef.current?.abort();
 		const controller = new AbortController();
 		controllerRef.current = controller;

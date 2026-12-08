@@ -1,7 +1,7 @@
 import type { AiSearchFilters } from "../../shared/ai-search-interpreter.ts";
 import type { SemanticSearchResult } from "../../shared/semantic-search.ts";
 import { apiRequest, mailboxPath } from "../../shared/api-request.ts";
-import type { Email } from "../types/index.ts";
+import type { Email, MailboxAttachmentItem } from "../types/index.ts";
 
 type SemanticHit = SemanticSearchResult & { conversationId: string };
 type Hit = { lexical?: Email; semantic?: SemanticHit };
@@ -21,6 +21,12 @@ export async function searchMailbox(mailboxId: string, query: string, timezone: 
 		return [{ mailboxId, email, reason, rank: index }];
 	});
 	return { ...answer, items };
+}
+
+export function searchMailboxFiles(mailboxId: string, query: string, timezone: string, page: number, limit: number) {
+	return apiRequest<{ files: MailboxAttachmentItem[]; totalCount: number; filters: AiSearchFilters | null }>(
+		"POST", `${mailboxPath(mailboxId)}/ai/search`, { query, timezone, page, limit, files: true },
+	);
 }
 
 export function searchFilterTokens(filters: AiSearchFilters): string[] {

@@ -4,21 +4,27 @@ import { apiRequest, mailboxPath } from "../../shared/api-request.ts";
 /** The AI answers a paused budget or an ungrounded ask as HTTP 200 with its own words for the control it disables. */
 export type AiHeld = { state: "budget_paused" | "unsupported"; message: string };
 
-export type AiDraft = { state: "ready"; body: string; text: string; signature: string; subject?: string };
+export type AiDraft = { state: "ready"; body: string; text: string; signature: string; subject?: string; notes: { label: string; value: string }[] };
 export type AiDraftRequest =
-	| { kind: "reply" | "follow-up"; conversationId: string }
+	| { kind: "reply" | "follow-up"; conversationId: string; messageId?: string; threadMailboxId?: string }
 	| { kind: "new"; prompt: string; recipient?: string }
 	| { kind: "refine"; action: AiRefineAction; text: string };
 export type AiRefineAction = "shorter" | "warmer" | "more-formal" | "arabic" | "english";
 
 export type BriefLine = { text: string; citations: string[] };
-export type AiBrief = { state: "ready"; brief: { about: BriefLine; owed: BriefLine; next: BriefLine } } | { state: "not_needed" } | AiHeld;
+export type AiBrief = { state: "ready"; brief: { about: BriefLine; owedByUs: BriefLine | null; owedByThem: BriefLine | null; next: BriefLine | null } } | { state: "not_needed" } | AiHeld;
 
 export type AiTranslation = { state: "ready"; language: string; text: string; truncated: boolean } | AiHeld;
+
+export type SenderTrust = "verified_meta" | "suspected_phishing" | "reported" | null;
 
 const aiPath = (mailboxId: string) => `${mailboxPath(mailboxId)}/ai`;
 
 export const aiApi = {
+	trust: (mailboxId: string, messageId: string) =>
+		apiRequest<{ trust: SenderTrust }>("GET", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/trust`),
+	reportPhishing: (mailboxId: string, messageId: string) =>
+		apiRequest<{ state: "reported" }>("POST", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/report-phishing`),
 	draft: (mailboxId: string, input: AiDraftRequest) => apiRequest<AiDraft | AiHeld>("POST", `${aiPath(mailboxId)}/draft`, input),
 	brief: (mailboxId: string, conversationId: string) =>
 		apiRequest<AiBrief>("GET", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief`),

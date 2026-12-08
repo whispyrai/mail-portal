@@ -1,6 +1,6 @@
-import { useNavigate } from "react-router";
+import { useParams } from "react-router";
+import { useListConversation } from "./list-conversation";
 import EmailRow, { isUnread } from "~/components/EmailRow";
-import { mailboxPath } from "~/lib/mail-path";
 import { useSetConversationRead, useUpdateEmail } from "~/queries/emails";
 import { useMailboxes } from "~/queries/mailboxes";
 import type { Email, LabelColor } from "~/types";
@@ -18,8 +18,9 @@ export function asEmail(row: ConversationListRow): Email {
 	};
 }
 
-export function CrossMailboxRow({ email, mailboxId, folderId, ...props }: Omit<ComponentProps<typeof EmailRow>, "onOpen" | "shared">) {
-	const navigate = useNavigate();
+export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, ...props }: Omit<ComponentProps<typeof EmailRow>, "onOpen" | "shared"> & { showMailbox?: boolean }) {
+	const conversation = useListConversation();
+	const opened = useParams();
 	const { data } = useMailboxes();
 	const shared = data?.some((box) => box.id === mailboxId && box.type === "SHARED");
 	const mark = useSetConversationRead();
@@ -27,11 +28,11 @@ export function CrossMailboxRow({ email, mailboxId, folderId, ...props }: Omit<C
 	function open() {
 		const conversationId = email.conversation_id ?? email.thread_id ?? email.id;
 		const direct = folderId === "draft" || folderId === "outbox";
-		navigate(mailboxPath(mailboxId, folderId, direct ? email.id : conversationId));
+		conversation.open(mailboxId, folderId, email.id);
 		if (isUnread(email) && !direct && folderId !== "sent") {
 			if (email.thread_count && email.thread_count > 1) mark.mutate({ mailboxId, emailId: email.id, conversationId, folderId, read: true });
 			else update.mutate({ mailboxId, id: email.id, data: { read: true } });
 		}
 	}
-	return <EmailRow {...props} email={email} mailboxId={mailboxId} folderId={folderId} shared={shared} onOpen={open} />;
+	return <EmailRow {...props} email={email} mailboxId={mailboxId} folderId={folderId} shared={shared} current={opened.mailboxId === mailboxId && opened.conversationId === email.id} note={showMailbox ? <span dir="ltr" className="truncate text-xs text-kumo-subtle">{data?.find((box) => box.id === mailboxId)?.email ?? mailboxId}</span> : props.note} onOpen={open} />;
 }

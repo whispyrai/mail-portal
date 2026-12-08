@@ -10,6 +10,7 @@ export type VoiceResponse = { state: "ready"; card: VoiceCard; source: "settings
 
 const voicePath = (id: string) => `${mailboxPath(id)}/ai/voice`;
 export const writingApi = {
+	signatureSuggestion: (id: string) => apiRequest<{ signature: string }>("GET", `${mailboxPath(id)}/ai/signature-suggestion`),
 	voice: (id: string) => apiRequest<VoiceResponse>("GET", voicePath(id)),
 	updateVoice: (id: string, card: VoiceCard) => apiRequest<VoiceResponse>("PUT", voicePath(id), card),
 };

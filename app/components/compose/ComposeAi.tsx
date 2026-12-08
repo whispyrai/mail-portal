@@ -3,7 +3,7 @@ import { ArrowCounterClockwiseIcon, SparkleIcon } from "@phosphor-icons/react";
 import type { Editor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
-import { type AiDraftRequest, type AiRefineAction, isAiHeld, useAiDraft } from "~/queries/ai";
+import { type AiDraft, type AiDraftRequest, type AiRefineAction, isAiHeld, useAiDraft } from "~/queries/ai";
 import { ApiError } from "../../../shared/api-request.ts";
 
 const REWRITES: { action: AiRefineAction; label: string }[] = [
@@ -47,9 +47,11 @@ export default function ComposeAi({
 	const draft = useAiDraft();
 	const [selection, setSelection] = useState<Selection | null>(null);
 	const [asking, setAsking] = useState(false);
+	const [notes, setNotes] = useState<AiDraft["notes"]>([]);
+	const [notesOpen, setNotesOpen] = useState(false);
 	const [prompt, setPrompt] = useState("");
 	const [held, setHeld] = useState<string | null>(null);
-	const [absent, setAbsent] = useState(false);
+	const [paused, setPaused] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [undo, setUndo] = useState<{ before: string; after: string } | null>(null);
 	const requestId = useRef(0);
@@ -75,22 +77,28 @@ export default function ComposeAi({
 
 	const run = async (input: AiDraftRequest, apply: (html: string, subject?: string) => void) => {
 		const id = ++requestId.current;
+		const beforeHtml = editor?.getHTML();
 		setHeld(null);
 		try {
 			const result = await draft.mutateAsync({ mailboxId, request: input });
 			if (id !== requestId.current) return;
 			if (isAiHeld(result)) {
+				setPaused(result.state === "budget_paused");
 				setHeld(result.message);
+				return;
+			}
+			if (editor && editor.getHTML() !== beforeHtml) {
+				setHeld("Your edits are still here. Draft again to try another version.");
 				return;
 			}
 			const before = body;
 			apply(result.body, result.subject);
+			if (input.kind !== "refine") setNotes(result.notes);
 			// The editor reports the new body on its next update; remember what it was before.
 			window.requestAnimationFrame(() => setUndo({ before, after: editor?.getHTML() ?? result.body }));
 		} catch (error) {
 			if (id !== requestId.current) return;
-			if (error instanceof ApiError && error.status === 404) setAbsent(true);
-			else setHeld(error instanceof ApiError ? error.message : "Something went wrong. Please try again.");
+			setHeld(error instanceof ApiError && error.status !== 404 ? error.message : "Something went wrong. Please try again.");
 		}
 	};
 
@@ -120,7 +128,7 @@ export default function ComposeAi({
 	}, [autoStart]);
 
 	// Nothing to draft (a forward) and nothing selected: the control waits until there is text to rewrite.
-	if (absent || (!request && !selection && !undo && !held)) return null;
+	if (!request && !selection && !undo && !held) return null;
 
 	const busy = draft.isPending;
 	const label = busy ? "Drafting…" : selection ? "Rewrite with AI" : "Draft with AI";
@@ -131,7 +139,7 @@ export default function ComposeAi({
 			size="sm"
 			className={purple}
 			loading={busy}
-			disabled={busy}
+			disabled={busy || paused}
 			icon={<SparkleIcon size={16} weight="fill" />}
 			onClick={() => {
 				if (selection) setMenuOpen(true);
@@ -188,11 +196,23 @@ export default function ComposeAi({
 					onClick={() => {
 						setBody(undo.before);
 						setUndo(null);
+						setNotes([]);
 					}}
 				>
 					Undo
 				</Button>
 			)}
+			{notes.length > 0 && <>
+				<Button type="button" variant="ghost" size="sm" className={purple} onClick={() => setNotesOpen(true)}>Company notes</Button>
+				<Sheet open={notesOpen} onOpenChange={setNotesOpen} title="Company Notes for This Draft">
+					<dl className="grid gap-3 p-2">{notes.map(({ label, value }) =>
+						<div key={label} className="min-w-0">
+							<dt className="text-xs font-semibold">{label}</dt>
+							<dd dir="auto" className="whitespace-pre-wrap break-words text-sm text-kumo-strong">{value}</dd>
+						</div>)}</dl>
+				</Sheet>
+			</>}
+
 			{held && (
 				<p role="status" dir="auto" className="order-last min-w-0 basis-full text-xs text-ai">
 					{held}

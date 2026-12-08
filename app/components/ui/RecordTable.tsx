@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 
 type Column<T> = { label: string; width?: string; render(row: T): ReactNode };
 
-export function RecordTable<T>({ rows, rowKey, columns, label, pageSize = 25 }: { rows: T[]; rowKey(row: T): string; columns: Column<T>[]; label: string; pageSize?: number }) {
+export function RecordTable<T>({ rows, rowKey, columns, label, pageSize = 25, renderMobile }: { rows: T[]; rowKey(row: T): string; columns: Column<T>[]; label: string; pageSize?: number; renderMobile?: (row: T) => ReactNode }) {
 	const [selectedPage, setPage] = useState(1);
 	const page = Math.min(selectedPage, Math.max(1, Math.ceil(rows.length / pageSize)));
 	const shown = rows.slice((page - 1) * pageSize, page * pageSize);
@@ -17,10 +17,10 @@ export function RecordTable<T>({ rows, rowKey, columns, label, pageSize = 25 }: 
 		</div>
 		<ul aria-label={label} className="grid gap-2 sm:hidden">
 			{shown.map((row) => <li key={rowKey(row)} className="rounded-lg border border-kumo-line p-3">
-				<dl className="grid min-w-0 gap-2">{columns.map((column) => <div key={column.label} className="min-w-0">
+				{renderMobile ? renderMobile(row) : <dl className="grid min-w-0 gap-2">{columns.map((column) => <div key={column.label} className="min-w-0">
 					<dt className="text-xs font-medium text-kumo-subtle">{column.label}</dt>
 					<dd className="break-words text-sm">{column.render(row)}</dd>
-				</div>)}</dl>
+				</div>)}</dl>}
 			</li>)}
 		</ul>
 		{rows.length > pageSize && <Pagination className="mt-4 flex flex-wrap gap-2" page={page} setPage={setPage} perPage={pageSize} totalCount={rows.length}>

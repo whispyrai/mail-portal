@@ -19,11 +19,11 @@ function useOnline() {
 }
 
 /** A failed read (law 8.4): what could not load and Retry; with no signal, it says so calmly instead. */
-export function ErrorState({ title, onRetry, retrying }: { title: string; onRetry(): void; retrying?: boolean }) {
+export function ErrorState({ title, description, onRetry, retrying }: { title: string; description?: string; onRetry(): void; retrying?: boolean }) {
 	const online = useOnline();
 	const retry = <Button variant="secondary" icon={<ArrowClockwiseIcon size={16} />} onClick={onRetry} loading={retrying} disabled={retrying}>Try again</Button>;
 	return online ? (
-		<EmptyState role="alert" icon={<WarningCircleIcon size={20} />} title={title} description="Something went wrong. Please try again." action={retry} />
+		<EmptyState role="alert" icon={<WarningCircleIcon size={20} />} title={title} description={description ?? "Something went wrong. Please try again."} action={retry} />
 	) : (
 		<EmptyState role="status" icon={<WifiSlashIcon size={20} />} title="You Are Offline" description="This comes back when your connection does." action={retry} />
 	);

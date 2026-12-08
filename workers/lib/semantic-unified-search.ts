@@ -1,7 +1,7 @@
 import type { Env } from "../types.ts";
-import { parseAiSearchInterpreterRequest } from "../../shared/ai-search-interpreter.ts";
+import { parseAiSearchInterpreterRequest, serializeAiSearchFilters } from "../../shared/ai-search-interpreter.ts";
 import { searchOptionsFromUrl } from "../routes/search.ts";
-import { isPlainLanguageMailSearch } from "./ai-search-interpreter.ts";
+import { interpretDatedFileQuery, isPlainLanguageMailSearch } from "./ai-search-interpreter.ts";
 import { createAiSearchInterpreterRuntime, runAiSearchInterpreter } from "./ai-search-interpreter-runtime.ts";
 import { createGlobalSemanticSearchDependencies, searchSemanticEvidence } from "./global-semantic-search.ts";
 import { isSemanticSearchEnabled } from "./features.ts";
@@ -18,25 +18,29 @@ type SearchRpc = {
 
 export async function searchWithAi(env: Env, input: {
 	stub: unknown; mailboxId: string; actorUserId: string;
-	query: string; timezone: string; page: number; limit: number;
+	query: string; timezone: string; page: number; limit: number; files?: boolean;
 	waitUntil(work: Promise<unknown>): void;
 }) {
 	const { stub, mailboxId, actorUserId, query, timezone, page, limit } = input;
-	const interpreted = isPlainLanguageMailSearch(query)
+	const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+	const parsed = interpretDatedFileQuery(query, localDate);
+	const interpreted = parsed ? { state: "parsed" as const, query: serializeAiSearchFilters(parsed), filters: parsed, labelId: null }
+		: isPlainLanguageMailSearch(query)
 		? await runAiSearchInterpreter(createAiSearchInterpreterRuntime(env, { stub, actorUserId, mailboxId }), {
 			actorUserId, mailboxId, request: parseAiSearchInterpreterRequest({ intent: query.trim(), timezone }),
 		}).catch(() => ({ state: "unavailable" as const }))
 		: null;
-	const ready = interpreted?.state === "cached" || interpreted?.state === "generated" ? interpreted : null;
+	const ready = interpreted?.state === "parsed" || interpreted?.state === "cached" || interpreted?.state === "generated" ? interpreted : null;
 	const url = new URL("https://mail.invalid/search");
 	url.searchParams.set("q", ready?.query ?? query);
 	url.searchParams.set("page", String(page));
 	url.searchParams.set("limit", String(limit));
 	if (ready?.labelId) url.searchParams.set("label_id", ready.labelId);
 	const options = searchOptionsFromUrl(url);
+	if (input.files) options.has_attachment = true;
 	return {
 		...await rankMailboxSearchPage(stub as SearchRpc, options, { mailboxId, page, limit }, async () => {
-			if (!isSemanticSearchEnabled(env.FEATURES, resolveBrand(env.BRAND).id) || !env.SEMANTIC_INDEX) return [];
+			if (input.files || !isSemanticSearchEnabled(env.FEATURES, resolveBrand(env.BRAND).id) || !env.SEMANTIC_INDEX) return [];
 			const deps = createGlobalSemanticSearchDependencies(env, input.waitUntil);
 			const result = await searchSemanticEvidence({
 				...deps,

@@ -4,6 +4,7 @@ import { ArrowClockwiseIcon, XCircleIcon } from "@phosphor-icons/react";
 import { useConfirm } from "~/components/ui/Confirm";
 import { failureReason } from "~/components/ui/notice";
 import { outboundDeliveryAction } from "~/lib/outbound-delivery-actions";
+import { explainFailedDelivery } from "../../shared/delivery-failure";
 import {
 	useCancelOutboundDelivery,
 	useRetryOutboundDelivery,
@@ -82,8 +83,9 @@ export default function OutboundDeliveryActions({
 		retry().catch(onError);
 	};
 
-	const providerError =
-		delivery.lastErrorMessage?.trim() || delivery.lastErrorCode?.trim();
+	const failure = ["failed", "bounced", "unknown"].includes(delivery.status)
+		? explainFailedDelivery(delivery).reason
+		: null;
 	const compactActionLabel = action?.kind === "cancel"
 		? "Cancel"
 		: action?.requiresDuplicateRiskConfirmation
@@ -100,14 +102,14 @@ export default function OutboundDeliveryActions({
 				Delivery state: {deliveryStateLabel(delivery)}
 				{isPending ? `; ${action?.label ?? "Action"} in progress` : ""}
 			</span>
-			<div className={`min-w-0 ${compact ? "max-w-40" : "flex-1"}`}>
+			<div className={`min-w-0 ${compact ? "max-w-40 max-sm:hidden" : "flex-1"}`}>
 				<span className={compact ? "sr-only" : "text-sm font-medium text-kumo-default"}>
 					Delivery state: {deliveryStateLabel(delivery)}
 				</span>
-				{providerError && (
-					<Tooltip content={providerError} asChild>
+				{failure && (
+					<Tooltip content={failure} asChild>
 						<p className={`${compact ? "sr-only sm:not-sr-only sm:block" : ""} truncate text-xs text-kumo-danger`}>
-							{providerError}
+							{failure}
 						</p>
 					</Tooltip>
 				)}

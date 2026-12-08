@@ -18,6 +18,7 @@ import { sqliteD1 } from "./sqlite-d1.mjs";
 export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate === "g21" ? Number(process.env.CLIMB_AI_PORT ?? 5411) : Number(process.env.MAIL_A1_G22_PORT ?? 5412) } = {}) {
 	const evidence = ctx.evidence(gate);
 	const runDir = mkdtempSync(join(evidence, "run-"));
+	const providerTimeout = gate === "g21" ? 90_000 : 45_000;
 	/** @type {import("node:http").Server | undefined} */
 	let server;
 	let connection;
@@ -43,7 +44,7 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 			const res = await fetch(`${base}/run?version=3`, {
 				method: "POST",
 				headers: { "mf-header-cf-consn-model-id": model, "content-type": "application/json" },
-				body: JSON.stringify({ inputs }), signal: AbortSignal.timeout(45_000),
+				body: JSON.stringify({ inputs }), signal: AbortSignal.timeout(providerTimeout),
 			});
 			if (!res.ok) throw new Error(`Practice Workers AI ${res.status} for ${model}`);
 			return res.json();
@@ -65,9 +66,10 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 			stdin: {
 				resolveDir: repo,
 				contents: [
-					...["drafts", "writing", "conversation", "usage", "projection"].map((name) =>
+					...["drafts", "writing", "conversation", "usage", "projection", "mail-signals", "model-rates"].map((name) =>
 						`export * from "./workers/lib/ai/${name}.ts";`),
 					'export { stripHtmlToText } from "./workers/lib/email-helpers.ts";',
+					'export { COMPANY_NOTES } from "./workers/lib/prompts.ts";',
 					'export { normalizeEffectiveSignature } from "./workers/lib/mailbox-signature-settings.ts";',
 					'export { createSemanticEmbeddingRunner, createSemanticIndexProvider } from "./workers/lib/semantic-provider.ts";',
 					'export { createWorkersAiSemanticRichDocumentConverter } from "./workers/lib/semantic-attachment-converter.ts";',
@@ -166,8 +168,56 @@ function loadBrand(brand, snapshots, runDir, ai, lib, realVoices) {
 		howWeSignOff: manifest.company.signOff,
 		facts: manifest.company.facts ?? "",
 	};
+	const active = new Set(manifest.accounts.filter((a) => a.active !== false && !a.detached).map((a) => a.email));
+	const activeMailboxes = new Set(manifest.mailboxes.all.filter((mailbox) =>
+		mailbox.active !== false && (active.has(mailbox.owner) || (mailbox.shared && mailbox.members.some((member) => active.has(member))))
+	).map(({ address }) => address));
+	const activity = () => {
+		const empty = () => ({ sent: 0, inbound: 0, people: 0, ambiguous: 0, briefs: 0, translations: 0, files: 0 });
+		const days = new Map();
+		const tables = new Map([...boxes].map(([address, { sql }]) => [address, {
+			sql, messages: sql.prepare(`SELECT id, subject, sender, sender_name AS senderName, raw_headers AS rawHeaders, body, thread_id
+				FROM emails WHERE message_id IN (?, ?) ORDER BY date DESC LIMIT 1`),
+			files: sql.prepare("SELECT COUNT(*) AS n FROM attachments WHERE email_id=?"),
+			thread: sql.prepare("SELECT COUNT(*) AS n FROM emails WHERE thread_id=?"),
+		}]));
+		for (const { messageId, place, at } of corpus) {
+			if (!Number.isInteger(at.d) || at.d > 0) continue;
+			const day = days.get(at.d) ?? empty();
+			days.set(at.d, day);
+			for (const { mailbox, folder } of place) {
+				if (!activeMailboxes.has(mailbox) || !realIds.get(mailbox)?.has(messageId)) continue;
+				const box = tables.get(mailbox);
+				if (!box) continue;
+				const row = box.messages.get(messageId, `<${messageId}>`);
+				if (!row) continue;
+				const mail = clean(box.sql, { ...row, sender: row.sender ?? "", subject: row.subject ?? "" });
+				day.files += box.files.get(mail.id).n;
+				if (folder.toLowerCase() === "sent") {
+					if (lib.isMachineMail(mail)) continue;
+					day.sent++;
+					if (lib.rulePeopleLabel(mail, true) === undefined) day.ambiguous++;
+					continue;
+				}
+				if (["draft", "drafts", "outbox", "spam", "trash"].includes(folder.toLowerCase())) continue;
+				day.inbound++;
+				if (lib.isMachineMail(mail)) continue;
+				day.people++;
+				if (lib.rulePeopleLabel(mail, false) === undefined) day.ambiguous++;
+				if (mail.body.length >= 1300 || (mail.thread_id && box.thread.get(mail.thread_id).n >= 3)) day.briefs++;
+				if (lib.arabicText(mail.body)) day.translations++;
+			}
+		}
+		const windows = [...days.keys()].map((end) => ({
+			end, days: Array.from({ length: 30 }, (_, i) => days.get(end - 29 + i) ?? empty()),
+		}));
+		const work = (window) => window.days.reduce((total, day) => total + day.sent + day.people, 0);
+		const selected = windows.sort((a, b) => work(b) - work(a) || b.end - a.end)[0];
+		return { endingSnapshotDay: selected?.end ?? 0, days: selected?.days ?? Array.from({ length: 30 }, empty) };
+	};
+
 	return {
-		manifest, brand, env, db, company,
+		manifest, brand, env, db, company, activity,
 		close() { for (const sql of [...dbs, ...r2]) sql.close(); db.close(); },
 		signature(box) {
 			const { enabled, text } = lib.normalizeEffectiveSignature(box.signature);
@@ -207,7 +257,7 @@ function loadBrand(brand, snapshots, runDir, ai, lib, realVoices) {
 			const box = boxes.get(email);
 			if (!box) return [];
 			const { sql, real } = box;
-			const fields = "id, subject, sender, sender_name AS senderName, recipient, body, thread_id, message_id, folder_id AS folderId";
+			const fields = "id, subject, sender, sender_name AS senderName, recipient, body, thread_id, message_id, folder_id AS folderId, raw_headers AS rawHeaders";
 			const rows = sql.prepare(`SELECT ${fields} FROM emails WHERE folder_id NOT IN ('sent','draft','outbox','trash','spam')
 				AND lower(COALESCE(sender,'')) != ? ORDER BY date DESC, id DESC`).all(email);
 			const seen = new Set();

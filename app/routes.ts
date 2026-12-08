@@ -3,10 +3,10 @@ import { index, layout, type RouteConfig, route } from "@react-router/dev/routes
 export default [
 	layout("routes/global.tsx", [
 		index("routes/global-index.tsx"),
-		route("inbox", "routes/all-inboxes.tsx"),
-		route("follow-up", "routes/follow-up.tsx"),
-		route("later", "routes/later.tsx"),
-		route("search", "routes/search-results.tsx"),
+		route("inbox/:mailboxId?/:folder?/:conversationId?", "routes/all-inboxes.tsx"),
+		route("follow-up/:mailboxId?/:folder?/:conversationId?", "routes/follow-up.tsx"),
+		route("later/:mailboxId?/:folder?/:conversationId?", "routes/later.tsx"),
+		route("search/:mailboxId?/:folder?/:conversationId?", "routes/search-results.tsx"),
 		route("settings/:tab?", "routes/settings.tsx"),
 		route("team/:tab?", "routes/team.tsx"),
 		route("mailbox/:mailboxId/bulk", "routes/bulk-send.tsx"),

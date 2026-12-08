@@ -8,6 +8,7 @@ let self: string | null = null;
 const reports = new Set<PresenceHeartbeat>();
 const listeners = new Set<() => void>();
 const NONE: PresenceEntry[] = [];
+export const REPLY_PRESENCE_CHANGE = "mail:reply-presence-change";
 
 export function publishPresence(mailboxId: string, entries: PresenceEntry[], selfEmail: string | null) {
 	self = selfEmail;
@@ -38,8 +39,13 @@ export function useReportPresence(mailboxId: string | undefined, conversationId:
 		if (!mailboxId || !conversationId) return;
 		const mine = { mailboxId, conversationId, state };
 		reports.add(mine);
+		const changed = () => {
+			if (state === "replying") window.dispatchEvent(new Event(REPLY_PRESENCE_CHANGE));
+		};
+		changed();
 		return () => {
 			reports.delete(mine);
+			changed();
 		};
 	}, [mailboxId, conversationId, state]);
 }

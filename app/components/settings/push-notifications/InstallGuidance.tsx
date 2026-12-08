@@ -11,19 +11,21 @@ type InstallGuidanceProps = {
 	environment: PwaInstallEnvironment;
 	installPromptAvailable: boolean;
 	onInstall: () => void;
+	forNotifications?: boolean;
 };
 
 export function InstallGuidance({
 	environment,
 	installPromptAvailable,
 	onInstall,
+	forNotifications = true,
 }: InstallGuidanceProps) {
 	if (environment.browser === "in-app") {
 		const browserName = environment.platform === "ios" ? "Safari" : "Chrome";
 		return (
 			<Guidance title={`Open in ${browserName} to continue`}>
 				This in-app browser cannot install the mail app. Open this page in {browserName},
-				then install it before enabling notifications.
+				then add Mail to your Home Screen.
 			</Guidance>
 		);
 	}
@@ -32,13 +34,12 @@ export function InstallGuidance({
 		if (!environment.isRecommendedMobileBrowser) {
 			return (
 				<Guidance title="Open in Safari to continue">
-					On iPhone and iPad, notifications need the app installed from Safari.
-					Open this page in Safari, then add it to your Home Screen.
+					Open this page in Safari and add Mail to your Home Screen.
 				</Guidance>
 			);
 		}
 			return (
-				<Guidance title="Install to enable notifications">
+				<Guidance title={forNotifications ? "Install to enable notifications" : "Install Mail"}>
 					<ol className="mt-1 list-decimal space-y-1 ps-4">
 						<li>
 							Tap the Share button
@@ -49,7 +50,7 @@ export function InstallGuidance({
 							/>
 						</li>
 					<li>Choose &quot;Add to Home Screen&quot;</li>
-					<li>Open the installed app, then return here to enable notifications</li>
+					<li>{forNotifications ? "Open Mail from your Home Screen, then turn on notifications" : "Open Mail from your Home Screen"}</li>
 				</ol>
 			</Guidance>
 		);
@@ -58,7 +59,7 @@ export function InstallGuidance({
 	if (environment.platform === "android" && !environment.isRecommendedMobileBrowser) {
 		return (
 			<Guidance title="Open in Chrome to continue">
-				On Android, install the app from Chrome before enabling notifications.
+				On Android, open this page in Chrome to install Mail.
 			</Guidance>
 		);
 	}
@@ -77,7 +78,7 @@ export function InstallGuidance({
 		environment.browser === "edge"
 	) {
 		return (
-			<Guidance title="Install to enable notifications">
+			<Guidance title={forNotifications ? "Install to enable notifications" : "Install Mail"}>
 				Open the browser menu and choose &quot;Install app&quot; or &quot;Add to Home
 				screen&quot;. Then open the installed app and return here.
 			</Guidance>
@@ -86,7 +87,7 @@ export function InstallGuidance({
 
 	return (
 		<Guidance title="Open in Chrome or Edge to continue">
-			Install this app from Chrome or Edge before enabling notifications.
+			Open this page in Chrome or Edge to install Mail.
 		</Guidance>
 	);
 }

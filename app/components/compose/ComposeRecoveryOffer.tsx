@@ -2,7 +2,11 @@ import { useKumoToastManager } from "@cloudflare/kumo";
 import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useUIStore } from "~/hooks/useUIStore";
-import { readStoredComposeRecovery, writeComposeRecovery } from "~/lib/compose-recovery";
+import { clearComposeRecovery, readStoredComposeRecovery, writeComposeRecovery } from "~/lib/compose-recovery";
+import api from "~/services/api";
+import { ApiError } from "~/services/api-request";
+
+const STORAGE_KEY = "mail-portal.compose-recovery";
 
 /** A tab that was closed or crashed mid-message leaves its copy on this device; the next visit offers it back once. */
 export default function ComposeRecoveryOffer() {
@@ -15,26 +19,48 @@ export default function ComposeRecoveryOffer() {
 	useEffect(() => {
 		const kept = readStoredComposeRecovery();
 		if (!kept || useUIStore.getState().isComposing) return;
-		const id = toastManager.add({
-			title: "Your unsent message is here",
-			description: kept.subject.trim() || undefined,
-			timeout: 0,
-			actions: [
-				{
-					children: "Open it",
-					variant: "primary" as const,
-					size: "sm" as const,
-					onClick: () => {
-						toastManager.close(id);
-						startCompose({ mode: "new", originalEmail: null });
-						// Opening a composer clears the kept copy; put it back so the composer starts from it.
-						writeComposeRecovery(kept);
-						const home = `/mailbox/${encodeURIComponent(kept.mailboxId)}`;
-						if (!pathname.startsWith(home)) navigate(`${home}/emails/inbox`);
+		let id: string | null = null;
+		let gone = false;
+		const withdraw = () => {
+			gone = true;
+			if (id) toastManager.close(id);
+		};
+		// Another tab sent, discarded or is still writing this message: the copy is not left over any more.
+		const onStorage = (event: StorageEvent) => {
+			if (event.key === STORAGE_KEY || event.key === null) withdraw();
+		};
+		window.addEventListener("storage", onStorage);
+		const offer = () => {
+			if (gone || useUIStore.getState().isComposing) return;
+			id = toastManager.add({
+				title: "Your unsent message is here",
+				description: kept.subject.trim() || undefined,
+				timeout: 0,
+				actions: [
+					{
+						children: "Open it",
+						variant: "primary" as const,
+						size: "sm" as const,
+						onClick: () => {
+							withdraw();
+							startCompose({ mode: "new", originalEmail: null });
+							// Opening a composer clears the kept copy; put it back so the composer starts from it.
+							writeComposeRecovery(kept);
+							const home = `/mailbox/${encodeURIComponent(kept.mailboxId)}`;
+							if (!pathname.startsWith(home)) navigate(`${home}/emails/inbox`);
+						},
 					},
-				},
-			],
-		});
+				],
+			});
+		};
+		// A copy whose saved draft is gone was sent or discarded elsewhere.
+		if (!kept.identity) offer();
+		else
+			api.getEmail(kept.mailboxId, kept.identity.id).then(offer, (error) => {
+				if (error instanceof ApiError && error.status === 404) clearComposeRecovery();
+				else offer();
+			});
+		return () => window.removeEventListener("storage", onStorage);
 	}, []);
 
 	return null;

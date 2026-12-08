@@ -64,57 +64,9 @@ test("each in-flight send gets its own watcher keyed by delivery", () => {
 	);
 });
 
-test("the undo and its confirmation are owned by the surviving watcher", () => {
-	assert.match(
-		watcher,
-		/const cancelOutbound = useCancelOutboundDelivery\(\)/,
-		"the cancel mutation must belong to a component that stays mounted",
-	);
-	assert.match(
-		watcher,
-		/cancelOutbound\.mutate\([\s\S]*?onSuccess: \(\) =>\s*toastManager\.add\(\{ title: "Send canceled" \}\)/,
-	);
-});
-
-test("the watcher is released by its own toast closing, never before", () => {
-	assert.match(watcher, /onClose: \(\) => resolveSend\(send\.deliveryId\)/);
-});
-
-test("one toast is resolved in place and the poll stops once settled", () => {
-	assert.match(
-		watcher,
-		/toastManager\.update\(toastId, \{[\s\S]*?title: copy\.title[\s\S]*?timeout: copy\.timeout/,
-	);
-	assert.match(
-		watcher,
-		/useOutboundDeliveries\(\s*send\.mailboxId,\s*settled \? \[\] : \[send\.emailId\],\s*!settled,/,
-	);
-	assert.match(watcher, /outcome === "cancelled"[\s\S]*?toastManager\.close\(toastId\)/);
-});
-
-test("an unresolved send is capped and handed to the Outbox", () => {
-	assert.match(
-		watcher,
-		/setTimeout\(\s*\(\) => settle\("timeout"\),[\s\S]*?SEND_OUTCOME_WATCH_MS/,
-	);
-	assert.match(watcher, /copy\.openOutbox[\s\S]*?Open Outbox/);
-	assert.match(
-		watcher,
-		/navigate\(\s*`\/mailbox\/\$\{send\.mailboxId\}\/emails\/\$\{Folders\.OUTBOX\}`/,
-	);
-});
-
 test("a scheduled send is announced without being polled", () => {
 	assert.match(watcher, /useState\(Boolean\(send\.scheduledFor\)\)/);
 });
-
-test("Undo is withdrawn once the delivery leaves for the provider", () => {
-	assert.match(
-		watcher,
-		/showsUndo && status && !canUndoSend\(status\)[\s\S]*?toastManager\.update\(toastId, \{ actions: undefined \}\)/,
-	);
-});
-
 
 test("failed deliveries are visible outside the Outbox as an attention badge", () => {
 	assert.match(queries, /countDeliveriesNeedingAttention\(data\)/);

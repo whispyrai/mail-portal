@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { safeAttachmentPresentationFilename } from "../../shared/attachment-filename.ts";
+import { isMailboxAttachmentPreviewable } from "../../shared/mailbox-attachments.ts";
 import { storedAttachmentKey } from "../lib/attachments.ts";
 import {
 	hasLiveMailboxContentAccess,
@@ -79,9 +80,13 @@ export function createMailboxAttachmentByteRoutes(
 				/[^\x20-\x7e]|["\\]/g,
 				"_",
 			);
+			// PDFs and raster images open in the browser's own viewer; everything else downloads.
+			const disposition = isMailboxAttachmentPreviewable(exactAttachment.filename, exactAttachment.mimetype)
+				? "inline"
+				: "attachment";
 			headers.set(
 				"Content-Disposition",
-				`attachment; filename="${fallbackFilename}"; filename*=UTF-8''${encodeAttachmentFilenameStar(presentationFilename)}`,
+				`${disposition}; filename="${fallbackFilename}"; filename*=UTF-8''${encodeAttachmentFilenameStar(presentationFilename)}`,
 			);
 			return new Response(object.body, { headers });
 		},

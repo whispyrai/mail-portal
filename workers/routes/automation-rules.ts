@@ -202,16 +202,20 @@ function historyQuery(
 	return { cursor: rawCursor === null ? null : decodeCursor(rawCursor), limit };
 }
 
+function serializedRuleError(error: unknown) {
+	if (!(error instanceof Error)) return null;
+	return /^AutomationRuleError:([A-Z_]+):\s*/.exec(error.message);
+}
+
 function errorCode(error: unknown): string | null {
 	if (error instanceof AutomationRuleError) return error.code;
 	if (!error || typeof error !== "object") return null;
 	const record = error as Record<string, unknown>;
 	if (typeof record.code === "string") return record.code;
-	if (
-		typeof record.name === "string" &&
-		record.name.startsWith("AutomationRuleError:")
-	) return record.name.slice("AutomationRuleError:".length);
-	return null;
+	if (typeof record.name === "string" && record.name.startsWith("AutomationRuleError:")) {
+		return record.name.slice("AutomationRuleError:".length);
+	}
+	return serializedRuleError(error)?.[1] ?? null;
 }
 
 function mapAutomationError(c: AppContext, error: unknown) {
@@ -222,7 +226,7 @@ function mapAutomationError(c: AppContext, error: unknown) {
 		return c.json({ error: "Automation request is invalid", code: "INVALID" }, 400);
 	}
 	const code = errorCode(error);
-	const message = error instanceof Error ? error.message : "Automations are unavailable";
+	const message = error instanceof Error ? error.message.slice(serializedRuleError(error)?.[0].length ?? 0) : "Rules are unavailable";
 	if (code === "NOT_FOUND") return c.json({ error: message, code }, 404);
 	if (
 		code === "CONFLICT" ||
@@ -236,7 +240,7 @@ function mapAutomationError(c: AppContext, error: unknown) {
 	console.error("[automation-rules] route failure", {
 		error: error instanceof Error ? error.message : String(error),
 	});
-	return c.json({ error: "Automations are unavailable", code: "UNAVAILABLE" }, 500);
+	return c.json({ error: "Rules are unavailable", code: "UNAVAILABLE" }, 500);
 }
 
 async function sessionAndManagement(c: AppContext, dependencies: AutomationRouteDependencies) {

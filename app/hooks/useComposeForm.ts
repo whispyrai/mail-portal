@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { useKumoToastManager } from "@cloudflare/kumo";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   type FormEvent,
   useCallback,
@@ -12,7 +13,6 @@ import {
   useState,
 } from "react";
 import { getNonInlineAttachments, toEmailListValue } from "~/lib/utils";
-import { htmlToPlainText } from "~/lib/html-to-plain-text";
 import { sendableRecipients } from "../../shared/recipient-addresses";
 import { useDiscardDraft } from "~/queries/emails";
 import {
@@ -98,6 +98,7 @@ const AUTOSAVE_MS = 150;
 
 export function useComposeForm(mailboxId?: string, _folder?: string) {
   const toastManager = useKumoToastManager();
+  const queryClient = useQueryClient();
   const { composeOptions, closeCompose, trackSend } = useUIStore();
   const recoveryAtMountRef = useRef(peekComposeRecovery());
   // The mailbox this message is written in and sent from. It starts where the
@@ -496,8 +497,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
     signatureFollowsFromRef.current = false;
     signatureSnapshotRef.current = { ...signature };
     if (!signature.enabled) return;
-    setBodyState(insertComposeSignature(snapshotRef.current.body, signature.text, "new").bodyHtml);
-  }, [signatureSettings?.signature]);
+    setBodyState(insertComposeSignature(snapshotRef.current.body, signature.text, composeOptions.mode).bodyHtml);
+  }, [composeOptions.mode, signatureSettings?.signature]);
 
 	const removeAttachment = useCallback((localId: string) => {
 		const attachment = snapshotRef.current.attachments.find(
@@ -574,7 +575,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
         });
         // A forward starts its own conversation. Linking its draft to the
         // forwarded message would reopen and send it as a reply in that thread.
-        const answers = composeOptions.mode !== "forward";
+        // A reply written from another mailbox lives there, where the message it answers does not.
+        const answers = composeOptions.mode !== "forward" && !leftOriginMailbox;
         const draftRequest = {
           mailboxId: composeMailboxId,
           draft: {
@@ -683,6 +685,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
       applyLifecycleEvent,
       composeMailboxId,
       composeOptions,
+      leftOriginMailbox,
       observeLatestRevision,
       reconcileSavedDraft,
       saveDraftMutation,
@@ -824,11 +827,17 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
       if (activeSave) await activeSave.catch(() => undefined);
       const identity = draftIdentityRef.current;
       if (identity) {
-        await discardDraftMutation.mutateAsync({
-          mailboxId: composeMailboxId,
-          id: identity.id,
-          version: identity.version,
-        });
+        await discardDraftMutation
+          .mutateAsync({
+            mailboxId: composeMailboxId,
+            id: identity.id,
+            version: identity.version,
+          })
+          .catch((error: unknown) => {
+            // A draft that is already gone (sent, or discarded in another tab) is what discarding asked for.
+            if (!(error instanceof ApiError && error.status === 404)) throw error;
+            void queryClient.invalidateQueries({ queryKey: ["emails", composeMailboxId] });
+          });
       }
       setClosePrompt(null);
       finishClose();
@@ -857,6 +866,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
     discardDraftMutation,
     finishClose,
     isResolvingClose,
+    queryClient,
     toastManager,
   ]);
 
@@ -924,7 +934,6 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 					from,
 					subject: finalSnapshot.subject,
 					html: finalSnapshot.body,
-					text: htmlToPlainText(finalSnapshot.body),
 					attachments: draft.attachmentRefs,
 					...(scheduledFor ? { scheduled_for: scheduledFor } : {}),
 				};
@@ -945,6 +954,15 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 						sendPersistenceKey,
 					),
 				};
+				// From another mailbox the message it answers is not there, so it goes as new mail
+				// that still threads for the recipient.
+				if (leftOriginMailbox) {
+					const original = mode === "reply" || mode === "reply-all" ? composeOptions.originalEmail : null;
+					return sendEmailMutation.mutateAsync({
+						mailboxId: composeMailboxId,
+						email: { ...emailData, ...(original ? replyHeaders(original) : {}) },
+					});
+				}
 				if ((mode === "reply" || mode === "reply-all") && originalId) {
 					return replyMutation.mutateAsync({
 						mailboxId: composeMailboxId,
@@ -1099,4 +1117,17 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
     isUploading,
     hasAttachmentIssue: !attachmentPolicy.ok,
   };
+}
+
+/** What makes a reply sent from another mailbox land in the same conversation for the person who gets it. */
+function replyHeaders(original: { message_id?: string | null; email_references?: string | null }) {
+  if (!original.message_id) return {};
+  let earlier: string[] = [];
+  try {
+    const parsed: unknown = JSON.parse(original.email_references ?? "[]");
+    if (Array.isArray(parsed)) earlier = parsed.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
+  } catch {
+    // Unreadable references leave just the message being answered.
+  }
+  return { in_reply_to: original.message_id, references: [...earlier, original.message_id] };
 }

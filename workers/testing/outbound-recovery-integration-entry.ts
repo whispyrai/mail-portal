@@ -98,6 +98,68 @@ export class OutboundRecoveryMailboxDO extends MailboxDO {
 		};
 	}
 
+	/** A send consumes its source draft in the same commit, and Undo brings the message back as a draft. */
+	async exerciseSendConsumesDraftForTest() {
+		const draftId = "draft-send";
+		const emailId = "email-draft-send";
+		await this.createEmail(
+			Folders.DRAFT,
+			{
+				id: draftId,
+				subject: "Draft to send",
+				sender: "team@example.com",
+				recipient: "customer@example.com",
+				date: "2099-01-01T00:00:00.000Z",
+				body: "<p>Draft to send</p>",
+				read: true,
+				starred: false,
+				thread_id: "thread-draft-send",
+			},
+			[],
+			{ kind: "system" },
+		);
+		this.ctx.storage.sql.exec("UPDATE emails SET draft_version = 3 WHERE id = ?", draftId);
+		const actor: OutboundDeliveryActor = { kind: "user", id: "user-1" };
+		const enqueued = await this.enqueueOutbound(
+			{
+				idempotencyKey: "send-consumes-draft",
+				commandFingerprint: "e".repeat(64),
+				source: "ui",
+				actor,
+				requestedAt: "2099-01-01T00:00:00.000Z",
+				undoUntil: "2099-01-01T00:00:10.000Z",
+				snapshot: {
+					mailboxId: "team@example.com",
+					draftId,
+					draftVersion: 3,
+					kind: "compose",
+					to: ["customer@example.com"],
+					cc: [],
+					bcc: [],
+					from: "team@example.com",
+					subject: "Draft to send",
+					html: "<p>Draft to send</p>",
+					threadId: "thread-draft-send",
+					attachmentIds: [],
+					attachmentByteIdentities: [],
+					sourceDraftAttachmentIds: [],
+				},
+			},
+			[],
+			emailId,
+		);
+		const drafts = () =>
+			[...this.ctx.storage.sql.exec<{ id: string }>(
+				"SELECT id FROM emails WHERE folder_id = ? AND id IN (?, ?) ORDER BY id",
+				Folders.DRAFT,
+				draftId,
+				`draft_recovered_${emailId}`,
+			)].map((row) => row.id);
+		const draftsWhileSending = drafts();
+		const cancelled = await this.cancelOutboundDelivery(enqueued.delivery.id, actor);
+		return { status: enqueued.delivery.status, draftsWhileSending, recoveredDraftId: cancelled.recoveredDraftId ?? null, draftsAfterUndo: drafts() };
+	}
+
 	async replayAttachmentCleanupStateForTest(
 		authoritativeKey: string,
 		attemptedKey: string,
@@ -622,6 +684,9 @@ export default {
 				return Response.json(
 					await stub.exerciseReplayAttachmentOwnershipForTest(),
 				);
+			}
+			if (url.pathname === "/exercise-send-consumes-draft") {
+				return Response.json(await stub.exerciseSendConsumesDraftForTest());
 			}
 			if (url.pathname === "/replay-attachment-cleanup-state") {
 				return Response.json(

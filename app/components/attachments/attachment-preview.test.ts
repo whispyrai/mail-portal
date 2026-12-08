@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	createObjectUrlLease,
+	fileTypeLabel,
 	previewTypeForAttachment,
 } from "./attachment-preview.ts";
 
@@ -27,4 +28,10 @@ test("an object URL lease revokes exactly once", () => {
 	lease.revoke();
 	lease.revoke();
 	assert.deepEqual(revoked, ["blob:preview-1"]);
+});
+
+test("a file's type is named the way people say it", () => {
+	assert.equal(fileTypeLabel("KSC - final delivery pack.pdf"), "PDF");
+	assert.equal(fileTypeLabel("interview order.docx"), "DOCX");
+	assert.equal(fileTypeLabel("untitled"), null);
 });

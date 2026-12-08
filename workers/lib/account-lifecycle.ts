@@ -1,6 +1,7 @@
 export type AccountLifecycleStore = {
   deactivate(input: {
     userId: string;
+    adminId?: string;
     passwordHash: string;
     passwordSalt: string;
     at: number;
@@ -15,10 +16,11 @@ export function createAccountLifecycle(deps: {
   now?: () => number;
 }) {
   return {
-    async deactivate(userId: string) {
+    async deactivate(userId: string, adminId?: string) {
       const replacement = await deps.generateReplacementPassword();
       const result = await deps.store.deactivate({
         userId,
+        adminId,
         passwordHash: replacement.hash,
         passwordSalt: replacement.salt,
         at: (deps.now ?? Date.now)(),

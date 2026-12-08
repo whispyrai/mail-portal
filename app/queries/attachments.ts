@@ -163,24 +163,3 @@ export function useMailboxAttachmentDetail(
 		initialData: fallback ?? undefined,
 	});
 }
-
-export function useMailboxAttachmentBytes(
-	mailboxId: string,
-	attachment: MailboxAttachmentItem | null,
-	enabled: boolean,
-) {
-	return useQuery({
-		queryKey: attachment
-			? queryKeys.attachments.bytes(mailboxId, attachment.emailId, attachment.id)
-			: ["attachments", "bytes", "_disabled"],
-		queryFn: ({ signal }) => attachmentsApi.getAttachment(
-			mailboxId,
-			attachment!.emailId,
-			attachment!.id,
-			{ signal },
-		),
-		enabled: enabled && Boolean(mailboxId && attachment),
-		gcTime: 0,
-		retry: false,
-	});
-}

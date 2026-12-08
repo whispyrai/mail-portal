@@ -450,7 +450,7 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 			stub.getThreadedEmails({ folder, label_id, category, page, limit }),
 			stub.countThreadedEmails(folder, label_id, category),
 		]);
-		return c.json({ emails: await withHandlerNames(c.env, emails as ConversationListRow[]), totalCount });
+		return c.json({ emails: await withHandlerNames(c.env, emails as ConversationListRow[], c.var.authorizedMailboxId), totalCount });
 	}
 	const emails = await stub.getEmails({
 		folder,
