@@ -6,7 +6,7 @@ export const voiceFields = [
 	["formality", "Tone", 220], ["language", "Languages", 220], ["phrases", "Phrases you use", 350],
 ] as const;
 export type VoiceCard = Record<(typeof voiceFields)[number][0], string>;
-export type VoiceResponse = { state: "ready"; card: VoiceCard } | { state: "empty" | "company"; card: null } | AiHeld;
+export type VoiceResponse = { state: "ready"; card: VoiceCard; source: "settings" | "sent"; edited: boolean } | { state: "company"; card: null } | AiHeld;
 
 const voicePath = (id: string) => `${mailboxPath(id)}/ai/voice`;
 export const writingApi = {

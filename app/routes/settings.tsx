@@ -132,22 +132,26 @@ function Writing({ mailboxId }: { mailboxId: string }) {
 	const cache = useQueryClient();
 	const [editing, setEditing] = useState(false);
 	const data = voice.data;
-	const card = data && "card" in data ? data.card : null;
+	const ready = data?.state === "ready" ? data : null;
+	const card = ready?.card ?? null;
 	return <>
 		<SignatureSettingsCard mailboxId={mailboxId} />
 		<Section heading="Writing Voice" description="Choose how your AI drafts sound.">
 			{voice.isPending ? <SkeletonRows count={3} /> : voice.isError ? <ErrorState title="Writing Voice Could Not Load" onRetry={() => void voice.refetch()} />
 				: data?.state === "company" ? <p className="text-sm text-kumo-subtle">Drafts from this mailbox use the company’s writing voice.</p>
 				: data && "message" in data ? <p className="text-sm text-ai">{data.message}</p>
-				: editing ? <EditVoice card={card ?? emptyCard} close={() => setEditing(false)} save={async (edited) => {
+				: <>{ready?.source === "settings" && <p className="text-sm text-kumo-subtle">
+					Drafts use your writing settings and company notes. This voice isn’t learned from sent mail.
+				</p>}
+				{editing ? <EditVoice card={ready?.source === "settings" && !ready.edited ? emptyCard : card ?? emptyCard} close={() => setEditing(false)} save={async (edited) => {
 					const next = await writingApi.updateVoice(mailboxId, edited);
 					if ("message" in next) throw new Error(next.message);
 					cache.setQueryData(key, next);
 					setEditing(false);
 				}} />
 				: <><dl className="grid gap-3 sm:grid-cols-2">{voiceFields.map(([key, label]) => card?.[key] && <div key={key}><dt className="text-sm text-kumo-subtle">{label}</dt><dd dir="auto" className="whitespace-pre-wrap break-words text-sm">{card[key]}</dd></div>)}</dl>
-					{card && <VoiceSample card={card} />}
-					<div><Button variant="secondary" onClick={() => setEditing(true)}>{card ? "Edit voice" : "Set writing voice"}</Button></div></>}
+					{card && (ready?.edited || ready?.source === "sent") && <VoiceSample card={card} />}
+					<div><Button variant="secondary" onClick={() => setEditing(true)}>{ready?.edited || ready?.source === "sent" ? "Edit voice" : "Set writing voice"}</Button></div></>}</>}
 		</Section>
 	</>;
 }

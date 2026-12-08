@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -15,17 +15,31 @@ export const BRANDS = ["whispyr", "wiser", "marquista", "1997visuals"];
 
 import { sqliteD1 } from "./sqlite-d1.mjs";
 
-export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate === "g21" ? Number(process.env.CLIMB_AI_PORT ?? 5361) : Number(process.env.MAIL_A1_G22_PORT ?? 5362) } = {}) {
+export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate === "g21" ? Number(process.env.CLIMB_AI_PORT ?? 5411) : Number(process.env.MAIL_A1_G22_PORT ?? 5412) } = {}) {
 	const evidence = ctx.evidence(gate);
 	const runDir = mkdtempSync(join(evidence, "run-"));
-	const { startAiStandIn, readAiEnv } = await import(pathToFileURL(standin).href);
-	const aiEnv = readAiEnv(join(mail, "ai.env"));
-	if (!aiEnv) throw new Error("Practice Workers AI is not configured");
-	const server = startAiStandIn({ host: "127.0.0.1", port, aiEnv, runDir });
-	await once(server, "listening");
-	const base = `http://127.0.0.1:${server.address().port}`;
+	/** @type {import("node:http").Server | undefined} */
+	let server;
+	let connection;
+	const connect = () => connection ??= (async () => {
+		if (process.env.CLIMB_AI_OFFLINE === "1") throw new Error("Practice AI disabled for offline verification");
+		const { startAiStandIn, readAiEnv } = await import(pathToFileURL(standin).href);
+		const aiEnv = readAiEnv(join(mail, "ai.env"));
+		if (!aiEnv) throw new Error("Practice Workers AI is not configured");
+		const started = startAiStandIn({ host: "127.0.0.1", port, aiEnv, runDir });
+		server = started;
+		await once(started, "listening");
+		const address = started.address();
+		if (!address || typeof address === "string") throw new Error("Practice AI did not bind a TCP port");
+		return `http://127.0.0.1:${address.port}`;
+	})();
+	const close = async () => {
+		const started = server;
+		if (started?.listening) await new Promise((resolve) => started.close(resolve));
+	};
 	const ai = {
 		async run(model, inputs) {
+			const base = await connect();
 			const res = await fetch(`${base}/run?version=3`, {
 				method: "POST",
 				headers: { "mf-header-cf-consn-model-id": model, "content-type": "application/json" },
@@ -35,6 +49,7 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 			return res.json();
 		},
 		async toMarkdown(file) {
+			const base = await connect();
 			const res = await fetch(`${base}/to-everything/markdown/transformer`, {
 				method: "POST", headers: { "content-type": "application/json" },
 				body: JSON.stringify({ files: [{ name: file.name, mimeType: file.blob.type, data: Buffer.from(await file.blob.arrayBuffer()).toString("base64") }] }),
@@ -53,6 +68,7 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 					...["drafts", "writing", "conversation", "usage", "projection"].map((name) =>
 						`export * from "./workers/lib/ai/${name}.ts";`),
 					'export { stripHtmlToText } from "./workers/lib/email-helpers.ts";',
+					'export { normalizeEffectiveSignature } from "./workers/lib/mailbox-signature-settings.ts";',
 					'export { createSemanticEmbeddingRunner, createSemanticIndexProvider } from "./workers/lib/semantic-provider.ts";',
 					'export { createWorkersAiSemanticRichDocumentConverter } from "./workers/lib/semantic-attachment-converter.ts";',
 					...[
@@ -67,18 +83,19 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 		const lib = await import(pathToFileURL(outfile).href);
 		const world = [];
 		try {
-			const snapshots = ctx.snapshot ?? join(mail, "snapshots/v0");
-			for (const brand of brands) world.push(loadBrand(brand, snapshots, runDir, ai, lib.mailWritingText));
+			const snapshots = ctx.snapshot ?? join(mail, "snapshots/real-v0");
+			const realVoices = JSON.parse(readFileSync(process.env.CLIMB_REAL_VOICES ?? join(mail, "scratch/a1/real-voice/voices.json"), "utf8"));
+			for (const brand of brands) world.push(loadBrand(brand, snapshots, runDir, ai, lib, realVoices[brand]));
 			return await fn({ lib, world, runDir });
 		} finally {
 			for (const brand of world) brand.close();
 		}
 	} finally {
-		await new Promise((resolve) => server.close(resolve));
+		await close();
 	}
 }
 
-function loadBrand(brand, snapshots, runDir, ai, stripHtml) {
+function loadBrand(brand, snapshots, runDir, ai, lib, realVoices) {
 	const manifest = JSON.parse(readFileSync(join(snapshots, `${brand}.manifest.json`), "utf8"));
 	const root = join(runDir, brand);
 	mkdirSync(root);
@@ -93,23 +110,54 @@ function loadBrand(brand, snapshots, runDir, ai, stripHtml) {
 	const d1File = readdirSync(d1Root).find((f) => f.endsWith(".sqlite"));
 	if (!d1File) throw new Error(`No D1 database for ${brand}`);
 	const db = new DatabaseSync(join(d1Root, d1File));
+	const r2Root = join(root, "v3/r2");
+	const r2 = readdirSync(join(r2Root, "miniflare-R2BucketObject")).filter((f) => f.endsWith(".sqlite")).map((f) =>
+		new DatabaseSync(join(r2Root, "miniflare-R2BucketObject", f), { readOnly: true }));
+	const blobDirs = readdirSync(r2Root).map((name) => join(r2Root, name, "blobs")).filter(existsSync);
+	const blobPath = (key) => {
+		const blob = r2.map((objectDb) => objectDb.prepare("SELECT blob_id FROM _mf_objects WHERE key=?").get(key))
+			.find(Boolean)?.blob_id;
+		return blob && blobDirs.map((dir) => join(dir, blob)).find(existsSync);
+	};
 	const settings = new Map();
 	const env = {
 		BRAND: brand, DB: sqliteD1(db), AI: ai, AI_COST_REVIEW_USD: 10, AI_COST_ALERT_USD: 9,
 		BUCKET: {
-			async get(key) { return settings.has(key) ? { json: async () => JSON.parse(settings.get(key)) } : null; },
+			async get(key) {
+				const file = settings.has(key) ? null : blobPath(key);
+				const text = settings.get(key) ?? (file ? readFileSync(file, "utf8") : null);
+				return text === null ? null : { json: async () => JSON.parse(text) };
+			},
 			async put(key, value) { settings.set(key, value); },
 		},
 	};
 	const unescape = (v) => (v ?? "").replace(/^<|>$/g, "");
-	const clean = (m) => ({ ...m, body: stripHtml(m.body ?? "") });
-	const corpus = JSON.parse(readFileSync(join(mail, "corpus", brand, "index.json"), "utf8"));
-	const senders = [...manifest.accounts.map(({ email }) => email), ...manifest.mailboxes.shared.map(({ address }) => address)];
-	const boxes = new Map(senders.map((email) => {
-		const match = dbs.map((sql) => ({ sql, n: sql.prepare(`SELECT COUNT(*) AS n FROM emails WHERE (folder_id='sent' AND lower(sender)=?) OR lower(recipient)=?`).get(email, email).n }))
-			.sort((a, b) => b.n - a.n)[0];
-		if (!match?.n) throw new Error(`Seed mailbox missing for ${email}`);
-		return [email, match.sql];
+	const clean = (sql, m) => {
+		if (m.body) return { ...m, body: lib.mailWritingText(m.body) };
+		const parts = sql.prepare(`SELECT r2_key FROM email_body_objects WHERE email_id=?
+			ORDER BY content_type='text/html' DESC, part_index`).all(m.id);
+		const body = parts.map(({ r2_key }) => blobPath(r2_key)).find(Boolean);
+		return { ...m, body: body ? lib.mailWritingText(readFileSync(body, "utf8")) : "" };
+	};
+	const corpus = JSON.parse(readFileSync(manifest.corpus, "utf8"));
+	const topUps = new Set(Object.values(manifest.keys ?? {}).filter((m) => m.source === "top-up").map((m) => m.messageId));
+	const realIds = new Map(manifest.mailboxes.all.map(({ address }) => [address, new Set()]));
+	for (const item of corpus) {
+		if (item.source === "top-up" || topUps.has(item.messageId)
+			// R1's index predates source labels. Its fixture builder reserves this Message-ID domain.
+			|| (item.source == null && /^[a-f\d]{32}@practice\.invalid$/i.test(item.messageId))) continue;
+		for (const { mailbox } of item.place) realIds.get(mailbox)?.add(item.messageId);
+	}
+	const stored = dbs.map((sql) => ({
+		sql, ids: sql.prepare("SELECT id, message_id FROM emails").all(),
+	}));
+	const boxes = new Map([...realIds].flatMap(([email, ids]) => {
+		const anchors = new Set(Object.values(manifest.keys ?? {}).filter((m) => m.source === "real").map((m) => m.emailIds[email]).filter(Boolean));
+		const match = stored.map(({ sql, ids: rows }) => ({ sql,
+			n: rows.filter((m) => ids.has(unescape(m.message_id)) || anchors.has(m.id)).length,
+		})).sort((a, b) => b.n - a.n)[0];
+		if (!match?.n && ids.size) throw new Error(`Seed mailbox missing for ${email}`);
+		return match?.n ? [[email, { sql: match.sql, real: (m) => ids.has(unescape(m.message_id)) || anchors.has(m.id) }]] : [];
 	}));
 	const company = {
 		whatWeDo: manifest.company.sells,
@@ -120,8 +168,11 @@ function loadBrand(brand, snapshots, runDir, ai, stripHtml) {
 	};
 	return {
 		manifest, brand, env, db, company,
-		close() { for (const sql of dbs) sql.close(); db.close(); },
-		mailbox(email) { return boxes.get(email); },
+		close() { for (const sql of [...dbs, ...r2]) sql.close(); db.close(); },
+		signature(box) {
+			const { enabled, text } = lib.normalizeEffectiveSignature(box.signature);
+			return enabled ? text.trim() : "";
+		},
 		month() {
 			return {
 				inbound: corpus.filter((m) => m.at.d >= -30).reduce((n, m) => n + m.place.filter((p) => p.folder.toLowerCase() !== "sent" && p.mailbox !== m.from).length, 0),
@@ -139,29 +190,34 @@ function loadBrand(brand, snapshots, runDir, ai, stripHtml) {
 		attachmentCount() {
 			return dbs.reduce((sum, sql) => sum + sql.prepare("SELECT COUNT(*) AS n FROM attachments").get().n, 0);
 		},
-
-		history(email) {
-			// The v0 builder imported synthetic Sent fixtures, so they have no send
-			// actor rows. Attribute only entries the seed corpus explicitly credits.
-			const proven = new Set(corpus.filter((m) => m.from.toLowerCase() === email && m.place.some((p) =>
-				p.mailbox === email && p.folder.toLowerCase() === "sent")).map((m) => m.messageId));
-			return boxes.get(email).prepare(`SELECT id, subject, body, recipient AS recipients, message_id FROM emails
-				WHERE folder_id='sent' ORDER BY date DESC,id DESC`).all()
-				.filter((m) => proven.has(unescape(m.message_id))).map(clean).filter((m) => m.body.trim());
+		smallPdf() {
+			for (const sql of dbs) {
+				for (const { filename, r2_key } of sql.prepare(`SELECT filename, r2_key FROM attachments
+					WHERE mimetype='application/pdf' AND size BETWEEN 1 AND 1000000 AND r2_key IS NOT NULL ORDER BY size`).all()) {
+					const file = blobPath(r2_key);
+					if (file) return { filename, mimetype: "application/pdf", bytes: new Uint8Array(readFileSync(file)).buffer, format: "pdf" };
+				}
+			}
+			return null;
 		},
-		cases(email, { allFolders = false } = {}) {
-			const sql = boxes.get(email);
-			const rows = sql.prepare(`SELECT id, subject, sender, recipient, body, thread_id, folder_id AS folderId FROM emails
-				WHERE ${allFolders ? "folder_id IN ('inbox','archive')" : "folder_id='inbox'"} AND lower(COALESCE(sender,'')) != ? AND length(body) > 40
-				ORDER BY date DESC, id DESC`).all(email);
+		history(email) {
+			return realVoices.history[email] ?? { sentCount: 0, usable: 0, threads: 0, proseFamilies: 0, samples: [] };
+		},
+		cases(email) {
+			const box = boxes.get(email);
+			if (!box) return [];
+			const { sql, real } = box;
+			const fields = "id, subject, sender, sender_name AS senderName, recipient, body, thread_id, message_id, folder_id AS folderId";
+			const rows = sql.prepare(`SELECT ${fields} FROM emails WHERE folder_id NOT IN ('sent','draft','outbox','trash','spam')
+				AND lower(COALESCE(sender,'')) != ? ORDER BY date DESC, id DESC`).all(email);
 			const seen = new Set();
 			return rows.flatMap((m) => {
 				const id = m.thread_id ?? m.id;
-				if (seen.has(id)) return [];
+				if (seen.has(id) || !real(m) || !clean(sql, m).body) return [];
 				seen.add(id);
-				const full = m.thread_id ? sql.prepare(`SELECT id, subject, sender, recipient, body, folder_id AS folderId FROM emails
+				const full = m.thread_id ? sql.prepare(`SELECT ${fields} FROM emails
 					WHERE thread_id=? ORDER BY date ASC, id ASC`).all(id) : [m];
-				const list = full.map(clean);
+				const list = full.filter(real).map((row) => clean(sql, row));
 				const at = list.findIndex((x) => x.id === m.id);
 				return [{ id, thread: list.slice(0, at + 1) }];
 			});

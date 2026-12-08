@@ -72,9 +72,9 @@ test("person, language and relevance rank writing samples", () => {
 test("sent history excludes unattributed, bulk, pending and other writers", () => {
 	const db = new DatabaseSync(":memory:");
 	db.exec(`CREATE TABLE outbound_deliveries (email_id TEXT,sent_at TEXT,actor_kind TEXT,actor_id TEXT,kind TEXT);
-		CREATE TABLE emails (id TEXT,subject TEXT,body TEXT,recipient TEXT);
-		INSERT INTO emails VALUES ('own','Demo','Body','a@b'),('import','Demo','Body','a@b'),('other','Demo','Body','a@b'),
-			('bulk','Demo','Body','a@b'),('pending','Demo','Body','a@b'),('agent','Demo','Body','a@b');
+		CREATE TABLE emails (id TEXT,subject TEXT,body TEXT,recipient TEXT,thread_id TEXT);
+		INSERT INTO emails VALUES ('own','Demo','Body','a@b','thread'),('import','Demo','Body','a@b','thread'),('other','Demo','Body','a@b','thread'),
+			('bulk','Demo','Body','a@b','thread'),('pending','Demo','Body','a@b','thread'),('agent','Demo','Body','a@b','thread');
 		INSERT INTO outbound_deliveries VALUES ('own','2026-01-02','user','writer','reply'),
 			('other','2026-01-02','user','another','reply'),('bulk','2026-01-02','user','writer','bulk'),
 			('pending',NULL,'user','writer','reply'),('agent','2026-01-02','agent','writer','compose')`);
@@ -84,17 +84,60 @@ test("sent history excludes unattributed, bulk, pending and other writers", () =
 	} } as unknown as SqlStorage;
 	const result = readOwnSentWriting(sql, "writer");
 	assert.equal(result.total, 1);
-	assert.deepEqual(result.samples.map((row) => row.id), ["own"]);
+	assert.deepEqual(result.samples.map(({ id, threadId }) => ({ id, threadId })), [{ id: "own", threadId: "thread" }]);
 });
 
-test("voice preserves edits until the 25th new send", async () => {
-	const card = { greeting: "Hey", signOff: "Cheers", length: "Short", formality: "Casual", language: "English", phrases: "quick" };
-	const f = fixture([{ ...card, greeting: "Hi" }]);
+const card = { greeting: "Hey", signOff: "Cheers", length: "Short", formality: "Casual", language: "English", phrases: "quick" };
+const distinctWriting = [
+	"Thanks for asking about our upcoming sales demonstration.",
+	"See the photographs from the apartment tour attached.",
+	"Please include the finance team in the reply.",
+	"Great catching up at the conference yesterday.",
+	"Would Wednesday work for a discussion over coffee?",
+	"We found the file in our shared folder.",
+	"The studio is on the other side of town.",
+	"I sent the supplier our feedback on the proposal.",
+	"Can you explain why the application stopped loading?",
+	"Let me know if you prefer the blue option.",
+].map((body, i) => ({ id: String(i), threadId: String(i), subject: "Demo", recipients: "a@b", body }));
+
+test("thin voice uses company defaults and saved settings, without inference or style examples", async () => {
+	const f = fixture([]);
+	const company = { ...COMPANY_NOTES.whispyr, howWeSignOff: "Use a short courteous close." };
+	const samples = distinctWriting.slice(0, 9);
+	await f.env.BUCKET.put(`ai/voices/${mailboxId}/${actorUserId}.json`,
+		JSON.stringify({ card, edited: false, atSendCount: 9 }));
+	const defaults = await learnVoice(f.env, mailboxId, actorUserId, { total: 99, samples }, company);
+	assert.deepEqual(defaults, { source: "settings", edited: false, examples: [], card: {
+		greeting: "", signOff: company.howWeSignOff, length: "", formality: "", language: "", phrases: "",
+	} });
 	await writeVoiceCard(f.env, mailboxId, actorUserId, 20, card);
-	const samples = [{ id: "own", subject: "Demo", recipients: "a@b", body: "Hi" }];
-	assert.equal((await learnVoice(f.env, mailboxId, actorUserId, { total: 44, samples }))?.card.greeting, "Hey");
-	assert.equal((await learnVoice(f.env, mailboxId, actorUserId, { total: 45, samples }))?.card.greeting, "Hi");
+	for (const set of [samples, distinctWriting]) {
+		assert.deepEqual(await learnVoice(f.env, mailboxId, actorUserId, { total: 99, samples: set }, company),
+			{ source: "settings", edited: true, examples: [], card });
+	}
+	assert.equal(f.calls(), 0);
+});
+
+test("voice learning requires five threads and falls back on a repeated template", async () => {
+	const f = fixture([card]);
+	const company = COMPANY_NOTES.whispyr;
+	const learn = (samples: typeof distinctWriting) => learnVoice(f.env, mailboxId, actorUserId, { total: samples.length, samples }, company);
+	assert.equal((await learn(distinctWriting.map((m, i) => ({ ...m, threadId: String(i % 4) })))).source, "settings");
+	assert.equal((await learn(distinctWriting.map((m, i) => ({ ...m, body: `Hello client ${i}, can we book a quick sales demonstration next week?` })))).source, "settings");
+	assert.deepEqual(await learn(distinctWriting), { source: "sent", edited: false, card, examples: distinctWriting });
+	assert.equal((await learn(distinctWriting)).source, "sent");
 	assert.equal(f.calls(), 1);
+});
+
+test("personal settings go into the draft without thin samples, and shared drafts get no personal style", async () => {
+	const f = fixture(["Hey,\n\nWould a demo help?\n\nCheers", "PASS", "We can discuss what you need.", "PASS"]);
+	await makeDraft(f.env, { ...draftInput, voice: card, voiceSource: "settings", examples: distinctWriting, thread });
+	assert.match(JSON.stringify(f.prompts[0]), /Cheers/);
+	assert.doesNotMatch(JSON.stringify(f.prompts[0]), /photographs from the apartment/);
+	await makeDraft(f.env, { ...draftInput, shared: true, voice: card, voiceSource: "sent", examples: distinctWriting, thread });
+	assert.match(JSON.stringify(f.prompts[2]), /company, in its team voice/);
+	assert.doesNotMatch(JSON.stringify(f.prompts[2]), /Cheers|photographs from the apartment/);
 });
 
 test("briefs invalidate on new mail, citations are validated, Updates skip inference, and translation reopens cached", async () => {
@@ -190,7 +233,7 @@ test("spreadsheet markdown conversion caches validated text without conversion o
 
 test("projection applies configured credit to ledger charges and reports existing Vectorize storage", async () => {
 	const f = fixture([{ greeting: "Hey", signOff: "Cheers", length: "Short", formality: "Casual", language: "English", phrases: "quick" }]);
-	await learnVoice(f.env, mailboxId, actorUserId, { total: 1, samples: [{ id: "sent", subject: "", recipients: "", body: "Hey" }] });
+	await learnVoice(f.env, mailboxId, actorUserId, { total: distinctWriting.length, samples: distinctWriting }, COMPANY_NOTES.whispyr);
 	await recordVectorize(f.env, "vectorize_upsert", 1, mailboxId);
 	f.env.SEMANTIC_INDEX = { describe: async () => ({ vectorCount: 4000, dimensions: 1024 }) } as typeof f.env.SEMANTIC_INDEX;
 	const before = await readAiUsage(f.env);

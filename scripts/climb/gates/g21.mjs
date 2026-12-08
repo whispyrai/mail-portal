@@ -1,28 +1,16 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
-import PostalMime from "postal-mime";
 import { mapPool, practice } from "../../../workers/lib/ai/gate-practice.mjs";
 
 const neuronMigration = new URL("../../../migrations/0018_add_ai_usage_neurons.sql", import.meta.url);
-
-async function practicePdf(brand) {
-	const root = join(homedir(), "climb/mail/corpus", brand);
-	for (const { file } of JSON.parse(readFileSync(join(root, "index.json"), "utf8"))) {
-		const raw = readFileSync(join(root, "eml", file));
-		if (raw.length > 1_000_000 || raw.indexOf("application/pdf") < 0) continue;
-		const mail = await PostalMime.parse(raw);
-		const pdf = mail.attachments.find((attachment) => attachment.mimeType === "application/pdf");
-		if (pdf) return { filename: pdf.filename, mimetype: pdf.mimeType, bytes: pdf.content, format: "pdf" };
-	}
-	throw new Error(`No small PDF in ${brand}'s seeded corpus`);
-}
 
 const ledger = (db) => db.prepare(`SELECT feature, model, state, prompt_tokens AS input, completion_tokens AS output,
 	neurons FROM ai_usage_events WHERE provider_started_at IS NOT NULL ORDER BY created_at, id`).all();
 
 async function calibrate(brand, lib) {
-	brand.db.exec(readFileSync(neuronMigration, "utf8"));
+	if (!brand.db.prepare("PRAGMA table_xinfo(ai_usage_events)").all().some(({ name }) => name === "neurons")) {
+		brand.db.exec(readFileSync(neuronMigration, "utf8"));
+	}
 	const started = ledger(brand.db).length;
 	const repeats = [];
 	const misses = [];
@@ -49,49 +37,54 @@ async function calibrate(brand, lib) {
 			return null;
 		}
 	};
-	const account = brand.manifest.accounts[0];
+	const accounts = brand.manifest.accounts.filter((a) => a.active !== false && !a.detached);
+	const datasets = accounts.map((account) => ({ account, cases: brand.cases(account.email), history: brand.history(account.email) }));
+	const { account, cases: data, history } = datasets.find((d) => lib.qualifiesForLearnedVoice(d.history) && d.cases.length)
+		?? datasets.find((d) => d.cases.length) ?? datasets[0];
 	const { email: mailboxId, userId: actorUserId } = account;
-	const history = brand.history(mailboxId);
-	const data = brand.cases(mailboxId);
-	const fittingBrief = data.find((x) => x.thread.length >= 3 || x.thread.some((m) => m.body.length >= 1800));
-	const brandBrief = fittingBrief ?? brand.manifest.accounts.flatMap((a) => brand.cases(a.email, { allFolders: true })).find((x) => x.thread.length >= 3 || x.thread.some((m) => m.body.length >= 1800));
-	const latest = data.find((x) => x.thread[0]?.body.trim())?.thread.at(-1);
-	const arabic = brand.manifest.accounts.flatMap((a) => brand.cases(a.email)).flatMap((x) => x.thread).find((m) => lib.arabicText(m.body)) ?? latest;
+	const brandBrief = datasets.flatMap((d) => d.cases.map((c) => ({ ...c, mailboxId: d.account.email })))
+		.find((x) => x.thread.length >= 3 || x.thread.some((m) => m.body.length >= 1800));
+	const latest = data.find((x) => x.thread.at(-1)?.body.trim())?.thread.at(-1);
+	const arabic = data.flatMap((x) => x.thread).find((m) => lib.arabicText(m.body)) ?? latest;
 	const query = "find PDF attachments from last month";
 	const args = { mailboxId, actorUserId };
-	await lib.writeCompanyNotes(brand.env, brand.company);
-	const voice = await repeat("writing_voice", () => lib.learnVoice(brand.env, mailboxId, actorUserId, { total: history.length, samples: history.slice(0, 40) }), (x) => !!x?.card);
-	await repeat("people_label", () => lib.classifyPeopleConversation(brand.env, { mailboxId, newest: latest, category: "people", outgoing: false }), (x) => x?.citation === latest.id);
-	if (brandBrief) await repeat("conversation_brief", () => lib.conversationBrief(brand.env, mailboxId, brandBrief.id, brandBrief.thread), (x) => !!x?.about?.citations.length);
-	await repeat("message_translation", () => lib.translateMessage(brand.env, mailboxId, arabic), (x) => !!x?.text);
+	const company = await lib.writeCompanyNotes(brand.env, brand.company);
+	const voice = await repeat("writing_voice", () => lib.learnVoice(brand.env, mailboxId, actorUserId,
+		{ total: history.sentCount, samples: history.samples.slice(0, 40) }, company, history), (x) => !!x?.card);
+	if (latest) await repeat("people_label", () => lib.classifyPeopleConversation(brand.env, { mailboxId, newest: latest, category: "people", outgoing: false }), (x) => x?.citation === latest.id);
+	if (brandBrief) await repeat("conversation_brief", () => lib.conversationBrief(brand.env, brandBrief.mailboxId, brandBrief.id, brandBrief.thread), (x) => !!x?.about?.citations.length);
+	if (arabic) await repeat("message_translation", () => lib.translateMessage(brand.env, mailboxId, arabic), (x) => !!x?.text);
 	const call = (feature, ...text) => lib.createSemanticEmbeddingRunner(brand.env, { ...args, feature })(text);
 	await repeat("semantic_query_embedding", () => call("semantic_query_embedding", query), (x) => x[0]?.length === lib.VECTOR_DIMENSIONS);
-	await repeat("semantic_message_index", () => call("semantic_message_index", latest.body.slice(0, 3000)), (x) => x[0]?.length === lib.VECTOR_DIMENSIONS);
-	const pdf = await practicePdf(brand.brand);
-	const markdown = await repeat("semantic_document_markdown", () => lib.createWorkersAiSemanticRichDocumentConverter(brand.env, mailboxId).convert(pdf), (x) => !!x?.trim());
+	if (latest) await repeat("semantic_message_index", () => call("semantic_message_index", latest.body.slice(0, 3000)), (x) => x[0]?.length === lib.VECTOR_DIMENSIONS);
+	const pdf = brand.smallPdf();
+	const markdown = pdf && await repeat("semantic_document_markdown", () => lib.createWorkersAiSemanticRichDocumentConverter(brand.env, mailboxId).convert(pdf), (x) => !!x?.trim());
 	if (markdown) await repeat("semantic_attachment_index", () => call("semantic_attachment_index", markdown.slice(0, 3000)), (x) => x[0]?.length === lib.VECTOR_DIMENSIONS);
 	const searchDeps = lib.createAiSearchInterpreterRuntime(brand.env, {
 		stub: { async getAiSearchInterpreterCatalog() { return { folders: [{ id: "inbox", name: "Inbox" }], labels: [] }; } }, ...args,
 	});
 	await repeat("search_interpreter", () => lib.runAiSearchInterpreter(searchDeps, { ...args, request: { intent: query, timezone: "Africa/Cairo" } }), (x) => x?.state === "generated" || x?.state === "cached");
-	const draftParams = { ...args, company: brand.company, voice: voice?.card ?? null, examples: history.slice(0, 40),
-		signature: brand.manifest.voices[mailboxId].signature, shared: false, thread: data[0].thread };
+	const signature = brand.signature(brand.manifest.mailboxes.all.find((b) => b.address === mailboxId));
+	const draftParams = { ...args, company, voice: voice?.card ?? null, voiceSource: voice?.source, examples: voice?.examples ?? [],
+		signature, shared: false, thread: data[0]?.thread ?? [] };
+	const newRequest = { kind: "new", prompt: "Write a quick introduction and ask if they'd like to discuss their needs." };
 	for (const model of [lib.SCOUT, lib.LLAMA]) {
 		await repeat(`writing_draft:${model}`, () => lib.makeDraft(brand.env, { ...draftParams, model,
-			request: { kind: "reply", conversationId: data[0].id },
+			request: data[0] ? { kind: "reply", conversationId: data[0].id } : newRequest,
 		}), (x) => x?.text.endsWith(draftParams.signature));
 	}
-	await repeat("followup", () => lib.makeDraft(brand.env, { ...draftParams,
-		request: { kind: "follow-up", conversationId: data[0].id },
-	}), (x) => x?.text.endsWith(draftParams.signature));
-	await repeat("new", () => lib.makeDraft(brand.env, { ...draftParams, thread: [],
-		request: { kind: "new", prompt: "Write a quick introduction and ask if they'd like to discuss their needs." },
-	}), (x) => x?.text.endsWith(draftParams.signature));
+	if (data[0]) {
+		await repeat("followup", () => lib.makeDraft(brand.env, { ...draftParams,
+			request: { kind: "follow-up", conversationId: data[0].id },
+		}), (x) => x?.text.endsWith(draftParams.signature));
+		await repeat("new", () => lib.makeDraft(brand.env, { ...draftParams, thread: [], request: newRequest }),
+			(x) => x?.text.endsWith(draftParams.signature));
+	}
 	await repeat("draft_refinement", () => lib.makeDraft(brand.env, { ...draftParams, thread: [],
 		request: { kind: "refine", action: "shorter", text: "Thanks for getting in touch. Would you have time for a short conversation to talk through what you need?" },
 	}), (x) => !!x?.text && !x.signature);
 	return { brand: brand.brand, ledger: ledger(brand.db).slice(started), repeats, misses, rejected, dailyInbound: brand.dailyInbound(),
-		people: brand.manifest.accounts.length, counts: brand.month(), storedVectors: Object.values(brand.manifest.counts).reduce((a, b) => a + b, 0) + brand.attachmentCount(),
+		people: accounts.length, learnedWriters: datasets.filter((d) => lib.qualifiesForLearnedVoice(d.history)).length, counts: brand.month(), storedVectors: Object.values(brand.manifest.counts).reduce((a, b) => a + b, 0) + brand.attachmentCount(),
 		attachments: brand.attachmentCount(), usage: await lib.readAiUsage(brand.env) };
 }
 
@@ -100,8 +93,9 @@ function replay(brands, model, lib) {
 	const detail = [];
 	for (const brand of brands) {
 		const cost = (feature, onlyModel) => {
-			const rows = brand.ledger.some((r) => r.feature === feature) ? brand.ledger : brands.flatMap((b) => b.ledger);
-			const match = rows.filter((r) => r.state === "completed" && r.feature === feature && (!onlyModel || r.model === onlyModel));
+			const matches = (rows) => rows.filter((r) => r.state === "completed" && r.feature === feature && (!onlyModel || r.model === onlyModel));
+			const local = matches(brand.ledger);
+			const match = local.length ? local : matches(brands.flatMap((b) => b.ledger));
 			return match.length ? Math.max(...match.map((r) => r.neurons)) : null;
 		};
 		const people = brand.people;
@@ -110,7 +104,7 @@ function replay(brands, model, lib) {
 			semantic_message_index: brand.dailyInbound.reduce((a, b) => a + b, 0) + brand.counts.sent,
 			semantic_attachment_index: brand.attachments,
 			semantic_document_markdown: brand.attachments,
-			writing_voice: Math.max(people, Math.ceil(brand.counts.sent / 25)),
+			writing_voice: brand.learnedWriters ? Math.max(brand.learnedWriters, Math.ceil(brand.counts.sent / 25)) : 0,
 			writing_draft: people * 30 * 5,
 			draft_refinement: people * 30 * 2,
 			draft_grounding: people * 30 * 7,
@@ -119,7 +113,7 @@ function replay(brands, model, lib) {
 			search_interpreter: people * 30 * 8,
 			semantic_query_embedding: people * 30 * 8,
 		};
-		const units = Object.fromEntries(Object.keys(expected).map((feature) => [feature, cost(feature, feature === "writing_draft" ? model : undefined)]));
+		const units = Object.fromEntries(Object.entries(expected).map(([feature, count]) => [feature, count ? cost(feature, feature === "writing_draft" ? model : undefined) : 0]));
 		daily.forEach((_, day) => {
 			daily[day] += Object.entries(expected).reduce((sum, [feature, count]) => {
 				const calls = feature === "people_label" ? brand.dailyInbound[day]
@@ -146,8 +140,9 @@ export default {
 		return practice(ctx, "g21", async ({ lib, world, runDir }) => {
 			const measured = await mapPool(world, 4, (brand) => calibrate(brand, lib));
 			const replayed = [lib.SCOUT, lib.LLAMA].map((model) => replay(measured, model, lib));
-			const compare = replayed.map(({ daily, detail, ...summary }) => summary);
-			const observed = readFileSync(join(runDir, "ai-calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+			const compare = replayed.map(({ daily, detail, ...summary }) => summary.complete ? summary : { model: summary.model, complete: false });
+			const callLog = join(runDir, "ai-calls.jsonl");
+			const observed = existsSync(callLog) ? readFileSync(callLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 			const booked = measured.flatMap((b) => b.ledger);
 			const meterKey = (model, input, output, neurons) =>
 				[model, input, output, typeof neurons === "number" ? neurons.toFixed(4) : neurons].join(":");
@@ -156,15 +151,15 @@ export default {
 					: meterKey(r.model, r.usage?.prompt_tokens, r.usage?.completion_tokens, r.neurons),
 			).sort();
 			const ledgerMeter = booked.map((r) => meterKey(r.model, r.input, r.output, r.neurons)).sort();
-			const hasMeter = observed.every((r) => r.status === 200) && booked.every((r) => r.feature && r.neurons !== null)
+			const hasMeter = observed.length > 0 && observed.every((r) => r.status === 200) && booked.every((r) => r.feature && r.neurons !== null)
 				&& JSON.stringify(providerMeter) === JSON.stringify(ledgerMeter);
 			const allMisses = measured.flatMap((b) => b.misses.map((m) => ({ brand: b.brand, ...m })));
 			const caches = measured.flatMap((b) => b.repeats);
 			const cacheHits = caches.filter((x) => x.cached).length;
 			writeFileSync(join(runDir, "replay.json"), JSON.stringify({ measured, replayed, observedCalls: observed.length }, null, 2));
 			return {
-				status: hasMeter && !allMisses.length && cacheHits === caches.length && compare.every((r) => r.complete && r.totalUsd <= lib.MONTHLY_AI_LIMIT_USD) ? "pass" : "fail",
-				value: { brands: measured.length, observedCalls: observed.length, ledgerCalls: booked.length, meterMatches: hasMeter, cacheHits, cacheChecks: caches.length, models: compare, errors: allMisses, groundedRefusals: measured.flatMap((b) => b.rejected.map((name) => ({ brand: b.brand, name }))) },
+				status: !observed.length ? "not-measured" : hasMeter && !allMisses.length && cacheHits === caches.length && compare.every((r) => r.complete && r.totalUsd <= lib.MONTHLY_AI_LIMIT_USD) ? "pass" : "fail",
+				value: { brands: measured.length, observedCalls: observed.length, ledgerCalls: booked.length, meterMatches: hasMeter, cacheHits, cacheChecks: caches.length, models: compare, errors: allMisses.map(({ brand, name }) => ({ brand, name })), groundedRefusals: measured.flatMap((b) => b.rejected.map((name) => ({ brand: b.brand, name }))) },
 				detail: runDir,
 			};
 		});

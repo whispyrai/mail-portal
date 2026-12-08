@@ -85,14 +85,13 @@ async function mailbox<T>(c: AiContext, callback: (scope: {
 }
 
 async function historyFrom(stub: ReturnType<typeof getMailboxStub>, actor: string) {
-	const history = await (stub as typeof stub & { getOwnSentWriting(userId: string): Promise<SentWritingHistory> }).getOwnSentWriting(actor);
-	return { ...history, samples: history.samples.map((mail) => ({ ...mail, body: mailWritingText(mail.body) })).filter(({ body }) => body) };
+	return (stub as typeof stub & { getOwnSentWriting(userId: string): Promise<SentWritingHistory> }).getOwnSentWriting(actor);
 }
 
 export async function threadFrom(stub: ReturnType<typeof getMailboxStub>, id: string) {
 	const { messages } = await getFullThread(stub, id);
-	const evidence = (m: Pick<NonNullable<Awaited<ReturnType<typeof getFullEmail>>>, "id" | "sender" | "subject" | "recipient" | "folder_id" | "body" | "body_text">) => ({
-		id: m.id, sender: m.sender ?? "", subject: m.subject ?? "", recipient: m.recipient ?? "",
+	const evidence = (m: Pick<NonNullable<Awaited<ReturnType<typeof getFullEmail>>>, "id" | "sender" | "sender_name" | "subject" | "recipient" | "folder_id" | "body" | "body_text">) => ({
+		id: m.id, sender: m.sender ?? "", senderName: m.sender_name ?? undefined, subject: m.subject ?? "", recipient: m.recipient ?? "",
 		folderId: m.folder_id ?? undefined, body: mailWritingText(m.body ?? m.body_text),
 	});
 	if (messages.length) return messages.map(evidence);
@@ -112,9 +111,10 @@ mailboxRoutes.post("/draft", async (c) => {
 			c.env.BUCKET.get(`mailboxes/${id}.json`).then((object) => object?.json<{ signature?: unknown }>()),
 		]);
 		const signature = normalizeEffectiveSignature(settings?.signature);
-		const learned = history ? await learnVoice(c.env, id, actor, history) : null;
+		const voice = history ? await learnVoice(c.env, id, actor, history, company) : null;
 		return makeDraft(c.env, { request, mailboxId: id, actorUserId: actor, shared, company,
-			voice: learned?.card ?? null, examples: history?.samples ?? [], signature: signature.enabled ? signature.text : "", thread });
+			voice: voice?.card ?? null, voiceSource: voice?.source, examples: voice?.examples ?? [],
+			signature: signature.enabled ? signature.text : "", thread });
 	});
 	return c.json({ state: "ready", ...result, body: textToHtml(result.text) });
 });
@@ -122,8 +122,9 @@ mailboxRoutes.post("/draft", async (c) => {
 mailboxRoutes.get("/voice", async (c) => {
 	const result = await mailbox(c, async ({ id, actor, shared, stub }) => {
 		if (shared) return { state: "company", card: null };
-		const voice = await learnVoice(c.env, id, actor, await historyFrom(stub, actor));
-		return { state: voice ? "ready" : "empty", card: voice?.card ?? null, edited: voice?.edited ?? false };
+		const [history, company] = await Promise.all([historyFrom(stub, actor), readCompanyNotes(c.env)]);
+		const { card, source, edited } = await learnVoice(c.env, id, actor, history, company);
+		return { state: "ready", card, source, edited };
 	});
 	return c.json(result);
 });
@@ -133,7 +134,7 @@ mailboxRoutes.put("/voice", async (c) => {
 		if (shared) throw new AiRequestError(403, "Shared mailboxes use company writing notes");
 		const { total } = await historyFrom(stub, actor);
 		await writeVoiceCard(c.env, id, actor, total, card);
-		return { state: "ready", card, edited: true };
+		return { state: "ready", card, source: "settings", edited: true };
 	});
 	return c.json(result);
 });
