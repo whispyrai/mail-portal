@@ -1,3 +1,4 @@
+import type { AiLabel, MailCategory } from "../../shared/conversation.ts";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
@@ -10,10 +11,7 @@ export interface SignatureSettings {
 
 export interface MailboxSettings {
 	fromName?: string;
-	forwarding?: { enabled: boolean; email: string };
 	signature?: SignatureSettings;
-	autoReply?: { enabled: boolean; subject: string; message: string };
-	agentSystemPrompt?: string;
 }
 
 export interface Mailbox {
@@ -59,6 +57,14 @@ export interface Email {
 	needs_reply?: boolean;
 	has_draft?: boolean;
 	labels?: Label[];
+	/** People or Updates, decided on ingest. */
+	category?: MailCategory;
+	/** What the AI says the conversation needs; absent until it has looked. */
+	ai_label?: AiLabel | null;
+	/** Who last replied in the conversation and when (shared mailboxes). */
+	last_handled_by?: string | null;
+	last_handled_name?: string | null;
+	last_handled_at?: string | null;
 }
 
 export type LabelColor =

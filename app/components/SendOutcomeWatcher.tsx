@@ -6,11 +6,14 @@ import { useKumoToastManager } from "@cloudflare/kumo";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { Folders } from "shared/folders";
+import { mailApi } from "../../shared/mail-api.ts";
 import { useCancelOutboundDelivery, useOutboundDeliveries } from "~/queries/emails";
 import { useUIStore, type PendingSend } from "~/hooks/useUIStore";
+import ComposeRecoveryOffer from "~/components/compose/ComposeRecoveryOffer";
 import {
 	canUndoSend,
 	resolveSendOutcome,
+	SEND_OUTCOME_POLL_MS,
 	SEND_OUTCOME_WATCH_MS,
 	sendOutcomeToast,
 	sendPendingToast,
@@ -18,7 +21,7 @@ import {
 } from "~/lib/send-outcome";
 
 /**
- * Watches every accepted send through to a truthful outcome.
+ * Watches every accepted send through to a truthful outcome, and offers back a message a killed tab left behind.
  *
  * Mounted once at the app root, inside the toast and query providers it needs.
  * Nothing here is route-scoped - the in-flight sends live in the store and each
@@ -31,6 +34,7 @@ export default function SendOutcomeWatcher() {
 	const pendingSends = useUIStore((state) => state.pendingSends);
 	return (
 		<>
+			<ComposeRecoveryOffer />
 			{pendingSends.map((send) => (
 				<SendWatch key={send.deliveryId} send={send} />
 			))}
@@ -53,6 +57,8 @@ function SendWatch({ send }: { send: PendingSend }) {
 		send.mailboxId,
 		settled ? [] : [send.emailId],
 		!settled,
+		false,
+		SEND_OUTCOME_POLL_MS,
 	);
 	const status = deliveries.find(
 		(delivery) => delivery.id === send.deliveryId,
@@ -78,7 +84,7 @@ function SendWatch({ send }: { send: PendingSend }) {
 									},
 									{
 										onSuccess: () =>
-											toastManager.add({ title: "Send cancelled" }),
+											toastManager.add({ title: "Send canceled" }),
 										onError: (error) =>
 											toastManager.add({
 												title:
@@ -109,9 +115,20 @@ function SendWatch({ send }: { send: PendingSend }) {
 				return;
 			}
 			if (outcome === "pending") return;
-			const copy = sendOutcomeToast(outcome);
+			if (outcome === "failed") {
+				// Say why in the server's words; the toast stays up while it is fetched.
+				void mailApi
+					.deliveryFailure(send.mailboxId, send.emailId)
+					.then(({ failure }) => `${failure.reason} ${failure.action}`.trim(), () => undefined)
+					.then((reason) => show(sendOutcomeToast("failed", reason)));
+				return;
+			}
+			show(sendOutcomeToast(outcome));
+		};
+		const show = (copy: ReturnType<typeof sendOutcomeToast>) => {
 			toastManager.update(toastId, {
 				title: copy.title,
+				description: copy.description,
 				variant: copy.variant,
 				timeout: copy.timeout,
 				actions: copy.openOutbox

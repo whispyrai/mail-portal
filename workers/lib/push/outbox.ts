@@ -38,11 +38,12 @@ export type PushOutboxSafeReason =
 	| "subscription_removed"
 	| "service_unavailable"
 	| "attempts_exhausted"
-	| "expired";
+	| "expired"
+	| "muted";
 
 export function enqueuePushNotification(
 	sql: PushOutboxSql,
-	input: { emailId: string; mailboxId: string; payload: PushPayload; now: string },
+	input: { emailId: string; mailboxId: string; payload: PushPayload; now: string; targetUserId?: string },
 ): { notificationId: string; targetCount: number } {
 	const payload = validateStoredPushPayload(input.payload, input);
 	const nowMs = Date.parse(input.now);
@@ -68,11 +69,12 @@ export function enqueuePushNotification(
 		  next_attempt_at, created_at, updated_at)
 		 SELECT ?, id, user_id, 'pending', 0, ?, ?, ?
 		 FROM push_subscriptions
-		 WHERE user_id IS NOT NULL`,
+		 WHERE user_id IS NOT NULL AND (?5 IS NULL OR user_id = ?5)`,
 		notificationId,
 		input.now,
 		input.now,
 		input.now,
+		input.targetUserId ?? null,
 	);
 	const targetCount = Number([...sql.exec<{ count: number }>(
 		"SELECT COUNT(*) AS count FROM push_notification_deliveries WHERE notification_id = ?",
@@ -109,6 +111,13 @@ export type ProcessPushOutboxDependencies = {
 	storage: PushOutboxStorage;
 	vapidConfigured: boolean;
 	canAccess(userId: string, mailboxId: string): Promise<boolean>;
+	/** The person's scope and quiet hours; false drops this delivery without touching device health. */
+	shouldDeliver(target: {
+		targetUserId: string;
+		subscriptionId: string;
+		mailboxId: string;
+		emailId: string;
+	}): Promise<boolean>;
 	send(
 		subscription: PushSubscription,
 		payload: string,
@@ -635,9 +644,18 @@ export async function processPushOutbox(
 			continue;
 		}
 		let authorized: boolean;
+		let wanted: boolean;
 		try {
-			authorized = await awaitBeforeDeadline(
-				dependencies.canAccess(row.targetUserId, row.mailboxId),
+			[authorized, wanted] = await awaitBeforeDeadline(
+				Promise.all([
+					dependencies.canAccess(row.targetUserId, row.mailboxId),
+					dependencies.shouldDeliver({
+						targetUserId: row.targetUserId,
+						subscriptionId: row.subscriptionId,
+						mailboxId: row.mailboxId,
+						emailId: row.emailId,
+					}),
+				]),
 				Math.min(latestBatchSendStart, latestExpirySendStart) - clock(),
 			);
 		} catch {
@@ -668,6 +686,10 @@ export async function processPushOutbox(
 					currentIdentity.generation,
 				);
 			});
+			continue;
+		}
+		if (!wanted) {
+			terminal(dependencies.storage.sql, row, claimToken, new Date(clock()).toISOString(), "muted");
 			continue;
 		}
 		const currentCapability = capability(

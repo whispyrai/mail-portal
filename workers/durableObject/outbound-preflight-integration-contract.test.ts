@@ -43,10 +43,8 @@ test("the isolated outbound lane runs first and owns its final rearm", async () 
 	const source = await readFile(new URL("./index.ts", import.meta.url), "utf8");
 	const parsed = parseTypescriptSource(source, "index.ts");
 	const alarm = classMethodText(parsed, "alarm");
-	const outbound = alarm.indexOf("await runOutboundAlarmLane");
-	const importPromotion = alarm.indexOf(
-		"await this.#processImportPromotionIntents",
-	);
+	const outbound = alarm.indexOf("runOutboundAlarmLane(");
+	const importPromotion = alarm.indexOf("this.#processImportPromotionIntents(");
 	assert.ok(outbound >= 0);
 	assert.ok(importPromotion > outbound);
 	assert.equal(alarm.match(/#processOutboundAlarm/g)?.length, 1);

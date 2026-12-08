@@ -5,7 +5,7 @@ import test from "node:test";
 test("every live authorization mutation awaits durable Agent reconciliation", () => {
   for (const relativePath of [
     "../routes/shared-mailbox-admin.ts",
-    "../routes/admin.ts",
+    "../routes/team.ts",
     "../routes/credential-recovery.ts",
     "../index.ts",
     "./account-lifecycle-runtime.ts",

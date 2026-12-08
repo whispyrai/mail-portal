@@ -23,7 +23,6 @@ import type {
 	SnoozeMutationResponse,
 	SnoozeScope,
 } from "../../shared/snooze";
-import type { AiComposeDraftRequest } from "../../shared/ai-drafting";
 import type { MessageViewerReport } from "../../shared/message-viewer-diagnostics.ts";
 import { decodeMailboxAttachmentCursor } from "../../shared/mailbox-attachments.ts";
 import {
@@ -559,19 +558,6 @@ const api = {
 		post<OutboundEnqueueResponse>(`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/reply`, email),
 	forwardEmail: (mailboxId: string, emailId: string, email: unknown) =>
 		post<OutboundEnqueueResponse>(`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/forward`, email),
-	aiDraftReply: (mailboxId: string, emailId: string) =>
-		post<{ to: string; subject: string; body: string }>(
-			`/api/v1/mailboxes/${mailboxId}/ai-draft`,
-			{ emailId },
-		),
-	aiDraftCompose: (
-		mailboxId: string,
-		input: AiComposeDraftRequest,
-	) =>
-		post<{ subject?: string; body: string }>(
-			`/api/v1/mailboxes/${mailboxId}/ai-compose`,
-			input,
-		),
 
 	// Folders
 	listFolders: (mailboxId: string) =>

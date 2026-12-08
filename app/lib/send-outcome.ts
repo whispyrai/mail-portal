@@ -3,7 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import type { OutboundDeliveryStatus } from "~/types";
-import { formatScheduledTime } from "./send-later.ts";
+import { formatWallTime } from "./zoned-time.ts";
 
 /**
  * A dispatch runs once the undo window closes, so a truthful outcome normally
@@ -25,6 +25,7 @@ export type ResolvedSendOutcome = Exclude<SendOutcome, "pending" | "cancelled">;
 
 export type SendToastCopy = {
 	title: string;
+	description?: string;
 	variant?: "error";
 	/** A zero timeout keeps the toast up until the user dismisses it. */
 	timeout: number;
@@ -75,34 +76,38 @@ export function countDeliveriesNeedingAttention(
 export function sendPendingToast(scheduledFor?: string): SendToastCopy {
 	return scheduledFor
 		? {
-				title: `Scheduled for ${formatScheduledTime(new Date(scheduledFor))}`,
+				title: `Scheduled for ${formatWallTime(new Date(scheduledFor))}`,
 				timeout: 15_000,
 				openOutbox: false,
 			}
 		: { title: "Sending…", timeout: 0, openOutbox: false };
 }
 
-export function sendOutcomeToast(outcome: ResolvedSendOutcome): SendToastCopy {
+/** What the toast says once the delivery settles; a failure carries the server's reason in plain words. */
+export function sendOutcomeToast(outcome: ResolvedSendOutcome, reason?: string): SendToastCopy {
 	switch (outcome) {
 		case "sent":
 			return { title: "Sent", timeout: 4_000, openOutbox: false };
 		case "failed":
 			return {
-				title: "Couldn’t send — open Outbox",
+				title: "Couldn’t send",
+				description: reason ?? "Open the Outbox to see why and send it again.",
 				variant: "error",
 				timeout: 0,
 				openOutbox: true,
 			};
 		case "unclear":
 			return {
-				title: "Send status unclear — open Outbox",
+				title: "Send status unclear",
+				description: "Open the Outbox to check it.",
 				variant: "error",
 				timeout: 0,
 				openOutbox: true,
 			};
 		case "timeout":
 			return {
-				title: "Still sending — check Outbox",
+				title: "Still sending",
+				description: "It stays in the Outbox until it goes.",
 				timeout: 8_000,
 				openOutbox: true,
 			};

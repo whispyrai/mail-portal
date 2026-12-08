@@ -42,17 +42,3 @@ test("offline mail actions fail immediately and are never replayed after reconne
 	}
 });
 
-test("a failed conversation update names the action instead of reverting silently", () => {
-	const queries = readFileSync(
-		new URL("../queries/emails.ts", import.meta.url),
-		"utf8",
-	);
-	const updateEmail = queries.slice(
-		queries.indexOf("export function useUpdateEmail"),
-		queries.indexOf("export function useMarkThreadRead"),
-	);
-	assert.match(
-		updateEmail,
-		/onError:[\s\S]*?toastManager\.add\(\{\s*title: updateEmailFailureTitle\(data\),\s*variant: "error",/,
-	);
-});

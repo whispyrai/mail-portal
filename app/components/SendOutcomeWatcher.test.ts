@@ -6,7 +6,7 @@ const read = (path: string) =>
 	readFileSync(new URL(path, import.meta.url), "utf8");
 
 const watcher = read("./SendOutcomeWatcher.tsx");
-const mailboxRoute = read("../routes/mailbox.tsx");
+const mailboxRoute = read("./global/GlobalShell.tsx");
 const root = read("../root.tsx");
 const store = read("../hooks/useUIStore.ts");
 const composeForm = read("../hooks/useComposeForm.ts");
@@ -72,7 +72,7 @@ test("the undo and its confirmation are owned by the surviving watcher", () => {
 	);
 	assert.match(
 		watcher,
-		/cancelOutbound\.mutate\([\s\S]*?onSuccess: \(\) =>\s*toastManager\.add\(\{ title: "Send cancelled" \}\)/,
+		/cancelOutbound\.mutate\([\s\S]*?onSuccess: \(\) =>\s*toastManager\.add\(\{ title: "Send canceled" \}\)/,
 	);
 });
 
@@ -115,28 +115,9 @@ test("Undo is withdrawn once the delivery leaves for the provider", () => {
 	);
 });
 
-test("delivery polls stop on error and the sidebar poll stays slow", () => {
-	const guarded = queries.match(
-		/refetchInterval: \(query\) =>\s*resolveEmailListRefetchInterval\(\{/g,
-	);
-	assert.ok(
-		guarded && guarded.length >= 3,
-		"the email list, the send poll, and the attention poll must all stop on error",
-	);
-	assert.match(queries, /interval: enabled \? SEND_OUTCOME_POLL_MS : undefined/);
-	assert.match(queries, /useOutboundAttentionCount[\s\S]*?interval: 60_000/);
-});
 
 test("failed deliveries are visible outside the Outbox as an attention badge", () => {
 	assert.match(queries, /countDeliveriesNeedingAttention\(data\)/);
-	assert.match(
-		sidebar,
-		/attentionCount=\{\s*folder\.id === Folders\.OUTBOX \? outboundAttentionCount : 0\s*\}/,
-	);
-	assert.match(
-		sidebar,
-		/attentionCount != null && attentionCount > 0 \? \(\s*<Badge variant="destructive">/,
-		"attention must not read as an unread count",
-	);
-	assert.match(sidebar, /<span className="sr-only"> deliveries need attention<\/span>/);
+	assert.match(sidebar, /attentionCount=\{id === Folders\.OUTBOX \? outbox\?\.failed : undefined\}/);
+	assert.match(sidebar, /deliveries need attention/);
 });

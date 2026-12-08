@@ -34,17 +34,20 @@ export function formatListDate(dateStr: string): string {
 	const now = new Date();
 	if (date.toDateString() === now.toDateString()) {
 		return date.toLocaleTimeString(undefined, {
+		numberingSystem: "latn",
 			hour: "numeric",
 			minute: "2-digit",
 		});
 	}
 	if (date.getFullYear() === now.getFullYear()) {
 		return date.toLocaleDateString(undefined, {
+		numberingSystem: "latn",
 			month: "short",
 			day: "numeric",
 		});
 	}
 	return date.toLocaleDateString(undefined, {
+		numberingSystem: "latn",
 		month: "short",
 		day: "numeric",
 		year: "numeric",
@@ -65,6 +68,7 @@ export function formatDetailDate(dateStr: string): string {
 	if (!date) return dateStr;
 
 	return date.toLocaleDateString(undefined, {
+		numberingSystem: "latn",
 		weekday: "short",
 		month: "short",
 		day: "numeric",
@@ -82,6 +86,7 @@ export function formatShortDate(dateStr: string): string {
 	if (!date) return dateStr;
 
 	return date.toLocaleTimeString(undefined, {
+		numberingSystem: "latn",
 		hour: "numeric",
 		minute: "2-digit",
 	});

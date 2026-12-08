@@ -2,6 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { isMailCategory, type ConversationListRow } from "../shared/conversation";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
@@ -18,21 +19,23 @@ import { handleCreateFolder, handleDeleteFolder } from "./routes/folders";
 import { handleSaveDraft } from "./routes/drafts";
 import { sharedMailboxAdminApp } from "./routes/shared-mailbox-admin";
 import { savedViewsApp } from "./routes/saved-views";
-import { snoozeRoutes } from "./routes/snooze";
+import { laterRoutes } from "./routes/later";
+import { adminAlertRoutes } from "./routes/admin-alerts";
+import { mailListRoutes, withHandlerNames } from "./routes/mail-lists";
+import { teamRoutes } from "./routes/team";
+import { feedRoutes } from "./routes/feed";
+import { mailAiRoutes } from "./lib/ai/routes";
+import { accountRoutes } from "./routes/account";
 import { conversationIntelligenceApp } from "./routes/conversation-intelligence";
 import { conversationAnswerRoutes } from "./routes/conversation-answer";
 import { replyRefinementRoutes } from "./routes/reply-refinement";
 import { inboxTriageSuggestionRoutes } from "./routes/inbox-triage-suggestions";
 import { conversationActivityRoutes } from "./routes/conversation-activity";
-import { followUpReminderRoutes } from "./routes/follow-up-reminders";
 import { searchRoutes } from "./routes/search";
 import { aiSearchInterpreterRoutes } from "./routes/ai-search-interpreter";
 import { recipientSuggestionRoutes } from "./routes/recipient-suggestions";
 import { mailboxSignatureSettingsRoutes } from "./routes/mailbox-signature-settings";
 import { aiDraftRoutes } from "./routes/ai-drafts";
-import { todayBriefRoutes } from "./routes/today-brief";
-import { globalTodayRoutes } from "./routes/global-today";
-import { globalTodayBriefRoutes } from "./routes/global-today-brief";
 import { globalSemanticSearchRoutes } from "./routes/global-semantic-search";
 import { mailboxAttachmentRoutes } from "./routes/mailbox-attachments";
 import { mailboxAttachmentByteRoutes } from "./routes/mailbox-attachment-bytes";
@@ -245,21 +248,23 @@ app.get("/api/v1/me", (c: AppContext) => {
 
 app.route("/api/v1/admin", sharedMailboxAdminApp);
 app.route("/", savedViewsApp);
-app.route("/", snoozeRoutes);
+app.route("/", laterRoutes);
+app.route("/", adminAlertRoutes);
+app.route("/", mailListRoutes);
+app.route("/", teamRoutes);
+app.route("/", feedRoutes);
+app.route("/", accountRoutes);
+app.route("/", mailAiRoutes);
 app.route("/", conversationIntelligenceApp);
 app.route("/", conversationAnswerRoutes);
 app.route("/", replyRefinementRoutes);
 app.route("/", inboxTriageSuggestionRoutes);
 app.route("/", conversationActivityRoutes);
-app.route("/", followUpReminderRoutes);
 app.route("/", searchRoutes);
 app.route("/", aiSearchInterpreterRoutes);
 app.route("/", recipientSuggestionRoutes);
 app.route("/", mailboxSignatureSettingsRoutes);
 app.route("/", aiDraftRoutes);
-app.route("/", todayBriefRoutes);
-app.route("/", globalTodayRoutes);
-app.route("/", globalTodayBriefRoutes);
 app.route("/", globalSemanticSearchRoutes);
 app.route("/", mailboxAttachmentRoutes);
 app.route("/", mailboxAttachmentByteRoutes);
@@ -314,9 +319,7 @@ app.post("/api/v1/mailboxes", async (c: AppContext) => {
 		return c.json({ error: "Mailbox already exists" }, 409);
 	const defaultSettings = {
 		fromName: name,
-		forwarding: { enabled: false, email: "" },
 		signature: { enabled: false, text: "" },
-		autoReply: { enabled: false, subject: "", message: "" },
 		agentSystemPrompt: systemPromptFor(resolveBrand(c.env.BRAND).id),
 	};
 	const finalSettings = { ...defaultSettings, ...settings };
@@ -465,17 +468,13 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 	const stub = c.var.mailboxStub;
 
 	if (threaded && folder) {
-		const emails = await (stub as any).getThreadedEmails({
-			folder,
-			label_id,
-			page,
-			limit,
-		});
-		const totalCount = await (stub as any).countThreadedEmails(
-			folder,
-			label_id,
-		);
-		return c.json({ emails, totalCount });
+		const rawCategory = c.req.query("category");
+		const category = isMailCategory(rawCategory) ? rawCategory : undefined;
+		const [emails, totalCount] = await Promise.all([
+			stub.getThreadedEmails({ folder, label_id, category, page, limit }),
+			stub.countThreadedEmails(folder, label_id, category),
+		]);
+		return c.json({ emails: await withHandlerNames(c.env, emails as ConversationListRow[]), totalCount });
 	}
 	const emails = await stub.getEmails({
 		folder,

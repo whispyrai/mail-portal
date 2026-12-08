@@ -29,7 +29,6 @@ export function liveInboundProjectionOptions(input: {
 		messageId: input.messageId,
 		read: false,
 		wakeSnoozedOnReply: true,
-		followUpMailboxAddress: input.mailboxId,
 		mailboxAddress: input.mailboxId,
 		recipientMemoryOrigin: RecipientMemoryOrigins.LIVE_INBOUND,
 		automationTrigger: "live_inbound",

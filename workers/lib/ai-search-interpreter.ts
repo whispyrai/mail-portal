@@ -1,3 +1,4 @@
+import { parseModelJson } from "./ai/model-output.ts";
 import { z } from "zod";
 import {
 	AI_SEARCH_INTERPRETER_LIMITS,
@@ -16,7 +17,7 @@ import { buildMailSearchPlan } from "./mail-search.ts";
 export const AI_SEARCH_INTERPRETER_AI_CONFIG = {
 	feature: "search_interpreter",
 	requestedTier: "cheap",
-	promptVersion: "ai-search-interpreter-v1",
+	promptVersion: "ai-search-interpreter-v2",
 	sourceVersion: "search-v2-folder-label-catalog-v1",
 	estimatedCostMicros: 5_000,
 	maxTokens: 700,
@@ -168,7 +169,7 @@ export function localDateForTimezone(now: number, timezone: string): string {
 
 const SYSTEM_POLICY = `You translate one user's ordinary-language mail search intent into the existing deterministic Search v2 filters. You never search mail, call tools, infer facts from mail, mutate anything, or claim a search ran.
 
-The only supported filters are literal free terms, exact phrases, sender, recipient, subject, attachment filename, one of the supplied folder IDs, one supplied label ID, read or unread, starred or unstarred, has attachment, and explicit after/before calendar dates. Multiple free terms are AND, not synonyms. Repeated values within sender, recipient, subject, filename, or folder are OR. Do not add synonyms or hidden constraints. Convert relative dates using only supplied localDate and timezone. Requests for semantic similarity, importance, sentiment, summaries, actions, external systems, negative attachment state, or anything not exactly expressible are unsupported. Use ambiguous only when multiple materially different supported interpretations remain.
+The only supported filters are literal free terms, exact phrases, sender, recipient, subject, attachment filename, one of the supplied folder IDs, one supplied label ID, read or unread, starred or unstarred, has attachment, and explicit after/before calendar dates. Multiple free terms are AND, not synonyms. Repeated values within sender, recipient, subject, filename, or folder are OR. Do not add synonyms or hidden constraints. Convert relative dates using supplied localDate and timezone. Last month means the previous calendar month. Leave folder empty unless asked. For a file extension use e.g. ".pdf", never a wildcard. Requests for semantic similarity, importance, sentiment, summaries, actions, external systems, negative attachment state, or anything not exactly expressible are unsupported. Use ambiguous only when multiple materially different supported interpretations remain.
 
 Return JSON only. It must be exactly one of:
 {"status":"ambiguous"}
@@ -352,13 +353,13 @@ export function parseAiSearchInterpreterModelOutput(
 	}
 	let value: unknown;
 	try {
-		value = JSON.parse(raw);
+		value = parseModelJson(raw);
 	} catch {
 		throw new AiSearchInterpreterValidationError(
 			"Search interpreter output is malformed JSON",
 		);
 	}
-	return parseModelValue(value, catalog, state);
+	return parseModelValue(completeSearchModelFilters(value), catalog, state);
 }
 
 export function parseCachedAiSearchInterpreterModelOutput(
@@ -394,4 +395,32 @@ export async function buildAiSearchInterpreterCacheKey(input: {
 			catalogFingerprint: input.catalogFingerprint,
 		},
 	});
+}
+
+function completeSearchModelFilters(value: unknown) {
+	if (!value || typeof value !== "object" || !("status" in value) || value.status !== "ready"
+		|| !("filters" in value) || !value.filters || typeof value.filters !== "object" || Array.isArray(value.filters)) {
+		return value;
+	}
+	const fields = value.filters as Record<string, unknown>;
+	const completed = Object.fromEntries([
+		...["terms", "phrases", "from", "to", "subject", "filename", "folders"].map((key) => [key, fields[key] ?? []]),
+		...["isRead", "isStarred", "after", "before"].map((key) => [key, fields[key] ?? null]),
+	]);
+	completed.hasAttachment = fields.hasAttachment ?? false;
+	if (Array.isArray(completed.filename)) {
+		completed.filename = completed.filename.map((name: unknown) =>
+			typeof name === "string" && /^\*\.[a-z0-9]{2,6}$/i.test(name) ? name.slice(1) : name,
+		);
+	}
+	return { status: "ready", filters: completed, labelId: "labelId" in value ? value.labelId : null };
+}
+
+/** Ordinary keywords and explicit operators already have a deterministic parser. */
+export function isPlainLanguageMailSearch(query: string) {
+	const text = query.trim();
+	if (/\b(?:from|to|cc|bcc|subject|has|is|after|before|folder|label|filename):/i.test(text)) return false;
+	return /^(?:please\s+)?(?:find|show(?: me)?|look for|where (?:is|are)|what (?:did|was|were)|do (?:we|i) have|any|all)\b/i.test(text) ||
+		/\b(?:last (?:week|month|year)|(?:weeks?|months?|years?) ago|sent (?:by|from)|with (?:a |an )?attachments?)\b/i.test(text) ||
+		/^(?:فين|أين|اعرض|ابحث|وريني|دور\s+على)/u.test(text);
 }

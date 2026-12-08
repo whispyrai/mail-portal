@@ -1,135 +1,101 @@
-import { Button, Tooltip } from "@cloudflare/kumo";
+import { Button, Checkbox, DropdownMenu, Tooltip } from "@cloudflare/kumo";
 import {
 	ArchiveIcon,
+	ClockIcon,
 	EnvelopeOpenIcon,
 	EnvelopeSimpleIcon,
+	FlowArrowIcon,
+	FolderSimpleIcon,
+	StarIcon,
 	TrashIcon,
 	XIcon,
 } from "@phosphor-icons/react";
-import { useEffect, useRef, type ReactNode } from "react";
-import type { BatchTriageAction } from "../../shared/batch-triage";
+import type { ReactNode } from "react";
 
+export type BulkAction = "archive" | "later" | "read" | "unread" | "star" | "trash";
+
+const ACTIONS: { action: BulkAction; label: string; icon: ReactNode }[] = [
+	{ action: "archive", label: "Archive", icon: <ArchiveIcon size={16} /> },
+	{ action: "later", label: "Later", icon: <ClockIcon size={16} /> },
+	{ action: "read", label: "Mark read", icon: <EnvelopeOpenIcon size={16} /> },
+	{ action: "unread", label: "Mark unread", icon: <EnvelopeSimpleIcon size={16} /> },
+	{ action: "star", label: "Star", icon: <StarIcon size={16} /> },
+	{ action: "trash", label: "Move to Trash", icon: <TrashIcon size={16} /> },
+];
+
+/**
+ * The bar over a list: select what is loaded, then act on the whole selection at once.
+ * The selection survives scrolling, so it can span every page the reader has loaded.
+ */
 export default function BatchTriageToolbar({
-	visibleCount,
+	loadedCount,
+	totalCount,
 	selectedCount,
-	allowedActions,
-	disabled,
+	allowed,
 	onToggleAll,
 	onClear,
 	onAction,
+	moveTargets,
+	onMove,
 	labelControl,
-	idleControl,
+	onMakeRule,
 }: {
-	visibleCount: number;
+	loadedCount: number;
+	/** Every conversation in the list, loaded or not. */
+	totalCount: number;
 	selectedCount: number;
-	allowedActions: ReadonlySet<BatchTriageAction>;
-	disabled?: boolean;
-	onToggleAll: () => void;
-	onClear: () => void;
-	onAction: (action: BatchTriageAction) => void;
+	allowed: ReadonlySet<BulkAction>;
+	onToggleAll(): void;
+	onClear(): void;
+	onAction(action: BulkAction): void;
+	moveTargets: { id: string; name: string }[];
+	onMove(folderId: string): void;
 	labelControl?: ReactNode;
-	idleControl?: ReactNode;
+	/** Present when the selection is all from one sender. */
+	onMakeRule?: () => void;
 }) {
-	const selectAllRef = useRef<HTMLInputElement>(null);
-	const allSelected = visibleCount > 0 && selectedCount === visibleCount;
-	useEffect(() => {
-		if (selectAllRef.current) {
-			selectAllRef.current.indeterminate = selectedCount > 0 && !allSelected;
-		}
-	}, [allSelected, selectedCount]);
-
+	const allSelected = loadedCount > 0 && selectedCount >= loadedCount;
+	const some = selectedCount > 0;
 	return (
-		<div
-			className="flex min-h-12 min-w-0 flex-wrap items-center gap-1.5 border-b border-kumo-line bg-kumo-tint px-2 py-2 sm:px-3 md:px-5"
-			role="toolbar"
-			aria-label="Bulk message actions"
-		>
-			<label className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 text-sm text-kumo-strong focus-within:ring-2 focus-within:ring-kumo-brand">
-				<input
-					ref={selectAllRef}
-					type="checkbox"
-					className="h-5 w-5 accent-kumo-brand"
-					checked={allSelected}
-					onChange={onToggleAll}
-					disabled={disabled || visibleCount === 0}
-					aria-label={allSelected ? "Clear visible selection" : "Select all visible conversations"}
-				/>
-				<span className="whitespace-nowrap" role="status" aria-live="polite">
-					{selectedCount > 0 ? `${selectedCount} selected` : "Select visible"}
-				</span>
-			</label>
-
-			{selectedCount > 0 && (
-				<>
-					<div className="mx-1 hidden h-6 w-px bg-kumo-line sm:block" aria-hidden="true" />
-					{allowedActions.has("mark_read") && (
-						<Tooltip content="Mark selected read" asChild>
-							<Button
-								variant="ghost"
-								size="sm"
-								icon={<EnvelopeOpenIcon size={16} />}
-								onClick={() => onAction("mark_read")}
-								disabled={disabled}
-								aria-label="Mark selected conversations read"
-							>
-								<span className="hidden sm:inline">Read</span>
-							</Button>
+		<div className="flex min-h-10 min-w-0 items-center gap-1 border-b border-kumo-line px-2 py-1 sm:px-3" role="toolbar" aria-label="Bulk message actions">
+			<Checkbox
+				checked={allSelected}
+				indeterminate={some && !allSelected}
+				onCheckedChange={onToggleAll}
+				aria-label={allSelected ? "Clear visible selection" : "Select all visible conversations"}
+			/>
+			<span className="me-1 whitespace-nowrap ps-1 text-sm text-kumo-strong" role="status" aria-live="polite">
+				{some ? `${selectedCount} selected` : `${totalCount} conversation${totalCount === 1 ? "" : "s"}`}
+			</span>
+			{some && (
+				<div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+					{ACTIONS.filter((entry) => allowed.has(entry.action)).map((entry) => (
+						<Tooltip key={entry.action} content={entry.label} asChild>
+							<Button variant="ghost" shape="square" size="sm" icon={entry.icon} aria-label={entry.label} onClick={() => onAction(entry.action)} />
 						</Tooltip>
-					)}
-					{allowedActions.has("mark_unread") && (
-						<Tooltip content="Mark selected unread" asChild>
-							<Button
-								variant="ghost"
-								size="sm"
-								icon={<EnvelopeSimpleIcon size={16} />}
-								onClick={() => onAction("mark_unread")}
-								disabled={disabled}
-								aria-label="Mark selected conversations unread"
-							>
-								<span className="hidden sm:inline">Unread</span>
-							</Button>
-						</Tooltip>
-					)}
-					{allowedActions.has("archive") && (
-						<Button
-							variant="ghost"
-							size="sm"
-							icon={<ArchiveIcon size={16} />}
-							onClick={() => onAction("archive")}
-							disabled={disabled}
-							aria-label="Archive selected conversations"
-						>
-							<span className="hidden sm:inline">Archive</span>
-						</Button>
-					)}
-					{allowedActions.has("trash") && (
-						<Button
-							variant="ghost"
-							size="sm"
-							icon={<TrashIcon size={16} />}
-							onClick={() => onAction("trash")}
-							disabled={disabled}
-							aria-label="Move selected conversations to Trash"
-						>
-							<span className="hidden sm:inline">Trash</span>
-						</Button>
+					))}
+					{moveTargets.length > 0 && (
+						<DropdownMenu>
+							<DropdownMenu.Trigger render={<Button variant="ghost" shape="square" size="sm" icon={<FolderSimpleIcon size={16} />} aria-label="Move selected to folder" />} />
+							<DropdownMenu.Content align="start">
+								{moveTargets.map((folder) => (
+									<DropdownMenu.Item key={folder.id} onClick={() => onMove(folder.id)}>
+										{folder.name}
+									</DropdownMenu.Item>
+								))}
+							</DropdownMenu.Content>
+						</DropdownMenu>
 					)}
 					{labelControl}
+					{onMakeRule && (
+						<Button variant="ghost" size="sm" icon={<FlowArrowIcon size={16} />} onClick={onMakeRule} className="whitespace-nowrap">
+							Make a rule from this…
+						</Button>
+					)}
 					<Tooltip content="Clear selection" asChild>
-						<Button
-							variant="ghost"
-							shape="square"
-							size="sm"
-							icon={<XIcon size={16} />}
-							onClick={onClear}
-							disabled={disabled}
-							aria-label="Clear selected conversations"
-						/>
+						<Button variant="ghost" shape="square" size="sm" icon={<XIcon size={16} />} aria-label="Clear selection" onClick={onClear} className="ms-auto" />
 					</Tooltip>
-				</>
-			)}
-			{selectedCount === 0 && idleControl && (
-				<div className="ms-auto min-w-0">{idleControl}</div>
+				</div>
 			)}
 		</div>
 	);

@@ -1,506 +1,158 @@
-// Copyright (c) 2026 Cloudflare, Inc.
-// Licensed under the Apache 2.0 license found in the LICENSE file or at:
-//     https://opensource.org/licenses/Apache-2.0
-
+import { Button, Dialog, DropdownMenu, Input } from "@cloudflare/kumo";
 import {
-	Badge,
-	Button,
-	Dialog,
-	Input,
-	Tooltip,
-	useKumoToastManager,
-} from "@cloudflare/kumo";
-import {
-	AddressBookTabsIcon,
-	ArchiveIcon,
-	CalendarCheckIcon,
-	CaretLeftIcon,
-	ClockIcon,
-	FileIcon,
-	FolderIcon,
-	HourglassMediumIcon,
-	LightningIcon,
-	PaperPlaneTiltIcon,
-	PaperclipIcon,
-	PencilSimpleIcon,
-	PlusIcon,
-	TagIcon,
-	TrashIcon,
-	TrayIcon,
+	ArchiveIcon, CaretDownIcon, ClockIcon, EnvelopeSimpleIcon, FileTextIcon, FolderSimpleIcon,
+	PaperPlaneTiltIcon, PencilSimpleIcon, PlusIcon, TagIcon, TrayIcon, TrashIcon, WarningCircleIcon, XIcon,
 } from "@phosphor-icons/react";
-import { useMemo, useRef, useState } from "react";
-import { NavLink, useNavigate, useParams, useSearchParams } from "react-router";
-import { Folders, SYSTEM_FOLDER_IDS } from "shared/folders";
-import ManageLabelsDialog from "~/components/labels/ManageLabelsDialog";
-import BrandLogo from "~/components/BrandLogo";
-import SavedViewsSidebarSection from "~/components/SavedViewsSidebarSection";
-import { useOutboundAttentionCount } from "~/queries/emails";
+import { skipToken, useQuery } from "@tanstack/react-query";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Link, NavLink, useParams, useSearchParams } from "react-router";
+import { Folders, getFolderDisplayName } from "shared/folders";
+import { useCurrentActor } from "~/queries/shell";
 import { useCreateFolder, useFolders } from "~/queries/folders";
 import { useLabels } from "~/queries/labels";
-import { useMailbox } from "~/queries/mailboxes";
+import { useMailbox, useMailboxes } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
-import {
-  canonicalCollapsedCreateName,
-  CreateOperationIdentity,
-} from "~/lib/create-operation-identity";
-import { ApiError } from "~/services/api";
+import { useBrand } from "~/hooks/useBrand";
+import { mailboxPath } from "~/lib/mail-path";
+import BrandLogo from "./BrandLogo";
+import ManageLabelsDialog from "./labels/ManageLabelsDialog";
+import { Initials } from "./ui/PersonChip";
+import { Sheet, useIsPhone } from "./ui/Sheet";
+import type { Mailbox } from "~/types";
 
-const FOLDER_ICONS: Record<string, React.ReactNode> = {
-	[Folders.INBOX]: <TrayIcon size={18} weight="regular" />,
-	[Folders.SENT]: <PaperPlaneTiltIcon size={18} weight="regular" />,
-	[Folders.DRAFT]: <FileIcon size={18} weight="regular" />,
-	[Folders.OUTBOX]: <HourglassMediumIcon size={18} weight="regular" />,
-	[Folders.SNOOZED]: <ClockIcon size={18} weight="regular" />,
-	[Folders.ARCHIVE]: <ArchiveIcon size={18} weight="regular" />,
-	[Folders.TRASH]: <TrashIcon size={18} weight="regular" />,
-};
+const folders = [
+	[Folders.INBOX, TrayIcon], [Folders.SENT, PaperPlaneTiltIcon], [Folders.DRAFT, FileTextIcon],
+	[Folders.OUTBOX, TrayIcon], [Folders.ARCHIVE, ArchiveIcon], [Folders.TRASH, TrashIcon],
+	[Folders.SPAM, WarningCircleIcon],
+] as const;
 
-const SYSTEM_FOLDER_LINKS = [
-	{ id: Folders.INBOX, label: "Inbox" },
-	{ id: Folders.SENT, label: "Sent" },
-	{ id: Folders.DRAFT, label: "Drafts" },
-	{ id: Folders.OUTBOX, label: "Outbox" },
-	{ id: Folders.SNOOZED, label: "Snoozed" },
-	{ id: Folders.ARCHIVE, label: "Archive" },
-	{ id: Folders.TRASH, label: "Trash" },
-];
+const navClass = (active: boolean) => `flex min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-kumo-ring ${active ? "bg-kumo-fill font-semibold text-kumo-default" : "text-kumo-strong hover:bg-kumo-tint"}`;
 
-interface FolderLinkProps {
-	to: string;
-	icon: React.ReactNode;
-	label: string;
-	unreadCount?: number;
-	/** Deliveries that stalled or failed and need the user to act. */
-	attentionCount?: number;
-	onClick?: () => void;
-	active?: boolean;
+function NavRow({ to, name, icon, unread, attentionCount, active }: { to: string; name: string; icon: ReactNode; unread?: number; attentionCount?: number; active?: boolean }) {
+	return <NavLink to={to} className={({ isActive }) => navClass(active ?? isActive)} aria-current={active === undefined ? undefined : active ? "page" : false}>
+		<span className="shrink-0" aria-hidden="true">{icon}</span>
+		<span dir="auto" className="min-w-0 flex-1 truncate [text-align:match-parent]">{name}</span>
+		{Boolean(attentionCount) && <span className="shrink-0 rounded-full bg-kumo-danger-tint px-1.5 text-xs font-medium text-kumo-danger" aria-label={`${attentionCount} deliveries need attention`}>{attentionCount}</span>}
+		{Boolean(unread) && <span dir="ltr" className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread`}>{unread}</span>}
+	</NavLink>;
 }
 
-function FolderLink({
-	to,
-	icon,
-	label,
-	unreadCount,
-	attentionCount,
-	onClick,
-	active,
-}: FolderLinkProps) {
-	return (
-		<NavLink
-			to={to}
-			onClick={onClick}
-			className={({ isActive }) =>
-				`flex items-center gap-3 py-2 px-3 rounded-md text-sm transition-colors ${
-					(active ?? isActive)
-						? "bg-kumo-fill font-semibold text-kumo-default"
-						: "text-kumo-strong hover:bg-kumo-tint"
-				}`
-			}
-		>
-			<span className="shrink-0">{icon}</span>
-			<span className="truncate flex-1">{label}</span>
-			{attentionCount != null && attentionCount > 0 ? (
-				<Badge variant="destructive">
-					{attentionCount}
-					<span className="sr-only"> deliveries need attention</span>
-				</Badge>
-			) : (
-				unreadCount != null &&
-				unreadCount > 0 && <Badge variant="secondary">{unreadCount}</Badge>
-			)}
-		</NavLink>
-	);
+function MailboxFolders({ mailbox, expanded, single }: { mailbox: Mailbox; expanded: boolean; single: boolean }) {
+	const { folder } = useParams();
+	const [params] = useSearchParams();
+	const labelId = params.get("label_id");
+	const boxes = useFolders(mailbox.id);
+	const { data: outbox } = useQuery<{ pending: number; failed: number }>({ queryKey: ["sidebar-outbox", mailbox.id], queryFn: skipToken });
+	const labels = useLabels(expanded ? mailbox.id : undefined);
+	const [manageLabels, setManageLabels] = useState(false);
+	const [newFolder, setNewFolder] = useState(false);
+	const createFolder = useCreateFolder();
+	const [name, setName] = useState("");
+	const [operationId, setOperationId] = useState("");
+	const known = new Map(boxes.data?.map((row) => [row.id, row]));
+	const unread = known.get(Folders.INBOX)?.unreadCount;
+	const custom = (boxes.data ?? []).filter(({ id }) => !Object.values(Folders).some((folderId) => folderId === id));
+	const inFolder = folder ?? Folders.INBOX;
+	function addFolder(event: FormEvent) {
+		event.preventDefault();
+		if (!name.trim()) return;
+		createFolder.mutate({ mailboxId: mailbox.id, name: name.trim(), operationId }, { onSuccess: () => setNewFolder(false) });
+	}
+
+	return <section className="grid gap-0.5">
+		{!single && <NavRow to={mailboxPath(mailbox.id)} icon={<EnvelopeSimpleIcon size={16} />} name={mailbox.email} unread={unread} active={expanded} />}
+		{expanded && <div className={`grid gap-0.5 ${single ? "" : "ps-2"}`}>
+			{folders.map(([id, Icon]) => (id !== Folders.OUTBOX || folder === Folders.OUTBOX || Boolean(outbox && (outbox.pending || outbox.failed))) && <NavRow key={id} to={mailboxPath(mailbox.id, id)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} unread={id === Folders.OUTBOX ? undefined : known.get(id)?.unreadCount} attentionCount={id === Folders.OUTBOX ? outbox?.failed : undefined} active={folder === id && !labelId} />)}
+			{custom.map((row) => <NavRow key={row.id} to={mailboxPath(mailbox.id, row.id)} icon={<FolderSimpleIcon size={15} />} name={row.name} unread={row.unreadCount} />)}
+			{labels.data?.map((row) => <NavRow key={row.id} to={`${mailboxPath(mailbox.id, inFolder)}?${new URLSearchParams({ label_id: row.id })}`} icon={<TagIcon size={15} />} name={row.name} active={labelId === row.id} />)}
+			{boxes.isError && <Button variant="ghost" size="sm" onClick={() => void boxes.refetch()}>Retry folders</Button>}
+			<div className="flex flex-wrap gap-1">
+				<Button variant="ghost" size="sm" icon={<PlusIcon size={13} />} onClick={() => { createFolder.reset(); setName(""); setOperationId(crypto.randomUUID()); setNewFolder(true); }}>Folder</Button>
+				<Button variant="ghost" size="sm" icon={<TagIcon size={13} />} onClick={() => setManageLabels(true)}>Labels</Button>
+			</div>
+		</div>}
+		{manageLabels && <ManageLabelsDialog mailboxId={mailbox.id} open={manageLabels} onOpenChange={setManageLabels} />}
+		<Dialog.Root open={newFolder} onOpenChange={(open) => { if (!createFolder.isPending) setNewFolder(open); }}>
+			<Dialog>
+				<Dialog.Title>New Folder</Dialog.Title>
+				<form onSubmit={addFolder} className="mt-4 grid gap-3">
+					<Input label="Folder name" dir="auto" value={name} onChange={(event) => { setName(event.target.value); setOperationId(crypto.randomUUID()); createFolder.reset(); }} required />
+					{createFolder.error && <p role="alert" className="text-sm text-kumo-danger">{createFolder.error.message}</p>}
+					<div className="flex justify-end gap-2">
+						<Button type="button" variant="secondary" disabled={createFolder.isPending} onClick={() => setNewFolder(false)}>Cancel</Button>
+						<Button type="submit" variant="primary" loading={createFolder.isPending} disabled={createFolder.isPending}>Create folder</Button>
+					</div>
+				</form>
+			</Dialog>
+		</Dialog.Root>
+	</section>;
+}
+
+function AccountMenu({ email, name, admin }: { email: string; name?: string; admin: boolean }) {
+	const { quizEnabled } = useBrand();
+	const phone = useIsPhone();
+	const [open, setOpen] = useState(false);
+	const actions = [
+		{ label: "Settings", to: "/settings/account" },
+		...(admin ? [{ label: "Team", to: "/team/people" }] : []),
+		...(quizEnabled ? [{ label: "Monthly Quiz", href: admin ? "/admin/quizzes" : "/quizzes" }] : []),
+	];
+	const signOut = () => document.querySelector<HTMLFormElement>("#mail-sign-out")?.requestSubmit();
+	const identity = <><Initials name={name || email} /><span className="min-w-0 flex-1 text-start">{name && <span dir="auto" className="block truncate font-medium">{name}</span>}<span dir="ltr" className="block truncate text-xs text-kumo-subtle">{email}</span></span><CaretDownIcon size={14} className="shrink-0" aria-hidden="true" /><span className="sr-only">Account menu</span></>;
+	return <div className="shrink-0 border-t border-kumo-line p-2 pb-safe">
+		<form id="mail-sign-out" action="/logout" method="post" hidden />
+		{phone ? <>
+			<Button variant="ghost" className="w-full justify-start" onClick={() => setOpen(true)}>{identity}</Button>
+			<Sheet open={open} onOpenChange={setOpen} title="Account">
+				{actions.map(({ label, to, href }) => to ? <Link key={label} to={to} onClick={() => setOpen(false)} className={navClass(false)}>{label}</Link> : <a key={label} href={href} className={navClass(false)}>{label}</a>)}
+				<Button variant="ghost" className="w-full justify-start" onClick={signOut}>Sign out</Button>
+			</Sheet>
+		</> : <DropdownMenu>
+			<DropdownMenu.Trigger render={<Button variant="ghost" className="w-full justify-start">{identity}</Button>} />
+			<DropdownMenu.Content side="top" align="start">
+				{actions.map(({ label, to, href }) => <DropdownMenu.Item key={label} render={to ? <Link to={to} /> : <a href={href} />}>{label}</DropdownMenu.Item>)}
+				<DropdownMenu.Item onClick={signOut}>Sign out</DropdownMenu.Item>
+			</DropdownMenu.Content>
+		</DropdownMenu>}
+	</div>;
 }
 
 export default function Sidebar() {
-	const { mailboxId, folder: currentFolder } = useParams<{
-		mailboxId: string;
-		folder: string;
-	}>();
-	const [searchParams] = useSearchParams();
-	const navigate = useNavigate();
-	const {
-		data: folders = [],
-		isError: foldersError,
-		refetch: refetchFolders,
-	} = useFolders(mailboxId);
-	const {
-		data: labels = [],
-		isError: labelsError,
-		refetch: refetchLabels,
-	} = useLabels(mailboxId);
-	const createFolderMutation = useCreateFolder();
-	const toastManager = useKumoToastManager();
-	const { startCompose, closeSidebar } = useUIStore();
-	const { data: currentMailbox } = useMailbox(mailboxId);
-	const outboundAttentionCount = useOutboundAttentionCount(mailboxId);
-	const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
-	const [isManageLabelsOpen, setIsManageLabelsOpen] = useState(false);
-	const [newFolderName, setNewFolderName] = useState("");
-  const [createFolderError, setCreateFolderError] = useState("");
-  const createFolderIdentity = useRef(new CreateOperationIdentity());
-	const selectedLabelId = searchParams.get("label_id");
-
-	const customFolders = useMemo(
-		() =>
-			folders.filter(
-				(f) => !(SYSTEM_FOLDER_IDS as readonly string[]).includes(f.id),
-			),
-		[folders],
-	);
-
-	const getUnreadCount = (folderId: string) => {
-		const found = folders.find((f) => f.id === folderId);
-		return found?.unreadCount || 0;
-	};
-
-	// Reopening the dialog starts a fresh attempt, so the last one's name and
-	// error never greet the next create. The operation identity is kept: a
-	// retype of the same name still recovers an uncertain create.
-	const openCreateFolder = () => {
-		setNewFolderName("");
-		setCreateFolderError("");
-		setIsCreateFolderOpen(true);
-	};
-
-	const handleCreateFolder = (e: React.FormEvent) => {
-		e.preventDefault();
-    const folderName = canonicalCollapsedCreateName(newFolderName);
-		if (!folderName || !mailboxId) return;
-    setCreateFolderError("");
-    const operationId = createFolderIdentity.current.operationIdFor([
-      mailboxId.toLowerCase(),
-      "folder",
-      folderName,
-    ]);
-		createFolderMutation.mutate(
-      { mailboxId, name: folderName, operationId },
-			{
-        onSuccess: (result) => {
-          toastManager.add({
-            title: `${result.replayed ? "Recovered" : "Created"} ${folderName}`,
-          });
-          createFolderIdentity.current.invalidate();
-					setNewFolderName("");
-          setCreateFolderError("");
-					setIsCreateFolderOpen(false);
-				},
-				onError: (error) => {
-          const code =
-            error instanceof ApiError ? String(error.body.code ?? "") : "";
-          const message =
-            code === "creation_superseded"
-              ? "This folder was created and later renamed. It was not overwritten. Change the name to create another folder."
-              : code === "creation_unavailable"
-                ? "This folder was created and later deleted. It was not recreated. Change the name to create another folder."
-                : code === "create_idempotency_conflict"
-                  ? "This recovery no longer matches the original folder. Change the name to start a new create."
-                  : error instanceof ApiError
-                    ? error.message
-                    : "We couldn’t confirm whether the folder was created. Retry with the same name to recover it safely.";
-          setCreateFolderError(message);
-				},
-			},
-		);
-	};
-
-	const displayName = useMemo(() => {
-		if (!currentMailbox) return mailboxId?.split("@")[0] || "Mailbox";
-		// Prefer settings.fromName > name > local part of email
-		if (currentMailbox.settings?.fromName) {
-			return currentMailbox.settings.fromName;
-		}
-		if (currentMailbox.name && currentMailbox.name !== currentMailbox.email) {
-			return currentMailbox.name;
-		}
-		return currentMailbox.email.split("@")[0] || currentMailbox.name;
-	}, [currentMailbox, mailboxId]);
-
-	const handleNavClick = () => {
-		// Close mobile sidebar on navigation
-		closeSidebar();
-	};
-
-	return (
-		<aside className="h-full w-64 bg-kumo-recessed flex flex-col shrink-0 border-e border-kumo-line">
-			{/* Brand, back + identity */}
-			<div className="px-4 pt-4 pb-1">
-				<div className="mb-4 px-1">
-					<BrandLogo />
-				</div>
-				<button
-					type="button"
-					onClick={() => {
-						navigate("/mailboxes");
-						closeSidebar();
-					}}
-					className="flex items-center gap-1.5 text-kumo-subtle text-sm hover:text-kumo-default transition-colors mb-2.5 cursor-pointer bg-transparent border-0 p-0"
-				>
-					<CaretLeftIcon size={14} />
-					<span>Mailboxes</span>
-				</button>
-				<div className="px-1">
-					<div className="text-base font-semibold text-kumo-default truncate">
-						{displayName}
-					</div>
-					<div className="text-sm text-kumo-subtle truncate mt-0.5">
-						{currentMailbox?.email || mailboxId}
-					</div>
-				</div>
+	const { mailboxId } = useParams();
+	const { data: actor } = useCurrentActor();
+	const boxes = useMailboxes();
+	const own = useMailbox(actor?.mailbox);
+	const startCompose = useUIStore((store) => store.startCompose);
+	const close = useUIStore((store) => store.closeSidebar);
+	const ordered = [...(boxes.data ?? [])].sort((a, b) => Number(b.id === actor?.mailbox) - Number(a.id === actor?.mailbox) || Number(a.type === "SHARED") - Number(b.type === "SHARED"));
+	const selected = mailboxId ?? actor?.mailbox;
+	return <>
+		<div className="flex items-center justify-between gap-2 px-4 py-4">
+			<BrandLogo />
+			<Button variant="ghost" shape="square" icon={<XIcon size={17} />} aria-label="Close mail menu" onClick={close} className="md:hidden" />
+		</div>
+		<nav aria-label="Mail" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+			<div className="mb-4 flex gap-px">
+				<Button variant="primary" icon={<PencilSimpleIcon size={16} />} className="min-w-0 flex-1 justify-start rounded-e-none" disabled={!selected} onClick={() => startCompose()}>Compose</Button>
+				<DropdownMenu>
+					<DropdownMenu.Trigger render={<Button variant="primary" shape="square" icon={<CaretDownIcon size={15} />} aria-label="Compose options" className="rounded-s-none" disabled={!selected} />} />
+					<DropdownMenu.Content align="end">
+						<DropdownMenu.Item onClick={() => startCompose()}>New email</DropdownMenu.Item>
+						{selected && <DropdownMenu.Item render={<Link to={mailboxPath(selected, "bulk")} />}>Bulk send</DropdownMenu.Item>}
+					</DropdownMenu.Content>
+				</DropdownMenu>
 			</div>
-
-			{/* Compose */}
-			<div className="px-3 py-3">
-				<Button
-					variant="primary"
-					icon={<PencilSimpleIcon size={16} />}
-					onClick={() => startCompose()}
-					className="w-full"
-				>
-					Compose
-				</Button>
+			<div className="grid gap-0.5">
+				<NavRow to="/inbox" name="All Inboxes" icon={<TrayIcon size={17} />} />
+				<NavRow to="/follow-up" name="Follow Up" icon={<PaperPlaneTiltIcon size={17} />} />
+				<NavRow to="/later" name="Later" icon={<ClockIcon size={17} />} />
 			</div>
-
-			{/* Navigation */}
-			<nav className="flex-1 overflow-y-auto px-2 space-y-0.5">
-				<FolderLink
-					to={`/mailbox/${mailboxId}/today`}
-					icon={<CalendarCheckIcon size={18} weight="regular" />}
-					label="Today"
-					onClick={handleNavClick}
-				/>
-				<FolderLink
-					to={`/mailbox/${mailboxId}/people`}
-					icon={<AddressBookTabsIcon size={18} weight="regular" />}
-					label="People"
-					onClick={handleNavClick}
-				/>
-				<FolderLink
-					to={`/mailbox/${mailboxId}/attachments`}
-					icon={<PaperclipIcon size={18} weight="regular" />}
-					label="Files"
-					onClick={handleNavClick}
-				/>
-				<FolderLink
-					to={`/mailbox/${mailboxId}/automations`}
-					icon={<LightningIcon size={18} weight="regular" />}
-					label="Automations"
-					onClick={handleNavClick}
-				/>
-				<div className="my-2 border-t border-kumo-line" aria-hidden="true" />
-				{SYSTEM_FOLDER_LINKS.map((folder) => (
-					<FolderLink
-						key={folder.id}
-						to={`/mailbox/${mailboxId}/emails/${folder.id}`}
-						icon={FOLDER_ICONS[folder.id]}
-						label={folder.label}
-						unreadCount={getUnreadCount(folder.id)}
-						attentionCount={
-							folder.id === Folders.OUTBOX ? outboundAttentionCount : 0
-						}
-						active={!selectedLabelId && folder.id === currentFolder}
-						onClick={handleNavClick}
-					/>
-				))}
-
-				{/* A failed folder fetch must not read as an empty, count-free mailbox. */}
-				{foldersError && (
-					<p role="alert" className="px-3 pt-3 text-xs leading-5 text-kumo-subtle">
-						Folders didn’t load, so unread counts and your own folders are
-						missing.{" "}
-						<button
-							type="button"
-							onClick={() => void refetchFolders()}
-							className="rounded px-1 font-medium text-kumo-brand underline underline-offset-2"
-						>
-							Try again
-						</button>
-					</p>
-				)}
-
-				{/* Custom folders */}
-				{customFolders.length > 0 && (
-					<div className="pt-5">
-						<div className="flex items-center justify-between px-3 mb-1.5">
-							<span className="text-xs uppercase tracking-wider font-semibold text-kumo-subtle">
-								Folders
-							</span>
-							<Tooltip content="New folder" asChild>
-								<Button
-									variant="ghost"
-									shape="square"
-									size="sm"
-									icon={<PlusIcon size={16} />}
-									onClick={openCreateFolder}
-									aria-label="Create new folder"
-								/>
-							</Tooltip>
-						</div>
-						{customFolders.map((folder) => (
-							<FolderLink
-								key={folder.id}
-								to={`/mailbox/${mailboxId}/emails/${folder.id}`}
-								icon={<FolderIcon size={18} />}
-								label={folder.name}
-								unreadCount={folder.unreadCount}
-								active={!selectedLabelId && folder.id === currentFolder}
-								onClick={handleNavClick}
-							/>
-						))}
-					</div>
-				)}
-
-				{/* Add folder button when no custom folders */}
-				{customFolders.length === 0 && (
-					<div className="pt-5">
-						<div className="flex items-center justify-between px-3 mb-1.5">
-							<span className="text-xs uppercase tracking-wider font-semibold text-kumo-subtle">
-								Folders
-							</span>
-							<Tooltip content="New folder" asChild>
-								<Button
-									variant="ghost"
-									shape="square"
-									size="sm"
-									icon={<PlusIcon size={16} />}
-									onClick={openCreateFolder}
-									aria-label="Create new folder"
-								/>
-							</Tooltip>
-						</div>
-					</div>
-				)}
-
-				{mailboxId && (
-					<SavedViewsSidebarSection
-						mailboxId={mailboxId}
-						onNavigate={handleNavClick}
-					/>
-				)}
-
-				<div className="pt-5">
-					<div className="flex items-center justify-between px-3 mb-1.5">
-						<span className="text-xs uppercase tracking-wider font-semibold text-kumo-subtle">
-							Labels
-						</span>
-						<Tooltip content="Manage labels" asChild>
-							<Button
-								variant="ghost"
-								shape="square"
-								size="sm"
-								icon={<PlusIcon size={16} />}
-								onClick={() => setIsManageLabelsOpen(true)}
-								aria-label="Manage mailbox labels"
-							/>
-						</Tooltip>
-					</div>
-					{labels.map((label) => (
-						<FolderLink
-							key={label.id}
-							to={`/mailbox/${mailboxId}/emails/${currentFolder || Folders.INBOX}?label_id=${encodeURIComponent(label.id)}`}
-							icon={
-								<TagIcon
-									size={18}
-									weight={selectedLabelId === label.id ? "fill" : "regular"}
-								/>
-							}
-							label={label.name}
-							active={selectedLabelId === label.id}
-							onClick={handleNavClick}
-						/>
-					))}
-					{labelsError ? (
-						<p role="alert" className="px-3 py-1 text-xs leading-5 text-kumo-subtle">
-							Labels didn’t load.{" "}
-							<button
-								type="button"
-								onClick={() => void refetchLabels()}
-								className="rounded px-1 font-medium text-kumo-brand underline underline-offset-2"
-							>
-								Try again
-							</button>
-						</p>
-					) : labels.length === 0 ? (
-						<button
-							type="button"
-							className="w-full rounded-md px-3 py-2 text-start text-sm text-kumo-subtle hover:bg-kumo-tint"
-							onClick={() => setIsManageLabelsOpen(true)}
-						>
-							Create your first label
-						</button>
-					) : null}
-				</div>
-			</nav>
-
-			{mailboxId && (
-				<ManageLabelsDialog
-					mailboxId={mailboxId}
-					open={isManageLabelsOpen}
-					onOpenChange={setIsManageLabelsOpen}
-				/>
-			)}
-
-			{/* Create folder dialog */}
-			<Dialog.Root
-				open={isCreateFolderOpen}
-				onOpenChange={(open) => {
-					if (!createFolderMutation.isPending) setIsCreateFolderOpen(open);
-				}}
-			>
-				<Dialog size="sm" className="p-6">
-					<Dialog.Title className="text-base font-semibold mb-4">
-						Create folder
-					</Dialog.Title>
-					<form onSubmit={handleCreateFolder} className="space-y-4">
-						<Input
-							label="Folder name"
-							placeholder="e.g. Projects"
-							value={newFolderName}
-              onChange={(e) => {
-                const nextName = e.target.value;
-                const intentChanged =
-                  createFolderIdentity.current.invalidateIfIntentChanged([
-                    mailboxId?.toLowerCase(),
-                    "folder",
-                    canonicalCollapsedCreateName(nextName),
-                  ]);
-                if (intentChanged) setCreateFolderError("");
-                setNewFolderName(nextName);
-              }}
-							disabled={createFolderMutation.isPending}
-							required
-						/>
-            {createFolderError && (
-              <p role="alert" className="text-sm text-kumo-danger">
-                {createFolderError}
-              </p>
-            )}
-						<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-							<Dialog.Close
-								render={(props) => (
-									<Button
-										{...props}
-										variant="secondary"
-										disabled={createFolderMutation.isPending}
-										className="w-full sm:w-auto"
-									>
-										Cancel
-									</Button>
-								)}
-							/>
-							<Button
-								type="submit"
-								variant="primary"
-								disabled={!newFolderName.trim() || createFolderMutation.isPending}
-								loading={createFolderMutation.isPending}
-								className="w-full sm:w-auto"
-							>
-								{createFolderMutation.isPending ? "Creating" : "Create"}
-							</Button>
-						</div>
-					</form>
-				</Dialog>
-			</Dialog.Root>
-		</aside>
-	);
+			<div className="mt-4 grid gap-1 border-t border-kumo-line pt-3">
+				{ordered.length > 1 && <h2 className="px-2.5 pb-1 text-xs font-semibold text-kumo-subtle">Mailboxes</h2>}
+				{boxes.isError && <Button variant="ghost" size="sm" onClick={() => void boxes.refetch()}>Retry mailboxes</Button>}
+				{ordered.map((box) => <MailboxFolders key={box.id} mailbox={box} expanded={ordered.length === 1 || selected === box.id} single={ordered.length === 1} />)}
+			</div>
+		</nav>
+		{actor && <AccountMenu email={actor.email} name={own.data?.settings?.fromName} admin={actor.role === "ADMIN"} />}
+	</>;
 }

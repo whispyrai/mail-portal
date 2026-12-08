@@ -15,9 +15,9 @@ test("Snooze reply wake is authoritative, bounded, durable, and alarm-safe", () 
 	assert.match(source, /INSERT INTO snooze_reply_wake_queue/);
 	assert.match(source, /LIMIT 100/);
 	assert.match(source, /#processReplyWakeBatch\(\)/);
-	assert.match(source, /#processDueSnoozeBatch\(alarmNow\)/);
+	assert.match(source, /#processDueSnoozeBatch\(now\)/);
 	assert.match(source, /failed to schedule Snooze reply wake alarm/);
-	assert.match(source, /failed to re-arm Snooze during read self-heal/);
+	assert.match(source, /failed to settle Later during read self-heal/);
 	assert.match(source, /finalizeCommittedSnooze/);
 });
 

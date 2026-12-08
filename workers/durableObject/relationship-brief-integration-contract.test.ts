@@ -16,7 +16,7 @@ test("Durable Object evidence drives People replay/building before exposing AI e
 	);
 	assert.match(
 		durableObject,
-		/claimRelationshipBriefGeneration[\s\S]*?claimTodayBriefGeneration\([\s\S]*?ownerUserId/,
+		/claimRelationshipBriefGeneration[\s\S]*?#claimBriefGeneration\([\s\S]*?ownerUserId/,
 	);
 	assert.match(worker, /requireMailbox[\s\S]*?app\.route\("\/", relationshipBriefRoutes\)/);
 });

@@ -69,7 +69,10 @@ export function mergeGeneralMailboxSettings(
 	requested: Record<string, unknown>,
 ): Record<string, unknown> {
 	const { signature: _dedicatedSignature, ...generalUpdates } = requested;
-	return { ...current, ...generalUpdates };
+	// Forwarding and auto-reply were never honoured; a save drops them from the stored document.
+	const settings = { ...current, ...generalUpdates };
+	const { forwarding: _forwarding, autoReply: _autoReply, ...kept } = settings;
+	return kept;
 }
 
 export async function updateMailboxSettings(

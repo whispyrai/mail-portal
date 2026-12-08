@@ -164,6 +164,7 @@ export class EmailMCP extends McpAgent<Env, unknown, McpProps> {
 			const user = await getUserById(env, props.userId);
 			if (
 				!user ||
+				user.role !== "ADMIN" ||
 				user.is_active !== 1 ||
 				!mcpCredentialVersionMatches(props, user)
 			) {
@@ -178,6 +179,7 @@ export class EmailMCP extends McpAgent<Env, unknown, McpProps> {
 			const props = this.props;
 			return Boolean(
 				props?.userId &&
+					!(await verifyLiveIdentity()) &&
 					(await hasExactLiveMailboxAccess(
 						env,
 						mailboxId,

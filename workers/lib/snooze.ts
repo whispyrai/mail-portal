@@ -83,23 +83,14 @@ export interface SnoozedWakeRow {
 	wakeAt: string;
 }
 
-export function planDueSnoozeWake(
-	rows: SnoozedWakeRow[],
-	now: number,
-	folderExists: (folderId: string) => boolean,
-) {
+/** Due mail comes back to the Inbox, wherever it was put Later from. */
+export function planDueSnoozeWake(rows: SnoozedWakeRow[], now: number) {
 	const wake: Array<{ id: string; folderId: string }> = [];
 	let nextWakeAt: number | null = null;
 	for (const row of rows.slice(0, MAX_SNOOZE_TARGETS)) {
 		const timestamp = Date.parse(row.wakeAt);
 		if (!Number.isFinite(timestamp) || timestamp <= now) {
-			wake.push({
-				id: row.id,
-				folderId: resolveUnsnoozeFolder(
-					row.sourceFolderId,
-					Boolean(row.sourceFolderId && folderExists(row.sourceFolderId)),
-				),
-			});
+			wake.push({ id: row.id, folderId: Folders.INBOX });
 			continue;
 		}
 		nextWakeAt = nextWakeAt === null ? timestamp : Math.min(nextWakeAt, timestamp);

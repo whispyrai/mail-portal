@@ -409,3 +409,33 @@ test("production runtime sends the normalized request shape accepted by the DO R
 	assert.deepEqual(received, normalized);
 	assert.equal(receivedMailbox, "team@example.com");
 });
+
+test("the runtime reads parsed Workers AI JSON and keeps a worst-case inbox prompt under 8.1 KB", async () => {
+	const huge = structuredClone(snapshot);
+	const template = huge.candidates[0]!;
+	huge.candidates = Array.from({ length: 25 }, (_, i) => ({
+		...template,
+		candidateId: `email-${i}`, emailId: `email-${i}`,
+		subject: "<>& مرحباً".repeat(200),
+		messages: Array.from({ length: 4 }, (_, j) => ({
+			...template.messages[0]!, id: `mail-${i}-${j}`, text: "<>& مرحباً".repeat(250),
+		})),
+	}));
+	huge.visibleEmailIds = huge.candidates.map((row) => row.emailId);
+	const env = { AI: { async run(_model: string, input: unknown) {
+		const bytes = new TextEncoder().encode(JSON.stringify(input)).length;
+		assert.ok(bytes < 8100, `Prompt has ${bytes} bytes`);
+		return { response: { suggestions: [{
+			candidateId: "email-0", action: "archive", explanation: "The issue is resolved.", messageIds: ["mail-0-3"],
+		}] }, usage: { prompt_tokens: 1200, completion_tokens: 80 } };
+	} } } as Env;
+	const runtime = createInboxTriageSuggestionRuntime(env, { ...request, stub: {} });
+	const { deps } = dependencies({ runModel: runtime.runModel });
+	deps.readProjection = async () => ({ state: "ready", snapshot: huge });
+	const result = await runInboxTriageSuggestions(deps, {
+		...request,
+		request: { ...request.request, visibleEmailIds: huge.visibleEmailIds },
+	});
+	assert.equal(result.state, "generated");
+	assert.equal("result" in result && result.result.suggestions[0]?.messageIds[0], "mail-0-3");
+});

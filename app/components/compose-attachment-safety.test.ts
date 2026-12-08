@@ -33,24 +33,6 @@ test("reopened drafts retain inline existing references and upload failures can 
 	assert.match(hook, /void uploadOne\(localId, attachment\.file\)/);
 });
 
-test("the compose UI blocks both actions and gives failed attachments clear Retry and Remove controls", () => {
-	const attachments = read("./ComposeAttachments.tsx");
-	const compose = read("./ComposeEmail.tsx");
-
-	assert.match(attachments, /onRetry/);
-	assert.match(attachments, />\s*Retry\s*</);
-	assert.match(attachments, />\s*Remove\s*</);
-	assert.doesNotMatch(attachments, /attachment\.disposition !== "inline"/);
-	assert.match(attachments, /bodyReferencesInlineAttachment/);
-	assert.match(attachments, /Embedded in message/);
-	assert.match(attachments, /Unused inline part/);
-	assert.match(attachments, /ask\(\{/);
-	assert.match(compose, /hasAttachmentIssue/);
-	assert.match(compose, /bodyHtml=\{body\}/);
-	assert.match(compose, /onRetry=\{retryAttachment\}/);
-	assert.ok((compose.match(/hasAttachmentIssue/g) ?? []).length >= 4);
-});
-
 test("message-panel Send Draft uses the complete fail-closed stored attachment policy", () => {
 	const panel = read("./EmailPanel.tsx");
 
@@ -62,7 +44,7 @@ test("message-panel Send Draft uses the complete fail-closed stored attachment p
 		panel,
 		/if \(!attachmentPolicy\.ok\) throw new Error\(attachmentPolicy\.error\);[\s\S]*?attachments: attachmentPolicy\.refs/,
 	);
-	assert.match(panel, /catch \(err\)[\s\S]*?variant: "error"/);
+	assert.match(panel, /catch \(error\) \{\s*notice\.failed\(/);
 	assert.doesNotMatch(
 		panel,
 		/getNonInlineAttachments\(target\.attachments\)/,

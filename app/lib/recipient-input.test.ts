@@ -15,6 +15,10 @@ import {
 	replyRecipientFields,
 	splitFinishedRecipients,
 	storedHeaderValues,
+	isNoReplyAddress,
+	recipientName,
+	rememberHeaderNames,
+	rememberRecipientName,
 } from "./recipient-input.ts";
 
 const mailbox = "team@example.com";
@@ -287,4 +291,23 @@ test("keyboard actions navigate, accept with Enter or Tab, close, and preserve a
 	assert.deepEqual(nextRecipientComboboxAction("Escape", -1, 0, false), { kind: "ignored" });
 	assert.deepEqual(nextRecipientComboboxAction("Enter", -1, 3), { kind: "ignored" });
 	assert.deepEqual(nextRecipientComboboxAction("x", 1, 3), { kind: "ignored" });
+});
+
+test("no-reply addresses are never suggested; real people are", () => {
+	const suggestion = (address: string) => ({ address, sentCount: 1, receivedCount: 1, lastSentAt: null, lastReceivedAt: null });
+	const offered = filterRecipientSuggestions(
+		["noreply@meta.com", "no-reply@stripe.com", "do-not-reply@bank.eg", "mailer-daemon@x.com", "salma@partner.example", "noreen@partner.example"].map(suggestion),
+		{ to: "", cc: "", bcc: "", mailboxAddress: "team@example.com" },
+	);
+	assert.deepEqual(offered.map((entry) => entry.address), ["salma@partner.example", "noreen@partner.example"]);
+	assert.equal(isNoReplyAddress("No.Reply+billing@stripe.com"), true);
+});
+
+test("a chip names the person once any header or sender has named them", () => {
+	rememberHeaderNames('"Adel, Salma" <salma@partner.example>, Youssef Ali <youssef@team.example>, plain@x.com');
+	rememberRecipientName("noha@team.example", "نهى سامي");
+	assert.equal(recipientName("SALMA@partner.example"), "Adel, Salma");
+	assert.equal(recipientName("youssef@team.example"), "Youssef Ali");
+	assert.equal(recipientName("noha@team.example"), "نهى سامي");
+	assert.equal(recipientName("plain@x.com"), null);
 });

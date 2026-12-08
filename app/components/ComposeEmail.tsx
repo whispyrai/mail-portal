@@ -2,24 +2,15 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { Banner, Button, Dialog, DropdownMenu, Input, Tooltip } from "@cloudflare/kumo";
-import {
-  CalendarBlankIcon,
-  CaretDownIcon,
-  ClockIcon,
-  FloppyDiskIcon,
-  PaperPlaneTiltIcon,
-  SparkleIcon,
-  XIcon,
-} from "@phosphor-icons/react";
+import { Banner, Button, Dialog, Input, Tooltip } from "@cloudflare/kumo";
+import { TrashIcon, XIcon } from "@phosphor-icons/react";
+import type { Editor } from "@tiptap/react";
 import {
   type ClipboardEvent as ReactClipboardEvent,
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
-  lazy,
-  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -29,43 +20,32 @@ import { createPortal } from "react-dom";
 import { useBlocker, useParams } from "react-router";
 import { useComposeForm } from "~/hooks/useComposeForm";
 import { useUIStore } from "~/hooks/useUIStore";
-import LazyLoadBoundary from "~/components/LazyLoadBoundary";
-import {
-  earliestScheduleTime,
-  formatScheduledTime,
-  getSendLaterPresets,
-  validateScheduledDate,
-} from "~/lib/send-later";
-import {
-  planComposeShortcut,
-  type ComposeShortcutOrigin,
-} from "~/lib/compose-shortcuts";
-import {
-  composeSurface,
-  INLINE_COMPOSE_HOST_ID,
-  type ComposeSurface,
-} from "~/lib/compose-surface";
-import {
-  consumeComposeFileTransfer,
-  transferContainsFiles,
-} from "~/lib/compose-file-transfer";
+import { planComposeShortcut, type ComposeShortcutOrigin } from "~/lib/compose-shortcuts";
+import { composeSurface, INLINE_COMPOSE_HOST_ID, type ComposeSurface } from "~/lib/compose-surface";
+import { consumeComposeFileTransfer, transferContainsFiles } from "~/lib/compose-file-transfer";
 import {
   mergeRecipients,
+  recipientName,
+  rememberHeaderNames,
+  rememberRecipientName,
   replyRecipientFields,
   serializeRecipients,
 } from "~/lib/recipient-input";
-import {
-  normalizedAddress,
-  parseRecipientText,
-} from "../../shared/recipient-addresses";
+import type { AiDraftRequest } from "~/queries/ai";
+import { useMailboxes } from "~/queries/mailboxes";
+import { useReportPresence } from "~/queries/presence";
+import { normalizedAddress, parseRecipientText } from "../../shared/recipient-addresses";
 import RichTextEditor from "./RichTextEditor";
-import ComposeAttachments from "./ComposeAttachments";
+import ComposeAttachments, { AttachButton } from "./ComposeAttachments";
 import RecipientCombobox from "./RecipientCombobox";
-import { DateTimePicker } from "./ui/DateTimePicker";
+import ComposeAi from "./compose/ComposeAi";
+import SendButton from "./compose/SendButton";
+import { ReplyingNow, WhoGetsIt } from "./compose/WhoGetsIt";
+import { Select } from "./ui/Select";
 
 /**
- * The frame around the compose form: a centered dialog, or a card that sits at
- * the end of a thread. Only the frame differs between the two surfaces.
+ * The frame around the compose form: a panel docked at the bottom end for new mail (full screen under the app bar on a
+ * phone), or a card at the end of the conversation it answers. Only the frame differs between the two.
  */
 function ComposeChrome({
   variant,
@@ -91,49 +71,32 @@ function ComposeChrome({
   children: ReactNode;
 }) {
   const header = (
-    <div className="flex shrink-0 items-center justify-between gap-3 border-b border-kumo-line px-4 py-3 sm:px-6 sm:py-4">
-      <div className="min-w-0">
-        {variant === "inline" ? (
-          <h2 className="truncate text-base font-semibold text-kumo-default">
-            {title}
-          </h2>
-        ) : (
-          <Dialog.Title className="text-lg font-semibold text-kumo-default">
-            {title}
-          </Dialog.Title>
-        )}
-        <div
-          role="status"
-          aria-live="polite"
-          className={`mt-0.5 text-xs ${
-            status === "Save failed"
-              ? "font-semibold text-kumo-danger"
-              : "text-kumo-subtle"
-          }`}
-        >
-          {status}
-        </div>
-      </div>
-      <Button
-        variant="ghost"
-        shape="square"
-        size="sm"
-        icon={<XIcon size={18} />}
-        onClick={onRequestClose}
-        disabled={closeDisabled}
-        aria-label="Close compose"
-      />
+    <div className={`flex shrink-0 items-center gap-2 ${variant === "inline" ? "px-4 pt-3 sm:px-6" : "border-b border-kumo-line px-4 py-2.5"}`}>
+      <h2 className="truncate text-sm font-semibold text-kumo-default">{title}</h2>
+      <span
+        role="status"
+        aria-live="polite"
+        className={`min-w-0 flex-1 truncate text-xs ${status === "Save failed" ? "font-semibold text-kumo-danger" : "text-kumo-subtle"}`}
+      >
+        {status}
+      </span>
+      <Tooltip content="Close (Esc)" asChild>
+        <Button
+          variant="ghost"
+          shape="square"
+          size="sm"
+          icon={<XIcon size={18} />}
+          onClick={onRequestClose}
+          disabled={closeDisabled}
+          aria-label="Close compose"
+        />
+      </Tooltip>
     </div>
   );
 
   if (variant === "inline" && inlineHost) {
     return createPortal(
-      <section
-        ref={surfaceRef}
-        aria-label={title}
-        onKeyDown={onKeyDown}
-        className="border-t-2 border-kumo-brand/40 bg-kumo-base"
-      >
+      <section ref={surfaceRef} aria-label={title} onKeyDown={onKeyDown} className="border-t border-kumo-line bg-kumo-base">
         {header}
         {children}
       </section>,
@@ -141,40 +104,30 @@ function ComposeChrome({
     );
   }
 
+  if (!open) return null;
   return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen && !closeDisabled) onRequestClose();
+    <section
+      ref={surfaceRef}
+      aria-label={title}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.defaultPrevented && !closeDisabled) onRequestClose();
+        onKeyDown(event);
       }}
+      className="fixed inset-x-0 top-14 bottom-0 flex min-w-0 flex-col overflow-hidden bg-kumo-base shadow-xl sm:inset-x-auto sm:top-auto sm:end-4 sm:h-[min(40rem,calc(100dvh-5rem))] sm:w-[min(38rem,calc(100vw-2rem))] sm:rounded-t-lg sm:border sm:border-b-0 sm:border-kumo-line"
     >
-      <Dialog
-        size="lg"
-        className="flex min-w-0 max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] flex-col overflow-hidden p-0 sm:min-w-[32rem] sm:w-[min(820px,94vw)]"
-      >
-        {header}
-        {children}
-      </Dialog>
-    </Dialog.Root>
+      {header}
+      {children}
+    </section>
   );
 }
 
-/**
- * The composer. One form with two chromes: a centered modal for new mail and
- * draft edits, and an inline card that answers a thread without covering it.
- * Driven by the shared `isComposing` UI state, so the Compose button, the thread
- * toolbar, and the AI-draft flow all open the same form.
- *
- * This is the only mounted composer either way: the inline chrome is rendered
- * into the open thread through a portal, so `useComposeForm` stays the single
- * owner of the draft and the editor is only ever loaded through one module path.
- */
-export default function ComposeEmail() {
-  const { mailboxId, folder } = useParams<{
+export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxId?: string } = {}) {
+  const { mailboxId: routeMailboxId, folder } = useParams<{
     mailboxId: string;
     folder: string;
   }>();
 
+  const mailboxId = routeMailboxId ?? defaultMailboxId;
   const {
     isComposing,
     composeOptions,
@@ -184,7 +137,7 @@ export default function ComposeEmail() {
     cancelQueuedCompose,
   } = useUIStore();
   // The inline chrome needs a thread to live in. If that host is not on screen
-  // (panel still loading, no thread open) the modal is the truthful fallback.
+  // (panel still loading, no thread open) the docked panel is the truthful fallback.
   const [inlineHost, setInlineHost] = useState<HTMLElement | null>(null);
   const wantsInline = composeSurface(composeOptions, selectedEmailId) === "inline";
   useEffect(() => {
@@ -194,39 +147,12 @@ export default function ComposeEmail() {
   }, [wantsInline, composeOptions]);
   const isInline = wantsInline && inlineHost !== null;
   const variant: ComposeSurface = isInline ? "inline" : "modal";
-  const [showAiPrompt, setShowAiPrompt] = useState(false);
-  const [aiActivityLabel, setAiActivityLabel] = useState("");
-  const [aiPanelRetryKey, setAiPanelRetryKey] = useState(0);
-  const ComposeAiAssistant = useMemo(
-    () => lazy(() => import("./ComposeAiAssistant")),
-    [aiPanelRetryKey],
-  );
-  const [scheduledFor, setScheduledFor] = useState<string | null>(null);
-  const [showCustomSchedule, setShowCustomSchedule] = useState(false);
-  const [customScheduleValue, setCustomScheduleValue] = useState(() => new Date());
-  const [customScheduleError, setCustomScheduleError] = useState<string | null>(
-    null,
-  );
-  const [customScheduleReference, setCustomScheduleReference] = useState(
-    () => new Date(),
-  );
-  const isNewCompose =
-    composeOptions.mode === "new" && !composeOptions.draftEmail;
-  // An AI-drafted reply arrives as an unsaved draft; the assistant stays
-  // available for it, and closes only once a stored draft is being edited.
-  const isReplyCompose =
-    !composeOptions.draftEmail?.id &&
-    Boolean(composeOptions.originalEmail?.id) &&
-    (composeOptions.mode === "reply" || composeOptions.mode === "reply-all");
-  const isAiComposeEligible = isNewCompose || isReplyCompose;
-  // Replying starts in the message, above the quote. Everything else starts at
-  // the recipient the writer still has to choose or confirm.
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const isNewCompose = composeOptions.mode === "new" && !composeOptions.draftEmail;
+  // Replying starts in the message. Everything else starts at the recipient
+  // the writer still has to choose or confirm.
   const focusesBody =
     composeOptions.mode === "reply" || composeOptions.mode === "reply-all";
-  const sendLaterPresets = getSendLaterPresets();
-  const scheduledLabel = scheduledFor
-    ? formatScheduledTime(new Date(scheduledFor))
-    : null;
 
   const {
     to,
@@ -243,11 +169,11 @@ export default function ComposeEmail() {
     canInsertSignature,
     insertSignature,
     error,
-    isSavingDraft,
     isSending,
     formTitle,
     handleSaveDraft,
     handleSend,
+    sendLater,
     isMissingAttachmentWarningOpen,
     confirmMissingAttachment,
     cancelMissingAttachment,
@@ -259,11 +185,12 @@ export default function ComposeEmail() {
     discardAndClose,
     discardLocalAndClose,
     isResolvingClose,
+    isSavingDraft,
     draftStatusLabel,
     hasPersistedDraft,
     hasUnconfirmedWork,
-    mailboxChanged,
     originMailboxId,
+    changeFrom,
     attachments,
     addFiles,
     addInlineImages,
@@ -274,14 +201,38 @@ export default function ComposeEmail() {
     hasAttachmentIssue,
   } = useComposeForm(mailboxId, folder);
   const recipientValues = useMemo(() => ({ to, cc, bcc }), [to, cc, bcc]);
+  const original = composeOptions.originalEmail ?? null;
+  const conversationId = original?.conversation_id ?? original?.thread_id ?? null;
+
+  // Chips and the "who gets it" line name people the conversation already names.
+  useMemo(() => {
+    if (!original) return;
+    rememberRecipientName(original.sender, original.sender_name);
+    rememberHeaderNames(original.recipient);
+    rememberHeaderNames(original.cc);
+    const addresses = (original.participants ?? "").split(",");
+    const names = (original.participant_names ?? "").split(",");
+    addresses.forEach((address, index) => rememberRecipientName(address.trim(), names[index]));
+  }, [original]);
+
+  // Sending as another mailbox: offered for new mail when the person can send as more than one.
+  const { data: mailboxes = [] } = useMailboxes();
+  const fromOptions = useMemo(
+    () => mailboxes.map((mailbox) => ({ value: mailbox.id, label: mailbox.name || mailbox.email, detail: mailbox.email })),
+    [mailboxes],
+  );
+  const showsFrom = isNewCompose && fromOptions.length > 1;
+
   // Cc and Bcc open on demand. A field that holds anyone is always shown, so
-  // no recipient is ever hidden, and it stays open once it has held someone so
-  // it never vanishes from under the writer who empties it.
+  // no recipient is ever hidden, and it stays open once it has held someone.
   const [openedCc, setOpenedCc] = useState(false);
   const [openedBcc, setOpenedBcc] = useState(false);
+  // A reply's recipients read as one line until the writer asks to change them.
+  const [editingRecipients, setEditingRecipients] = useState(false);
   useEffect(() => {
     setOpenedCc(false);
     setOpenedBcc(false);
+    setEditingRecipients(false);
   }, [composeOptions]);
   useEffect(() => {
     if (cc.trim()) setOpenedCc(true);
@@ -291,6 +242,12 @@ export default function ComposeEmail() {
   }, [bcc]);
   const showCc = openedCc || Boolean(cc.trim());
   const showBcc = openedBcc || Boolean(bcc.trim());
+  const showRecipientFields =
+    !isInline ||
+    editingRecipients ||
+    composeOptions.mode === "forward" ||
+    Boolean(composeOptions.highlightRecipient) ||
+    !to.trim();
   const revealRecipientField = (field: "cc" | "bcc") => {
     if (field === "cc") setOpenedCc(true);
     else setOpenedBcc(true);
@@ -302,62 +259,32 @@ export default function ComposeEmail() {
   // A plain reply on a conversation with other people offers to bring them
   // all in, so choosing Reply first is never a dead end.
   const replyAllOffer = useMemo(() => {
-    const original = composeOptions.originalEmail;
     if (composeOptions.mode !== "reply" || !original || !originMailboxId) {
       return null;
     }
-    const reply = replyRecipientFields({
-      original,
-      mailboxAddress: originMailboxId,
-      all: false,
-    });
-    const everyone = replyRecipientFields({
-      original,
-      mailboxAddress: originMailboxId,
-      all: true,
-    });
-    const replyAddresses = new Set(
-      parseRecipientText(reply.to).map(normalizedAddress),
-    );
+    const reply = replyRecipientFields({ original, mailboxAddress: originMailboxId, all: false });
+    const everyone = replyRecipientFields({ original, mailboxAddress: originMailboxId, all: true });
+    const replyAddresses = new Set(parseRecipientText(reply.to).map(normalizedAddress));
     const others = [
       ...parseRecipientText(everyone.to),
       ...parseRecipientText(everyone.cc),
     ].filter((address) => !replyAddresses.has(normalizedAddress(address)));
-    if (others.length === 0) return null;
-    const present = new Set(
-      parseRecipientText(`${to}, ${cc}, ${bcc}`).map(normalizedAddress),
-    );
-    return {
-      everyone,
-      missing: others.filter(
-        (address) => !present.has(normalizedAddress(address)),
-      ),
-    };
-  }, [bcc, cc, composeOptions, originMailboxId, to]);
+    const present = new Set(parseRecipientText(`${to}, ${cc}, ${bcc}`).map(normalizedAddress));
+    const missing = others.filter((address) => !present.has(normalizedAddress(address)));
+    return missing.length > 0 ? { everyone, missing } : null;
+  }, [bcc, cc, composeOptions.mode, original, originMailboxId, to]);
   const addEveryoneOnThread = () => {
     if (!replyAllOffer) return;
-    const nextTo = mergeRecipients(
-      parseRecipientText(to),
-      parseRecipientText(replyAllOffer.everyone.to),
-    );
+    const nextTo = mergeRecipients(parseRecipientText(to), parseRecipientText(replyAllOffer.everyone.to));
     const nextCc = mergeRecipients(
       nextTo,
-      mergeRecipients(
-        parseRecipientText(cc),
-        parseRecipientText(replyAllOffer.everyone.cc),
-      ),
+      mergeRecipients(parseRecipientText(cc), parseRecipientText(replyAllOffer.everyone.cc)),
     ).slice(nextTo.length);
     setTo(serializeRecipients(nextTo));
     setCc(serializeRecipients(nextCc));
   };
-  const title =
-    replyAllOffer && replyAllOffer.missing.length === 0 && !composeOptions.draftEmail
-      ? "Reply All"
-      : formTitle;
-  const focusBody = () =>
-    composeFormRef.current
-      ?.querySelector<HTMLElement>('[contenteditable="true"]')
-      ?.focus();
+  const title = formTitle;
+  const focusBody = () => editor?.commands.focus("start");
   const navigationBlocker = useBlocker(isComposing && hasUnconfirmedWork);
   const handledBlockedNavigationRef = useRef(false);
   const handledQueuedComposeRef = useRef(false);
@@ -365,34 +292,21 @@ export default function ComposeEmail() {
   const inlineSurfaceRef = useRef<HTMLElement>(null);
   const fileDragDepthRef = useRef(0);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const sendBlocked = isSending || isResolvingClose || isUploading || hasAttachmentIssue;
   const sendButtonLabel = isSending
-    ? scheduledFor
-      ? "Scheduling…"
-      : "Sending…"
+    ? "Sending…"
     : isUploading
       ? "Uploading…"
       : hasAttachmentIssue
         ? "Fix attachments"
-        : scheduledFor
-          ? "Schedule"
-          : "Send";
-
-  useEffect(() => {
-    if (!isComposing) return;
-    setScheduledFor(null);
-    setShowCustomSchedule(false);
-    setCustomScheduleError(null);
-  }, [composeOptions, isComposing]);
+        : "Send";
 
   useEffect(() => {
     if (navigationBlocker.state === "unblocked") {
       handledBlockedNavigationRef.current = false;
       return;
     }
-    if (
-      navigationBlocker.state === "blocked" &&
-      !handledBlockedNavigationRef.current
-    ) {
+    if (navigationBlocker.state === "blocked" && !handledBlockedNavigationRef.current) {
       handledBlockedNavigationRef.current = true;
       void requestClose(() => navigationBlocker.proceed());
     }
@@ -401,7 +315,7 @@ export default function ComposeEmail() {
   // The inline composer opens below the last message, so bring it into view.
   useEffect(() => {
     if (!isInline) return;
-    inlineSurfaceRef.current?.scrollIntoView({ block: "start" });
+    inlineSurfaceRef.current?.scrollIntoView({ block: "nearest" });
   }, [isInline]);
 
   // A compose request made while this composer holds unsaved work waits here
@@ -421,17 +335,9 @@ export default function ComposeEmail() {
       const target = event.target instanceof Element ? event.target : null;
       let origin: ComposeShortcutOrigin = "outside";
       if (target && composeFormRef.current?.contains(target)) {
-        if (target.closest('[data-compose-shortcut-surface="ai-panel"]')) {
-          origin = "ai-panel";
-        } else if (
-          target.closest(
-            '[data-compose-shortcut-surface="nested-overlay"], [role="menu"], [role="listbox"]',
-          )
-        ) {
-          origin = "nested-overlay";
-        } else {
-          origin = "primary";
-        }
+        origin = target.closest('[data-compose-shortcut-surface="nested-overlay"], [role="menu"], [role="listbox"]')
+          ? "nested-overlay"
+          : "primary";
       }
       const action = planComposeShortcut({
         key: event.key,
@@ -444,31 +350,16 @@ export default function ComposeEmail() {
         composeActive: isComposing,
         defaultPrevented: event.defaultPrevented,
         origin,
-        hasBlockingState: Boolean(
-          closePrompt ||
-          showCustomSchedule ||
-          isMissingAttachmentWarningOpen ||
-          isResolvingClose,
-        ),
+        hasBlockingState: Boolean(closePrompt || isMissingAttachmentWarningOpen || isResolvingClose),
       });
       if (action === "ignore" || action === "ai-generate") return;
       event.preventDefault();
-      if (action === "submit") {
-        composeFormRef.current?.requestSubmit();
-      } else if (action === "save") {
-        void handleSaveDraft();
-      }
+      if (action === "submit") composeFormRef.current?.requestSubmit();
+      else if (action === "save") void handleSaveDraft();
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [
-    closePrompt,
-    handleSaveDraft,
-    isComposing,
-    isMissingAttachmentWarningOpen,
-    isResolvingClose,
-    showCustomSchedule,
-  ]);
+  }, [closePrompt, handleSaveDraft, isComposing, isMissingAttachmentWarningOpen, isResolvingClose]);
 
   const handleKeepEditing = () => {
     keepEditing();
@@ -476,39 +367,13 @@ export default function ComposeEmail() {
     if (navigationBlocker.state === "blocked") navigationBlocker.reset();
   };
 
-  // The modal gets Escape from its dialog; the inline card owns its own. Nested
-  // overlays (combobox, menus) mark the event handled before it reaches here.
+  // The docked panel takes Escape on its section; the inline card owns its own.
+  // Nested overlays (combobox, menus) mark the event handled before it reaches here.
   const handleInlineKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (!isInline || event.key !== "Escape" || event.defaultPrevented) return;
     if (isSending || isResolvingClose) return;
     event.preventDefault();
     void requestClose();
-  };
-
-  const choosePreset = (date: Date) => {
-    setScheduledFor(date.toISOString());
-    setCustomScheduleError(null);
-  };
-
-  const openCustomSchedule = () => {
-    const now = new Date();
-    setCustomScheduleReference(now);
-    setCustomScheduleValue(
-      scheduledFor ? new Date(scheduledFor) : earliestScheduleTime(now),
-    );
-    setCustomScheduleError(null);
-    setShowCustomSchedule(true);
-  };
-
-  const applyCustomSchedule = () => {
-    const result = validateScheduledDate(customScheduleValue);
-    if (!result.ok) {
-      setCustomScheduleError(result.error);
-      return;
-    }
-    setScheduledFor(result.date.toISOString());
-    setCustomScheduleError(null);
-    setShowCustomSchedule(false);
   };
 
   const fileTransfersDisabled = isSending || isResolvingClose;
@@ -521,10 +386,7 @@ export default function ComposeEmail() {
   };
 
   const handleOuterPaste = (event: ReactClipboardEvent<HTMLFormElement>) => {
-    consumeComposeFileTransfer(
-      event,
-      fileTransfersDisabled ? () => {} : acceptTransferredFiles,
-    );
+    consumeComposeFileTransfer(event, fileTransfersDisabled ? () => {} : acceptTransferredFiles);
   };
 
   const handleOuterDragEnter = (event: ReactDragEvent<HTMLFormElement>) => {
@@ -550,11 +412,36 @@ export default function ComposeEmail() {
   const handleOuterDrop = (event: ReactDragEvent<HTMLFormElement>) => {
     fileDragDepthRef.current = 0;
     setIsDraggingFiles(false);
-    consumeComposeFileTransfer(
-      event,
-      fileTransfersDisabled ? () => {} : acceptTransferredFiles,
-    );
+    consumeComposeFileTransfer(event, fileTransfersDisabled ? () => {} : acceptTransferredFiles);
   };
+
+  const aiRequest = useMemo(() => {
+    if (composeOptions.mode === "new") {
+      return (prompt: string): AiDraftRequest => ({ kind: "new", prompt, recipient: parseRecipientText(to)[0] });
+    }
+    if ((composeOptions.mode === "reply" || composeOptions.mode === "reply-all") && conversationId) {
+      const kind = composeOptions.aiDraft ?? "reply";
+      return (): AiDraftRequest => ({ kind, conversationId });
+    }
+    return null;
+  }, [composeOptions.aiDraft, composeOptions.mode, conversationId, to]);
+
+  const recipientField = (field: "to" | "cc" | "bcc", end?: ReactNode) => (
+    <RecipientCombobox
+      id={`compose-${field}`}
+      label={field === "to" ? "To" : field === "cc" ? "Cc" : "Bcc"}
+      field={field}
+      mailboxId={originMailboxId ?? ""}
+      recipients={recipientValues}
+      placeholder={field === "to" ? "Add recipients" : field === "cc" ? "Add Cc recipients" : "Add Bcc recipients"}
+      value={recipientValues[field]}
+      autoFocus={field === "to" && !focusesBody && !composeOptions.highlightRecipient}
+      onChange={field === "to" ? setTo : field === "cc" ? setCc : setBcc}
+      highlight={composeOptions.highlightRecipient}
+      required={field === "to"}
+      end={end}
+    />
+  );
 
   return (
     <>
@@ -569,422 +456,186 @@ export default function ComposeEmail() {
         surfaceRef={inlineSurfaceRef}
         onKeyDown={handleInlineKeyDown}
       >
-          <form
-            ref={composeFormRef}
-            data-compose-shortcut-surface="primary"
-            onSubmit={(e) => handleSend(e, scheduledFor ?? undefined)}
-            onPaste={handleOuterPaste}
-            onDragEnter={handleOuterDragEnter}
-            onDragOver={handleOuterDragOver}
-            onDragLeave={handleOuterDragLeave}
-            onDrop={handleOuterDrop}
-            className={`relative flex flex-col ${
-              isInline ? "" : "flex-1 min-h-0"
-            }`}
-          >
-            {isDraggingFiles && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-xl border-2 border-dashed border-kumo-brand/50 bg-kumo-base/90 px-6 text-center text-sm font-semibold text-kumo-brand shadow-sm"
-              >
-                Drop files to attach
+        <form
+          ref={composeFormRef}
+          data-compose-shortcut-surface="primary"
+          onSubmit={(e) => handleSend(e)}
+          onPaste={handleOuterPaste}
+          onDragEnter={handleOuterDragEnter}
+          onDragOver={handleOuterDragOver}
+          onDragLeave={handleOuterDragLeave}
+          onDrop={handleOuterDrop}
+          className={`relative flex flex-col ${isInline ? "" : "min-h-0 flex-1"}`}
+        >
+          {isDraggingFiles && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-xl border-2 border-kumo-brand/50 bg-kumo-base/90 px-6 text-center text-sm font-semibold text-kumo-brand shadow-sm"
+            >
+              Drop files to attach
+            </div>
+          )}
+          <div className={`flex flex-col gap-3 px-4 py-3 sm:px-6 ${isInline ? "" : "min-h-0 flex-1 overflow-y-auto"}`}>
+            {error && (
+              <div role="alert" aria-live="assertive">
+                <Banner variant="error" text={error} />
               </div>
             )}
-            <div role="status" aria-live="polite" className="sr-only">
-              {isSending
-                ? "Sending message"
-                : isSavingDraft
-                  ? "Saving draft"
-                  : isUploading
-                    ? "Uploading attachments"
-                    : hasAttachmentIssue
-                      ? "Attachments need attention"
-                      : aiActivityLabel}
-            </div>
-            {/* Inline grows with its content; the thread underneath does the scrolling. */}
-            <div
-              className={`px-4 py-4 space-y-4 sm:px-6 sm:py-5 ${
-                isInline ? "" : "flex-1 min-h-0 overflow-y-auto"
-              }`}
-            >
-              {error && (
-                <div role="alert" aria-live="assertive">
-                  <Banner variant="error" text={error} />
-                </div>
-              )}
 
-              {mailboxChanged && (
-                <Banner
-                  variant="alert"
-                  text="You changed mailboxes. This draft is still saving to the mailbox where you started it."
+            {showsFrom && (
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="w-10 shrink-0 text-sm text-kumo-subtle">From</span>
+                <Select
+                  aria-label="From"
+                  value={originMailboxId ?? ""}
+                  onChange={changeFrom}
+                  options={fromOptions}
+                  size="sm"
+                  className="flex-1"
+                  disabled={attachments.length > 0 || isSending}
                 />
-              )}
-
-              {/* Recipients */}
-              <div className="flex min-w-0 items-start gap-1 sm:gap-2">
-                <div className="min-w-0 flex-1">
-                  <RecipientCombobox
-                    id="compose-to"
-                    label="To"
-                    field="to"
-                    mailboxId={originMailboxId ?? ""}
-                    recipients={recipientValues}
-                    placeholder="Add recipients"
-                    value={to}
-                    autoFocus={!focusesBody}
-                    onChange={setTo}
-                    required
-                  />
-                </div>
-                {!showCc && (
-                  <button
-                    type="button"
-                    onClick={() => revealRecipientField("cc")}
-                    className="mt-[1.375rem] shrink-0 rounded px-2 text-sm font-medium text-kumo-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
-                  >
-                    Cc
-                  </button>
-                )}
-                {!showBcc && (
-                  <button
-                    type="button"
-                    onClick={() => revealRecipientField("bcc")}
-                    className="mt-[1.375rem] shrink-0 rounded px-2 text-sm font-medium text-kumo-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
-                  >
-                    Bcc
-                  </button>
-                )}
               </div>
+            )}
 
-              {showCc && (
-                <RecipientCombobox
-                  id="compose-cc"
-                  label="Cc"
-                  field="cc"
-                  mailboxId={originMailboxId ?? ""}
-                  recipients={recipientValues}
-                  value={cc}
-                  onChange={setCc}
-                  placeholder="Add Cc recipients"
-                />
-              )}
-              {showBcc && (
-                <RecipientCombobox
-                  id="compose-bcc"
-                  label="Bcc"
-                  field="bcc"
-                  mailboxId={originMailboxId ?? ""}
-                  recipients={recipientValues}
-                  value={bcc}
-                  onChange={setBcc}
-                  placeholder="Add Bcc recipients"
-                />
-              )}
+            {showRecipientFields ? (
+              <>
+                {recipientField(
+                  "to",
+                  (!showCc || !showBcc) && (
+                    <>
+                      {!showCc && (
+                        <Button type="button" variant="ghost" size="xs" onClick={() => revealRecipientField("cc")}>
+                          Cc
+                        </Button>
+                      )}
+                      {!showBcc && (
+                        <Button type="button" variant="ghost" size="xs" onClick={() => revealRecipientField("bcc")}>
+                          Bcc
+                        </Button>
+                      )}
+                    </>
+                  ),
+                )}
+                {showCc && recipientField("cc")}
+                {showBcc && recipientField("bcc")}
+              </>
+            ) : (
+              <div className="flex min-w-0 items-center gap-1">
+                <WhoGetsIt to={to} cc={cc} bcc={bcc} mailboxAddress={originMailboxId ?? ""} />
+                <Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={() => setEditingRecipients(true)}>
+                  Change
+                </Button>
+              </div>
+            )}
 
-              {replyAllOffer && replyAllOffer.missing.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-kumo-line bg-kumo-recessed px-3 py-2 text-sm text-kumo-default">
-                  <Tooltip content={replyAllOffer.missing.join(", ")} asChild>
-                    <span>
-                      {replyAllOffer.missing.length === 1
-                        ? `${replyAllOffer.missing[0]} is also on this conversation and won’t get this reply.`
-                        : `${replyAllOffer.missing.length} other people on this conversation won’t get this reply.`}
-                    </span>
-                  </Tooltip>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={addEveryoneOnThread}
-                  >
-                    Reply all instead
-                  </Button>
-                </div>
-              )}
+            {replyAllOffer && (
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-kumo-subtle">
+                <span className="min-w-0">
+                  {replyAllOffer.missing.length === 1
+                    ? `${recipientName(replyAllOffer.missing[0]!) ?? replyAllOffer.missing[0]} is also in this conversation.`
+                    : `${replyAllOffer.missing.length} more people are in this conversation.`}
+                </span>
+                <Button type="button" variant="ghost" size="xs" onClick={addEveryoneOnThread}>
+                  Reply all
+                </Button>
+              </div>
+            )}
 
+            {!isInline && (
               <Input
-                label="Subject"
+                aria-label="Subject"
                 type="text"
                 placeholder="What’s this about?"
                 dir="auto"
                 value={subject}
+                className="text-base sm:text-sm"
                 onChange={(e) => setSubject(e.target.value)}
                 onKeyDown={(event) => {
                   // Enter moves on to the message; only Send sends.
-                  if (
-                    event.key !== "Enter" ||
-                    event.metaKey ||
-                    event.ctrlKey ||
-                    event.nativeEvent.isComposing
-                  ) {
-                    return;
-                  }
+                  if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing) return;
                   event.preventDefault();
                   focusBody();
                 }}
                 required
               />
+            )}
 
-              {/* AI writing stays scoped to new mail and eligible stored replies. */}
-              {isAiComposeEligible && (
-                <div>
-                  {!showAiPrompt ? (
-                    <button
-                      type="button"
-                      onClick={() => setShowAiPrompt(true)}
-                      className="flex items-center gap-1.5 rounded px-1 text-sm text-kumo-link hover:text-kumo-link-hover font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
-                    >
-                      <SparkleIcon size={15} weight="fill" />
-                      Write with AI
-                    </button>
-                  ) : (
-                    <LazyLoadBoundary
-                      resetKey={`${showAiPrompt}:${aiPanelRetryKey}`}
-                      fallback={
-                        <div
-                          data-compose-shortcut-surface="ai-panel"
-                          role="alert"
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-kumo-line bg-kumo-recessed p-3 text-sm text-kumo-default"
-                        >
-                          <span>
-                            Writing assistant could not open. Your draft is
-                            unchanged.
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              onClick={() =>
-                                setAiPanelRetryKey((key) => key + 1)
-                              }
-                            >
-                              Retry
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setShowAiPrompt(false)}
-                            >
-                              Close
-                            </Button>
-                          </div>
-                        </div>
-                      }
-                    >
-                      <Suspense
-                        fallback={
-                          <div
-                            data-compose-shortcut-surface="ai-panel"
-                            role="status"
-                            aria-live="polite"
-                            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-kumo-line bg-kumo-recessed p-3 text-sm text-kumo-subtle"
-                          >
-                            <span>Opening writing assistant…</span>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setShowAiPrompt(false)}
-                            >
-                              Close
-                            </Button>
-                          </div>
-                        }
-                      >
-                        <ComposeAiAssistant
-                          key={`${originMailboxId ?? ""}:${composeOptions.originalEmail?.id ?? "new"}:${composeOptions.mode}`}
-                          originMailboxId={originMailboxId}
-                          composeMode={composeOptions.mode}
-                          sourceEmailId={composeOptions.originalEmail?.id}
-                          subject={subject}
-                          body={body}
-                          setSubject={setSubject}
-                          applyAiBody={applyAiBody}
-                          onActivityLabelChange={setAiActivityLabel}
-                          onClose={() => setShowAiPrompt(false)}
-                        />
-                      </Suspense>
-                    </LazyLoadBoundary>
-                  )}
-                </div>
-              )}
-
-              {/* Body */}
-              {canInsertSignature && (
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    aria-label="Insert signature"
-                    onClick={insertSignature}
-                  >
-                    Insert signature
-                  </Button>
-                </div>
-              )}
-              <div
-                className={
-                  isInline
-                    ? "flex min-h-[220px] flex-col"
-                    : "h-[38dvh] min-h-[220px] sm:h-[42vh] sm:min-h-[280px]"
-                }
-              >
-                <RichTextEditor
-                  value={body}
-                  autoFocus={focusesBody}
-                  onChange={handleBodyChange}
-                  onFiles={acceptTransferredFiles}
-                  onInlineImages={addInlineImages}
-                  inlineImagePreviews={inlineImagePreviews}
-                  fileTransfersDisabled={fileTransfersDisabled}
-                />
-              </div>
-
-              {/* Attachments */}
-              <ComposeAttachments
-                attachments={attachments}
-                bodyHtml={body}
-                onAddFiles={addFiles}
-                onRemove={removeAttachment}
-                onRetry={retryAttachment}
-                disabled={fileTransfersDisabled}
+            <div className={isInline ? "min-w-0" : "flex min-h-[200px] flex-1 flex-col"}>
+              <RichTextEditor
+                value={body}
+                autoFocus={focusesBody}
+                compact={isInline}
+                onEditor={setEditor}
+                onChange={handleBodyChange}
+                onFiles={acceptTransferredFiles}
+                onInlineImages={addInlineImages}
+                inlineImagePreviews={inlineImagePreviews}
+                fileTransfersDisabled={fileTransfersDisabled}
               />
             </div>
 
-            {scheduledLabel && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-kumo-line bg-kumo-brand/5 px-4 py-2.5 text-sm sm:px-6"
-              >
-                <ClockIcon
-                  size={17}
-                  className="shrink-0 text-kumo-brand"
-                  aria-hidden="true"
-                />
-                <span className="text-kumo-subtle">Scheduled for</span>
-                <strong className="text-kumo-default">{scheduledLabel}</strong>
-                <button
-                  type="button"
-                  className="rounded px-2 font-semibold text-kumo-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand sm:ms-auto"
-                  onClick={() => setScheduledFor(null)}
-                >
-                  Send now instead
-                </button>
-              </div>
-            )}
+            <ComposeAttachments
+              attachments={attachments}
+              bodyHtml={body}
+              onRemove={removeAttachment}
+              onRetry={retryAttachment}
+              disabled={fileTransfersDisabled}
+            />
+          </div>
 
-            {/* Footer actions */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-kumo-line bg-kumo-recessed px-4 py-3 sm:px-6 sm:py-4 shrink-0">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={requestDiscard}
-                disabled={isSending || isResolvingClose}
-              >
-                Discard
-              </Button>
-              <div className="grid min-w-0 basis-full grid-cols-1 gap-2 min-[360px]:flex min-[360px]:basis-auto min-[360px]:flex-1 min-[360px]:items-center min-[360px]:justify-end sm:flex-none">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="min-w-0 w-full min-[360px]:flex-1 sm:w-auto sm:flex-none"
-                  loading={isSavingDraft}
-                  disabled={
-                    isSending ||
-                    isResolvingClose ||
-                    isUploading ||
-                    hasAttachmentIssue
-                  }
-                  icon={<FloppyDiskIcon size={16} />}
-                  onClick={handleSaveDraft}
-                  aria-keyshortcuts="Meta+S Control+S"
-                  title="Save draft (⌘/Ctrl+S)"
-                >
-                  {isSavingDraft ? "Saving…" : "Save draft"}
-                </Button>
-                <div className="flex min-w-0 w-full min-[360px]:flex-1 sm:w-auto sm:flex-none">
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    className="min-w-0 flex-1 rounded-e-none sm:min-w-24"
-                    loading={isSending}
-                    disabled={
-                      isSavingDraft ||
-                      isSending ||
-                      isResolvingClose ||
-                      isUploading ||
-                      hasAttachmentIssue
-                    }
-                    icon={<PaperPlaneTiltIcon size={16} />}
-                    aria-keyshortcuts="Meta+Enter Control+Enter"
-                    title="Send (⌘/Ctrl+Enter)"
-                  >
-                    {sendButtonLabel}
+          {/* Send stays in reach: the foot sticks to the bottom of the conversation, and above the keyboard on a phone. */}
+          <div className={`flex shrink-0 flex-col gap-2 border-t border-kumo-line bg-kumo-base px-4 pt-2.5 pb-safe sm:px-6 ${isInline ? "sticky bottom-0 z-10" : ""}`}>
+            {isInline && showRecipientFields && <WhoGetsIt to={to} cc={cc} bcc={bcc} mailboxAddress={originMailboxId ?? ""} />}
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <SendButton
+                label={sendButtonLabel}
+                loading={isSending}
+                disabled={sendBlocked}
+                onSendLater={sendLater}
+                className="basis-full sm:basis-auto"
+              />
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+                <AttachButton onAddFiles={addFiles} disabled={fileTransfersDisabled} />
+                {originMailboxId && (
+                  <ComposeAi
+                    key={`${originMailboxId}:${original?.id ?? "new"}:${composeOptions.mode}`}
+                    mailboxId={originMailboxId}
+                    request={aiRequest}
+                    editor={editor}
+                    body={body}
+                    setBody={handleBodyChange}
+                    applyDraft={applyAiBody}
+                    setSubject={isInline ? undefined : setSubject}
+                    autoStart={Boolean(composeOptions.aiDraft)}
+                  />
+                )}
+                {canInsertSignature && (
+                  <Button type="button" variant="ghost" size="sm" onClick={insertSignature}>
+                    Add signature
                   </Button>
-                  <DropdownMenu>
-                    <DropdownMenu.Trigger
-                      render={
-                        <Button
-                          type="button"
-                          variant="primary"
-                          shape="square"
-                          className="rounded-s-none border-s border-kumo-line/30"
-                          icon={<CaretDownIcon size={16} />}
-                          aria-label="Send options"
-                          disabled={
-                            isSavingDraft ||
-                            isSending ||
-                            isResolvingClose ||
-                            isUploading ||
-                            hasAttachmentIssue
-                          }
-                        />
-                      }
+                )}
+                <div className="ms-auto flex items-center gap-2">
+                  {originMailboxId && <ReplyingNow mailboxId={originMailboxId} conversationId={conversationId} />}
+                  <Tooltip content="Discard" asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      shape="square"
+                      size="sm"
+                      icon={<TrashIcon size={16} />}
+                      aria-label="Discard"
+                      onClick={requestDiscard}
+                      disabled={isSending || isResolvingClose}
                     />
-                    <DropdownMenu.Content>
-                      <DropdownMenu.Group>
-                        <DropdownMenu.Label>Send later</DropdownMenu.Label>
-                        {sendLaterPresets.map((preset) => (
-                          <DropdownMenu.Item
-                            key={preset.id}
-                            icon={ClockIcon}
-                            onClick={() => choosePreset(preset.date)}
-                          >
-                            <span className="flex min-w-0 flex-col">
-                              <span className="font-medium">{preset.title}</span>
-                              <span className="text-xs text-kumo-subtle">
-                                {formatScheduledTime(preset.date)}
-                              </span>
-                            </span>
-                          </DropdownMenu.Item>
-                        ))}
-                      </DropdownMenu.Group>
-                      <DropdownMenu.Separator />
-                      <DropdownMenu.Item
-                        icon={CalendarBlankIcon}
-                        onClick={openCustomSchedule}
-                      >
-                        Custom date and time…
-                      </DropdownMenu.Item>
-                      {scheduledFor && (
-                        <DropdownMenu.Item
-                          icon={PaperPlaneTiltIcon}
-                          onClick={() => setScheduledFor(null)}
-                        >
-                          Send now
-                        </DropdownMenu.Item>
-                      )}
-                    </DropdownMenu.Content>
-                  </DropdownMenu>
+                  </Tooltip>
                 </div>
               </div>
             </div>
-          </form>
+          </div>
+        </form>
       </ComposeChrome>
+      {isInline && originMailboxId && <ReportReplying mailboxId={originMailboxId} conversationId={conversationId} />}
 
       <Dialog.Root
         open={isMissingAttachmentWarningOpen}
@@ -992,32 +643,16 @@ export default function ComposeEmail() {
           if (!open && !isSending) cancelMissingAttachment();
         }}
       >
-        <Dialog size="sm" className="w-[calc(100vw-1rem)] p-0 sm:w-[440px]">
-          <div className="border-b border-kumo-line px-4 py-4 sm:px-5">
-            <Dialog.Title className="text-base font-semibold text-kumo-default">
-              Send without an attachment?
-            </Dialog.Title>
-            <Dialog.Description className="mt-1 text-sm text-kumo-subtle">
-              Your message says an attachment is included, but no ready file is
-              attached.
-            </Dialog.Description>
-          </div>
-          <div className="flex flex-wrap justify-end gap-2 px-4 py-4 sm:px-5">
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={isSending}
-              onClick={cancelMissingAttachment}
-            >
+        <Dialog size="sm" className="grid gap-3 p-4">
+          <Dialog.Title className="text-base font-semibold text-kumo-default">Send Without the File?</Dialog.Title>
+          <Dialog.Description className="text-sm text-kumo-subtle">
+            Your message mentions an attachment. Attach it, or send as it is.
+          </Dialog.Description>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="secondary" disabled={isSending} onClick={cancelMissingAttachment}>
               Back
             </Button>
-            <Button
-              type="button"
-              variant="primary"
-              loading={isSending}
-              disabled={isSending}
-              onClick={confirmMissingAttachment}
-            >
+            <Button type="button" variant="primary" loading={isSending} disabled={isSending} onClick={confirmMissingAttachment}>
               Send anyway
             </Button>
           </div>
@@ -1030,35 +665,28 @@ export default function ComposeEmail() {
           if (!open && !isResolvingClose) handleKeepEditing();
         }}
       >
-        <Dialog size="sm" className="w-[calc(100vw-1rem)] p-0 sm:w-[440px]">
-          <div className="border-b border-kumo-line px-4 py-4 sm:px-5">
-            <Dialog.Title className="text-base font-semibold text-kumo-default">
-              {closePrompt?.reason === "save-failed"
-                ? "Draft is not safely saved"
-                : closePrompt?.reason === "access-revoked"
-                  ? "Mailbox access was removed"
-                  : closePrompt?.reason === "discard"
-                    ? hasPersistedDraft
-                      ? "Discard this draft?"
-                      : "Discard these changes?"
-                    : "Save before closing?"}
-            </Dialog.Title>
-            <Dialog.Description className="mt-1 text-sm text-kumo-subtle">
-              {closePrompt?.message ||
-                (closePrompt?.reason === "discard"
+        <Dialog size="sm" className="grid gap-3 p-4">
+          <Dialog.Title className="text-base font-semibold text-kumo-default">
+            {closePrompt?.reason === "save-failed"
+              ? "Save the Draft First"
+              : closePrompt?.reason === "access-revoked"
+                ? "Mailbox Access Changed"
+                : closePrompt?.reason === "discard"
                   ? hasPersistedDraft
-                    ? "Discard permanently removes the saved draft and its attachments. This cannot be undone."
-                    : "These unsaved changes will be removed. This cannot be undone."
-                  : "Save the latest changes, keep editing, or deliberately discard the draft.")}
-            </Dialog.Description>
-          </div>
-          <div className="flex flex-wrap justify-end gap-2 px-4 py-4 sm:px-5">
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={isResolvingClose}
-              onClick={handleKeepEditing}
-            >
+                    ? "Discard This Draft?"
+                    : "Discard These Changes?"
+                  : "Save Before Closing?"}
+          </Dialog.Title>
+          <Dialog.Description className="text-sm text-kumo-subtle">
+            {closePrompt?.message ||
+              (closePrompt?.reason === "discard"
+                ? hasPersistedDraft
+                  ? "The saved draft and its files are removed for good."
+                  : "What you wrote here is removed for good."
+                : "Save the latest changes, keep editing, or discard the draft.")}
+          </Dialog.Description>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="ghost" disabled={isResolvingClose} onClick={handleKeepEditing}>
               Keep editing
             </Button>
             {closePrompt?.reason !== "access-revoked" && (
@@ -1078,13 +706,11 @@ export default function ComposeEmail() {
               loading={isResolvingClose && !isSavingDraft}
               disabled={isResolvingClose}
               onClick={() =>
-                closePrompt?.reason === "access-revoked"
-                  ? discardLocalAndClose()
-                  : void discardAndClose()
+                closePrompt?.reason === "access-revoked" ? discardLocalAndClose() : void discardAndClose()
               }
             >
               {closePrompt?.reason === "access-revoked"
-                ? "Discard local changes and close"
+                ? "Discard and close"
                 : hasPersistedDraft
                   ? "Discard draft"
                   : "Discard changes"}
@@ -1092,54 +718,12 @@ export default function ComposeEmail() {
           </div>
         </Dialog>
       </Dialog.Root>
-
-      <Dialog.Root
-        open={showCustomSchedule}
-        onOpenChange={setShowCustomSchedule}
-      >
-        <Dialog size="sm" className="w-[calc(100vw-1rem)] p-0 sm:w-[420px]">
-          <div className="border-b border-kumo-line px-4 py-4 sm:px-5">
-            <Dialog.Title className="text-base font-semibold text-kumo-default">
-              Pick a Send Time
-            </Dialog.Title>
-            <Dialog.Description className="mt-1 text-sm text-kumo-subtle">
-              Any time in the next year, on Cairo time.
-            </Dialog.Description>
-          </div>
-          <div className="space-y-3 px-4 py-4 sm:px-5">
-            <DateTimePicker
-              label="Send at"
-              value={customScheduleValue}
-              min={earliestScheduleTime(customScheduleReference)}
-              onChange={(next) => {
-                setCustomScheduleValue(next);
-                setCustomScheduleError(null);
-              }}
-            />
-            {customScheduleError && (
-              <p role="alert" className="text-sm font-medium text-kumo-danger">
-                {customScheduleError}
-              </p>
-            )}
-          </div>
-          <div className="flex justify-end gap-2 border-t border-kumo-line px-4 py-3 sm:px-5">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setShowCustomSchedule(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              onClick={applyCustomSchedule}
-            >
-              Use this time
-            </Button>
-          </div>
-        </Dialog>
-      </Dialog.Root>
     </>
   );
+}
+
+/** Tells teammates on a shared mailbox that this person is replying here, for as long as the reply is open. */
+function ReportReplying({ mailboxId, conversationId }: { mailboxId: string; conversationId: string | null }) {
+  useReportPresence(mailboxId, conversationId, "replying");
+  return null;
 }

@@ -171,11 +171,7 @@ test("authoritative Inbox pagination has stable same-date representative orderin
 	);
 	assert.match(
 		durableObjectSource,
-		/ROW_NUMBER\(\) OVER \(PARTITION BY conversation_id ORDER BY date DESC, id DESC\)/,
-	);
-	assert.match(
-		durableObjectSource,
-		/ORDER BY lif\.date DESC, lif\.conversation_id ASC, lif\.id ASC/,
+		/FROM conversation_folders\s+WHERE folder_id = \?1[\s\S]*?ORDER BY latest_at DESC, conversation_id ASC/,
 	);
 	assert.match(
 		durableObjectSource,

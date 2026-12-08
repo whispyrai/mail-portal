@@ -1,153 +1,327 @@
-import { Tooltip } from "@cloudflare/kumo";
-import { PaperclipIcon } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { Button, Checkbox, DropdownMenu, Tooltip } from "@cloudflare/kumo";
+import {
+	ArchiveIcon,
+	ArrowCounterClockwiseIcon,
+	ClockIcon,
+	DotsThreeIcon,
+	EnvelopeOpenIcon,
+	EnvelopeSimpleIcon,
+	PaperclipIcon,
+	StarIcon,
+	TrashIcon,
+} from "@phosphor-icons/react";
+import { memo, type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { Folders } from "shared/folders";
+import LaterDialog from "~/components/LaterDialog";
+import { Moment } from "~/components/ui/Moment";
+import { Initials, PersonChip } from "~/components/ui/PersonChip";
+import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import { formatSenderLabel } from "~/lib/mail-participants";
-import { formatDetailDate, formatListDate, getSnippetText, toIsoDate } from "~/lib/utils";
+import { formatListDate, getSnippetText } from "~/lib/utils";
+import { formatRelative } from "~/lib/zoned-time";
+import { triageTarget, useRestoreEmail, useSetConversationRead, useTriage, useUpdateEmail } from "~/queries/emails";
+import { useConversationPresence } from "~/queries/presence";
 import type { Email } from "~/types";
+import type { AiLabel } from "../../shared/conversation";
 
-/** Characters of snippet a row shows before its own truncation takes over. */
-const SNIPPET_LENGTH = 120;
+const AI_LABEL: Record<AiLabel, string> = { needs_reply: "Needs Reply", waiting: "Waiting", fyi: "FYI" };
+const SWIPE_COMMIT = 0.3;
+/** Short text in a row aligns with the column whatever its own direction; long text still truncates at its own end. */
+const OWN_DIRECTION = "[text-align:match-parent]";
 
-const identity = (text: string): ReactNode => text;
+export const isUnread = (email: Email) => (email.thread_unread_count !== undefined ? email.thread_unread_count > 0 : !email.read);
+
+/** Which triage actions a row in this folder offers; a folder that cannot take one leaves it out (law 2.9). */
+function rowActions(folderId: string) {
+	const plain = folderId !== Folders.OUTBOX && folderId !== Folders.DRAFT;
+	return {
+		archive: plain && ![Folders.SENT, Folders.TRASH, Folders.ARCHIVE, Folders.SNOOZED].includes(folderId as never),
+		later: plain && ![Folders.TRASH, Folders.SNOOZED].includes(folderId as never),
+		read: plain && folderId !== Folders.SENT,
+		star: folderId !== Folders.OUTBOX,
+		trash: plain && folderId !== Folders.TRASH,
+		restore: folderId === Folders.TRASH,
+	};
+}
 
 /**
- * The one conversation row, shared by the folder list, search results and
- * saved views so all three read identically.
- *
- * Three lines, each with its own truncation boundary: sender, subject, snippet.
- * Sharing one boundary is what previously made the snippet unreachable and let
- * the sender collapse to a few characters.
- *
- * Trailing actions are revealed on hover only where hovering exists. The gate is
- * pointer type, not viewport width: a large touch screen has no hover, so
- * `pointer-coarse` keeps the actions permanently visible there. Keyboard users
- * reach the same actions through the mail shortcuts.
+ * The one conversation row, used by every list of mail (a mailbox folder, All Inboxes, Follow Up, Later, search).
+ * It tells its story on its face and carries its own actions: a menu at every width, quick actions on hover,
+ * and swipes on touch (start to end archives, end to start opens Later).
  */
-export default function EmailRow({
-	email,
-	unread,
-	selected,
-	onOpen,
-	compact = false,
-	dense = false,
-	batchSelected = false,
-	keyboardTarget = false,
-	highlight = identity,
-	select,
-	star,
-	meta,
-	subjectMeta,
-	footer,
-	staticActions,
-	actions,
-}: {
+type RowProps = {
 	email: Email;
-	unread: boolean;
-	/** Open in the reading panel. Distinct from `batchSelected`. */
-	selected: boolean;
-	onOpen: () => void;
-	compact?: boolean;
-	/** Reading panel is open, so the list has less room. */
-	dense?: boolean;
-	batchSelected?: boolean;
+	mailboxId: string;
+	folderId: string;
+	onOpen(): void;
+	/** Open in the reading pane. */
+	current?: boolean;
+	/** Present when the list can select; `range` is a shift-click. */
+	checked?: boolean;
+	onCheck?(range: boolean): void;
 	keyboardTarget?: boolean;
+	/** A shared mailbox: say who handled it last and who is in it now. */
+	shared?: boolean;
 	highlight?: (text: string) => ReactNode;
-	select?: ReactNode;
-	star?: ReactNode;
-	meta?: ReactNode;
-	subjectMeta?: ReactNode;
-	footer?: ReactNode;
-	staticActions?: ReactNode;
-	actions?: ReactNode;
-}) {
-	const sender = formatSenderLabel(email);
-	const snippet = getSnippetText(email.snippet, SNIPPET_LENGTH);
-	const threadCount = email.thread_count ?? 1;
+	/** More row-menu actions the list offers (e.g. Select all from this sender). */
+	menuExtra?: RowAction[];
+	/** Something the row must show at its end instead of the time (an Outbox delivery's state). */
+	trailing?: ReactNode;
+	/** One quiet line under the snippet (why a search hit matched, when Later brings it back). */
+	note?: ReactNode;
+	action?: ReactNode;
+	/** Called once the row leaves this list through its own action (archive, later, delete). */
+	onLeave?(): void;
+};
 
-	const state = selected
-		? "bg-kumo-fill border-s-kumo-brand"
-		: batchSelected
-			? "bg-kumo-brand/10 border-s-kumo-brand/40"
-			: "border-s-transparent hover:bg-kumo-tint";
+export default memo(EmailRow, sameRow);
+
+/** Function props are ignored: callers pass callbacks that read their state at call time. */
+function sameRow(a: RowProps, b: RowProps) {
+	return (Object.keys({ ...a, ...b }) as (keyof RowProps)[]).every((key) => typeof a[key] === "function" || key === "menuExtra" || a[key] === b[key]);
+}
+
+function EmailRow({
+	email,
+	mailboxId,
+	folderId,
+	onOpen,
+	current = false,
+	checked,
+	onCheck,
+	keyboardTarget = false,
+	shared = false,
+	highlight = (text: string) => text,
+	menuExtra,
+	trailing,
+	note,
+	action,
+	onLeave,
+}: RowProps) {
+	const phone = useIsPhone();
+	const triage = useTriage();
+	const updateEmail = useUpdateEmail();
+	const setConversationRead = useSetConversationRead();
+	const restore = useRestoreEmail();
+	const [laterOpen, setLaterOpen] = useState(false);
+	const [menuOpen, setMenuOpen] = useState(false);
+	const presence = useConversationPresence(shared ? mailboxId : undefined, email.conversation_id);
+	const actions = rowActions(folderId);
+	const unread = isUnread(email);
+	const sender = formatSenderLabel(email);
+	const snippet = getSnippetText(email.snippet, 160);
+	const count = email.thread_count ?? 1;
+	const target = triageTarget(email, folderId);
+
+	const archive = () => {
+		void triage({ mailboxId, targets: [target], kind: "archive", done: "Archived" });
+		onLeave?.();
+	};
+	const trash = () => {
+		void triage({ mailboxId, targets: [target], kind: "trash", done: "Moved to Trash" });
+		onLeave?.();
+	};
+	const toggleRead = () => {
+		if (target.conversationId) setConversationRead.mutate({ mailboxId, emailId: email.id, conversationId: target.conversationId, folderId, read: unread });
+		else updateEmail.mutate({ mailboxId, id: email.id, data: { read: unread } });
+	};
+	const toggleStar = () => updateEmail.mutate({ mailboxId, id: email.id, data: { starred: !email.starred } });
+
+	const swipe = useSwipe({ enabled: phone && (actions.archive || actions.later), onStartToEnd: actions.archive ? archive : undefined, onEndToStart: actions.later ? () => setLaterOpen(true) : undefined });
+
+	const handled = shared ? handledLine(email, presence) : null;
+	const quick = [
+		actions.archive && { key: "archive", label: "Archive", hint: "E", icon: <ArchiveIcon size={16} />, run: archive },
+		actions.later && { key: "later", label: "Later", hint: "H", icon: <ClockIcon size={16} />, run: () => setLaterOpen(true) },
+		actions.read && { key: "read", label: unread ? "Mark read" : "Mark unread", hint: "U", icon: unread ? <EnvelopeOpenIcon size={16} /> : <EnvelopeSimpleIcon size={16} />, run: toggleRead },
+		actions.star && { key: "star", label: email.starred ? "Unstar" : "Star", hint: "S", icon: <StarIcon size={16} weight={email.starred ? "fill" : "regular"} />, run: toggleStar },
+		actions.trash && { key: "trash", label: "Move to Trash", hint: "#", icon: <TrashIcon size={16} />, run: trash },
+		actions.restore && { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => restore.mutate({ mailboxId, id: email.id }) },
+	].filter(Boolean) as RowAction[];
+	const menu = [...quick, ...(menuExtra ?? [])];
 
 	return (
 		<div
 			data-email-id={email.id}
 			role="listitem"
-			className={`group relative flex w-full min-w-0 items-center gap-2 overflow-hidden border-b border-s-2 border-kumo-line px-2 text-start transition-colors sm:px-3 ${
-				compact ? "py-1" : "py-2"
-			} ${dense ? "md:px-3" : "md:px-4"} ${state} ${
-				keyboardTarget ? "ring-2 ring-inset ring-kumo-brand/50" : ""
-			}`}
+			className={`group relative isolate overflow-hidden border-b border-kumo-line ${current ? "bg-kumo-tint" : checked ? "bg-kumo-brand/10" : "bg-kumo-base"}`}
 		>
-			{select && <span className="flex shrink-0 items-center">{select}</span>}
-			{star && <span className="flex shrink-0 items-center">{star}</span>}
-
-			<button
-				type="button"
-				onClick={onOpen}
-				aria-label={`Open conversation ${email.subject || "without subject"}${
-					email.has_attachments ? ", has attachments" : ""
-				}`}
-				className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
+			{swipe.offset !== 0 && <SwipeReveal offset={swipe.offset} />}
+			<div
+				{...swipe.handlers}
+				onMouseDown={(event) => event.shiftKey && event.preventDefault()}
+				style={swipe.offset ? { transform: `translateX(${swipe.offset}px)` } : undefined}
+				className={`relative flex min-w-0 items-center gap-2.5 bg-inherit py-2 ps-2 pe-1 sm:ps-3 ${keyboardTarget ? "ring-2 ring-inset ring-kumo-ring" : ""} ${swipe.offset ? "" : "transition-transform"}`}
 			>
-				<span className="flex w-full items-center gap-2">
-					{/* Width is reserved either way so read and unread senders align. */}
-					<span className="flex w-2 shrink-0 justify-center" aria-hidden="true">
-						{unread && <span className="h-2 w-2 rounded-full bg-kumo-brand" />}
-					</span>
-					<Tooltip content={sender.title} asChild>
-						<span
-							dir="auto"
-							className={`min-w-16 flex-1 truncate text-start text-sm ${
-								unread ? "font-semibold text-kumo-default" : "text-kumo-strong"
-							}`}
-						>
-							{highlight(sender.text)}
-						</span>
-					</Tooltip>
-					{threadCount > 1 && (
-						<span className="shrink-0 rounded-full bg-kumo-fill px-1.5 py-0.5 text-xs font-medium text-kumo-subtle">
-							{threadCount}
-						</span>
-					)}
-					{meta}
-					{email.has_attachments && (
-						<PaperclipIcon size={13} className="shrink-0 text-kumo-subtle" aria-hidden="true" />
-					)}
-					<Tooltip content={formatDetailDate(email.date)} asChild>
-						<time dateTime={toIsoDate(email.date)} className="shrink-0 text-xs text-kumo-subtle">
-							{formatListDate(email.date)}
-						</time>
-					</Tooltip>
-				</span>
-
-				<span className="flex w-full min-w-0 items-center gap-2">
-					<span
-						dir="auto"
-						className={`min-w-0 truncate text-start text-sm ${
-							unread ? "font-medium text-kumo-default" : "text-kumo-subtle"
-						}`}
-					>
-						{email.subject ? highlight(email.subject) : "(No subject)"}
-					</span>
-					{subjectMeta}
-				</span>
-
-				{!compact && snippet && (
-					<span dir="auto" className="block w-full truncate text-start text-xs text-kumo-subtle">
-						{highlight(snippet)}
-					</span>
+				{onCheck && (
+					<Checkbox
+						checked={checked}
+						onClick={(event) => {
+							event.preventDefault();
+							onCheck(event.shiftKey);
+						}}
+						aria-label={`Select ${sender.text}: ${email.subject || "No subject"}`}
+						className="shrink-0"
+					/>
 				)}
-				{footer}
-			</button>
-
-			{staticActions}
-			{actions && (
-				<div className="flex shrink-0 items-center pointer-fine:absolute pointer-fine:end-2 pointer-fine:top-1/2 pointer-fine:hidden pointer-fine:-translate-y-1/2 pointer-fine:rounded-md pointer-fine:bg-inherit pointer-fine:shadow-sm pointer-fine:group-hover:flex pointer-fine:group-focus-within:flex">
-					{actions}
+				<Initials name={sender.text} className={unread ? "bg-kumo-brand/15 text-kumo-brand" : undefined} />
+				<div className="grid min-w-0 flex-1 gap-0.5">
+					<span className="flex w-full min-w-0 items-center gap-1.5">
+						{email.ai_label && (
+							<span className="shrink-0 rounded-sm bg-ai/10 px-1.5 py-px text-2xs font-semibold text-ai">{AI_LABEL[email.ai_label]}</span>
+						)}
+						{email.sender
+							? <PersonChip name={sender.text} address={email.sender} mailboxId={mailboxId} withInitials={false} className={`text-sm ${unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} />
+							: <span dir="auto" className="truncate text-sm text-kumo-strong">{highlight(sender.text)}</span>}
+						{count > 1 && <span className="shrink-0 text-xs text-kumo-subtle">{count}</span>}
+						{handled && <span className="min-w-0 shrink-[2] truncate text-xs text-kumo-subtle">· {handled}</span>}
+					</span>
+				<button
+					type="button"
+					data-row-open
+					onClick={onOpen}
+					className="flex min-w-0 w-full flex-col gap-0.5 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+				>
+					<span className="flex w-full min-w-0 items-baseline gap-1.5 text-sm">
+						<span dir="auto" className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "sm:max-w-[60%]" : ""}`}>
+							{email.subject ? highlight(email.subject) : "No subject"}
+						</span>
+						{snippet && (
+							<span dir="auto" className={`hidden min-w-0 flex-1 truncate text-kumo-subtle sm:block ${OWN_DIRECTION}`}>
+								{highlight(snippet)}
+							</span>
+						)}
+					</span>
+					{snippet && (
+						<span dir="auto" className={`truncate text-xs text-kumo-subtle sm:hidden ${OWN_DIRECTION}`}>
+							{highlight(snippet)}
+						</span>
+					)}
+					{note}
+				</button>
 				</div>
-			)}
+				{action}
+				<div className="relative flex shrink-0 flex-col items-end gap-1 self-stretch justify-center bg-inherit">
+					<span className="flex items-center gap-1.5 text-xs text-kumo-subtle pointer-fine:group-hover:invisible pointer-fine:group-focus-within:invisible">
+						{email.has_attachments && <PaperclipIcon size={14} aria-label="Has attachments" />}
+						{email.starred && <StarIcon size={14} weight="fill" className="text-kumo-warning" aria-label="Starred" />}
+						{trailing ?? <Moment date={new Date(email.date)} short={formatListDate(email.date)} className={unread ? "font-semibold text-kumo-default" : ""} />}
+					</span>
+					{quick.length > 0 && (
+						<div className="absolute inset-y-0 end-0 hidden items-center gap-0.5 bg-inherit ps-1 pointer-fine:group-hover:flex pointer-fine:group-focus-within:flex">
+							{quick.filter((action) => action.key !== "trash" && action.key !== "restore").map((action) => (
+								<Tooltip key={action.key} content={action.hint ? `${action.label} (${action.hint})` : action.label} asChild>
+									<Button variant="ghost" shape="square" size="sm" tabIndex={-1} icon={action.icon} aria-label={action.label} onClick={action.run} />
+								</Tooltip>
+							))}
+						</div>
+					)}
+				</div>
+				{menu.length > 0 &&
+					(phone ? (
+						<>
+							<Button variant="ghost" shape="square" size="sm" icon={<DotsThreeIcon size={18} weight="bold" />} aria-label="Conversation actions" onClick={() => setMenuOpen(true)} />
+							<Sheet open={menuOpen} onOpenChange={setMenuOpen} title={email.subject || "No subject"}>
+								<div className="grid">
+									{menu.map((action) => (
+										<button
+											key={action.key}
+											type="button"
+											onClick={() => {
+												setMenuOpen(false);
+												action.run();
+											}}
+											className="flex items-center gap-3 rounded-md px-2 py-2.5 text-start text-base text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+										>
+											<span className="text-kumo-subtle">{action.icon}</span>
+											{action.label}
+										</button>
+									))}
+								</div>
+							</Sheet>
+						</>
+					) : (
+						<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+							<DropdownMenu.Trigger render={<Button variant="ghost" shape="square" size="sm" icon={<DotsThreeIcon size={18} weight="bold" />} aria-label="Conversation actions" />} />
+							<DropdownMenu.Content align="end">
+								{menu.map((action) => (
+									<DropdownMenu.Item key={action.key} icon={action.icon} onClick={action.run}>
+										{action.label}
+									</DropdownMenu.Item>
+								))}
+							</DropdownMenu.Content>
+						</DropdownMenu>
+					))}
+			</div>
+			{laterOpen && <LaterDialog mailboxId={mailboxId} target={target} open onOpenChange={setLaterOpen} onDone={folderId === Folders.SENT ? undefined : onLeave} />}
 		</div>
 	);
+}
+
+export type RowAction = { key: string; label: string; hint?: string; icon: ReactNode; run(): void };
+
+/** "Salma is replying", else "Youssef replied 2h ago": who has this conversation on a shared mailbox. */
+function handledLine(email: Email, presence: { email: string; state: string }[]): string | null {
+	const replying = presence.find((entry) => entry.state === "replying");
+	if (replying) return `${firstName(replying.email)} is replying`;
+	if (presence[0]) return `${firstName(presence[0].email)} is reading`;
+	if (email.last_handled_at && (email.last_handled_name || email.last_handled_by)) {
+		return `${email.last_handled_name?.split(" ")[0] || firstName(email.last_handled_by!)} replied ${formatRelative(new Date(email.last_handled_at))}`;
+	}
+	return null;
+}
+
+const firstName = (address: string) => {
+	const local = address.split("@")[0] ?? address;
+	const first = local.split(/[._-]/)[0] ?? local;
+	return first.charAt(0).toUpperCase() + first.slice(1);
+};
+
+function SwipeReveal({ offset }: { offset: number }) {
+	const archiving = offset > 0 === (document.dir !== "rtl");
+	return (
+		<div aria-hidden="true" className={`absolute inset-0 -z-10 flex items-center px-4 text-kumo-inverse ${archiving ? "justify-start bg-kumo-success" : "justify-end bg-kumo-brand"}`}>
+			{archiving ? <ArchiveIcon size={20} /> : <ClockIcon size={20} />}
+		</div>
+	);
+}
+
+/** A horizontal swipe on touch: past a third of the row it commits, otherwise it springs back. */
+function useSwipe({ enabled, onStartToEnd, onEndToStart }: { enabled: boolean; onStartToEnd?: () => void; onEndToStart?: () => void }) {
+	const [offset, setOffset] = useState(0);
+	const start = useRef<{ x: number; y: number; width: number; horizontal: boolean | null } | null>(null);
+	if (!enabled) return { offset: 0, handlers: {} };
+	const sign = () => (document.dir === "rtl" ? -1 : 1);
+	return {
+		offset,
+		handlers: {
+			onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+				if (event.pointerType !== "touch") return;
+				start.current = { x: event.clientX, y: event.clientY, width: event.currentTarget.offsetWidth, horizontal: null };
+			},
+			onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+				const from = start.current;
+				if (!from) return;
+				const dx = event.clientX - from.x;
+				if (from.horizontal === null && Math.hypot(dx, event.clientY - from.y) > 8) from.horizontal = Math.abs(dx) > Math.abs(event.clientY - from.y);
+				if (!from.horizontal) return;
+				const forward = dx * sign() > 0;
+				if ((forward && !onStartToEnd) || (!forward && !onEndToStart)) return;
+				setOffset(dx);
+			},
+			onPointerUp: () => {
+				const from = start.current;
+				start.current = null;
+				if (from && Math.abs(offset) > from.width * SWIPE_COMMIT) {
+					if (offset * sign() > 0) onStartToEnd?.();
+					else onEndToStart?.();
+				}
+				setOffset(0);
+			},
+			onPointerCancel: () => {
+				start.current = null;
+				setOffset(0);
+			},
+		},
+	};
 }

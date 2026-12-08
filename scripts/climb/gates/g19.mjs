@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { repo } from "../lib/runtime.mjs";
 
 // Routers mounted under a prefix (workers/app.ts, workers/routes/admin.ts); every other router is mounted at "/".
-const PREFIX = { adminApp: "/admin", adminQuizApp: "/admin/quizzes", quizApp: "/quizzes", adminInboundRecoveryApp: "/admin" };
+const PREFIX = { mailboxRoutes: "/api/v1/mailboxes/:mailboxId/ai", adminApp: "/admin", adminQuizApp: "/admin/quizzes", quizApp: "/quizzes", adminInboundRecoveryApp: "/admin" };
 // Route modules that register on their own `app` and are mounted under a prefix (workers/index.ts).
 const FILE_PREFIX = { "workers/routes/shared-mailbox-admin.ts": "/api/v1/admin", "workers/routes/admin-outbound-recovery.ts": "/admin" };
 // Callers that are not the UI by nature: the SES webhook, OAuth and MCP for outside clients, the agent socket and the PWA manifest.
 const NOT_UI = [/^\/webhooks\//, /^\/authorize/, /^\/oauth/, /^\/mcp/, /^\/\.well-known/, /^\/agents\//, /^\/manifest\.webmanifest$/, /^\*$/];
 // Worker-rendered pages are UI too: their links, forms and inline scripts are callers.
-const WORKER_PAGES = ["routes/admin", "routes/admin-ai-cost-page", "routes/admin-mailboxes-page", "routes/auth-pages", "routes/brand", "routes/bulk", "routes/credential-recovery", "quiz/admin-routes", "quiz/rep-routes", "quiz/render", "oauth/consent"].map((name) => `workers/${name}.ts`);
+const WORKER_PAGES = ["routes/admin", "routes/auth-pages", "routes/brand", "routes/credential-recovery", "quiz/admin-routes", "quiz/rep-routes", "quiz/render", "oauth/consent"].map((name) => `workers/${name}.ts`);
 
 const sources = (dir, pattern) => readdirSync(join(repo, dir), { recursive: true })
 	.filter((path) => pattern.test(path) && !/\.test\.tsx?$/.test(path) && !path.startsWith("testing/"))
@@ -45,7 +45,7 @@ function callsRoute(route, text) {
 	for (let start = 1; start < segments.length; start++) {
 		const rest = segments.slice(start);
 		const tail = rest.map(piece).join("/");
-		if (rest.filter((segment) => !segment.startsWith(":")).length >= 2) shapes.push(new RegExp(`\\}/${tail}${END}`, "m"));
+		if (rest.filter((segment) => !segment.startsWith(":")).length >= 2 || (rest.length > 1 && !rest[0].startsWith(":"))) shapes.push(new RegExp(`\\}/${tail}${END}`, "m"));
 		else if (!segments[start - 1].startsWith(":") && rest.some((segment) => !segment.startsWith(":"))) shapes.push(new RegExp(`/${piece(segments[start - 1])}["'\`][\\s\\S]*\\}/${tail}${END}`, "m"));
 		if (segments[start - 1].startsWith(":") && !rest[0].startsWith(":")) shapes.push(new RegExp(`["'\`]${tail}${END}`, "m"));
 		if (!rest[0].startsWith(":")) shapes.push(new RegExp(`\\+\\s*["']/${tail}(?=["',;)]|$)`, "m"));

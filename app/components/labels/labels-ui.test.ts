@@ -8,8 +8,7 @@ test("label UI exposes compact chips, an accessible picker, and mailbox-wide man
 	const manager = fs.readFileSync(new URL("./ManageLabelsDialog.tsx", import.meta.url), "utf8");
 	const sidebar = fs.readFileSync(new URL("../Sidebar.tsx", import.meta.url), "utf8");
 	const list = fs.readFileSync(new URL("../../routes/email-list.tsx", import.meta.url), "utf8");
-	const panel = fs.readFileSync(new URL("../EmailPanel.tsx", import.meta.url), "utf8");
-	const search = fs.readFileSync(new URL("../../routes/search-results.tsx", import.meta.url), "utf8");
+
 	assert.match(chip, /rounded-full/);
 	assert.match(picker, /type="checkbox"/);
 	assert.match(picker, /aria-label/);
@@ -23,9 +22,7 @@ test("label UI exposes compact chips, an accessible picker, and mailbox-wide man
 	assert.match(manager, /w-full sm:w-auto/);
 	assert.match(manager, /<Dialog\.Close[\s\S]*render=[\s\S]*Done/);
 	assert.match(sidebar, /ManageLabelsDialog/);
-	assert.match(sidebar, /label_id=/);
+	assert.match(sidebar, /label_id: row.id/);
 	assert.match(list, /label_id: labelId/);
 	assert.match(list, /Label selected/);
-	assert.match(panel, /Edit labels/);
-	assert.match(search, /Filter search by label/);
 });

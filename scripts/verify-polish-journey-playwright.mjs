@@ -515,7 +515,7 @@ async function openInbox(page, baseUrl) {
 async function readRows(page) {
 	return page.evaluate(() =>
 		Array.from(document.querySelectorAll("[data-email-id]")).map((row) => {
-			const open = row.querySelector("button[aria-label^='Open conversation']");
+			const open = row.querySelector("[data-row-open]");
 			const lines = open ? Array.from(open.children) : [];
 			const time = row.querySelector("time");
 			return {
@@ -627,7 +627,7 @@ async function verifyList(page, baseUrl, name) {
 				const first = document.querySelector("[data-email-id]");
 				const buttons = Array.from(first?.querySelectorAll("button") ?? []);
 				return buttons
-					.filter((b) => b.getAttribute("aria-label") && !b.getAttribute("aria-label").startsWith("Open conversation"))
+					.filter((b) => b.getAttribute("aria-label") && !b.hasAttribute("data-row-open"))
 					.map((b) => ({
 						label: b.getAttribute("aria-label"),
 						visible: b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().height > 0,
@@ -639,7 +639,7 @@ async function verifyList(page, baseUrl, name) {
 
 		// Rows must stay readable at the default ~400px list pane: open one.
 		if (name === "desktop") {
-			await page.locator("button[aria-label^='Open conversation']").nth(3).click();
+			await page.locator("[data-row-open]").nth(3).click();
 			await delay(1_200);
 			const paneShot = shot(name, item, "list-pane-400");
 			await page.screenshot({ path: paneShot });
@@ -678,7 +678,7 @@ async function verifyThreadOrder(page, baseUrl, name) {
 	const item = "02-thread-order";
 	try {
 		await openInbox(page, baseUrl);
-		await page.getByRole("button", { name: /^Open conversation Quarterly launch decision/ }).click();
+		await page.locator("[data-row-open]", { hasText: "Quarterly launch decision" }).first().click();
 		await page.getByRole("heading", { name: "Quarterly launch decision" }).waitFor({ timeout: 20_000 });
 		await delay(1_500);
 		const shots = [shot(name, item, "thread")];
@@ -755,7 +755,7 @@ async function verifyThreadOrder(page, baseUrl, name) {
 
 async function openThread(page, baseUrl) {
 	await openInbox(page, baseUrl);
-	await page.getByRole("button", { name: /^Open conversation Quarterly launch decision/ }).click();
+	await page.locator("[data-row-open]", { hasText: "Quarterly launch decision" }).first().click();
 	await page.getByRole("heading", { name: "Quarterly launch decision" }).waitFor({ timeout: 20_000 });
 	await delay(1_200);
 }
@@ -1499,7 +1499,7 @@ async function verifyImages(page, baseUrl, name, counters) {
 	const problems = [];
 	try {
 		await openInbox(page, baseUrl);
-		await page.getByRole("button", { name: /^Open conversation Your July product update/ }).click();
+		await page.locator("[data-row-open]", { hasText: "Your July product update" }).first().click();
 		await page.getByRole("heading", { name: "Your July product update is here" }).waitFor({ timeout: 20_000 });
 		await delay(2_000);
 
@@ -1701,14 +1701,12 @@ async function focusRow(page, index) {
 	return page.evaluate((rowIndex) => {
 		const rows = Array.from(document.querySelectorAll("[data-email-id]"));
 		const row = rows[rowIndex];
-		const button = row?.querySelector("button[aria-label^='Open conversation']");
+		const button = row?.querySelector("[data-row-open]");
 		button?.focus();
 		return {
 			rows: rows.length,
 			id: row?.getAttribute("data-email-id") ?? null,
-			subject: (button?.getAttribute("aria-label") ?? "")
-				.replace(/^Open conversation /, "")
-				.replace(/, has attachments$/, ""),
+			subject: (row?.querySelector("[role=checkbox]")?.getAttribute("aria-label") ?? "").replace(/^Select .*?: /, ""),
 			focused: document.activeElement === button,
 		};
 	}, index);
@@ -1778,12 +1776,10 @@ async function verifyRowActivation(page, baseUrl, name) {
 			const row = Array.from(document.querySelectorAll("[data-email-id]")).find((r) =>
 				String(r.className).includes("ring-inset"),
 			);
-			const button = row?.querySelector("button[aria-label^='Open conversation']");
+			const button = row?.querySelector("[data-row-open]");
 			return {
 				id: row?.getAttribute("data-email-id") ?? null,
-				subject: (button?.getAttribute("aria-label") ?? "")
-					.replace(/^Open conversation /, "")
-					.replace(/, has attachments$/, ""),
+				subject: (row?.querySelector("[role=checkbox]")?.getAttribute("aria-label") ?? "").replace(/^Select .*?: /, ""),
 				focusIsRinged: document.activeElement === button,
 			};
 		});
@@ -2043,7 +2039,7 @@ async function verifySweeps(page, baseUrl, name) {
 			const okCount = seeded.filter((f) => f.status >= 200 && f.status < 300).length;
 			notes.push(`seeded ${okCount}/12 folders via the real folders API`);
 			await openInbox(page, baseUrl);
-			await page.getByRole("button", { name: /^Open conversation Coffee next week/ }).click();
+			await page.locator("[data-row-open]", { hasText: "Coffee next week" }).first().click();
 			await delay(1_500);
 			const moveButton = page.getByRole("button", { name: "Move to folder" }).first();
 			if (await moveButton.count()) {
@@ -2286,7 +2282,7 @@ async function verifyDialogShortcutGuard(page, baseUrl, name) {
 	const problems = [];
 	try {
 		await openInbox(page, baseUrl);
-		await page.getByRole("button", { name: /^Open conversation Coffee next week/ }).click();
+		await page.locator("[data-row-open]", { hasText: "Coffee next week" }).first().click();
 		await delay(1_500);
 
 		const snooze = page.getByRole("button", { name: /Snooze/i }).first();

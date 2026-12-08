@@ -23,27 +23,6 @@ const richTextEditor = readFileSync(
 	"utf8",
 );
 
-test("compose mounts the accessible mailbox-scoped recipient combobox for To, Cc, and Bcc", () => {
-	assert.match(compose, /import RecipientCombobox from "\.\/RecipientCombobox"/);
-	assert.equal((compose.match(/<RecipientCombobox/g) ?? []).length, 3);
-	for (const field of ["to", "cc", "bcc"]) {
-		assert.match(
-			compose,
-			new RegExp(
-				`<RecipientCombobox[\\s\\S]*?field="${field}"[\\s\\S]*?mailboxId=\\{originMailboxId \\?\\? ""\\}`,
-			),
-		);
-	}
-	assert.match(compose, /const recipientValues = useMemo\(\(\) => \(\{ to, cc, bcc \}\)/);
-	assert.equal((compose.match(/recipients=\{recipientValues\}/g) ?? []).length, 3);
-	assert.match(compose, /field="to"[\s\S]*?autoFocus[\s\S]*?required/);
-	// Cc and Bcc open separately and stay open once they hold anyone.
-	assert.match(compose, /\{!showCc && \(/);
-	assert.match(compose, /\{!showBcc && \(/);
-	assert.match(compose, /if \(cc\.trim\(\)\) setOpenedCc\(true\)/);
-	assert.match(compose, /if \(bcc\.trim\(\)\) setOpenedBcc\(true\)/);
-});
-
 test("initial editor normalization does not steal focus from the To field", () => {
 	assert.match(richTextEditor, /const initialValueRef = useRef\(value\)/);
 	assert.match(

@@ -1,3 +1,4 @@
+import { readStructuredModelResult, runChatModel } from "./ai/model-output.ts";
 import type { Env } from "../types.ts";
 import type {
   ConversationIntelligenceEvidenceMessage,
@@ -148,6 +149,8 @@ export interface ConversationIntelligenceRuntimeDependencies {
   readEvidence(
     emailId: string,
   ): Promise<NormalizedConversationIntelligenceInput>;
+  claimGeneration(cacheKey: string, token: string, expiresAt: number): Promise<boolean>;
+  releaseGeneration(cacheKey: string, token: string): Promise<unknown>;
   getCached(cacheKey: string, mailboxId: string): Promise<unknown | null>;
   putCached(
     cacheKey: string,
@@ -201,7 +204,7 @@ export async function runConversationIntelligence(
     mailboxId,
   });
 
-  if (!input.force) {
+  const readCached = async (): Promise<ConversationIntelligenceRuntimeResponse | null> => {
     const cached = await dependencies.getCached(cacheKey, mailboxId);
     if (cached !== null) {
       try {
@@ -224,8 +227,42 @@ export async function runConversationIntelligence(
         // Corrupt or obsolete cache entries are never served as intelligence.
       }
     }
-  }
+    return null;
+  };
 
+  if (!input.force) {
+    const cached = await readCached();
+    if (cached) return cached;
+  }
+  const token = crypto.randomUUID();
+  if (!await dependencies.claimGeneration(cacheKey, token, Date.now() + 120_000)) {
+    // Poll storage in the caller's own Worker request context.
+    for (let elapsed = 0, delay = 100; elapsed < 30_000; elapsed += delay, delay = Math.min(delay * 2, 1_000)) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      const cached = await readCached();
+      if (cached) return cached;
+    }
+    throw new Error("Conversation intelligence generation is still pending");
+  }
+  try {
+    if (!input.force) {
+      const cached = await readCached();
+      if (cached) return cached;
+    }
+    return await generateIntelligence(dependencies, { ...input, mailboxId, evidence, fingerprint, cacheKey, allowedMessageIds });
+  } finally {
+    await dependencies.releaseGeneration(cacheKey, token).catch(() => undefined);
+  }
+}
+
+async function generateIntelligence(
+  dependencies: ConversationIntelligenceRuntimeDependencies,
+  input: {
+    mailboxId: string; actorUserId: string; evidence: NormalizedConversationIntelligenceInput;
+    fingerprint: string; cacheKey: string; allowedMessageIds: ReadonlySet<string>;
+  },
+): Promise<ConversationIntelligenceRuntimeResponse> {
+  const { mailboxId, evidence, fingerprint, cacheKey, allowedMessageIds } = input;
   const decision = await dependencies.beginUsage({
     feature: CONVERSATION_INTELLIGENCE_AI_CONFIG.feature,
     actorUserId: input.actorUserId,
@@ -306,6 +343,11 @@ export function createConversationIntelligenceRuntime(
 ): ConversationIntelligenceRuntimeDependencies {
   const config = resolveAiCostControlConfig(env);
   const cost = createAiCostController(env, config);
+  const claims = stub as Pick<
+    ReturnType<typeof import("./email-helpers.ts").getMailboxStub>,
+    "claimRelationshipBriefGeneration" | "releaseRelationshipBriefGeneration"
+  >;
+  const owner = CONVERSATION_INTELLIGENCE_AI_CONFIG.feature;
   return {
     model: config.cheapModel,
     readEvidence: (emailId) =>
@@ -314,6 +356,10 @@ export function createConversationIntelligenceRuntime(
         env.BUCKET,
         emailId,
       ),
+    claimGeneration: (cacheKey, token, expiresAt) =>
+      claims.claimRelationshipBriefGeneration(cacheKey, owner, token, expiresAt),
+    releaseGeneration: (cacheKey, token) =>
+      claims.releaseRelationshipBriefGeneration(cacheKey, owner, token),
     getCached: (cacheKey, mailboxId) =>
       getCachedAiResponse(env, { cacheKey, mailboxId }),
     putCached: (cacheKey, mailboxId, value) =>
@@ -331,31 +377,14 @@ export function createConversationIntelligenceRuntime(
     failUsage: (reservationId, failure) =>
       cost.failUsage(reservationId, failure),
     runModel: async (model, prompt) => {
-      const ai = env.AI as unknown as {
-        run(model: string, input: Record<string, unknown>): Promise<unknown>;
-      };
-      const response = (await ai.run(model, {
+      return readStructuredModelResult(await runChatModel(env.AI, model, {
         messages: [
           { role: "system", content: prompt.system },
           { role: "user", content: prompt.user },
         ],
         max_tokens: CONVERSATION_INTELLIGENCE_AI_CONFIG.maxTokens,
         temperature: CONVERSATION_INTELLIGENCE_AI_CONFIG.temperature,
-      })) as {
-        response?: string;
-        usage?: { prompt_tokens?: number; completion_tokens?: number };
-      };
-      return {
-        text: (response.response ?? "").trim(),
-        promptTokens: Math.max(
-          0,
-          Math.floor(response.usage?.prompt_tokens ?? 0),
-        ),
-        completionTokens: Math.max(
-          0,
-          Math.floor(response.usage?.completion_tokens ?? 0),
-        ),
-      };
+      }));
     },
   };
 }

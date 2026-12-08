@@ -234,3 +234,36 @@ export function validateMailboxChangePage(
 	}
 	return { changes, nextCursor: record.nextCursor };
 }
+
+/** Someone with a conversation open right now; `replying` while their reply is open. */
+export interface PresenceEntry {
+	userId: string;
+	email: string;
+	conversationId: string;
+	state: "viewing" | "replying";
+}
+
+/** What the client says about itself on each feed call. */
+export interface PresenceHeartbeat {
+	mailboxId: string;
+	conversationId: string;
+	state: "viewing" | "replying";
+}
+
+/** One mailbox's slice of the unified feed. Counts and outbox come only with changes or on the first call. */
+export interface MailboxFeed {
+	changes: MailboxChange[];
+	nextCursor: string;
+	counts?: {
+		folders: { id: string; name: string; unreadCount: number }[];
+		inbox: Record<"people" | "updates", { conversations: number; unread: number }>;
+		outbox: { pending: number; failed: number };
+	};
+	presence: PresenceEntry[];
+}
+
+/** POST /api/v1/changes request: the last cursor per mailbox (null on first call) and the optional heartbeat. */
+export interface FeedRequest {
+	cursors: Record<string, string | null>;
+	presence?: PresenceHeartbeat | null;
+}

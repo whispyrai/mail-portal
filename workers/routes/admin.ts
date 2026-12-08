@@ -1,52 +1,26 @@
+import { resolveBrand } from "./brand";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 //
-// Admin console (ADMIN role only): reactivate users and revoke credentials.
-// People are added, given passwords and deactivated from the Mailboxes page.
-// Worker-rendered HTML (no React) — locked-decisions D-23, D-62, D-64.
+// Administrator-only quiz and operator recovery routes.
 
 import { Hono } from "hono";
-import { listUsers, getUserById, revokeUserCredentials } from "../lib/users";
-import {
-  hashPassword,
-  generateMcpToken,
-  type SessionClaims,
-} from "../lib/auth";
-import { escapeHtml } from "../lib/email-helpers";
+import type { SessionClaims } from "../lib/auth";
 import { normalizeMailAddress } from "../lib/mail-address";
-import { pageShell, brandLogo, resolveBrand, type BrandConfig } from "./brand";
 import { adminQuizApp } from "../quiz/admin-routes";
 import type { Env } from "../types";
 import {
   MailboxAccessError,
   mailboxAccess,
 } from "../lib/mailbox-access";
-import { renderAdminMailboxesPage } from "./admin-mailboxes-page";
-import { renderAdminAiCostPage } from "./admin-ai-cost-page.ts";
-import { resolveAiCostControlConfig } from "../lib/ai-cost-control.ts";
-import { createAiCostController } from "../lib/ai-cost-control-d1.ts";
-import {
-  maskedRecoveryAddress,
-  recoveryAddressFor,
-} from "../lib/recovery-directory.ts";
-import { accountLifecycle } from "../lib/account-lifecycle-runtime.ts";
 import { isQuizEnabled, isSemanticSearchEnabled } from "../lib/features.ts";
 import { createAdminReadDisclosureGuard } from "./admin-read-disclosure-guard.ts";
-import { requireAgentConnectionReconciliation } from "../lib/agent-connection-revocation-outbox.ts";
 import { adminInboundRecoveryApp } from "./admin-inbound-recovery.ts";
 import { adminOutboundRecoveryApp } from "./admin-outbound-recovery.ts";
 import { createAdminImportRouteHandler } from "./admin-import.ts";
 
 type AdminEnv = { Bindings: Env; Variables: { session?: SessionClaims } };
-
-function shell(brand: BrandConfig, body: string): string {
-  return pageShell(
-    brand,
-    `Admin · ${brand.appName}`,
-    `<div class="wrap">${body}</div>`,
-  );
-}
 
 const adminApp = new Hono<AdminEnv>();
 
@@ -80,166 +54,13 @@ adminApp.route("/quizzes", adminQuizApp);
 adminApp.route("/", adminInboundRecoveryApp);
 adminApp.route("/", adminOutboundRecoveryApp);
 
-adminApp.get("/ai-cost", async (c) => {
-  const config = resolveAiCostControlConfig(c.env);
-  const month = await createAiCostController(c.env, config).getCurrentMonth();
-  const ok = c.req.query("ok");
-  const err = c.req.query("err");
-  return c.html(
-    renderAdminAiCostPage(
-      resolveBrand(c.env.BRAND),
-      month,
-      config,
-      ok
-        ? { tone: "ok", message: ok }
-        : err
-          ? { tone: "err", message: err }
-          : undefined,
-    ),
-  );
-});
-
-adminApp.post("/ai-cost/review", async (c) => {
-  const form = await c.req.parseBody();
-  const capUsd = Number(form.capUsd);
-  const reason = String(form.reason ?? "").trim();
-  const newApprovedBudgetMicros = Math.round(capUsd * 1_000_000);
-  if (
-    !Number.isFinite(capUsd) ||
-    !Number.isSafeInteger(newApprovedBudgetMicros) ||
-    newApprovedBudgetMicros <= 0 ||
-    reason.length < 10
-  ) {
-    return c.redirect(
-      `/admin/ai-cost?err=${encodeURIComponent("Enter a valid higher cap and a review reason of at least 10 characters.")}`,
-      302,
-    );
-  }
-  try {
-    await createAiCostController(c.env).approveMonthlyBudget({
-      newApprovedBudgetMicros,
-      reviewedBy: c.get("session")!.sub,
-      reason,
-    });
-    return c.redirect(
-      `/admin/ai-cost?ok=${encodeURIComponent(`Approved a $${capUsd.toFixed(2)} monthly AI cap.`)}`,
-      302,
-    );
-  } catch (error) {
-    return c.redirect(
-      `/admin/ai-cost?err=${encodeURIComponent(error instanceof Error ? error.message : "The AI budget review could not be recorded.")}`,
-      302,
-    );
-  }
-});
-
-adminApp.get("/mailboxes", async (c) => {
-  const session = c.get("session")!;
-  const [users, mailboxes] = await Promise.all([
-    listUsers(c.env),
-    mailboxAccess(c.env).listManagedMailboxes(session.sub),
-  ]);
-  const ok = c.req.query("ok");
-  const err = c.req.query("err");
-  return c.html(
-    renderAdminMailboxesPage(
-      resolveBrand(c.env.BRAND),
-      users,
-      mailboxes,
-      ok
-        ? { tone: "ok", message: ok }
-        : err
-          ? { tone: "err", message: err }
-          : undefined,
-    ),
-  );
-});
-
-adminApp.get("/users", async (c) => {
-  const brand = resolveBrand(c.env.BRAND);
-  const users = await listUsers(c.env);
-  const recoveryDisplays = new Map(
-    users.map((user) => {
-      try {
-        return [
-          user.id,
-          maskedRecoveryAddress(
-            recoveryAddressFor(
-              c.env.ACCOUNT_RECOVERY_DIRECTORY,
-              user.email,
-              c.env.DOMAINS,
-            ),
-          ),
-        ] as const;
-      } catch {
-        return [user.id, "Unavailable"] as const;
-      }
-    }),
-  );
-  const flash = c.req.query("ok")
-    ? `<div class="flash ok">${escapeHtml(c.req.query("ok")!)}</div>`
-    : c.req.query("err")
-      ? `<div class="flash err">${escapeHtml(c.req.query("err")!)}</div>`
-      : "";
-
-  const rows = users
-    .sort((a, b) => a.email.localeCompare(b.email))
-    .map((u) => {
-      const roleBadge =
-        u.role === "ADMIN"
-          ? `<span class="badge admin">ADMIN</span>`
-          : `<span class="badge">AGENT</span>`;
-      const status =
-        u.is_active === 1
-          ? ""
-          : `<span class="badge off">inactive</span> <form class="inline" method="post" action="/admin/users/${u.id}/activate"><button class="sm" type="submit">Activate</button></form>`;
-      const ownership = u.ownership_confirmed_at
-        ? `<span class="badge">claimed</span>`
-        : `<span class="badge off">pending setup</span>`;
-      return `<tr>
-        <td>${escapeHtml(u.email)} ${roleBadge}</td>
-        <td>${escapeHtml(u.mailbox_address)}</td>
-				<td>${ownership} ${escapeHtml(recoveryDisplays.get(u.id) ?? "Unavailable")}</td>
-        <td>${status}
-          <form class="inline" method="post" action="/admin/users/${u.id}/revoke"><button class="sm" type="submit">Revoke sessions and credentials</button></form>
-        </td>
-      </tr>`;
-    })
-    .join("");
-
-  return c.html(
-    shell(
-      brand,
-      `
-	<div class="brandbar">${brandLogo(brand, { href: "/" })}
-		<div class="row" style="gap:8px">
-			<a class="btn secondary" style="padding:8px 12px;border-radius:10px;font-size:13px" href="/admin/ai-cost">AI costs</a>
-			<a class="btn secondary" style="padding:8px 12px;border-radius:10px;font-size:13px" href="/admin/mailboxes">Mailboxes</a>
-			${isQuizEnabled(c.env.FEATURES, brand.id) ? `<a class="btn secondary" style="padding:8px 12px;border-radius:10px;font-size:13px" href="/admin/quizzes">Quizzes</a>` : ""}
-			<form class="inline" method="post" action="/logout"><button class="sm secondary" type="submit">Sign out</button></form>
-		</div></div>
-  <h1 style="margin-top:14px">User administration</h1>
-  <p class="muted">Add people, set their passwords and deactivate them on <a href="/mailboxes" style="color:var(--accent)">the Mailboxes page</a>.</p>
-  ${flash}
-  <div class="card">
-    <h2 style="font-size:16px;margin-top:0">Users</h2>
-    <div class="tablewrap"><table><thead><tr><th>User</th><th>Mailbox</th><th>External recovery</th><th>Actions</th></tr></thead>
-    <tbody>${rows || `<tr><td colspan="4">No users yet.</td></tr>`}</tbody></table></div>
-  </div>`,
-    ),
-  );
-});
-
 adminApp.post("/mailboxes/:mailboxId/semantic-rebuild", async (c) => {
   const brand = resolveBrand(c.env.BRAND);
   if (
     !isSemanticSearchEnabled(c.env.FEATURES, brand.id) ||
     !c.env.SEMANTIC_INDEX
   ) {
-    return c.redirect(
-      `/admin/mailboxes?err=${encodeURIComponent("Meaning search is not enabled in this environment.")}`,
-      302,
-    );
+    return c.json({ error: "Meaning search is not enabled in this environment." }, 409);
   }
   const mailboxId = normalizeMailAddress(c.req.param("mailboxId"));
   const managed = await mailboxAccess(c.env).listManagedMailboxes(
@@ -251,65 +72,17 @@ adminApp.post("/mailboxes/:mailboxId/semantic-rebuild", async (c) => {
       (mailbox) => mailbox.address === mailboxId && mailbox.is_active === 1,
     )
   ) {
-    return c.redirect(
-      `/admin/mailboxes?err=${encodeURIComponent("Active Mailbox not found.")}`,
-      302,
-    );
+    return c.json({ error: "Active Mailbox not found." }, 404);
   }
   try {
     const stub = c.env.MAILBOX.get(c.env.MAILBOX.idFromName(mailboxId));
     await stub.rebuildSemanticIndex(mailboxId);
-    return c.redirect(
-      `/admin/mailboxes?ok=${encodeURIComponent("Meaning index rebuild scheduled.")}`,
-      302,
-    );
+    return c.json({ scheduled: true });
   } catch {
-    return c.redirect(
-      `/admin/mailboxes?err=${encodeURIComponent("Meaning index rebuild could not be scheduled.")}`,
-      302,
-    );
+    return c.json({ error: "Meaning index rebuild could not be scheduled." }, 503);
   }
 });
 
-adminApp.post("/users/:id/activate", async (c) => {
-  await accountLifecycle(c.env).activate(c.req.param("id"));
-  return c.redirect(
-    `/admin/users?ok=${encodeURIComponent("User activated.")}`,
-    302,
-  );
-});
-
-adminApp.post("/users/:id/revoke", async (c) => {
-  const user = await getUserById(c.env, c.req.param("id"));
-  if (!user)
-    return c.redirect(
-      `/admin/users?err=${encodeURIComponent("User not found.")}`,
-      302,
-    );
-  const { hash, salt } = await hashPassword(
-    generateMcpToken(),
-    c.env.JWT_SECRET,
-  );
-  await revokeUserCredentials(c.env, user.id, hash, salt);
-  await requireAgentConnectionReconciliation(c.env, {
-    userId: user.id,
-    scope: "ACTOR",
-  });
-  return c.redirect(
-    `/admin/users?ok=${encodeURIComponent(`Revoked sessions and credentials for ${user.email}. The owner can recover from the sign-in page.`)}`,
-    302,
-  );
-});
-
-// ── One-time Zoho mail importer (WISER-241) ─────────────────────────
-//
-// POST /admin/import/:mailboxId?folder=<zohoFolder> with a raw RFC822 .eml body.
-// ADMIN-only (inherited guard). Feeds historical mail through the shared store path,
-// preserves the original date, routes the
-// original folder (Trash/Spam dropped), and marks history read — and never fires
-// push. Idempotent: the internal id is derived from the message, so re-running
-// skips anything already imported (R2 keys are keyed on that id too). Removable
-// after the migration.
 adminApp.post("/import/:mailboxId", createAdminImportRouteHandler());
 
 export { adminApp };

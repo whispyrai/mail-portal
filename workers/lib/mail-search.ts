@@ -13,8 +13,6 @@ import {
 } from "../../shared/saved-views.ts";
 
 const MAX_DO_SQL_BOUND_PARAMETERS = 100;
-const MAX_DO_LIKE_PATTERN_BYTES = 50;
-const UTF8_ENCODER = new TextEncoder();
 
 export interface MailSearchOptions {
 	/** Legacy free-text seam used by tools and existing Saved Views. */
@@ -77,27 +75,25 @@ function boundedValues(
 	return [...new Set(values)].slice(0, maxValues);
 }
 
-function escapeLike(value: string): string {
-	return value.replace(/[\\%_]/g, "\\$&");
+/**
+ * One FTS5 phrase. Unquoted terms match as a prefix of their last word, so
+ * "contr" finds "contract"; a value with no letters or digits matches nothing.
+ */
+function ftsPhrase(value: string, prefix: boolean): string | null {
+	if (!/[\p{L}\p{N}]/u.test(value)) return null;
+	return `"${value.replaceAll('"', '""')}"${prefix ? " *" : ""}`;
 }
 
-function likePattern(value: string): string {
-	const pattern = `%${escapeLike(value)}%`;
-	if (UTF8_ENCODER.encode(pattern).byteLength > MAX_DO_LIKE_PATTERN_BYTES) {
-		throw new SearchQueryError(
-			"QUERY_TOO_LARGE",
-			"Search value exceeds the mailbox pattern limit",
-		);
-	}
-	return pattern;
-}
-
-function like(parameter: string, column: string): string {
-	return `COALESCE(${column}, '') LIKE ${parameter} ESCAPE '\\' COLLATE NOCASE`;
+function ftsAny(column: string, values: string[]): string | null {
+	const phrases = values.map((value) => ftsPhrase(value, true));
+	if (phrases.some((phrase) => phrase === null)) return null;
+	return `${column} : (${phrases.join(" OR ")})`;
 }
 
 interface NormalizedSearch {
 	needles: string[];
+	/** Needles the person quoted: matched as exact phrases, not prefixes. */
+	phrases: Set<string>;
 	from: string[];
 	to: string[];
 	subject: string[];
@@ -153,6 +149,9 @@ function mergeParsed(options: MailSearchOptions): NormalizedSearch {
 	}
 	return {
 		needles,
+		phrases: new Set(
+			[...(parsed?.phrases ?? []), ...boundedValues(options.phrases, "Search phrases", MAIL_SEARCH_LIMITS.tokens)].map((value) => value.trim()),
+		),
 		from: boundedValues(options.from ?? parsed?.from, "Sender filter"),
 		to: boundedValues(options.to ?? parsed?.to, "Recipient filter"),
 		subject: boundedValues(options.subject ?? parsed?.subject, "Subject filter"),
@@ -167,68 +166,33 @@ function mergeParsed(options: MailSearchOptions): NormalizedSearch {
 	};
 }
 
-function orLike(
-	params: Parameters,
-	values: string[],
-	columns: readonly string[],
-): string | undefined {
-	if (!values.length) return undefined;
-	const clauses = values.map((value) => {
-		const parameter = params.add(likePattern(value));
-		return `(${columns.map((column) => like(parameter, column)).join(" OR ")})`;
-	});
-	return `(${clauses.join(" OR ")})`;
+/** The FTS5 expression every text filter folds into, or `false` when a value can match nothing. */
+function ftsExpression(search: NormalizedSearch): string | null | false {
+	const parts: string[] = [];
+	for (const needle of search.needles) {
+		const phrase = ftsPhrase(needle, !search.phrases.has(needle));
+		if (!phrase) return false;
+		parts.push(phrase);
+	}
+	for (const [column, values] of [
+		["sender", search.from],
+		["recipients", search.to],
+		["subject", search.subject],
+		["files", search.filename],
+	] as const) {
+		if (!values.length) continue;
+		const clause = ftsAny(column, values);
+		if (!clause) return false;
+		parts.push(clause);
+	}
+	return parts.length ? parts.join(" AND ") : null;
 }
 
 function fragments(search: NormalizedSearch, params: Parameters) {
-	const conditions = [`e.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}'`];
-	const relevance: string[] = [];
-	const attachmentMatchValues: string[] = [];
-
-	for (const needle of search.needles) {
-		const attachmentMatchValue = likePattern(needle);
-		const parameter = params.add(attachmentMatchValue);
-		attachmentMatchValues.push(attachmentMatchValue);
-		conditions.push(`(
-			${like(parameter, "e.subject")} OR ${like(parameter, "e.body")} OR
-			${like(parameter, "e.sender")} OR ${like(parameter, "e.recipient")} OR
-			${like(parameter, "e.cc")} OR ${like(parameter, "e.bcc")} OR
-			EXISTS (
-				SELECT 1 FROM attachments search_attachment
-				WHERE search_attachment.email_id = e.id
-					AND ${like(parameter, "search_attachment.filename")}
-			)
-		)`);
-		relevance.push(`
-			CASE WHEN ${like(parameter, "e.subject")} THEN 8 ELSE 0 END +
-			CASE WHEN ${like(parameter, "e.sender")} OR ${like(parameter, "e.recipient")} THEN 4 ELSE 0 END +
-			CASE WHEN ${like(parameter, "e.body")} THEN 2 ELSE 0 END +
-			CASE WHEN EXISTS (
-				SELECT 1 FROM attachments score_attachment
-				WHERE score_attachment.email_id = e.id
-					AND ${like(parameter, "score_attachment.filename")}
-			) THEN 6 ELSE 0 END
-		`);
-	}
-
-	for (const [values, columns] of [
-		[search.from, ["e.sender"]],
-		[search.to, ["e.recipient", "e.cc", "e.bcc"]],
-		[search.subject, ["e.subject"]],
-	] as const) {
-		const clause = orLike(params, values, columns);
-		if (clause) conditions.push(clause);
-	}
-	if (search.filename.length) {
-		const clause = orLike(params, search.filename, ["filter_attachment.filename"]);
-		conditions.push(`EXISTS (
-			SELECT 1 FROM attachments filter_attachment
-			WHERE filter_attachment.email_id = e.id AND ${clause}
-		)`);
-		for (const value of search.filename) {
-			attachmentMatchValues.push(likePattern(value));
-		}
-	}
+	const fts = ftsExpression(search);
+	// The search index never holds retired outbound copies.
+	const conditions = fts ? [] : [`e.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}'`];
+	if (fts === false) conditions.push("0");
 	if (search.folder.length) {
 		const folderClauses = search.folder.map((folder) => {
 			const parameter = params.add(folder);
@@ -253,11 +217,14 @@ function fragments(search: NormalizedSearch, params: Parameters) {
 	if (search.hasAttachment) {
 		conditions.push("EXISTS (SELECT 1 FROM attachments has_attachment WHERE has_attachment.email_id = e.id)");
 	}
-
+	if (!fts) return { from: "emails e", where: `WHERE ${conditions.join(" AND ")}`, indexed: false };
+	const match = `emails_fts MATCH ${params.add(fts)}`;
 	return {
-		where: `WHERE ${conditions.join(" AND ")}`,
-		relevance: relevance.length ? relevance.map((part) => `(${part})`).join(" + ") : "0",
-		attachmentMatchValues,
+		from: conditions.length
+			? "emails_fts JOIN email_search_docs d ON d.doc = emails_fts.rowid JOIN emails e ON e.id = d.email_id"
+			: "emails_fts",
+		where: `WHERE ${[match, ...conditions].join(" AND ")}`,
+		indexed: true,
 	};
 }
 
@@ -292,8 +259,9 @@ function matchCenteredSnippet(params: Parameters, needles: string[]): string {
 }
 
 /**
- * Build a bounded, target-compatible SQLite plan. This deliberately uses
- * escaped LIKE queries instead of assuming FTS5 is available in Durable Objects.
+ * Build a bounded SQLite plan. Text filters (words, from:, to:, subject:,
+ * filename:) run through the emails_fts index the mailbox keeps by trigger,
+ * so a search never reads the whole mailbox.
  */
 export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan {
 	const search = mergeParsed(options);
@@ -306,11 +274,12 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 	const dataParams = new Parameters();
 	const data = fragments(search, dataParams);
 	const snippet = matchCenteredSnippet(dataParams, search.needles);
-	const matchedAttachment = data.attachmentMatchValues.length
+	const fileNeedles = [...search.needles, ...search.filename];
+	const matchedAttachment = fileNeedles.length
 		? `(SELECT MIN(result_attachment.filename) FROM attachments result_attachment
 			 WHERE result_attachment.email_id = e.id AND (
-				${data.attachmentMatchValues
-					.map((value) => like(dataParams.add(value), "result_attachment.filename"))
+				${fileNeedles
+					.map((value) => `instr(lower(result_attachment.filename), lower(${dataParams.add(value)})) > 0`)
 					.join(" OR ")}
 			 ))`
 		: "NULL";
@@ -325,10 +294,20 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 	};
 	const order = selectedSort
 		? `${sortColumns[selectedSort.column]} ${selectedSort.direction}, e.id ASC`
-		: "relevance DESC, e.date DESC, e.id ASC";
+		: "e.date DESC, e.id ASC";
+	const indexedNewestFirst = data.indexed && !selectedSort;
 	const limitParameter = dataParams.add(limit);
 	const offsetParameter = dataParams.add((page - 1) * limit);
+	// The page is chosen first from the index and sort key alone; the costly
+	// columns (snippet, attachment match) are computed for those rows only.
 	const dataSql = `
+		WITH hits AS MATERIALIZED (
+			SELECT ${data.indexed ? "d.email_id AS id, emails_fts.rowid AS doc" : "e.id, NULL AS doc"}
+			FROM ${data.indexed ? "emails_fts JOIN email_search_docs d ON d.doc = emails_fts.rowid JOIN emails e ON e.id = d.email_id" : data.from}
+			${data.where}
+			ORDER BY ${indexedNewestFirst ? "emails_fts.rowid DESC" : order}
+			LIMIT ${limitParameter} OFFSET ${offsetParameter}
+		)
 		SELECT e.id, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date,
 			e.read, e.starred, e.in_reply_to, e.email_references,
 			${hasAttachmentsSql("e")} AS has_attachments,
@@ -336,18 +315,14 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 			EXISTS(SELECT 1 FROM email_body_objects body_object
 			       WHERE body_object.email_id = e.id) AS body_external,
 			${snippet} AS snippet,
-			${data.relevance} AS relevance,
 			${matchedAttachment} AS matched_attachment_filename,
-			f.name AS folder_name
-		FROM emails e
-		LEFT JOIN folders f ON e.folder_id = f.id
-		${data.where}
-		ORDER BY ${order}
-		LIMIT ${limitParameter} OFFSET ${offsetParameter}`;
+			(SELECT f.name FROM folders f WHERE f.id = e.folder_id) AS folder_name
+		FROM hits JOIN emails e ON e.id = hits.id
+		ORDER BY ${indexedNewestFirst ? "hits.doc DESC" : order}`;
 
 	const countParams = new Parameters();
 	const count = fragments(search, countParams);
-	const countSql = `SELECT COUNT(*) AS total FROM emails e ${count.where}`;
+	const countSql = `SELECT COUNT(*) AS total FROM ${count.from} ${count.where}`;
 	if (
 		dataParams.values.length > MAX_DO_SQL_BOUND_PARAMETERS ||
 		countParams.values.length > MAX_DO_SQL_BOUND_PARAMETERS

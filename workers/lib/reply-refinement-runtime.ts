@@ -1,3 +1,4 @@
+import { readStructuredModelResult, runChatModel } from "./ai/model-output.ts";
 import type { Env } from "../types.ts";
 import {
 	calculateAiUsageCostMicros,
@@ -30,8 +31,7 @@ import {
 } from "./conversation-intelligence-runtime.ts";
 import type { NormalizedConversationIntelligenceInput } from "./conversation-intelligence.ts";
 import { mailboxAccess } from "./mailbox-access.ts";
-import { resolveAgentSystemPrompt } from "./prompts.ts";
-import { resolveBrand } from "../routes/brand.ts";
+import { readCompanyNotes } from "./ai/writing.ts";
 
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
 
@@ -480,24 +480,8 @@ type ReplyRefinementEvidenceStub = Parameters<
 	typeof gatherConversationIntelligenceEvidence
 >[0];
 
-async function readMailboxWritingPrompt(
-	env: Env,
-	mailboxId: string,
-): Promise<string> {
-	const object = await env.BUCKET.get(`mailboxes/${mailboxId}.json`);
-	if (!object) throw new ReplyRefinementWritingPromptUnavailableError();
-	let settings: Record<string, unknown>;
-	try {
-		settings = await object.json<Record<string, unknown>>();
-	} catch {
-		throw new ReplyRefinementWritingPromptUnavailableError();
-	}
-	return normalizeReplyRefinementWritingPrompt(
-		resolveAgentSystemPrompt(
-			settings.agentSystemPrompt,
-			resolveBrand(env.BRAND).id,
-		),
-	);
+async function readMailboxWritingPrompt(env: Env): Promise<string> {
+	return normalizeReplyRefinementWritingPrompt(JSON.stringify(await readCompanyNotes(env)));
 }
 
 export function createReplyRefinementRuntime(
@@ -517,7 +501,7 @@ export function createReplyRefinementRuntime(
 				env.BUCKET,
 				sourceEmailId,
 			),
-		readWritingPrompt: () => readMailboxWritingPrompt(env, input.mailboxId),
+		readWritingPrompt: () => readMailboxWritingPrompt(env),
 		getCached: (cacheKey, cacheScope) =>
 			getCachedAiResponse<CachedReplyRefinement>(env, {
 				cacheKey,
@@ -548,28 +532,11 @@ export function createReplyRefinementRuntime(
 		failUsage: (reservationId, failure) =>
 			cost.failUsage(reservationId, failure),
 		runModel: async (model, messages) => {
-			const ai = env.AI as unknown as {
-				run(model: string, input: Record<string, unknown>): Promise<unknown>;
-			};
-			const response = (await ai.run(model, {
+			return readStructuredModelResult(await runChatModel(env.AI, model, {
 				messages,
 				max_tokens: REPLY_REFINEMENT_AI_CONFIG.maxTokens,
 				temperature: REPLY_REFINEMENT_AI_CONFIG.temperature,
-			})) as {
-				response?: string;
-				usage?: { prompt_tokens?: number; completion_tokens?: number };
-			};
-			return {
-				text: (response.response ?? "").trim(),
-				promptTokens: Math.max(
-					0,
-					Math.floor(response.usage?.prompt_tokens ?? 0),
-				),
-				completionTokens: Math.max(
-					0,
-					Math.floor(response.usage?.completion_tokens ?? 0),
-				),
-			};
+			}));
 		},
 	};
 }

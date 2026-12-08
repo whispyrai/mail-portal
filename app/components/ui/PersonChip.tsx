@@ -1,6 +1,9 @@
 import { Popover } from "@cloudflare/kumo";
 import { EnvelopeSimpleIcon } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
+import { SkeletonRows } from "./SkeletonRows";
+
+const PersonCardDetails = lazy(() => import("~/components/people/PersonCardDetails"));
 
 export function initialsOf(name: string): string {
 	const words = name.replace(/[<>"@].*$/, "").trim().split(/\s+/).filter(Boolean);
@@ -9,14 +12,14 @@ export function initialsOf(name: string): string {
 
 export function Initials({ name, className }: { name: string; className?: string }) {
 	return (
-		<span aria-hidden="true" className={`grid size-7 shrink-0 place-items-center rounded-full bg-kumo-fill text-xs font-semibold text-kumo-strong ${className ?? ""}`}>
+		<span aria-hidden="true" dir="auto" className={`grid size-7 shrink-0 place-items-center rounded-full bg-kumo-fill text-xs font-semibold text-kumo-strong ${className ?? ""}`}>
 			{initialsOf(name)}
 		</span>
 	);
 }
 
 /** A person, named: initials and name, opening their card with the address and whatever the caller adds (law 4.4). */
-export function PersonChip({ name, address, withInitials = true, className, children }: { name: string; address: string; withInitials?: boolean; className?: string; children?: ReactNode }) {
+export function PersonChip({ name, address, withInitials = true, className, mailboxId, children }: { name: string; address: string; withInitials?: boolean; className?: string; mailboxId?: string; children?: ReactNode }) {
 	return (
 		<Popover>
 			<Popover.Trigger asChild>
@@ -36,6 +39,7 @@ export function PersonChip({ name, address, withInitials = true, className, chil
 						</a>
 					</div>
 				</div>
+				{mailboxId && <Suspense fallback={<SkeletonRows count={2} />}><PersonCardDetails mailboxId={mailboxId} address={address} /></Suspense>}
 				{children}
 			</Popover.Content>
 		</Popover>

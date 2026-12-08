@@ -1,73 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { AiUsageReservation } from "./ai-cost-control.ts";
 import { D1AiCostControlStore } from "./ai-cost-control-d1.ts";
 
-class Statement {
-	#values: unknown[] = [];
-	readonly #database: DatabaseSync;
-	readonly #sql: string;
-
-	constructor(database: DatabaseSync, sql: string) {
-		this.#database = database;
-		this.#sql = sql;
-	}
-
-	bind(...values: unknown[]) {
-		this.#values = values;
-		return this;
-	}
-
-	async first<T>() {
-		return (this.#statement().get(...this.#values) as T | undefined) ?? null;
-	}
-
-	async run() {
-		return this.runSync();
-	}
-
-	runSync() {
-		const before = totalChanges(this.#database);
-		const results = this.#statement().all(...this.#values);
-		return {
-			success: true,
-			results,
-			meta: { changes: totalChanges(this.#database) - before },
-		};
-	}
-
-	#statement(): StatementSync {
-		return this.#database.prepare(this.#sql);
-	}
-}
-
-// D1 reports trigger-caused row changes in meta.changes, so the shim reports the
-// total_changes() delta rather than the trigger-excluding sqlite3_changes count.
-function totalChanges(database: DatabaseSync): number {
-	const row = database.prepare("SELECT total_changes() AS total").get() as {
-		total: number;
-	};
-	return Number(row.total);
-}
-
-function d1(database: DatabaseSync): D1Database {
-	return {
-		prepare: (sql: string) => new Statement(database, sql),
-		async batch(statements: Statement[]) {
-			database.exec("BEGIN IMMEDIATE");
-			try {
-				const results = statements.map((statement) => statement.runSync());
-				database.exec("COMMIT");
-				return results;
-			} catch (error) {
-				database.exec("ROLLBACK");
-				throw error;
-			}
-		},
-	} as unknown as D1Database;
-}
+import { sqliteD1 } from "./ai/sqlite-d1.mjs";
 
 const MONTH_KEY = "2026-07";
 const APPROVED_BUDGET_MICROS = 1_000_000;
@@ -103,7 +41,7 @@ test("D1 AI cost control reserves, completes, fails, and raises the cap with agg
 			"utf8",
 		),
 	);
-	const store = new D1AiCostControlStore(d1(database), APPROVED_BUDGET_MICROS);
+	const store = new D1AiCostControlStore(sqliteD1(database), APPROVED_BUDGET_MICROS);
 
 	const first = await store.tryReserve(
 		reservation("evt_first", 400_000, 100),
@@ -184,4 +122,42 @@ test("D1 AI cost control reserves, completes, fails, and raises the cap with agg
 		}),
 		/did not raise the active monthly cap/,
 	);
+});
+
+test("neuron budget credits only that UTC day's usage and reserves atomically against the monthly cap", async () => {
+	const database = new DatabaseSync(":memory:");
+	database.exec(readFileSync(new URL("../../migrations/0004_create_ai_cost_controls.sql", import.meta.url), "utf8"));
+	const store = new D1AiCostControlStore(sqliteD1(database), 100, 50);
+	const reserve = (id: string, cost: number, time: string) => store.tryReserve({
+		...reservation(id, cost, Date.parse(time)),
+		model: "@cf/meta/llama-4-scout-17b-16e-instruct",
+	}, 100, 100);
+	assert.equal((await reserve("one", 90, "2026-07-01T22:00Z")).reserved, true);
+	assert.equal((await reserve("two", 90, "2026-07-02T00:01Z")).reserved, true);
+	const concurrent = await Promise.all([
+		reserve("three", 20, "2026-07-02T00:02Z"),
+		reserve("four", 20, "2026-07-02T00:02Z"),
+	]);
+	assert.equal(concurrent.filter((a) => a.reserved).length, 1);
+	assert.equal((await reserve("five", 50, "2026-07-03T00:00Z")).reserved, true);
+	assert.equal((await reserve("six", 1, "2026-07-03T00:01Z")).reserved, false);
+	database.close();
+});
+
+test("daily free credit preserves the strong-tier alert cap and admin-approved cheap headroom", async () => {
+	const { AiCostController } = await import("./ai-cost-control.ts");
+	const { SCOUT, LLAMA } = await import("./ai/model-rates.ts");
+	const database = new DatabaseSync(":memory:");
+	database.exec(readFileSync(new URL("../../migrations/0004_create_ai_cost_controls.sql", import.meta.url), "utf8"));
+	const now = Date.parse("2026-07-01T22:00Z");
+	const config = { environment: "test", cheapModel: SCOUT, strongModel: LLAMA,
+		reviewThresholdMicros: 150, alertThresholdMicros: 100, dailyFreeMicros: 50 };
+	const cost = new AiCostController(new D1AiCostControlStore(sqliteD1(database), 150, 50), config, { now: () => now });
+	const usage = { feature: "writing_draft", escalationReason: "Selected for personal draft quality" };
+	const strong = await cost.beginUsage({ ...usage, requestedTier: "strong", estimatedCostMicros: 151 });
+	assert.equal(strong.reason, "strong_tier_paused_at_alert_threshold");
+	assert.equal((await cost.beginUsage({ ...usage, requestedTier: "cheap", estimatedCostMicros: 220 })).reason, "admin_review_required");
+	await cost.approveMonthlyBudget({ newApprovedBudgetMicros: 200, reviewedBy: "admin", reason: "Approved" });
+	assert.equal((await cost.beginUsage({ ...usage, requestedTier: "cheap", estimatedCostMicros: 220 })).decision, "allow");
+	database.close();
 });

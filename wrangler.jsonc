@@ -36,7 +36,7 @@
 				"BRAND": "whispyr",
 				// Brand-specific modules enabled in this environment (WISER-239). The
 				// rep-quiz (workers/quiz) is a Whispyr-only module; Wiser omits it.
-				"FEATURES": ["quiz"],
+				"FEATURES": ["quiz", "semantic_search"],
 				"DOMAINS": "whispyrcrm.com",
 				"EMAIL_ADDRESSES": [],
 				"INBOUND_QUEUE_NAME": "sales-mail-inbound",
@@ -51,8 +51,9 @@
 				"AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 				"AI_CHEAP_MODEL": "@cf/meta/llama-4-scout-17b-16e-instruct",
 				"AI_STRONG_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-				"AI_COST_ALERT_USD": "25",
-				"AI_COST_REVIEW_USD": "50",
+				"AI_COST_ALERT_USD": "0.35",
+				"AI_COST_DAILY_FREE_NEURONS": "2500",
+				"AI_COST_REVIEW_USD": "0.45",
 				// Web Push contact (RFC 8292 VAPID subject) for WISER-240. The keypair
 				// is secret (`wrangler secret put VAPID_PUBLIC_KEY --env whispyr` +
 				// `VAPID_PRIVATE_KEY`). Until set, push self-disables.
@@ -171,6 +172,9 @@
 			"ai": {
 				"binding": "AI"
 			},
+			"vectorize": [
+				{ "binding": "SEMANTIC_INDEX", "index_name": "whispyr-mail-semantic" }
+			],
 			"durable_objects": {
 				"bindings": [
 					{
@@ -219,7 +223,7 @@
 			},
 			"vars": {
 				"BRAND": "wiser",
-				"FEATURES": [],
+				"FEATURES": ["semantic_search"],
 				"DOMAINS": "wiserchat.ai",
 				"EMAIL_ADDRESSES": [],
 				"INBOUND_QUEUE_NAME": "wiser-mail-inbound",
@@ -234,8 +238,9 @@
 				"AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 				"AI_CHEAP_MODEL": "@cf/meta/llama-4-scout-17b-16e-instruct",
 				"AI_STRONG_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-				"AI_COST_ALERT_USD": "25",
-				"AI_COST_REVIEW_USD": "50",
+				"AI_COST_ALERT_USD": "0.35",
+				"AI_COST_DAILY_FREE_NEURONS": "2500",
+				"AI_COST_REVIEW_USD": "0.45",
 				"VAPID_SUBJECT": "mailto:contact@wiserchat.ai"
 			},
 			"secrets": {
@@ -353,6 +358,9 @@
 			"ai": {
 				"binding": "AI"
 			},
+			"vectorize": [
+				{ "binding": "SEMANTIC_INDEX", "index_name": "wiser-mail-semantic" }
+			],
 			"durable_objects": {
 				"bindings": [
 					{
@@ -401,7 +409,7 @@
 			},
 			"vars": {
 				"BRAND": "marquista",
-				"FEATURES": [],
+				"FEATURES": ["semantic_search"],
 				"DOMAINS": "marquista.co",
 				"EMAIL_ADDRESSES": [],
 				"INBOUND_QUEUE_NAME": "marquista-mail-inbound",
@@ -416,8 +424,9 @@
 				"AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 				"AI_CHEAP_MODEL": "@cf/meta/llama-4-scout-17b-16e-instruct",
 				"AI_STRONG_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-				"AI_COST_ALERT_USD": "25",
-				"AI_COST_REVIEW_USD": "50",
+				"AI_COST_ALERT_USD": "0.35",
+				"AI_COST_DAILY_FREE_NEURONS": "2500",
+				"AI_COST_REVIEW_USD": "0.45",
 				"VAPID_SUBJECT": "mailto:hello@marquista.co"
 			},
 			"secrets": {
@@ -534,6 +543,9 @@
 			"ai": {
 				"binding": "AI"
 			},
+			"vectorize": [
+				{ "binding": "SEMANTIC_INDEX", "index_name": "marquista-mail-semantic" }
+			],
 			"durable_objects": {
 				"bindings": [
 					{
@@ -582,7 +594,7 @@
 			},
 			"vars": {
 				"BRAND": "1997visuals",
-				"FEATURES": [],
+				"FEATURES": ["semantic_search"],
 				"DOMAINS": "1997visuals.com",
 				"EMAIL_ADDRESSES": [],
 				"INBOUND_QUEUE_NAME": "1997visuals-mail-inbound",
@@ -597,8 +609,9 @@
 				"AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 				"AI_CHEAP_MODEL": "@cf/meta/llama-4-scout-17b-16e-instruct",
 				"AI_STRONG_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-				"AI_COST_ALERT_USD": "25",
-				"AI_COST_REVIEW_USD": "50",
+				"AI_COST_ALERT_USD": "0.35",
+				"AI_COST_DAILY_FREE_NEURONS": "2500",
+				"AI_COST_REVIEW_USD": "0.45",
 				"VAPID_SUBJECT": "mailto:hello@1997visuals.com"
 			},
 			"secrets": {
@@ -715,6 +728,9 @@
 			"ai": {
 				"binding": "AI"
 			},
+			"vectorize": [
+				{ "binding": "SEMANTIC_INDEX", "index_name": "1997visuals-mail-semantic" }
+			],
 			"durable_objects": {
 				"bindings": [
 					{

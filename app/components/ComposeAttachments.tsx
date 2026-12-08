@@ -10,7 +10,7 @@ import {
 	CircleNotchIcon,
 	WarningCircleIcon,
 } from "@phosphor-icons/react";
-import { Tooltip } from "@cloudflare/kumo";
+import { Button, Tooltip } from "@cloudflare/kumo";
 import { useRef } from "react";
 import { useConfirm } from "~/components/ui/Confirm";
 import { formatBytes } from "~/lib/utils";
@@ -20,39 +20,28 @@ import { bodyReferencesInlineAttachment } from "~/lib/compose-attachment-policy"
 interface ComposeAttachmentsProps {
 	attachments: ComposeAttachment[];
 	bodyHtml: string;
-	onAddFiles: (files: FileList) => void;
 	onRemove: (localId: string) => void;
 	onRetry: (localId: string) => void;
 	disabled?: boolean;
 }
 
-/**
- * The composer's attach control: a paperclip trigger plus a chip row that
- * mirrors the read-only EmailAttachmentList styling, with per-file upload
- * spinner, error state, and a remove button.
- */
-export default function ComposeAttachments({
-	attachments,
-	bodyHtml,
-	onAddFiles,
-	onRemove,
-	onRetry,
-	disabled = false,
-}: ComposeAttachmentsProps) {
+/** The paperclip in the composer's foot: opens the file chooser and hands the files over. */
+export function AttachButton({ onAddFiles, disabled = false }: { onAddFiles: (files: FileList) => void; disabled?: boolean }) {
 	const inputRef = useRef<HTMLInputElement>(null);
-	const ask = useConfirm();
-
 	return (
-		<div aria-live="polite">
-			<button
-				type="button"
-				onClick={() => inputRef.current?.click()}
-				disabled={disabled}
-				className="flex items-center gap-1.5 rounded px-1 text-sm text-kumo-link hover:text-kumo-link-hover font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand disabled:opacity-50 disabled:cursor-not-allowed"
-			>
-				<PaperclipIcon size={15} />
-				Attach files
-			</button>
+		<>
+			<Tooltip content="Attach files" asChild>
+				<Button
+					type="button"
+					variant="ghost"
+					shape="square"
+					size="sm"
+					icon={<PaperclipIcon size={16} />}
+					aria-label="Attach files"
+					onClick={() => inputRef.current?.click()}
+					disabled={disabled}
+				/>
+			</Tooltip>
 			<input
 				ref={inputRef}
 				type="file"
@@ -61,18 +50,30 @@ export default function ComposeAttachments({
 				className="hidden"
 				aria-label="Choose files to attach"
 				onChange={(e) => {
-					if (disabled) {
-						e.target.value = "";
-						return;
-					}
-					if (e.target.files && e.target.files.length > 0) onAddFiles(e.target.files);
+					if (!disabled && e.target.files && e.target.files.length > 0) onAddFiles(e.target.files);
 					// Reset so picking the same file again still fires onChange.
 					e.target.value = "";
 				}}
 			/>
+		</>
+	);
+}
 
-			{attachments.length > 0 && (
-				<div className="mt-2 flex min-w-0 flex-wrap gap-2" role="list" aria-label="Attachments">
+/** The files on this message: one chip each, with upload progress, the problem when there is one, and Remove. */
+export default function ComposeAttachments({
+	attachments,
+	bodyHtml,
+	onRemove,
+	onRetry,
+	disabled = false,
+}: ComposeAttachmentsProps) {
+	const ask = useConfirm();
+	if (attachments.length === 0) return null;
+
+	return (
+		<div aria-live="polite">
+			{(
+				<div className="flex min-w-0 flex-wrap gap-2" role="list" aria-label="Attachments">
 					{attachments.map((a) => {
 						const hasReference = Boolean(a.uploadId) !== Boolean(a.existing);
 						const isError = a.status === "error" || a.status === "rejected";
@@ -81,15 +82,11 @@ export default function ComposeAttachments({
 						const isInline = a.disposition === "inline";
 						const isEmbedded =
 							isInline && bodyReferencesInlineAttachment(bodyHtml, a.contentId);
-						const inlineCopy = isInline
-							? isEmbedded
-								? "Embedded in message"
-								: "Unused inline part"
-							: null;
+						const inlineCopy = isInline && isEmbedded ? "In the message" : null;
 						const issueCopy = isError
 							? a.error || (a.status === "rejected" ? "This file was rejected." : "Upload failed.")
 							: !hasReference
-								? "Attachment reference is missing. Retry the upload or remove this file."
+								? "Upload this file again."
 								: null;
 						return (
 							<div

@@ -1,1466 +1,423 @@
-// Copyright (c) 2026 Cloudflare, Inc.
-// Licensed under the Apache 2.0 license found in the LICENSE file or at:
-//     https://opensource.org/licenses/Apache-2.0
-
-import { EmptyState } from "~/components/ui/EmptyState";
-import { ErrorState } from "~/components/ui/ErrorState";
-import { SkeletonRows } from "~/components/ui/SkeletonRows";
-import { useConfirm } from "~/components/ui/Confirm";
-import {
-	Button,
-	Dialog,
-	Loader,
-	Pagination,
-	Tooltip,
-	useKumoToastManager,
-} from "@cloudflare/kumo";
+import { mailboxPath } from "~/lib/mail-path";
+import { Button, Tabs } from "@cloudflare/kumo";
 import {
 	ArchiveIcon,
-	ArrowBendUpLeftIcon,
-	ArrowCounterClockwiseIcon,
-	ArrowsClockwiseIcon,
-	ClockIcon,
-	EnvelopeOpenIcon,
 	EnvelopeSimpleIcon,
 	FileIcon,
 	PaperPlaneTiltIcon,
 	PencilSimpleIcon,
-	StarIcon,
-	SparkleIcon,
+	ShieldWarningIcon,
 	TrashIcon,
 	TrayIcon,
+	UsersIcon,
 	XIcon,
 } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useSearchParams } from "react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { redirect, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { Folders } from "shared/folders";
-import MailboxSplitView from "~/components/MailboxSplitView";
-import EmailRow from "~/components/EmailRow";
-import BatchTriageToolbar from "~/components/BatchTriageToolbar";
-import LazyLoadBoundary from "~/components/LazyLoadBoundary";
+import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
+import EmailRow, { isUnread } from "~/components/EmailRow";
 import LabelChip from "~/components/labels/LabelChip";
 import LabelPicker from "~/components/labels/LabelPicker";
+import LaterDialog from "~/components/LaterDialog";
+import MailboxSplitView from "~/components/MailboxSplitView";
 import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
 import OutboundDeliveryActions from "~/components/OutboundDeliveryActions";
-import SaveCurrentViewButton from "~/components/SaveCurrentViewButton";
-import SnoozeDialog, {
-	type SnoozeDialogTarget,
-} from "~/components/SnoozeDialog";
-import {
-	resolveVisibleMailTargetId,
-	type MailCommand,
-} from "~/lib/mail-keyboard";
-import { planKeyboardConversationAction } from "~/lib/conversation-actions";
-import { createInboxTriageVisibleSnapshot } from "~/lib/inbox-triage-review";
+import { EmptyState } from "~/components/ui/EmptyState";
+import { ErrorState } from "~/components/ui/ErrorState";
+import { SkeletonRows } from "~/components/ui/SkeletonRows";
+import { useUIStore } from "~/hooks/useUIStore";
 import { indexDeliveryHighlights } from "~/lib/delivery-highlights";
-import {
-	batchSelectionsEqual,
-	batchSelectionContextKey,
-	reconcileVisibleSelection,
-	selectAllVisible,
-	toggleVisibleSelection,
-} from "~/lib/batch-selection";
-import { resolveEmailListReadState } from "~/lib/email-list-read-state";
-import {
-	outboxFolderView,
-	shouldLoadOutboundState,
-} from "~/lib/outbound-folder-state";
-import {
-	canSnoozeFromFolder,
-	reconcileSnoozedSelection,
-	snoozeScopeAffectsRow,
-	type SnoozedSelectionTracker,
-} from "~/lib/snooze-selection";
-import { definitionFromFolderView } from "~/lib/saved-view-navigation";
-import {
-	useDeleteEmail,
-	useArchiveConversation,
-	useBatchTriage,
-	useDiscardDraft,
-	useEmails,
-	useMarkThreadRead,
-	useMoveEmail,
-	useRestoreEmail,
-	useOutboundDeliveries,
-	useSetConversationRead,
-	useTrashConversation,
-	useUpdateEmail,
-} from "~/queries/emails";
+import { type MailCommand } from "~/lib/mail-keyboard";
+import { outboxFolderView, shouldLoadOutboundState } from "~/lib/outbound-folder-state";
+import { handledToday, triageTarget, useEmailList, useOutboundDeliveries, useSetConversationRead, useTriage, useUpdateEmail, useThreadReplies } from "~/queries/emails";
 import { useFolders } from "~/queries/folders";
 import { useLabels, useMutateLabels } from "~/queries/labels";
-import { useUnsnooze } from "~/queries/snooze";
-import { queryKeys } from "~/queries/keys";
-import { useUIStore } from "~/hooks/useUIStore";
-import type {
-	Email,
-	Label,
-	LabelMutationTarget,
-	OutboundDelivery,
-} from "~/types";
-import {
-	isBatchTriageActionAllowed,
-	type BatchTriageAction,
-} from "../../shared/batch-triage";
-import type { SnoozeScope } from "../../shared/snooze";
+import { useMailbox } from "~/queries/mailboxes";
+import type { Email, Label } from "~/types";
+import { InboxZero } from "./inbox-zero";
 
-const PAGE_SIZE = 25;
-
-const FOLDER_EMPTY_STATES: Record<
-	string,
-	{
-		icon: React.ReactNode;
-		title: string;
-		description: string;
-		showCompose?: boolean;
+export function loader({ params }: LoaderFunctionArgs) {
+	const { mailboxId, folder, conversationId } = params;
+	if (folder === "today") return redirect("/inbox");
+	if (folder === "snoozed" && !conversationId) return redirect("/later");
+	if (folder === "people" || folder === "attachments" || folder === "search") {
+		return redirect(folder === "attachments" ? "/search?tab=files" : "/search");
 	}
-> = {
-	[Folders.INBOX]: {
-		icon: <TrayIcon size={20} />,
-		title: "Your inbox is empty",
-		description:
-			"New emails will appear here when they arrive. Send an email to get the conversation started.",
-		showCompose: true,
-	},
-	[Folders.SENT]: {
-		icon: <PaperPlaneTiltIcon size={20} />,
-		title: "No sent emails",
-		description: "Emails you send will show up here.",
-		showCompose: true,
-	},
-	[Folders.DRAFT]: {
-		icon: <FileIcon size={20} />,
-		title: "No drafts",
-		description: "Emails you’re still working on will be saved here.",
-		showCompose: true,
-	},
-	[Folders.OUTBOX]: {
-		icon: <PaperPlaneTiltIcon size={20} />,
-		title: "Outbox is clear",
-		description:
-			"Queued, scheduled, retrying, and uncertain deliveries appear here.",
-	},
-	[Folders.ARCHIVE]: {
-		icon: <ArchiveIcon size={20} />,
-		title: "Archive is empty",
-		description:
-			"Move emails here to keep your inbox clean without deleting them.",
-	},
-	[Folders.SNOOZED]: {
-		icon: <ClockIcon size={20} />,
-		title: "Nothing is snoozed",
-		description:
-			"Mail you pause will wait here, then return automatically at the time you choose.",
-	},
-	[Folders.TRASH]: {
-		icon: <TrashIcon size={20} />,
-		title: "Trash is empty",
-		description:
-			"Emails moved to Trash will appear here and remain restorable.",
-	},
+	if (folder === "settings" || folder === "automations") {
+		return redirect(`/settings/${folder === "settings" ? "writing" : "rules"}?${new URLSearchParams({ mailbox: mailboxId! })}`);
+	}
+	return null;
+}
+
+const QUIET_LINES: Record<string, { icon: React.ReactNode; title: string; description: string }> = {
+	[Folders.SENT]: { icon: <PaperPlaneTiltIcon size={20} />, title: "Sent", description: "Mail you send shows up here." },
+	[Folders.DRAFT]: { icon: <FileIcon size={20} />, title: "Drafts", description: "Mail you start and keep for later waits here." },
+	[Folders.OUTBOX]: { icon: <PaperPlaneTiltIcon size={20} />, title: "Outbox", description: "Mail on its way out shows here until it is delivered." },
+	[Folders.ARCHIVE]: { icon: <ArchiveIcon size={20} />, title: "Archive", description: "Conversations you archive are kept here." },
+	[Folders.TRASH]: { icon: <TrashIcon size={20} />, title: "Trash", description: "Conversations you delete wait here, ready to restore." },
+	[Folders.SPAM]: { icon: <ShieldWarningIcon size={20} />, title: "Spam", description: "Mail that looks like spam lands here, away from your Inbox." },
 };
 
-function InboxTriageReviewLoadingFallback({ onClose }: { onClose: () => void }) {
-	return (
-		<Dialog.Root open onOpenChange={(open) => !open && onClose()}>
-			<Dialog
-				size="lg"
-				className="flex min-w-0 w-[calc(100vw-1rem)] max-w-[700px] flex-col overflow-hidden p-0 sm:min-w-[32rem]"
-			>
-				<header className="shrink-0 border-b border-kumo-line px-4 py-4 sm:px-5">
-					<div className="flex items-start gap-3">
-						<SparkleIcon
-							size={19}
-							className="mt-0.5 shrink-0 text-kumo-brand"
-							aria-hidden="true"
-						/>
-						<div className="min-w-0">
-							<Dialog.Title className="text-lg font-semibold text-kumo-default">
-								Opening Inbox suggestion review
-							</Dialog.Title>
-							<Dialog.Description className="mt-1 text-sm leading-6 text-kumo-subtle">
-								No mail is changing while the review surface loads.
-							</Dialog.Description>
-						</div>
-					</div>
-				</header>
-				<div
-					className="flex min-h-40 flex-col items-center justify-center gap-3 px-5 py-8 text-center text-sm text-kumo-subtle"
-					role="status"
-					aria-live="polite"
-				>
-					<Loader size="lg" />
-					Preparing suggestions for the conversations on this page…
-				</div>
-				<footer className="flex shrink-0 border-t border-kumo-line bg-kumo-base px-4 py-3 sm:justify-end sm:px-5">
-					<Button
-						className="w-full sm:w-auto"
-						variant="secondary"
-						onClick={onClose}
-					>
-						Close
-					</Button>
-				</footer>
-			</Dialog>
-		</Dialog.Root>
-	);
-}
-
-function InboxTriageReviewLoadError({
-	onClose,
-	onRetry,
-}: {
-	onClose: () => void;
-	onRetry: () => void;
-}) {
-	return (
-		<Dialog.Root open onOpenChange={(open) => !open && onClose()}>
-			<Dialog
-				size="lg"
-				className="flex min-w-0 w-[calc(100vw-1rem)] max-w-[700px] flex-col overflow-hidden p-0 sm:min-w-[32rem]"
-			>
-				<header className="shrink-0 border-b border-kumo-line px-4 py-4 sm:px-5">
-					<div className="flex items-start gap-3">
-						<SparkleIcon
-							size={19}
-							className="mt-0.5 shrink-0 text-kumo-brand"
-							aria-hidden="true"
-						/>
-						<div className="min-w-0">
-							<Dialog.Title className="text-lg font-semibold text-kumo-default">
-								Suggestion review could not open
-							</Dialog.Title>
-							<Dialog.Description className="mt-1 text-sm leading-6 text-kumo-subtle">
-								No mail changed. Inbox and every manual action remain available.
-							</Dialog.Description>
-						</div>
-					</div>
-				</header>
-				<div className="flex min-h-32 items-center px-4 py-6 sm:px-5" role="alert">
-					<p className="text-sm leading-6 text-kumo-subtle">
-						Retry to reopen the review without leaving your Inbox.
-					</p>
-				</div>
-				<footer className="flex shrink-0 flex-col-reverse gap-2 border-t border-kumo-line bg-kumo-base px-4 py-3 sm:flex-row sm:justify-end sm:px-5">
-					<Button
-						className="w-full sm:w-auto"
-						variant="secondary"
-						onClick={onClose}
-					>
-						Close
-					</Button>
-					<Button
-						className="w-full sm:w-auto"
-						icon={<ArrowCounterClockwiseIcon size={16} />}
-						onClick={onRetry}
-					>
-						Try again
-					</Button>
-				</footer>
-			</Dialog>
-		</Dialog.Root>
-	);
-}
-
-function FolderEmptyState({
-	folder,
-	onCompose,
-}: {
-	folder?: string;
-	onCompose: () => void;
-}) {
-	const config = (folder && FOLDER_EMPTY_STATES[folder]) || {
-		icon: (
-			<EnvelopeSimpleIcon size={20} />
-		),
-		title: "No emails",
-		description: "This folder is empty.",
-	};
-
-	return (
-		<EmptyState
-			icon={config.icon}
-			title={config.title}
-			description={config.description}
-			action={"showCompose" in config && config.showCompose && (
-				<Button variant="primary" icon={<PencilSimpleIcon size={16} />} onClick={onCompose}>
-					Compose
-				</Button>
-			)}
-		/>
-	);
-}
-
-function EmailListRefreshError({
-	isRetrying,
-	onRetry,
-}: {
-	isRetrying: boolean;
-	onRetry: () => void;
-}) {
-	return (
-		<div
-			className="flex flex-col gap-3 border-b border-kumo-line bg-kumo-danger-tint px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
-			role="alert"
-		>
-			<p className="leading-6 text-kumo-danger">
-				This folder could not refresh. The last loaded view is still shown.
-			</p>
-			<Button
-				className="shrink-0"
-				variant="secondary"
-				icon={<ArrowsClockwiseIcon size={16} />}
-				onClick={onRetry}
-				loading={isRetrying}
-				disabled={isRetrying}
-			>
-				Retry refresh
-			</Button>
-		</div>
-	);
-}
-
-function deliveryLabel(delivery: OutboundDelivery) {
-	if (delivery.status === "queued" && delivery.scheduledFor) return "Scheduled";
-	return {
-		queued: "Undo available",
-		sending: "Sending",
-		retrying: "Retrying",
-		sent: "Sent",
-		bounced: "Bounced",
-		failed: "Failed",
-		unknown: "Uncertain",
-		cancelled: "Cancelled",
-	}[delivery.status];
-}
-
-function deliveryBadgeClass(status: OutboundDelivery["status"]) {
-	if (status === "failed" || status === "bounced") {
-		return "bg-kumo-danger/10 text-kumo-danger";
+const BULK_BY_FOLDER = (folder: string): Set<BulkAction> => {
+	if (folder === Folders.OUTBOX || folder === Folders.DRAFT) return new Set();
+	const actions = new Set<BulkAction>(["read", "unread", "star", "later", "archive", "trash"]);
+	if ([Folders.SENT, Folders.TRASH, Folders.ARCHIVE, Folders.SNOOZED].includes(folder as never)) actions.delete("archive");
+	if (folder === Folders.SENT) {
+		actions.delete("read");
+		actions.delete("unread");
 	}
-	if (status === "unknown") return "bg-kumo-warning/10 text-kumo-warning";
-	if (status === "sending" || status === "retrying") {
-		return "bg-kumo-brand/10 text-kumo-brand";
+	if (folder === Folders.TRASH || folder === Folders.SNOOZED) {
+		actions.delete("trash");
+		actions.delete("later");
 	}
-	return "bg-kumo-fill text-kumo-subtle";
-}
+	return actions;
+};
 
-function snoozeReturnLabel(value: string | null | undefined): string | null {
-	if (!value) return null;
-	const date = new Date(value);
-	if (Number.isNaN(date.getTime())) return null;
-	return new Intl.DateTimeFormat(undefined, {
-		weekday: "short",
-		month: "short",
-		day: "numeric",
-		hour: "numeric",
-		minute: "2-digit",
-	}).format(date);
-}
+const readIds = (value: string | null) => new Set((value ?? "").split(",").filter(Boolean));
 
+/**
+ * A mailbox folder: its conversations newest first, scrolled endlessly. What is open and what is selected
+ * live in the URL (path and `sel` in the query), so Back closes, reload restores and a link opens the same view.
+ */
 export default function EmailListRoute() {
-	const { mailboxId, folder } = useParams<{
-		mailboxId: string;
-		folder: string;
-	}>();
-	const {
-		selectedEmailId,
-		selectEmail,
-		closePanel,
-		startCompose,
-		requestThreadAction,
-		clearThreadAction,
-		mailDensity,
-	} = useUIStore();
-	// A keyboard reply still waiting on its thread belongs to this folder; going
-	// anywhere else drops it, so it never opens a composer the reader left behind.
-	useEffect(
-		() => () => clearThreadAction(),
-		[clearThreadAction, folder, mailboxId],
-	);
-	const isCompact = mailDensity === "compact";
-	const [page, setPage] = useState(1);
-	const [keyboardTargetId, setKeyboardTargetId] = useState<string | null>(null);
-	const [batchSelection, setBatchSelection] = useState<Set<string>>(
-		() => new Set(),
-	);
-	const [snoozeTarget, setSnoozeTarget] =
-		useState<SnoozeDialogTarget | null>(null);
-	const [triageReviewLoaded, setTriageReviewLoaded] = useState(false);
-	const [triageReviewOpen, setTriageReviewOpen] = useState(false);
-	const [triageReviewRetryKey, setTriageReviewRetryKey] = useState(0);
-	const InboxTriageReview = useMemo(
-		() => lazy(() => import("~/components/InboxTriageReview")),
-		[triageReviewRetryKey],
-	);
+	const { mailboxId = "", folder = Folders.INBOX, conversationId } = useParams<{ mailboxId: string; folder: string; conversationId: string }>();
 	const [searchParams, setSearchParams] = useSearchParams();
-	const labelId = searchParams.get("label_id") ?? "";
-	const toastManager = useKumoToastManager();
-	const ask = useConfirm();
-
+	const navigate = useNavigate();
 	const queryClient = useQueryClient();
+	const { startCompose, requestThreadAction, clearThreadAction } = useUIStore();
+	const triage = useTriage();
 	const updateEmail = useUpdateEmail();
-	const markThreadRead = useMarkThreadRead();
-	const moveEmail = useMoveEmail();
-	const deleteEmail = useDeleteEmail();
-	const discardDraft = useDiscardDraft();
-	const restoreEmail = useRestoreEmail();
 	const setConversationRead = useSetConversationRead();
-	const archiveConversation = useArchiveConversation();
-	const trashConversation = useTrashConversation();
-	const batchTriage = useBatchTriage();
 	const mutateLabels = useMutateLabels();
-	const unsnooze = useUnsnooze();
-	const isOutbox = folder === Folders.OUTBOX;
+	const { data: mailbox } = useMailbox(mailboxId);
+	const { data: folders = [] } = useFolders(mailboxId);
 	const { data: labels = [] } = useLabels(mailboxId);
 
-	const snoozeScopeFor = (email: Email): SnoozeScope => {
-		const conversationId = email.conversation_id ?? email.thread_id;
-		return conversationId && (email.thread_count ?? 1) > 1
-			? {
-					kind: "conversation",
-					conversationId,
-					emailId: email.id,
-					folderId: folder || Folders.SNOOZED,
-				}
-			: { kind: "message", emailId: email.id };
-	};
+	const isInbox = folder === Folders.INBOX;
+	const isOutbox = folder === Folders.OUTBOX;
+	const tab = isInbox ? (searchParams.get("tab") === "updates" ? "updates" : "people") : undefined;
+	const labelId = searchParams.get("label_id") ?? "";
 
-	const openSnooze = (email: Email) =>
-		setSnoozeTarget({
-			emailId: email.id,
-			folderId: folder || email.folder_id || Folders.INBOX,
-			conversationId: email.conversation_id ?? email.thread_id,
-			conversationCount: email.thread_count ?? 1,
-		});
+	// The selection shows at once and is written to the URL behind it; Back and reload read it back.
+	const selParam = searchParams.get("sel");
+	const [selection, setSelectionNow] = useState(() => readIds(selParam));
+	useEffect(() => setSelectionNow(readIds(selParam)), [selParam]);
+	const [cursorId, setCursorId] = useState<string | null>(null);
+	const [laterFor, setLaterFor] = useState<Email[] | null>(null);
+	const anchorRef = useRef<string | null>(null);
 
-	const params = useMemo(
-		() => ({
-			folder: folder || "",
-			page: String(page),
-			limit: String(PAGE_SIZE),
-			...(labelId ? { label_id: labelId } : {}),
-		}),
-		[folder, labelId, page],
+	const list = useEmailList(mailboxId, { folder, ...(labelId ? { label_id: labelId } : {}), ...(tab ? { category: tab } : {}) });
+	const rawEmails = useMemo(() => list.data?.pages.flatMap((page) => page.emails) ?? [], [list.data]);
+	const totalCount = list.data?.pages[0]?.totalCount ?? 0;
+	const { data: deliveries = [] } = useOutboundDeliveries(mailboxId, rawEmails, shouldLoadOutboundState(folder), folder === Folders.SENT);
+	const deliveryById = useMemo(
+		() => (isOutbox ? new Map(deliveries.map((delivery) => [delivery.emailId, delivery])) : indexDeliveryHighlights(rawEmails, deliveries)),
+		[deliveries, isOutbox, rawEmails],
 	);
-
-	const {
-		data: emailData,
-		isError: isEmailListError,
-		isFetching: isRefreshing,
-		refetch: refetchEmails,
-	} = useEmails(
-		mailboxId,
-		params,
-		{ refetchInterval: 30_000 },
-	);
-	const emailListReadState = resolveEmailListReadState({
-		hasResolvedData: emailData !== undefined,
-		isError: isEmailListError,
-	});
-
-	const rawEmails = emailData?.emails ?? [];
-	const { data: outboundDeliveries = [] } = useOutboundDeliveries(
-		mailboxId,
-		rawEmails,
-		shouldLoadOutboundState(folder),
-		folder === Folders.SENT,
-	);
-	const directDeliveryByEmailId = useMemo(
-		() =>
-			new Map(
-				outboundDeliveries.map((delivery) => [delivery.emailId, delivery]),
-			),
-		[outboundDeliveries],
-	);
-	const deliveryByEmailId = useMemo(
-		() =>
-			isOutbox
-				? directDeliveryByEmailId
-				: indexDeliveryHighlights(rawEmails, outboundDeliveries),
-		[directDeliveryByEmailId, isOutbox, outboundDeliveries, rawEmails],
-	);
-	const folderView = isOutbox
-		? outboxFolderView(rawEmails, deliveryByEmailId, emailData?.totalCount ?? 0)
-		: { emails: rawEmails, totalCount: emailData?.totalCount ?? 0 };
-	const { emails, totalCount } = folderView;
-	const visibleEmailIds = useMemo(
-		() => emails.map((email) => email.id),
-		[emails],
-	);
-	const inboxTriageSnapshot = useMemo(
-		() =>
-			createInboxTriageVisibleSnapshot({
-				mailboxId: mailboxId ?? "",
-				folderId: folder ?? Folders.INBOX,
-				page,
-				labelId: labelId || null,
-				emails,
-			}),
-		[emails, folder, labelId, mailboxId, page],
-	);
-	const clearSnooze = (email: Email) => {
-		if (!mailboxId || unsnooze.isPending) return;
-		const scope = snoozeScopeFor(email);
-		const selectedRow = emails.find((row) => row.id === selectedEmailId);
-		unsnooze.mutate(
-			{ mailboxId, scope },
-			{
-				onSuccess: () => {
-					toastManager.add({ title: "Conversation returned" });
-					if (selectedRow && snoozeScopeAffectsRow(scope, selectedRow)) {
-						setKeyboardTargetId(null);
-						closePanel();
-					}
-				},
-				onError: () =>
-					toastManager.add({
-						title: "Could not return the conversation",
-						variant: "error",
-					}),
-			},
-		);
-	};
-	const selectionContext = batchSelectionContextKey({
-		mailboxId: mailboxId ?? "",
-		folderId: folder ?? "",
-		page,
-		searchQuery: labelId,
-	});
-	const previousSelectionContext = useRef(selectionContext);
-	const snoozedSelectionTracker = useRef<SnoozedSelectionTracker | null>(null);
-	const selectedVisibleIds = useMemo(
-		() => reconcileVisibleSelection(batchSelection, visibleEmailIds),
-		[batchSelection, visibleEmailIds],
-	);
-	const selectedEmails = useMemo(
-		() => emails.filter((email) => selectedVisibleIds.has(email.id)),
-		[emails, selectedVisibleIds],
-	);
-	const labelMutationTargets = useMemo<LabelMutationTarget[]>(
-		() =>
-			selectedEmails.flatMap((email) => {
-				if (!folder) return [];
-				const conversationId =
-					(email.thread_count ?? 1) > 1
-						? (email.conversation_id ?? email.thread_id ?? undefined)
-						: undefined;
-				return [
-					{
-						emailId: email.id,
-						folderId: folder,
-						...(conversationId ? { conversationId } : {}),
-					},
-				];
-			}),
-		[folder, selectedEmails],
-	);
-	const selectedBatchLabelIds = useMemo(
-		() =>
-			new Set(
-				labels
-					.filter(
-						(label) =>
-							selectedEmails.length > 0 &&
-							selectedEmails.every((email) =>
-								(email.labels ?? []).some((current) => current.id === label.id),
-							),
-					)
-					.map((label) => label.id),
-			),
-		[labels, selectedEmails],
-	);
+	const emails = isOutbox ? outboxFolderView(rawEmails, deliveryById, totalCount).emails : rawEmails;
+	const ids = useMemo(() => emails.map((email) => email.id), [emails]);
+	const byId = useMemo(() => new Map(emails.map((email) => [email.id, email])), [emails]);
+	const directMessage = isOutbox || folder === Folders.DRAFT;
+	const openRow = emails.find((email) => (directMessage ? email.id : email.conversation_id ?? email.thread_id ?? email.id) === conversationId);
+	const linkedThread = useThreadReplies(mailboxId, conversationId && !directMessage && !openRow ? conversationId : null);
+	const openId = conversationId
+		? directMessage ? conversationId : openRow?.id ?? linkedThread.data?.filter((email) => email.folder_id === folder).at(-1)?.id ?? null
+		: null;
+	const shared = mailbox?.type === "SHARED";
+	const bulk = BULK_BY_FOLDER(folder);
+	const folderName = folders.find((entry) => entry.id === folder)?.name ?? (folder.charAt(0).toUpperCase() + folder.slice(1));
+	useEffect(() => { document.title = folderName; }, [folderName]);
 	const selectedLabel = labels.find((label) => label.id === labelId);
-	const allowedBatchActions = useMemo(() => {
-		const actions: BatchTriageAction[] = [
-			"mark_read",
-			"mark_unread",
-			"archive",
-			"trash",
-		];
-		return new Set(
-			actions.filter(
-				(action) =>
-					Boolean(folder) && isBatchTriageActionAllowed(action, folder!),
-			),
-		);
-	}, [folder]);
 
-	const { data: folders = [] } = useFolders(mailboxId);
-
-	const folderName = useMemo(() => {
-		const found = folders.find((f) => f.id === folder);
-		if (found) return found.name;
-		return folder ? folder.charAt(0).toUpperCase() + folder.slice(1) : "Inbox";
-	}, [folders, folder]);
-	const currentViewDefinition = useMemo(
-		() =>
-			definitionFromFolderView({
-				folder: folder || Folders.INBOX,
-				searchParams,
-			}),
-		[folder, searchParams],
-	);
-
-	const isPanelOpen = selectedEmailId !== null;
-
-	// Track folder identity to detect folder changes vs page changes
-	const prevFolderRef = useRef<string | undefined>(undefined);
-
-	useEffect(() => {
-		const folderChanged =
-			prevFolderRef.current !== `${mailboxId}/${folder}/${labelId}`;
-		prevFolderRef.current = `${mailboxId}/${folder}/${labelId}`;
-
-		if (folderChanged) {
-			closePanel();
-			setPage(1);
-		}
-	}, [mailboxId, folder, labelId, closePanel]);
-
-	useEffect(() => {
-		if (previousSelectionContext.current !== selectionContext) {
-			previousSelectionContext.current = selectionContext;
-			setBatchSelection(new Set());
-			setTriageReviewOpen(false);
-			setTriageReviewLoaded(false);
-			return;
-		}
-		setBatchSelection((current) => {
-			const next = reconcileVisibleSelection(current, visibleEmailIds);
-			return batchSelectionsEqual(next, current) ? current : next;
-		});
-	}, [selectionContext, visibleEmailIds]);
-
-	useEffect(() => {
-		const reconciliation = reconcileSnoozedSelection(
-			snoozedSelectionTracker.current,
-			{
-				contextKey: selectionContext,
-				folderId: folder,
-				selectedId: selectedEmailId,
-				visibleIds: visibleEmailIds,
-				isFetching: isRefreshing,
-				hasResolvedData: emailData !== undefined,
-			},
-		);
-		snoozedSelectionTracker.current = reconciliation.tracker;
-		if (reconciliation.shouldClose) {
-			setKeyboardTargetId(null);
-			closePanel();
-		}
-	}, [
-		closePanel,
-		emailData,
-		folder,
-		isRefreshing,
-		selectedEmailId,
-		selectionContext,
-		visibleEmailIds,
-	]);
-
-	// Deep-link from a push notification tap: `?email=<id>` opens that email,
-	// then the param is consumed so closing the panel doesn't reopen it (WISER-240).
-	// Runs after the folder-change effect above, so its selection wins on mount.
-	useEffect(() => {
-		const emailId = searchParams.get("email");
-		if (!emailId) return;
-		selectEmail(emailId);
+	// URL writers: opening and selecting push one history entry; further changes replace it.
+	const writeParams = (change: (next: URLSearchParams) => void, push: boolean) =>
 		setSearchParams(
-			(prev) => {
-				const next = new URLSearchParams(prev);
-				next.delete("email");
+			(current) => {
+				const next = new URLSearchParams(current);
+				change(next);
 				return next;
 			},
-			{ replace: true },
+			{ replace: !push },
 		);
-	}, [searchParams, selectEmail, setSearchParams]);
-
-	const toggleStar = (e: React.MouseEvent, email: Email) => {
-		e.preventDefault();
-		e.stopPropagation();
-		if (mailboxId)
-			updateEmail.mutate({
-				mailboxId,
-				id: email.id,
-				data: { starred: !email.starred },
-			});
+	const setSelection = (next: Set<string>) => {
+		setSelectionNow(next);
+		writeParams((params) => (next.size ? params.set("sel", [...next].join(",")) : params.delete("sel")), selection.size === 0 && next.size > 0);
 	};
-
-	const handleDelete = (e: React.MouseEvent, emailId: string) => {
-		e.preventDefault();
-		e.stopPropagation();
-		if (mailboxId) {
-			ask({
-				title: "Move to Trash?",
-				description: "You can restore it from Trash.",
-				confirmLabel: "Move to Trash",
-				destructive: true,
-				action: () =>
-					deleteEmail.mutateAsync({ mailboxId, id: emailId }).then(() => {
-						toastManager.add({ title: "Conversation moved to Trash" });
-						if (selectedEmailId === emailId) closePanel();
-					}),
-			});
+	const openConversation = (email: Email) => {
+		setCursorId(email.id);
+		const id = directMessage ? email.id : email.conversation_id ?? email.thread_id ?? email.id;
+		navigate({ pathname: mailboxPath(mailboxId, folder, id), search: searchParams.toString() }, { replace: Boolean(conversationId) });
+		if (isUnread(email) && folder !== Folders.SENT && !isOutbox) {
+			const target = triageTarget(email, folder);
+			if (target.conversationId) setConversationRead.mutate({ mailboxId, emailId: email.id, conversationId: target.conversationId, folderId: folder, read: true });
+			else updateEmail.mutate({ mailboxId, id: email.id, data: { read: true } });
 		}
 	};
+	const closeConversation = () => navigate({ pathname: mailboxPath(mailboxId, folder), search: searchParams.toString() }, { replace: true });
 
-	const handleRestore = (e: React.MouseEvent, emailId: string) => {
-		e.preventDefault();
-		e.stopPropagation();
-		if (!mailboxId) return;
-		restoreEmail.mutate(
-			{ mailboxId, id: emailId },
-			{
-				onSuccess: () => {
-					toastManager.add({ title: "Conversation restored" });
-					if (selectedEmailId === emailId) closePanel();
-				},
-				onError: () =>
-					toastManager.add({
-						title: "Failed to restore the conversation",
-						variant: "error",
-					}),
-			},
-		);
+	useEffect(() => {
+		useUIStore.getState().selectEmail(openId);
+	}, [openId]);
+	useEffect(() => useUIStore.subscribe((next, previous) => {
+		if (openId && previous.selectedEmailId === openId && !next.selectedEmailId && !next.isComposing && next.composeOptions === previous.composeOptions) closeConversation();
+	}), [openId, mailboxId, folder, searchParams, navigate]);
+	useEffect(() => () => clearThreadAction(), [clearThreadAction, folder, mailboxId]);
+
+	// Endless scroll: the next page loads as the end of the list comes near.
+	const sentinel = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const node = sentinel.current;
+		if (!node || !list.hasNextPage) return;
+		const observer = new IntersectionObserver((entries) => {
+			if (entries.some((entry) => entry.isIntersecting) && !list.isFetchingNextPage) void list.fetchNextPage();
+		}, { rootMargin: "600px" });
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [list, list.hasNextPage, list.isFetchingNextPage]);
+
+	const check = (email: Email, range: boolean) => {
+		const next = new Set(selection);
+		if (range && anchorRef.current && byId.has(anchorRef.current)) {
+			const [from, to] = [ids.indexOf(anchorRef.current), ids.indexOf(email.id)].sort((a, b) => a - b);
+			for (const id of ids.slice(from, to + 1)) next.add(id);
+		} else if (next.has(email.id)) next.delete(email.id);
+		else next.add(email.id);
+		anchorRef.current = email.id;
+		setSelection(next);
+	};
+	const selectedEmails = [...selection].map((id) => byId.get(id)).filter((email): email is Email => Boolean(email));
+	const oneSender = selectedEmails.length > 0 && selectedEmails.every((email) => email.sender.toLowerCase() === selectedEmails[0].sender.toLowerCase()) ? selectedEmails[0].sender : null;
+
+	const leave = (rows: Email[]) => {
+		const gone = new Set(rows.map((row) => row.id));
+		if (openId && gone.has(openId)) closeConversation();
+		if (selection.size) setSelection(new Set([...selection].filter((id) => !gone.has(id))));
 	};
 
-	const handleDiscardDraft = (e: React.MouseEvent, email: Email) => {
-		e.preventDefault();
-		e.stopPropagation();
-		if (!mailboxId) return;
-		ask({
-			title: "Discard Draft?",
-			description: "This cannot be undone.",
-			confirmLabel: "Discard",
-			destructive: true,
-			action: () =>
-				discardDraft.mutateAsync({ mailboxId, id: email.id, version: email.draft_version ?? 1 }).then(() => {
-					toastManager.add({ title: "Draft discarded" });
-					if (selectedEmailId === email.id) closePanel();
-				}),
-		});
-	};
-
-	const handleRefresh = () => {
-		if (mailboxId) {
-			queryClient.invalidateQueries({ queryKey: ["emails", mailboxId] });
-			queryClient.invalidateQueries({
-				queryKey: queryKeys.folders.list(mailboxId),
-			});
-		}
-	};
-
-	const handleBatchAction = (action: BatchTriageAction) => {
-		if (action !== "trash") return runBatchAction(action);
-		ask({
-			title: "Move to Trash?",
-			description: `${selectedVisibleIds.size} selected conversation${selectedVisibleIds.size === 1 ? "" : "s"} move to Trash. You can restore them from there.`,
-			confirmLabel: "Move to Trash",
-			destructive: true,
-			action: () => runBatchAction(action),
-		});
-	};
-
-	const runBatchAction = (action: BatchTriageAction) => {
-		if (!mailboxId || !folder || batchTriage.isPending) return;
-		const targets = emails.flatMap((email) => {
-			if (!selectedVisibleIds.has(email.id)) return [];
-			const conversationId =
-				(email.thread_count ?? 1) > 1
-					? (email.conversation_id ?? email.thread_id ?? undefined)
-					: undefined;
-			return [
-				{
-					emailId: email.id,
-					folderId: folder,
-					...(conversationId ? { conversationId } : {}),
-				},
-			];
-		});
-		if (targets.length === 0) return;
-		batchTriage.mutate(
-			{ mailboxId, command: { action, targets } },
-			{
-				onSuccess: (result) => {
-					const failedIds = new Set(
-						result.results
-							.filter((item) => item.status !== "updated")
-							.map((item) => item.emailId),
-					);
-					setBatchSelection(
-						reconcileVisibleSelection(failedIds, visibleEmailIds),
-					);
-					if (
-						selectedEmailId &&
-						result.results.some(
-							(item) =>
-								item.emailId === selectedEmailId && item.status === "updated",
-						)
-					)
-						closePanel();
-					toastManager.add({
-						title:
-							result.failedCount > 0
-								? `${result.succeededCount} updated; ${result.failedCount} could not be changed`
-								: `${result.succeededCount} conversation${result.succeededCount === 1 ? "" : "s"} updated`,
-						variant: result.failedCount > 0 ? "error" : undefined,
-					});
-				},
-				onError: () =>
-					toastManager.add({
-						title:
-							"Bulk action could not be confirmed. Refreshing mailbox state.",
-						variant: "error",
-					}),
-			},
-		);
-	};
-
-	const handleBatchLabelToggle = (label: Label, selected: boolean) => {
-		if (!mailboxId || labelMutationTargets.length === 0) return;
-		mutateLabels.mutate(
-			{
-				mailboxId,
-				labelId: label.id,
-				action: selected ? "apply" : "remove",
-				targets: labelMutationTargets,
-			},
-			{
-				onSuccess: (result) => {
-					const failed = result.results.filter(
-						(item) => item.status !== "updated",
-					).length;
-					toastManager.add({
-						title:
-							failed > 0
-								? `Label updated on ${result.results.length - failed}; ${failed} could not be changed`
-								: `${selected ? "Applied" : "Removed"} ${label.name}`,
-						variant: failed > 0 ? "error" : undefined,
-					});
-				},
-				onError: () =>
-					toastManager.add({ title: "Label change failed", variant: "error" }),
-			},
-		);
-	};
-
-	// Thread-aware helpers
-	const hasUnread = (email: Email): boolean => {
-		if (email.thread_unread_count !== undefined) {
-			return email.thread_unread_count > 0;
-		}
-		return !email.read;
-	};
-
-	const handleRowClick = (email: Email) => {
-		setKeyboardTargetId(email.id);
-		selectEmail(email.id);
-		if (mailboxId && hasUnread(email)) {
-			if (email.thread_id && email.thread_count && email.thread_count > 1) {
-				markThreadRead.mutate({
-					mailboxId,
-					threadId: email.thread_id,
-				});
-			} else {
-				updateEmail.mutate({
-					mailboxId,
-					id: email.id,
-					data: { read: true },
-				});
+	const runBulk = (action: BulkAction) => {
+		const rows = selectedEmails;
+		if (rows.length === 0) return;
+		const targets = rows.map((row) => triageTarget(row, folder));
+		if (action === "archive" || action === "trash") {
+			void triage({ mailboxId, targets, kind: action, done: `${action === "archive" ? "Archived" : "Moved to Trash"}: ${rows.length} conversation${rows.length === 1 ? "" : "s"}` });
+			leave(rows);
+		} else if (action === "later") setLaterFor(rows);
+		else if (action === "star") for (const row of rows) updateEmail.mutate({ mailboxId, id: row.id, data: { starred: true } });
+		else {
+			const read = action === "read";
+			for (const row of rows) {
+				const target = triageTarget(row, folder);
+				if (target.conversationId) setConversationRead.mutate({ mailboxId, emailId: row.id, conversationId: target.conversationId, folderId: folder, read });
+				else updateEmail.mutate({ mailboxId, id: row.id, data: { read } });
 			}
 		}
 	};
+	const moveSelected = (toFolderId: string) => {
+		const rows = selectedEmails;
+		const name = folders.find((entry) => entry.id === toFolderId)?.name ?? toFolderId;
+		void triage({ mailboxId, targets: rows.map((row) => triageTarget(row, folder)), kind: "move", toFolderId, done: `Moved to ${name}` });
+		leave(rows);
+	};
+	const toggleLabel = (label: Label, selected: boolean) =>
+		mutateLabels.mutate({
+			mailboxId,
+			labelId: label.id,
+			action: selected ? "apply" : "remove",
+			targets: selectedEmails.map((row) => {
+				const target = triageTarget(row, folder);
+				return { emailId: row.id, folderId: folder, ...(target.conversationId ? { conversationId: target.conversationId } : {}) };
+			}),
+		});
+	const labelsOnAll = new Set(labels.filter((label) => selectedEmails.length > 0 && selectedEmails.every((row) => row.labels?.some((own) => own.id === label.id))).map((label) => label.id));
 
+	// Rows are memoized; they call through this ref so they always act on the current selection and URL.
+	const rowCalls = useRef({ open: openConversation, leave, check, selectSender: (_email: Email) => {} });
+	rowCalls.current = {
+		open: openConversation,
+		leave,
+		check,
+		selectSender: (email: Email) =>
+			setSelection(new Set([...selection, ...emails.filter((row) => row.sender.toLowerCase() === email.sender.toLowerCase()).map((row) => row.id)])),
+	};
+
+	// The keyboard acts on the row under the cursor (j/k), or the open one.
 	useEffect(() => {
-		const onMailCommand = (event: Event) => {
+		const onCommand = (event: Event) => {
 			const command = (event as CustomEvent<MailCommand>).detail;
-			if (!command) return;
 			if (command === "refresh") {
-				handleRefresh();
+				void queryClient.invalidateQueries({ queryKey: ["emails", mailboxId] });
 				return;
 			}
 			if (emails.length === 0) return;
-			const currentId = keyboardTargetId ?? selectedEmailId;
-			const currentIndex = currentId
-				? emails.findIndex((email) => email.id === currentId)
-				: -1;
-			const targetId = resolveVisibleMailTargetId(
-				visibleEmailIds,
-				currentId,
-				command === "next-message" ||
-					command === "previous-message" ||
-					command === "open-message",
-			);
-			const target = targetId
-				? emails.find((email) => email.id === targetId)
-				: undefined;
-
+			// The focused row is the cursor the person sees; state can trail it by a render when keys come fast.
+			const focusedId = document.activeElement?.closest("[data-email-id]")?.getAttribute("data-email-id");
+			const currentId = focusedId ?? cursorId ?? openId;
+			const index = currentId ? ids.indexOf(currentId) : -1;
 			if (command === "next-message" || command === "previous-message") {
-				const nextIndex =
-					command === "next-message"
-						? Math.min(
-								currentIndex < 0 ? 0 : currentIndex + 1,
-								emails.length - 1,
-							)
-						: Math.max(
-								currentIndex < 0 ? emails.length - 1 : currentIndex - 1,
-								0,
-							);
+				const nextIndex = command === "next-message" ? Math.min(index + 1, ids.length - 1) : Math.max(index < 0 ? ids.length - 1 : index - 1, 0);
 				const next = emails[nextIndex];
-				if (!next) return;
-				if (selectedEmailId) handleRowClick(next);
-				else setKeyboardTargetId(next.id);
-				const row = document.querySelector<HTMLElement>(
-					`[data-email-id="${CSS.escape(next.id)}"]`,
-				);
-				// Roving focus: the ring and DOM focus have to name the same row, or
-				// Enter (which the browser applies to whatever has focus) opens a
-				// different conversation from the one the reader can see highlighted.
-				// The row's other controls are tabIndex={-1}, so this is the one
-				// focusable thing in it.
-				row
-					?.querySelector<HTMLElement>("button[aria-label^='Open conversation']")
-					?.focus({ preventScroll: true });
+				setCursorId(next.id);
+				if (openId) openConversation(next);
+				const row = document.querySelector<HTMLElement>(`[data-email-id="${CSS.escape(next.id)}"]`);
+				row?.querySelector<HTMLElement>("[data-row-open]")?.focus({ preventScroll: true });
 				row?.scrollIntoView({ block: "nearest" });
 				return;
 			}
-
-			if (!target || !mailboxId || !folder) return;
+			const target = currentId ? byId.get(currentId) : command === "open-message" ? emails[0] : undefined;
+			if (!target) return;
+			const one = triageTarget(target, folder);
 			switch (command) {
 				case "open-message":
-					handleRowClick(target);
+					openConversation(target);
 					return;
 				case "reply":
 				case "reply-all":
 				case "forward":
 					if (!isOutbox && folder !== Folders.DRAFT) {
+						openConversation(target);
 						requestThreadAction({ emailId: target.id, action: command });
 					}
 					return;
 				case "archive":
-					{
-						if (folder === Folders.SNOOZED) return;
-						const action = planKeyboardConversationAction(
-							"archive",
-							target,
-							folder,
-						);
-						if (!action) return;
-						if (action.kind === "conversation-archive") {
-							archiveConversation.mutate({ mailboxId, ...action });
-						} else if (action.kind === "email-archive") {
-							moveEmail.mutate({
-								mailboxId,
-								id: action.emailId,
-								folderId: Folders.ARCHIVE,
-							});
-						}
-						setKeyboardTargetId(null);
-						closePanel();
-					}
-					return;
 				case "trash":
-					{
-						if (folder === Folders.SNOOZED) return;
-						const action = planKeyboardConversationAction(
-							"trash",
-							target,
-							folder,
-						);
-						if (!action) return;
-						ask({
-							title: "Move to Trash?",
-							description: "You can restore it from Trash.",
-							confirmLabel: "Move to Trash",
-							destructive: true,
-							action: () => {
-								if (action.kind === "conversation-trash") {
-									trashConversation.mutate({ mailboxId, ...action });
-								} else if (action.kind === "email-trash") {
-									deleteEmail.mutate({ mailboxId, id: action.emailId });
-								}
-								setKeyboardTargetId(null);
-								closePanel();
-							},
-						});
-					}
+					if (!bulk.has(command)) return;
+					void triage({ mailboxId, targets: [one], kind: command, done: command === "archive" ? "Archived" : "Moved to Trash" });
+					setCursorId(ids[index + 1] ?? ids[index - 1] ?? null);
+					leave([target]);
 					return;
 				case "toggle-unread":
-					{
-						const action = planKeyboardConversationAction(
-							"toggle-unread",
-							target,
-							folder,
-						);
-						if (!action) return;
-						if (action.kind === "conversation-read") {
-							setConversationRead.mutate({ mailboxId, ...action });
-						} else if (action.kind === "email-read") {
-							updateEmail.mutate({
-								mailboxId,
-								id: action.emailId,
-								data: { read: action.read },
-							});
-						}
-					}
+					if (!bulk.has("read")) return;
+					if (one.conversationId) setConversationRead.mutate({ mailboxId, emailId: target.id, conversationId: one.conversationId, folderId: folder, read: isUnread(target) });
+					else updateEmail.mutate({ mailboxId, id: target.id, data: { read: isUnread(target) } });
 					return;
 				case "toggle-star":
-					if (!isOutbox) {
-						updateEmail.mutate({
-							mailboxId,
-							id: target.id,
-							data: { starred: !target.starred },
-						});
-					}
+					if (!isOutbox) updateEmail.mutate({ mailboxId, id: target.id, data: { starred: !target.starred } });
 					return;
-				case "snooze":
-					if (folder === Folders.SNOOZED) clearSnooze(target);
-					else if (canSnoozeFromFolder(folder)) openSnooze(target);
+				case "later":
+					if (bulk.has("later")) setLaterFor([target]);
 					return;
 				default:
-					return;
 			}
 		};
+		window.addEventListener(MAIL_COMMAND_EVENT, onCommand);
+		return () => window.removeEventListener(MAIL_COMMAND_EVENT, onCommand);
+	});
 
-		window.addEventListener(MAIL_COMMAND_EVENT, onMailCommand);
-		return () => window.removeEventListener(MAIL_COMMAND_EVENT, onMailCommand);
-	}, [
-		archiveConversation,
-		closePanel,
-		deleteEmail,
-		emails,
-		folder,
-		handleRefresh,
-		isOutbox,
-		keyboardTargetId,
-		mailboxId,
-		moveEmail,
-		requestThreadAction,
-		selectEmail,
-		selectedEmailId,
-		setConversationRead,
-		trashConversation,
-		unsnooze,
-		updateEmail,
-		visibleEmailIds,
-	]);
+	const clearLabel = () => writeParams((params) => params.delete("label_id"), false);
+	const empty = (() => {
+		if (labelId) return <EmptyState icon={<EnvelopeSimpleIcon size={20} />} title={`No conversations labeled ${selectedLabel?.name ?? ""} in ${folderName}`} onClear={clearLabel} />;
+		if (isInbox && tab === "people") return <InboxZero handled={handledToday()} />;
+		if (isInbox) return <EmptyState icon={<TrayIcon size={20} />} title="Updates" description="Newsletters, notifications and receipts land here, away from your people." />;
+		const quiet = QUIET_LINES[folder] ?? { icon: <EnvelopeSimpleIcon size={20} />, title: folderName, description: `Conversations you move to ${folderName} show up here.` };
+		return (
+			<EmptyState
+				icon={quiet.icon}
+				title={quiet.title}
+				description={quiet.description}
+				action={folder === Folders.DRAFT || folder === Folders.SENT ? <Button variant="primary" icon={<PencilSimpleIcon size={16} />} onClick={() => startCompose()}>New email</Button> : undefined}
+			/>
+		);
+	})();
+
+	if (conversationId && !openId && linkedThread.isError) {
+		return <ErrorState title="Conversation Could Not Open" onRetry={() => void linkedThread.refetch()} retrying={linkedThread.isFetching} />;
+	}
+	if (conversationId && !openId && linkedThread.isSuccess) {
+		return <EmptyState icon={<EnvelopeSimpleIcon size={20} />} title="Conversation Moved" action={<Button variant="secondary" onClick={closeConversation}>Back to the list</Button>} />;
+	}
+	if (conversationId && !openId) return <SkeletonRows count={4} label="Opening conversation" />;
 
 	return (
-		<MailboxSplitView selectedEmailId={selectedEmailId}>
-			{/* Folder header */}
-			<div className="flex items-center justify-between px-4 py-3.5 border-b border-kumo-line shrink-0 md:px-5">
-				<div className="flex min-w-0 items-center gap-2">
-					<h1 className="truncate text-lg font-semibold text-kumo-default">
-						{folderName}
-					</h1>
-					{selectedLabel && <LabelChip label={selectedLabel} />}
-					{labelId && (
-						<Button
-							variant="ghost"
-							shape="square"
-							size="sm"
-							icon={<XIcon size={14} />}
-							onClick={() =>
-								setSearchParams((current) => {
-									const next = new URLSearchParams(current);
-									next.delete("label_id");
-									return next;
-								})
-							}
-							aria-label="Clear label filter"
-						/>
-					)}
-				</div>
-				<div className="flex items-center gap-1">
-					{mailboxId && (
-						<SaveCurrentViewButton
-							mailboxId={mailboxId}
-							definition={currentViewDefinition}
-							defaultName={
-								selectedLabel
-									? `${folderName}: ${selectedLabel.name}`
-									: folderName
-							}
-						/>
-					)}
-					{totalCount > 0 && (
-						<span className="text-sm text-kumo-subtle me-2 hidden sm:inline">
-							{totalCount} conversation{totalCount !== 1 ? "s" : ""}
-						</span>
-					)}
-					<Tooltip
-						content={isRefreshing ? "Refreshing…" : "Refresh"}
-						side="bottom"
-						asChild
-					>
-						<Button
-							variant="ghost"
-							shape="square"
-							size="sm"
-							icon={
-								<ArrowsClockwiseIcon
-									size={18}
-									className={
-										isRefreshing
-											? "animate-spin motion-reduce:animate-none"
-											: ""
-									}
-								/>
-							}
-							onClick={handleRefresh}
-							disabled={isRefreshing}
-							aria-label="Refresh"
-						/>
-					</Tooltip>
-				</div>
-			</div>
-			{emails.length > 0 && allowedBatchActions.size > 0 && (
-				<BatchTriageToolbar
-					visibleCount={emails.length}
-					selectedCount={selectedVisibleIds.size}
-					allowedActions={allowedBatchActions}
-					disabled={batchTriage.isPending || mutateLabels.isPending}
-					onToggleAll={() =>
-						setBatchSelection((current) =>
-							selectedVisibleIds.size === visibleEmailIds.length
-								? new Set()
-								: selectAllVisible(current, visibleEmailIds),
-						)
-					}
-					onClear={() => setBatchSelection(new Set())}
-					onAction={handleBatchAction}
-					idleControl={
-						folder === Folders.INBOX && mailboxId ? (
-							<Button
-								variant="ghost"
-								size="sm"
-								icon={<SparkleIcon size={16} />}
-								disabled={isRefreshing}
-								onClick={() => {
-									setTriageReviewLoaded(true);
-									setTriageReviewOpen(true);
-								}}
-							>
-								Review suggestions
-							</Button>
-						) : undefined
-					}
-					labelControl={
-						<LabelPicker
-							labels={labels}
-							selectedIds={selectedBatchLabelIds}
-							onToggle={handleBatchLabelToggle}
-							disabled={mutateLabels.isPending}
-							buttonLabel="Label selected"
-						/>
-					}
-				/>
-			)}
-
-			{/* Email rows */}
-			<div className="flex-1 overflow-y-auto">
-				{emailListReadState.showRefreshError && (
-					<EmailListRefreshError
-						isRetrying={isRefreshing}
-						onRetry={() => void refetchEmails()}
+		<MailboxSplitView selectedEmailId={openId}>
+			<header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-3 pb-1 sm:px-4">
+				<h1 className="min-w-0 truncate text-lg font-semibold text-kumo-default">{folderName}</h1>
+				{selectedLabel && (
+					<span className="flex items-center gap-0.5">
+						<LabelChip label={selectedLabel} />
+						<Button variant="ghost" shape="square" size="sm" icon={<XIcon size={14} />} aria-label="Clear label filter" onClick={clearLabel} />
+					</span>
+				)}
+				{isInbox && (
+					<Tabs
+						variant="underline"
+						className="ms-auto"
+						value={tab}
+						onValueChange={(value) => writeParams((params) => {
+							if (value === "updates") params.set("tab", "updates");
+							else params.delete("tab");
+							params.delete("sel");
+						}, true)}
+						tabs={[
+							{ value: "people", label: <span className="flex items-center gap-1.5"><UsersIcon size={14} />People</span> },
+							{ value: "updates", label: <span className="flex items-center gap-1.5"><TrayIcon size={14} />Updates</span> },
+						]}
 					/>
 				)}
-				{emailListReadState.content === "loading" ? (
+			</header>
+			{emails.length > 0 && bulk.size > 0 && (
+				<BatchTriageToolbar
+					loadedCount={emails.length}
+					totalCount={isOutbox ? emails.length : totalCount}
+					selectedCount={selection.size}
+					allowed={bulk}
+					onToggleAll={() => setSelection(selection.size >= emails.length ? new Set() : new Set(ids))}
+					onClear={() => setSelection(new Set())}
+					onAction={runBulk}
+					moveTargets={folders.filter((entry) => entry.id !== folder && entry.id !== Folders.OUTBOX && entry.id !== Folders.DRAFT && entry.id !== Folders.SNOOZED && entry.id !== Folders.SENT)}
+					onMove={moveSelected}
+					labelControl={labels.length > 0 ? <LabelPicker labels={labels} selectedIds={labelsOnAll} onToggle={toggleLabel} buttonLabel="Label selected" /> : undefined}
+					onMakeRule={oneSender ? () => navigate(`/settings/rules?from=${encodeURIComponent(oneSender)}`) : undefined}
+				/>
+			)}
+			<div className="min-h-0 flex-1 overflow-y-auto" aria-busy={list.isFetching}>
+				{list.isPending ? (
 					<SkeletonRows label="Loading conversations" />
-				) : emailListReadState.content === "initial-error" ? (
-					<ErrorState
-						title="Conversations Could Not Load"
-						retrying={isRefreshing}
-						onRetry={() => void refetchEmails()}
-					/>
-				) : emails.length > 0 ? (
+				) : list.isError && emails.length === 0 ? (
+					<ErrorState title="Conversations Could Not Load" retrying={list.isFetching} onRetry={() => void list.refetch()} />
+				) : emails.length === 0 ? (
+					empty
+				) : (
 					<div role="list" aria-label={`${folderName} conversations`}>
 						{emails.map((email) => {
-							const isSelected = selectedEmailId === email.id;
-							const isBatchSelected = selectedVisibleIds.has(email.id);
-							const isKeyboardTarget = keyboardTargetId === email.id;
-							const delivery = deliveryByEmailId.get(email.id);
-							const returnAt = snoozeReturnLabel(email.snoozed_until);
+							const delivery = deliveryById.get(email.id);
 							return (
 								<EmailRow
 									key={email.id}
 									email={email}
-									unread={hasUnread(email)}
-									selected={isSelected}
-									batchSelected={isBatchSelected}
-									keyboardTarget={isKeyboardTarget}
-									compact={isCompact}
-									dense={isPanelOpen && !isCompact}
-									onOpen={() => handleRowClick(email)}
-									select={
-										allowedBatchActions.size > 0 ? (
-											<label className="flex h-7 w-7 cursor-pointer items-center justify-center rounded focus-within:ring-2 focus-within:ring-kumo-brand">
-												<input
-													type="checkbox"
-													className="h-4 w-4 accent-kumo-brand pointer-coarse:h-5 pointer-coarse:w-5"
-													checked={isBatchSelected}
-													onChange={() =>
-														setBatchSelection((current) =>
-															toggleVisibleSelection(
-																current,
-																email.id,
-																visibleEmailIds,
-															),
-														)
-													}
-													aria-label={`Select conversation ${email.subject || "without subject"}`}
-												/>
-											</label>
-										) : undefined
-									}
-									star={
-										<button
-											type="button"
-											tabIndex={-1}
-											className="flex h-7 w-7 items-center justify-center rounded bg-transparent text-kumo-subtle hover:text-kumo-warning focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
-											onClick={(e) => toggleStar(e, email)}
-											aria-label={
-												email.starred
-													? `Unstar ${email.subject}`
-													: `Star ${email.subject}`
-											}
-										>
-											<StarIcon
-												size={16}
-												weight={email.starred ? "fill" : "regular"}
-												className={
-													email.starred ? "text-kumo-warning" : undefined
-												}
-											/>
-										</button>
-									}
-									meta={
-										<>
-											{email.has_draft && (
-												<span className="shrink-0 text-xs font-medium text-kumo-danger">
-													Draft
-												</span>
-											)}
-											{delivery && (
-												<Tooltip content={delivery.lastErrorMessage ?? deliveryLabel(delivery)} asChild>
-													<span className={`max-w-24 shrink-0 truncate rounded-full px-2 py-0.5 text-2xs font-semibold ${deliveryBadgeClass(delivery.status)}`}>
-														{deliveryLabel(delivery)}
-													</span>
-												</Tooltip>
-											)}
-											{email.needs_reply && !email.has_draft && (
-												<Tooltip content="Needs reply" asChild>
-													<span className="shrink-0 text-kumo-warning">
-														<ArrowBendUpLeftIcon size={14} weight="bold" />
-													</span>
-												</Tooltip>
-											)}
-										</>
-									}
-									subjectMeta={(email.labels ?? []).slice(0, 2).map((label) => (
-										<LabelChip key={label.id} label={label} />
-									))}
-									footer={
-										folder === Folders.SNOOZED && returnAt ? (
-											<span className="flex items-center gap-1 text-xs font-medium text-kumo-brand">
-												<ClockIcon size={12} aria-hidden="true" />
-												Returns {returnAt}
-											</span>
-										) : undefined
-									}
-									staticActions={
-										isOutbox && mailboxId && delivery ? (
-											<OutboundDeliveryActions
-												mailboxId={mailboxId}
-												delivery={delivery}
-												compact
-											/>
-										) : undefined
-									}
-									actions={
-										isOutbox ? undefined : (
-											<>
-												<Tooltip
-													content={email.read ? "Mark unread" : "Mark read"}
-													asChild
-												>
-													<Button
-														variant="ghost"
-														shape="square"
-														size="sm"
-														tabIndex={-1}
-														icon={
-															email.read ? (
-																<EnvelopeSimpleIcon size={14} />
-															) : (
-																<EnvelopeOpenIcon size={14} />
-															)
-														}
-														onClick={(e) => {
-															e.stopPropagation();
-															if (mailboxId)
-																updateEmail.mutate({
-																	mailboxId,
-																	id: email.id,
-																	data: { read: !email.read },
-																});
-														}}
-														aria-label={
-															email.read ? "Mark unread" : "Mark read"
-														}
-													/>
-												</Tooltip>
-												{folder === Folders.SNOOZED ? (
-													<Tooltip content="Return now" asChild>
-														<Button
-															variant="ghost"
-															shape="square"
-															size="sm"
-															tabIndex={-1}
-															icon={<ArrowCounterClockwiseIcon size={14} />}
-															onClick={(event) => {
-																event.stopPropagation();
-																clearSnooze(email);
-															}}
-															disabled={unsnooze.isPending}
-															aria-label="Return snoozed mail now"
-														/>
-													</Tooltip>
-												) : canSnoozeFromFolder(folder) ? (
-													<Tooltip content="Snooze" asChild>
-														<Button
-															variant="ghost"
-															shape="square"
-															size="sm"
-															tabIndex={-1}
-															icon={<ClockIcon size={14} />}
-															onClick={(event) => {
-																event.stopPropagation();
-																openSnooze(email);
-															}}
-															aria-label="Snooze mail"
-														/>
-													</Tooltip>
-												) : null}
-												{folder !== Folders.SNOOZED && (
-													<Tooltip
-														content={
-															folder === Folders.TRASH
-																? "Restore"
-																: folder === Folders.DRAFT
-																	? "Discard draft"
-																	: "Move to Trash"
-														}
-														asChild
-													>
-														<Button
-															variant="ghost"
-															shape="square"
-															size="sm"
-															tabIndex={-1}
-															icon={
-																folder === Folders.TRASH ? (
-																	<ArrowCounterClockwiseIcon size={14} />
-																) : (
-																	<TrashIcon size={14} />
-																)
-															}
-															onClick={(e) =>
-																folder === Folders.TRASH
-																	? handleRestore(e, email.id)
-																	: folder === Folders.DRAFT
-																		? handleDiscardDraft(e, email)
-																		: handleDelete(e, email.id)
-															}
-															aria-label={
-																folder === Folders.TRASH
-																	? "Restore"
-																	: folder === Folders.DRAFT
-																		? "Discard draft"
-																		: "Move to Trash"
-															}
-														/>
-													</Tooltip>
-												)}
-											</>
-										)
-									}
+									mailboxId={mailboxId}
+									folderId={folder}
+									shared={shared}
+									current={openId === email.id}
+									keyboardTarget={cursorId === email.id && openId !== email.id}
+									checked={bulk.size > 0 ? selection.has(email.id) : undefined}
+									onCheck={bulk.size > 0 ? (range) => rowCalls.current.check(email, range) : undefined}
+									onOpen={() => rowCalls.current.open(email)}
+									onLeave={() => rowCalls.current.leave([email])}
+									menuExtra={bulk.size > 0 ? [{
+										key: "sender",
+										label: "Select all from this sender",
+										icon: <UsersIcon size={16} />,
+										run: () => rowCalls.current.selectSender(email),
+									}] : undefined}
+									trailing={isOutbox && delivery ? <OutboundDeliveryActions mailboxId={mailboxId} delivery={delivery} compact /> : undefined}
 								/>
 							);
 						})}
+						<div ref={sentinel} aria-hidden="true" />
+						{list.isFetchingNextPage && <SkeletonRows label="Loading more conversations" count={3} />}
 					</div>
-				) : (
-					<FolderEmptyState folder={folder} onCompose={() => startCompose()} />
 				)}
 			</div>
-
-			{/* Pagination */}
-			{totalCount > PAGE_SIZE && (
-				<div className="flex justify-center py-3 border-t border-kumo-line shrink-0">
-					<Pagination
-						page={page}
-						setPage={setPage}
-						perPage={PAGE_SIZE}
-						totalCount={totalCount}
-					/>
-				</div>
-			)}
-
-			{mailboxId && snoozeTarget && (
-				<SnoozeDialog
+			{laterFor && (
+				<LaterDialog
 					mailboxId={mailboxId}
-					target={snoozeTarget}
+					target={laterFor.map((row) => triageTarget(row, folder))}
 					open
-					onOpenChange={(open) => {
-						if (!open) setSnoozeTarget(null);
-					}}
+					onOpenChange={(open) => !open && setLaterFor(null)}
+					onDone={folder === Folders.SENT ? undefined : () => leave(laterFor)}
 				/>
-			)}
-
-			{triageReviewLoaded && mailboxId && (
-				<LazyLoadBoundary
-					fallback={
-						<InboxTriageReviewLoadError
-							onClose={() => {
-								setTriageReviewOpen(false);
-								setTriageReviewLoaded(false);
-								setTriageReviewRetryKey((key) => key + 1);
-							}}
-							onRetry={() => {
-								setTriageReviewRetryKey((key) => key + 1);
-								setTriageReviewOpen(true);
-							}}
-						/>
-					}
-					resetKey={`${selectionContext}:${triageReviewRetryKey}`}
-				>
-					<Suspense
-						fallback={
-							triageReviewOpen ? (
-								<InboxTriageReviewLoadingFallback
-									onClose={() => {
-										setTriageReviewOpen(false);
-										setTriageReviewLoaded(false);
-										setTriageReviewRetryKey((key) => key + 1);
-									}}
-								/>
-							) : null
-						}
-					>
-						<InboxTriageReview
-							open={triageReviewOpen}
-							onOpenChange={setTriageReviewOpen}
-							mailboxId={mailboxId}
-							snapshot={inboxTriageSnapshot}
-							onOpenEvidence={(messageId) => {
-								setTriageReviewOpen(false);
-								setKeyboardTargetId(messageId);
-								selectEmail(messageId);
-							}}
-						/>
-					</Suspense>
-				</LazyLoadBoundary>
 			)}
 		</MailboxSplitView>
 	);

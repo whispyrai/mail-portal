@@ -58,6 +58,8 @@ function harness(
         },
       ],
     }),
+    claimGeneration: async () => true,
+    releaseGeneration: async () => undefined,
     getCached: async () => null,
     putCached: async () => {
       calls.cached++;
@@ -316,4 +318,30 @@ test("budget pauses and invalid model output never cache or imply mailbox action
   );
   assert.equal(invalid.calls.failed, 1);
   assert.equal(invalid.calls.cached, 0);
+});
+
+test("parallel card opens share a single fenced generation and a cached result", async () => {
+  let claimed = false;
+  let cache: unknown = null;
+  let providerCalls = 0;
+  const { dependencies } = harness({
+    claimGeneration: async () => {
+      if (claimed) return false;
+      claimed = true;
+      return true;
+    },
+    releaseGeneration: async () => { claimed = false; },
+    getCached: async () => cache,
+    putCached: async (_key, _mailbox, result) => { cache = result; },
+    runModel: async () => {
+      providerCalls++;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { text: `Here {notes}\n\`\`\`json\n${JSON.stringify({ ...validatedResult, suggestedNextAction: { ...validatedResult.suggestedNextAction, requiresHumanReview: false } })}\n\`\`\``, promptTokens: 300, completionTokens: 100 };
+    },
+  });
+  const input = { actorUserId: "user-1", mailboxId: "team@example.com", emailId: "m1" };
+  const results = await Promise.all([runConversationIntelligence(dependencies, input), runConversationIntelligence(dependencies, input)]);
+  assert.deepEqual(results.map(({ state }) => state).sort(), ["cached", "generated"]);
+  assert.equal(providerCalls, 1);
+  assert.ok(results.every((result) => "result" in result && result.result.suggestedNextAction.requiresHumanReview));
 });

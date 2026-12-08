@@ -1,3 +1,4 @@
+import { parseModelJson } from "./ai/model-output.ts";
 import { z } from "zod";
 import {
 	REPLY_REFINEMENT_LIMITS,
@@ -283,7 +284,7 @@ export function parseReplyRefinementOutput(
 	}
 	let decoded: unknown;
 	try {
-		decoded = JSON.parse(raw);
+		decoded = parseModelJson(raw);
 	} catch {
 		throw new ReplyRefinementValidationError(
 			"Reply refinement model output is malformed JSON",

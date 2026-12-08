@@ -1,3 +1,4 @@
+import { readStructuredModelResult, runChatModel } from "./ai/model-output.ts";
 import {
 	parseAiSearchInterpreterRequest,
 	type AiSearchInterpreterRequest,
@@ -395,28 +396,11 @@ export function createAiSearchInterpreterRuntime(
 		failUsage: (reservationId, failure) =>
 			cost.failUsage(reservationId, failure),
 		runModel: async (model, messages) => {
-			const ai = env.AI as unknown as {
-				run(model: string, input: Record<string, unknown>): Promise<unknown>;
-			};
-			const response = (await ai.run(model, {
+			return readStructuredModelResult(await runChatModel(env.AI, model, {
 				messages,
 				max_tokens: AI_SEARCH_INTERPRETER_AI_CONFIG.maxTokens,
 				temperature: AI_SEARCH_INTERPRETER_AI_CONFIG.temperature,
-			})) as {
-				response?: string;
-				usage?: { prompt_tokens?: number; completion_tokens?: number };
-			};
-			return {
-				text: response.response ?? "",
-				promptTokens: Math.max(
-					0,
-					Math.floor(response.usage?.prompt_tokens ?? 0),
-				),
-				completionTokens: Math.max(
-					0,
-					Math.floor(response.usage?.completion_tokens ?? 0),
-				),
-			};
+			}));
 		},
 	};
 }

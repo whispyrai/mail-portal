@@ -91,64 +91,26 @@ test("search route rejects invalid pagination and sort instead of widening", asy
 	}
 });
 
-test("search route returns a stable client error before RPC when combined filters exceed the SQL bind budget", async () => {
-	let called = false;
+test("search reaches the mailbox with many combined filters and long non-Latin words: the index takes one MATCH", async () => {
 	const terms = Array.from({ length: 32 }, (_, index) => `term${index + 1}`).join(" ");
-	const params = new URLSearchParams({
-		q: terms,
-		from: "alice@example.com",
-		to: "team@example.com",
-		subject: "renewal",
-		folder: "inbox",
-		label_id: "vip",
-		date_start: "2026-01-01",
-		date_end: "2026-02-01",
-		is_read: "true",
-		is_starred: "true",
-		has_attachment: "true",
-	});
-	const response = await request(
-		testApp({
-			async search() {
-				called = true;
-				return [];
-			},
-			async count() {
-				called = true;
-				return 0;
-			},
-		}),
-		params.toString(),
-	);
-
-	assert.equal(response.status, 400);
-	assert.deepEqual(await response.json(), {
-		error: "Search uses too many combined filters",
-		code: "QUERY_TOO_LARGE",
-	});
-	assert.equal(called, false);
-});
-
-test("search route rejects an oversized UTF-8 LIKE pattern before RPC", async () => {
-	let called = false;
-	const response = await request(
-		testApp({
-			async search() {
-				called = true;
-				return [];
-			},
-			async count() {
-				called = true;
-				return 0;
-			},
-		}),
-		`q=${encodeURIComponent("€".repeat(17))}`,
-	);
-
-	assert.equal(response.status, 400);
-	assert.deepEqual(await response.json(), {
-		error: "Search value exceeds the mailbox pattern limit",
-		code: "QUERY_TOO_LARGE",
-	});
-	assert.equal(called, false);
+	for (const params of [
+		new URLSearchParams({ q: terms, from: "alice@example.com", to: "team@example.com", subject: "renewal", folder: "inbox", label_id: "vip", date_start: "2026-01-01", date_end: "2026-02-01", is_read: "true", is_starred: "true", has_attachment: "true" }),
+		new URLSearchParams({ q: "€".repeat(17) }),
+	]) {
+		let called = false;
+		const response = await request(
+			testApp({
+				async search() {
+					called = true;
+					return [];
+				},
+				async count() {
+					return 0;
+				},
+			}),
+			params.toString(),
+		);
+		assert.equal(response.status, 200);
+		assert.equal(called, true);
+	}
 });

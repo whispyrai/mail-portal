@@ -161,10 +161,6 @@ test("live RFC reply identity may wake its exact stored thread", async () => {
 		assert.equal(commands[1]?.email.read, false);
 		assert.equal(commands[1]?.email.recipient_memory_origin, "live_inbound");
 		assert.equal(commands[1]?.email.automation_trigger, "live_inbound");
-		assert.equal(
-			commands[1]?.email.follow_up_reply_mailbox_address,
-			"team@example.com",
-		);
 		assert.deepEqual(commands[1]?.email.push_notification.data, {
 			emailId: "internal-reply",
 			mailboxId: "team@example.com",
@@ -315,7 +311,6 @@ test("imports never wake Snoozed mail even when they carry a derived thread ID",
 	});
 	assert.equal(state.created[0]!.thread_id, "import-thread");
 	assert.equal(state.created[0]!.snooze_wake_thread_id, null);
-	assert.equal(state.created[0]!.follow_up_reply_mailbox_address, null);
 });
 
 test("conflicting RFC References and direct parent fail closed", async () => {

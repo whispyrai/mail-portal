@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { join } from "node:path";
 import { CORPUS_VERSION, corpus } from "./corpus.mjs";
 import { eml } from "./mail.mjs";
-import { admin, api, deliver, delay, migrate, run, sessionCookie, startApp, work } from "./runtime.mjs";
+import { admin, api, deliver, delay, migrate, run, sessionCookie, startApp, templatePort, work } from "./runtime.mjs";
 
 const templates = join(work, "templates");
 const runs = join(work, "runs");
@@ -32,7 +32,7 @@ async function emailIdsByMessageId(baseUrl, cookie) {
 
 async function buildFixture(dir, log) {
 	await migrate(dir);
-	const app = await startApp({ stateDir: dir, port: 5338 });
+	const app = await startApp({ stateDir: dir, port: templatePort });
 	try {
 		const cookie = await sessionCookie(app.baseUrl);
 		const messages = corpus({ mailbox });
@@ -59,7 +59,7 @@ async function buildFixture(dir, log) {
 
 /** History through the admin importer (keeps dates): threads of 1-6 over six months, 70% inbox, 20% archive, 10% sent. */
 async function importHistory(dir, count, log) {
-	const app = await startApp({ stateDir: dir, port: 5339 });
+	const app = await startApp({ stateDir: dir, port: templatePort + 1 });
 	try {
 		const cookie = await sessionCookie(app.baseUrl);
 		log(`importing ${count} messages`);

@@ -274,3 +274,23 @@ test("identical in-process requests share one paid provider run", async () => {
 	assert.equal(test.calls.runModel, 1);
 	assert.equal(test.calls.startUsage, 1);
 });
+
+test("the runtime reads sparse parsed responses and fenced JSON in OpenAI choices", async () => {
+	const { createAiSearchInterpreterRuntime } = await import("./ai-search-interpreter-runtime.ts");
+	const value = { status: "ready", filters: { terms: ["proposal"], isRead: false } };
+	for (const envelope of [
+		{ response: value },
+		{ choices: [{ message: { content: `Result {note}\n\`\`\`json\n${JSON.stringify(value)}\n\`\`\`` } }] },
+	]) {
+		const test = harness();
+		const env = { AI: { async run() { return { ...envelope, usage: { prompt_tokens: 80, completion_tokens: 30 } }; } } };
+		test.dependencies.runModel = createAiSearchInterpreterRuntime(env as Parameters<typeof createAiSearchInterpreterRuntime>[0], {
+			...input, stub: {},
+		}).runModel;
+		const result = await runAiSearchInterpreter(test.dependencies, input);
+		assert.equal(result.state, "generated");
+		assert.ok("filters" in result);
+		assert.equal(result.filters.hasAttachment, false);
+		assert.equal(result.filters.isRead, false);
+	}
+});

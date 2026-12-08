@@ -12,7 +12,7 @@ test("remote email images require explicit per-message consent", () => {
 	assert.match(source, /remoteImagesForMessageId === messageId/);
 	assert.doesNotMatch(source, /remoteImagesForBody === body/);
 	assert.match(source, /image\.removeAttribute\("src"\)/);
-	assert.match(source, /Remote images are blocked to protect your privacy/);
+	assert.match(source, /Images in this message load when you ask/);
 	assert.match(source, /loadRemoteImages \? " https:" : ""/);
 	// Opted-in image loads must not carry the portal URL to the sender's host.
 	assert.match(source, /<meta name="referrer" content="no-referrer">/);

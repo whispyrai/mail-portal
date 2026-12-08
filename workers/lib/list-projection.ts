@@ -26,7 +26,8 @@ export const hasAttachmentsSql = (alias: string) =>
 	`EXISTS(SELECT 1 FROM attachments a WHERE a.email_id = ${alias}.id)`;
 
 /** Display name when the ingest captured a usable one, else the raw address. */
-export const SENDER_DISPLAY_SQL = `COALESCE(NULLIF(TRIM(sender_name), ''), sender)`;
+export const senderDisplaySql = (alias: string) =>
+	`COALESCE(NULLIF(TRIM(${alias}.sender_name), ''), ${alias}.sender)`;
 
 /** Characters of human text a list row shows before ellipsis. */
 export const SNIPPET_LENGTH = 160;

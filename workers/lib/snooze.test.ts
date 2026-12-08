@@ -85,15 +85,16 @@ test("due wake restores source folders with Inbox fallback and schedules the nex
 			[
 				{ id: "due-inbox", sourceFolderId: "inbox", wakeAt: "2026-07-11T09:00:00.000Z" },
 				{ id: "due-removed", sourceFolderId: "removed", wakeAt: "2026-07-11T10:00:00.000Z" },
+				{ id: "due-archive", sourceFolderId: "archive", wakeAt: "2026-07-11T09:30:00.000Z" },
 				{ id: "later", sourceFolderId: "archive", wakeAt: "2026-07-11T14:00:00.000Z" },
 			],
 			now,
-			(folderId) => folderId === "inbox" || folderId === "archive",
 		),
 		{
 			wake: [
 				{ id: "due-inbox", folderId: "inbox" },
 				{ id: "due-removed", folderId: "inbox" },
+				{ id: "due-archive", folderId: "inbox" },
 			],
 			nextWakeAt: Date.parse("2026-07-11T14:00:00.000Z"),
 		},
@@ -107,7 +108,6 @@ test("due wake restores source folders with Inbox fallback and schedules the nex
 			wakeAt: "2026-07-11T09:00:00.000Z",
 		})),
 		now,
-		() => true,
 	);
 	assert.equal(overflow.wake.length, 100);
 	assert.equal(overflow.nextWakeAt, now);
@@ -118,7 +118,6 @@ test("due wake restores source folders with Inbox fallback and schedules the nex
 			wakeAt: new Date(now + 60_000 + index * 1_000).toISOString(),
 		})),
 		now,
-		() => true,
 	);
 	assert.equal(futureOverflow.wake.length, 0);
 	assert.equal(futureOverflow.nextWakeAt, now + 60_000);

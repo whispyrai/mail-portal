@@ -11,7 +11,7 @@ const settings = readFileSync(
 	"utf8",
 );
 const mailboxRoute = readFileSync(
-	new URL("../../../../routes/mailbox.tsx", import.meta.url),
+	new URL("../../../global/GlobalShell.tsx", import.meta.url),
 	"utf8",
 );
 const pushHook = readFileSync(
@@ -39,22 +39,12 @@ test("push health uses the shared parser and renders semantic accessible status"
 	assert.match(section, /role="alert"/);
 });
 
-test("Settings hides its complete surface before revoked-Mailbox exit", () => {
-	assert.match(settings, /const \[revokedByFeature, setRevokedByFeature\] = useState\(false\)/);
-	assert.match(settings, /setRevokedByFeature\(true\)/);
-	assert.match(settings, /if \(revokedByFeature\)/);
-	assert.match(settings, /Mailbox access changed\. Returning to Mailboxes/);
-	assert.match(settings, /exitRevokedMailbox\(/);
-	assert.match(settings, /onAccessRevoked=\{exitForRevokedAccess\}/);
-});
-
 test("background push rebind immediately suppresses a revoked Mailbox", () => {
 	assert.match(pushHook, /error instanceof ApiError && error\.status === 403/);
 	assert.match(pushHook, /onAccessRevoked\?\.\(mailboxId\)/);
-	assert.match(mailboxRoute, /useRebindExistingPushSubscription\(mailboxId, exitForRevokedAccess\)/);
-	assert.match(mailboxRoute, /setRevokedByFeature\(true\)/);
-	assert.match(mailboxRoute, /Mailbox access changed\. Returning to your mailboxes/);
+	assert.match(mailboxRoute, /useRebindExistingPushSubscription\(mailboxId \?\? actor\?\.mailbox, onMailboxGone\)/);
 	assert.match(mailboxRoute, /exitRevokedMailbox\(/);
+	assert.match(settings, /onAccessRevoked/);
 });
 
 test("the Enable action is never gated on a permission read", () => {

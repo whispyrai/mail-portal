@@ -1,4 +1,6 @@
 import { Button, Dialog, useKumoToastManager } from "@cloudflare/kumo";
+import { useQueryClient } from "@tanstack/react-query";
+import { accountKey } from "~/queries/shell";
 import { useEffect, useState } from "react";
 import api from "~/services/api";
 import { PASSKEY_OFFER_KEY } from "../../shared/passkey";
@@ -26,6 +28,7 @@ export default function PasskeySetupDialog() {
 	const [waiting, setWaiting] = useState(false);
 	const [failed, setFailed] = useState(false);
 	const toast = useKumoToastManager();
+	const cache = useQueryClient();
 
 	useEffect(() => {
 		const show = () => {
@@ -42,6 +45,7 @@ export default function PasskeySetupDialog() {
 
 	const turnedOn = () => {
 		setOpen(false);
+		void cache.invalidateQueries({ queryKey: accountKey });
 		toast.add({ title: "Face ID or fingerprint sign-in is on for this device" });
 	};
 

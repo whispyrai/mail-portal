@@ -106,22 +106,22 @@ function recoveryPage(
   if (input.result) {
     return pageShell(
       brand,
-      `Access ready · ${brand.appName}`,
-      `<div class="wrap--center">
-			<div class="card card--auth">${brandLogo(brand, { href: "/login" })}<h2 class="auth-heading">Credentials updated</h2>
+      `Access Ready · ${brand.appName}`,
+      `<main class="wrap--center">
+			<div class="card card--auth">${brandLogo(brand, { href: "/login" })}<h1 class="auth-heading">Credentials Updated</h1>
 			<p>Your new credentials are active for ${escapeHtml(input.result.loginEmail)}. Existing sign-in sessions and the previous MCP credential are no longer valid.</p>
 			${input.result.mcpToken ? `<p>Copy your new MCP token now. It will not be shown again.</p><code class="credential-token">${escapeHtml(input.result.mcpToken)}</code>` : ""}
 			${input.result.connectionCleanup === "pending" ? `<div class="flash warn" role="status"><strong>Connection cleanup is still finishing.</strong><br>Existing mail-assistant connections are being closed. Cleanup will retry automatically. Close any other portal tabs now. Do not refresh or submit this recovery link again.</div>` : `<div class="flash ok" role="status">Existing mail-assistant connections were closed.</div>`}
-			<a class="btn" href="/login">Sign in normally</a></div></div>`,
+			<a class="btn" href="/login">Sign in normally</a></div></main>`,
     );
   }
   return pageShell(
     brand,
-    `Recover access · ${brand.appName}`,
-    `<script>history.replaceState(null, "", "/account/recover");</script><div class="wrap--center">
-			<div class="card card--auth">${brandLogo(brand, { href: "/login" })}<h2 class="auth-heading">Set your credentials</h2>
+    `Recover Access · ${brand.appName}`,
+    `<script>history.replaceState(null, "", "/account/recover");</script><main class="wrap--center">
+			<div class="card card--auth">${brandLogo(brand, { href: "/login" })}<h1 class="auth-heading">Set Your Credentials</h1>
 		<p class="sub">This secure link is single-use and expires after 24 hours.</p>
-		${input.error ? `<div class="err">${escapeHtml(input.error)}</div>` : ""}
+		${input.error ? `<div class="err" role="alert">${escapeHtml(input.error)}</div>` : ""}
 		<form method="post" action="/account/recover">
 		<input type="hidden" name="token" value="${escapeHtml(input.token)}">
 		<label for="password">New password</label>
@@ -130,7 +130,7 @@ function recoveryPage(
 		<input id="confirm" name="confirm" type="password" required autocomplete="new-password">
 		<label class="checkbox-label"><input name="createMcp" type="checkbox" value="yes"> <span>Create a new MCP token for me</span></label>
 		<button type="submit" class="block">Set credentials</button>
-		</form></div></div>`,
+		</form></div></main>`,
   );
 }
 
@@ -148,7 +148,14 @@ async function recoveryIsEnabled(
 }
 
 function recoveryUnavailable(c: RecoveryContext) {
-  return c.text("Credential recovery is temporarily unavailable.", 503);
+  const brand = resolveBrand(c.env.BRAND);
+  return c.html(pageShell(brand, `Account Recovery · ${brand.appName}`, `<main class="wrap--center">
+    <div class="card card--auth">${brandLogo(brand, { href: "/login" })}
+      <h1 class="auth-heading">Account Recovery</h1>
+      <p class="sub" role="status">Recovery is temporarily unavailable. Try again later.</p>
+      <a class="btn secondary" href="/login">Back to sign in</a>
+    </div>
+  </main>`), 503);
 }
 
 export function createCredentialRecoveryPage(
@@ -189,15 +196,15 @@ function recoveryRequestPage(
   const brand = resolveBrand(c.env.BRAND);
   return pageShell(
     brand,
-    `Request recovery · ${brand.appName}`,
-    `<div class="wrap--center">
-			<div class="card card--auth">${brandLogo(brand, { href: "/login" })}<h2 class="auth-heading">Recover your account</h2>
-		${submitted ? `<div class="flash ok" role="status">${GENERIC_RECOVERY_MESSAGE}</div>` : unavailable ? `<div class="flash err" role="alert">Recovery requests are temporarily unavailable. Please retry.</div>` : `<p class="sub">Enter your portal sign-in email. We never reveal whether an account or recovery address exists.</p>`}
+    `Request Recovery · ${brand.appName}`,
+    `<main class="wrap--center">
+			<div class="card card--auth">${brandLogo(brand, { href: "/login" })}<h1 class="auth-heading">Recover Your Account</h1>
+		${submitted ? `<div class="flash ok" role="status">${GENERIC_RECOVERY_MESSAGE}</div>` : unavailable ? `<div class="flash err" role="alert">Recovery requests are temporarily unavailable. Please retry.</div>` : `<p class="sub">Enter the email you use to sign in.</p>`}
 		<form method="post" action="/account/recover/request">
 		<label for="email">Portal email</label>
 		<input id="email" name="email" type="email" required autocomplete="username" autocapitalize="off">
 		<button type="submit" class="block">Request secure link</button>
-		</form><p class="note"><a href="/login">Back to sign in</a></p></div></div>`,
+		</form><p class="note"><a href="/login">Back to sign in</a></p></div></main>`,
   );
 }
 

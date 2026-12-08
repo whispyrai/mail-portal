@@ -3,7 +3,9 @@ import { authoredRelationshipBriefText } from "./relationship-brief-evidence.ts"
 
 export const SEMANTIC_MESSAGE_POLICY_VERSION = 1;
 export const SEMANTIC_MESSAGE_CHUNK_VERSION = 1;
-export const SEMANTIC_EMBEDDING_MODEL = "@cf/baai/bge-m3" as const;
+import { BGE } from "./ai/model-rates.ts";
+
+export const SEMANTIC_EMBEDDING_MODEL = BGE;
 
 export const SEMANTIC_MESSAGE_LIMITS = {
 	subjectChars: 500,

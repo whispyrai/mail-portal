@@ -637,7 +637,7 @@ async function verifyEmailListRetry({ context, baseUrl, name }) {
 		allowSuccess = true;
 		await loadError.getByRole("button", { name: "Try again" }).click();
 		await page
-			.getByRole("button", { name: `Open conversation ${subject}` })
+			.locator("[data-row-open]", { hasText: subject }).first()
 			.waitFor();
 		assert.equal(await loadError.count(), 0);
 		assert.equal(listRequests, requestsAtSettledError + 1);
@@ -656,7 +656,7 @@ async function openConversation(page, baseUrl) {
 	const inboxUrl = `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox`;
 	for (let attempt = 1; attempt <= 3; attempt += 1) {
 		await page.goto(inboxUrl, { waitUntil: "domcontentloaded" });
-		const open = page.getByRole("button", { name: `Open conversation ${subject}` });
+		const open = page.locator("[data-row-open]", { hasText: subject }).first();
 		try {
 			await open.waitFor({ timeout: 8_000 });
 			await open.click();
@@ -717,7 +717,7 @@ async function verifyViewerLayout({ context, baseUrl, name }) {
 		const inboxUrl = `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox`;
 		await page.goto(inboxUrl, { waitUntil: "domcontentloaded" });
 		await page
-			.getByRole("button", { name: `Open conversation ${viewerLayoutSubject}` })
+			.locator("[data-row-open]", { hasText: viewerLayoutSubject }).first()
 			.click();
 		await page.getByRole("heading", { name: viewerLayoutSubject }).waitFor();
 		const iframe = page
@@ -783,7 +783,7 @@ async function verifyViewerLayout({ context, baseUrl, name }) {
 
 		await page.goto(inboxUrl, { waitUntil: "domcontentloaded" });
 		await page
-			.getByRole("button", { name: `Open conversation ${wideMailSubject}` })
+			.locator("[data-row-open]", { hasText: wideMailSubject }).first()
 			.click();
 		await page.getByRole("heading", { name: wideMailSubject }).waitFor();
 		const wideFrame = page
@@ -1093,7 +1093,7 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 		const backToList = page.getByRole("button", { name: "Back to list" });
 		if (await backToList.isVisible()) await backToList.click();
 		await page
-			.getByRole("button", { name: `Open conversation ${hostileSubject}` })
+			.locator("[data-row-open]", { hasText: hostileSubject }).first()
 			.click();
 		await page.getByRole("heading", { name: hostileSubject }).waitFor();
 		const hostileIframe = page

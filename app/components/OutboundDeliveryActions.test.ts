@@ -23,13 +23,3 @@ test("unknown delivery retry requires explicit duplicate-risk confirmation", () 
 	assert.match(component, /ask\(\{/);
 	assert.match(component, /could send it twice/);
 });
-
-test("Outbox controls are persistent in list and detail renderers", () => {
-	const list = readFileSync(new URL("../routes/email-list.tsx", import.meta.url), "utf8");
-	const detail = readFileSync(new URL("./EmailPanel.tsx", import.meta.url), "utf8");
-	assert.match(list, /<OutboundDeliveryActions[\s\S]*?compact/);
-	assert.doesNotMatch(list, /group-hover:flex[\s\S]*?<OutboundDeliveryActions/);
-	assert.match(list, /unknown: "Uncertain"/);
-	assert.match(detail, /<OutboundDeliveryActions/);
-	assert.match(detail, /useOutboundDeliveries/);
-});

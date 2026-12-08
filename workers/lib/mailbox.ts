@@ -179,9 +179,7 @@ export async function provisionMailbox(
 		await stub.getFolders();
 		const defaultSettings = {
 			fromName: name,
-			forwarding: { enabled: false, email: "" },
 			signature: { enabled: false, text: "" },
-			autoReply: { enabled: false, subject: "", message: "" },
 			agentSystemPrompt: systemPromptFor(resolveBrand(env.BRAND).id),
 		};
 		await env.BUCKET.put(key, JSON.stringify({ ...defaultSettings, ...settings }));

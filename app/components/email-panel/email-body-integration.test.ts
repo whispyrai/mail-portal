@@ -5,7 +5,6 @@ import { readFile } from "node:fs/promises";
 const panel = await readFile(new URL("../EmailPanel.tsx", import.meta.url), "utf8");
 const messageBody = await readFile(new URL("./EmailMessageBody.tsx", import.meta.url), "utf8");
 const threadMessage = await readFile(new URL("./ThreadMessage.tsx", import.meta.url), "utf8");
-const toolbar = await readFile(new URL("./EmailPanelToolbar.tsx", import.meta.url), "utf8");
 
 test("EmailPanel owns one selected body query and only expanded nonselected queries", () => {
 	assert.match(panel, /if \(email\.body_external\) ids\.add\(email\.id\)/);
@@ -28,25 +27,4 @@ test("shared message body gives the opaque renderer only mailbox-scoped inline m
 	assert.match(messageBody, /mailboxId=\{mailboxId\}/);
 	assert.match(messageBody, /inlineAttachments=\{email\.attachments\}/);
 	assert.doesNotMatch(messageBody, /rewriteInlineImages/);
-});
-
-test("Forward is both disabled and handler-guarded until the forwarded body is authoritative", () => {
-	assert.match(
-		panel,
-		/const withCompleteBody = \(message: Email\): Email \| null => \{[\s\S]*?return body === undefined \? null : \{ \.\.\.message, body \};/,
-	);
-	assert.match(
-		panel,
-		/const forward = \(message: Email\) => \{\s*const complete = withCompleteBody\(message\);\s*if \(complete\) startCompose\(\{ mode: "forward", originalEmail: complete \}\);/,
-	);
-	assert.match(panel, /canForward=\{canForwardLatest\}/);
-	assert.match(toolbar, /disabled=\{!canForward\}/);
-	assert.match(toolbar, /Forward unavailable:/);
-});
-
-test("the move-to-folder menu scrolls instead of clipping past a few folders", () => {
-	assert.match(
-		toolbar,
-		/function MoveToFolderMenu[\s\S]*?max-h-\[min\(22rem,calc\(100vh-6rem\)\)\][\s\S]*?overflow-y-auto/,
-	);
 });

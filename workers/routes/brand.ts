@@ -46,14 +46,6 @@ export type BrandConfig = {
 	mailOrigin: string;
 	/** `<meta name="theme-color">`. */
 	themeColor: string;
-	/** CSS font stack. */
-	fontFamily: string;
-	/** `@font-face` declarations for the brand font. */
-	fontFaceCss: string;
-	/** The woff2 to `<link rel="preload">`; null for a system-font brand. */
-	preloadFont: string | null;
-	/** The brand's `:root` custom-property palette (no font / color-scheme). */
-	rootVars: string;
 	/** Email-address domain, used in address placeholders. */
 	mailDomain: string;
 	/** Login-page tagline (shown when not bootstrapping). */
@@ -63,20 +55,6 @@ export type BrandConfig = {
 	/** Landing-page description (inline HTML allowed). */
 	landingBlurb: string;
 };
-
-const KAMERIK_FACES = `
-@font-face { font-family:"Kamerik 105"; src:url("/fonts/Kamerik105-Light.woff2") format("woff2"); font-weight:300; font-display:swap; }
-@font-face { font-family:"Kamerik 105"; src:url("/fonts/Kamerik105-Book.woff2") format("woff2"); font-weight:400; font-display:swap; }
-@font-face { font-family:"Kamerik 105"; src:url("/fonts/Kamerik105-Bold.woff2") format("woff2"); font-weight:700; font-display:swap; }`;
-
-const INTER_FACES = `
-@font-face { font-family:"Inter"; src:url("/fonts/Inter-Regular.woff2") format("woff2"); font-weight:400; font-display:swap; }
-@font-face { font-family:"Inter"; src:url("/fonts/Inter-Medium.woff2") format("woff2"); font-weight:500; font-display:swap; }
-@font-face { font-family:"Inter"; src:url("/fonts/Inter-SemiBold.woff2") format("woff2"); font-weight:600; font-display:swap; }
-@font-face { font-family:"Inter"; src:url("/fonts/Inter-Bold.woff2") format("woff2"); font-weight:700; font-display:swap; }`;
-
-const MANROPE_FACES = `
-@font-face { font-family:"Manrope"; src:url("/fonts/Manrope-Variable.woff2") format("woff2"); font-weight:200 800; font-display:swap; }`;
 
 const BRANDS: Record<Brand, BrandConfig> = {
 	// Whispyr — the live production portal. Values reproduce today's look exactly
@@ -98,16 +76,8 @@ const BRANDS: Record<Brand, BrandConfig> = {
 		markHeight: 36,
 		websiteUrl: "https://whispyrai.com",
 		mailOrigin: "https://mail.whispyrcrm.com",
-		themeColor: "#faf8f5",
-		fontFamily: `"Kamerik 105", ui-sans-serif, system-ui, -apple-system, sans-serif`,
-		fontFaceCss: KAMERIK_FACES,
-		preloadFont: "/fonts/Kamerik105-Book.woff2",
-		rootVars: `
-  --bg:#fbfaf8; --surface:#ffffff; --charcoal:#1a1a1a; --slate:#3a352f; --muted:#6b6b6b;
-  --tint:#f7f3ec; --fill:#f1ebe1;
-  --line:rgba(26,26,26,.12); --line-strong:rgba(26,26,26,.20); --ring:rgba(26,26,26,.30);
-  --success:#1e6b43; --danger:#b42318;
-  --accent:#1a1a1a; --accent-hover:#000000; --accent-fg:#ffffff; --focus-shadow:rgba(26,26,26,.12);`,
+		themeColor: "rgb(250 248 245)",
+
 		mailDomain: "whispyrcrm.com",
 		loginTagline: "Whispyr sales mail portal",
 		loginNote: "Whispyr sales team only.",
@@ -134,16 +104,8 @@ const BRANDS: Record<Brand, BrandConfig> = {
 		markHeight: 30,
 		websiteUrl: "https://wiserchat.ai",
 		mailOrigin: "https://mail.wiserchat.ai",
-		themeColor: "#f9f7f3",
-		fontFamily: `"Inter", ui-sans-serif, system-ui, -apple-system, sans-serif`,
-		fontFaceCss: INTER_FACES,
-		preloadFont: "/fonts/Inter-Regular.woff2",
-		rootVars: `
-  --bg:hsl(38 35% 96.5%); --surface:#ffffff; --charcoal:hsl(30 18% 12%); --slate:hsl(30 12% 25%); --muted:hsl(30 10% 42%);
-  --tint:hsl(38 28% 93%); --fill:hsl(38 22% 89%);
-  --line:hsl(35 18% 87%); --line-strong:hsl(35 16% 80%); --ring:hsl(70 28% 38% / .5);
-  --success:#1e6b43; --danger:hsl(8 60% 48%);
-  --accent:hsl(70 28% 38%); --accent-hover:hsl(70 28% 31%); --accent-fg:hsl(38 35% 97%); --focus-shadow:hsl(70 28% 38% / .16);`,
+		themeColor: "rgb(249 247 243)",
+
 		mailDomain: "wiserchat.ai",
 		loginTagline: "Wiser team mail",
 		loginNote: "Wiser team only.",
@@ -169,16 +131,8 @@ const BRANDS: Record<Brand, BrandConfig> = {
 		markHeight: 30,
 		websiteUrl: "https://marquista.co",
 		mailOrigin: "https://mail.marquista.co",
-		themeColor: "#ffffff",
-		fontFamily: `"Helvetica Neue", Helvetica, Arial, ui-sans-serif, system-ui, sans-serif`,
-		fontFaceCss: "",
-		preloadFont: null,
-		rootVars: `
-  --bg:#fafafa; --surface:#ffffff; --charcoal:#0a0a0a; --slate:#27272a; --muted:#71717a;
-  --tint:#f4f4f5; --fill:#ececee;
-  --line:rgba(10,10,10,.10); --line-strong:rgba(10,10,10,.18); --ring:rgba(10,10,10,.32);
-  --success:#1e6b43; --danger:#b42318;
-  --accent:#0a0a0a; --accent-hover:#000000; --accent-fg:#ffffff; --focus-shadow:rgba(10,10,10,.12);`,
+		themeColor: "rgb(255 255 255)",
+
 		mailDomain: "marquista.co",
 		loginTagline: "Marquista team mail",
 		loginNote: "Marquista team only.",
@@ -206,17 +160,8 @@ const BRANDS: Record<Brand, BrandConfig> = {
 		markIsWordmark: true,
 		websiteUrl: "https://1997visuals.com",
 		mailOrigin: "https://mail.1997visuals.com",
-		themeColor: "#ffffff",
-		fontFamily: `"Manrope", ui-sans-serif, system-ui, -apple-system, sans-serif`,
-		fontFaceCss: MANROPE_FACES,
-		preloadFont: "/fonts/Manrope-Variable.woff2",
-		rootVars: `
-  --bg:#fafafa; --surface:#ffffff; --charcoal:#0a0a0a; --slate:#2b2b2b; --muted:#6e6e6e;
-  --tint:#f4f4f4; --fill:#ececec;
-  --line:rgba(10,10,10,.12); --line-strong:rgba(10,10,10,.20); --ring:rgba(11,61,183,.40);
-  --success:#1e6b43; --danger:#b42318;
-  --accent:#0b3db7; --accent-hover:#092f8f; --accent-fg:#ffffff; --focus-shadow:rgba(11,61,183,.16);
-  --mark-height:18px;`,
+		themeColor: "rgb(255 255 255)",
+
 		mailDomain: "1997visuals.com",
 		loginTagline: "1997 team mail",
 		loginNote: "1997 team only.",
@@ -268,93 +213,6 @@ export function pwaManifestFor(b: BrandConfig) {
 	};
 }
 
-// Component styles shared across brands — they reference the per-brand `:root`
-// custom properties above, so the same markup re-skins per brand. `--charcoal`
-// is the ink (primary text); `--accent` is the primary action color (split out
-// so Wiser's buttons are olive while its text stays dark).
-const COMPONENT_CSS = `
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--charcoal);font-family:var(--font);font-weight:400;line-height:1.5;letter-spacing:-.005em;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}
-a{color:var(--charcoal);text-decoration:none}
-a:hover{text-decoration:underline}
-.wrap{max-width:960px;margin:0 auto;padding:26px 24px 64px}
-.wrap--center{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px}
-.brandbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap}
-.brand{display:inline-flex;align-items:center;gap:10px;color:var(--charcoal)}
-.brand:hover{text-decoration:none}
-.brand img{display:block;height:var(--mark-height,30px);width:auto}
-.brand b{font-weight:700;font-size:19px;letter-spacing:-.01em}
-.brand b span{color:var(--muted);font-weight:400}
-h1{font-size:24px;font-weight:700;letter-spacing:-.02em;margin:0 0 4px}
-h2{font-size:16px;font-weight:700;margin:0 0 14px}
-.sub{color:var(--muted);font-size:14px;margin:0 0 22px}
-.note{color:var(--muted);font-size:12px;margin-top:18px;text-align:center}
-.muted{color:var(--muted);font-size:13px}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:26px;margin:16px 0;box-shadow:0 1px 2px rgba(26,26,26,.04)}
-.card--auth{width:100%;max-width:412px;margin:0;overflow-wrap:anywhere}
-.auth-heading{margin-top:18px}
-label{display:block;font-size:13px;font-weight:500;color:var(--slate);margin:14px 0 6px}
-input:not([type=checkbox]):not([type=radio]),select,textarea{width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--line-strong);background:var(--surface);color:var(--charcoal);font-size:15px;font-family:inherit;transition:border-color .12s,box-shadow .12s}
-input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-shadow)}
-textarea{min-height:170px;resize:vertical;line-height:1.5}
-input[type=file]{padding:9px 0;border:0;background:transparent;font-size:13px;color:var(--slate)}
-.checkbox-label{display:flex;align-items:flex-start;gap:10px;line-height:1.4;cursor:pointer}
-.checkbox-label input{flex:0 0 auto;width:16px;height:16px;margin:1px 0 0;accent-color:var(--accent)}
-button,.btn{appearance:none;cursor:pointer;font-family:inherit;font-weight:600;font-size:15px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);padding:11px 18px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;transition:background .12s,border-color .12s}
-button:hover,.btn:hover{background:var(--accent-hover);border-color:var(--accent-hover);text-decoration:none}
-a.btn{color:var(--accent-fg)}
-a.btn.secondary{color:var(--charcoal)}
-button.block{width:100%;margin-top:22px}
-.btn.secondary,button.secondary{background:transparent;color:var(--charcoal);border-color:var(--line-strong)}
-.btn.secondary:hover,button.secondary:hover{background:var(--tint);border-color:var(--ring)}
-button.sm{padding:7px 11px;font-size:12px;border-radius:10px}
-button.danger{background:var(--danger);border-color:var(--danger);color:#fff}
-button.danger:hover{background:#9a1d14;border-color:#9a1d14}
-button:disabled{opacity:.45;cursor:not-allowed}
-.err{background:#f7ded9;border:1px solid #e7b3ac;color:#8a2018;padding:10px 12px;border-radius:10px;font-size:13px;margin-bottom:10px}
-.flash{padding:11px 14px;border-radius:10px;margin-bottom:12px;font-size:13px}
-.flash.ok{background:#d9ece0;border:1px solid #aacdb8;color:#1e6b43}
-.flash.warn{background:#fff4d6;border:1px solid #e3c56d;color:#604700}
-.flash.err{background:#f7ded9;border:1px solid #e7b3ac;color:#8a2018}
-.pill{color:#1e6b43;font-weight:700}
-.tablewrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
-table{width:100%;border-collapse:collapse;font-size:14px}
-th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
-th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
-.badge{font-size:11px;padding:2px 9px;border-radius:999px;border:1px solid var(--line-strong);color:var(--slate);white-space:nowrap}
-.badge.admin{color:var(--charcoal);border-color:var(--line);background:var(--fill)}
-.badge.off{color:#8a2018;border-color:#e7b3ac;background:#f7ded9}
-code{background:var(--tint);border:1px solid var(--line);padding:3px 7px;border-radius:7px;font-size:13px;word-break:break-all;font-family:ui-monospace,Menlo,monospace}
-.credential-token{display:block;margin:0 0 16px;padding:10px 12px;line-height:1.5;user-select:all}
-.row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
-.row>div{flex:1;min-width:200px}
-form.inline{display:inline;margin:0}
-.topbar{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:8px;flex-wrap:wrap}
-.preview{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;white-space:pre-wrap;font-size:13px}
-.bar{height:8px;background:var(--tint);border-radius:999px;overflow:hidden;border:1px solid var(--line)}
-.bar>span{display:block;height:100%;background:var(--accent);width:0%;transition:width .3s}
-.hide{display:none}
-@media (max-width:640px){
-  .wrap{padding:18px 16px 48px}
-  .card{padding:18px;border-radius:14px}
-  h1{font-size:21px}
-  h2{font-size:15px}
-  .row{gap:10px}
-  .row>div{min-width:100%}
-  button,.btn{font-size:14px;padding:11px 16px}
-  button.sm{width:auto}
-}`;
-
-/** The full stylesheet for a brand: its font faces, its `:root` palette, and the shared component rules. */
-export function brandCss(b: BrandConfig): string {
-	return `${b.fontFaceCss}
-:root{${b.rootVars}
-  --font:${b.fontFamily};
-  color-scheme:light;
-}
-${COMPONENT_CSS}`;
-}
-
 /** The brand mark + wordmark. `href` defaults to the inbox; `sub` is the suffix word. */
 export function brandLogo(
 	b: BrandConfig,
@@ -378,8 +236,9 @@ export function brandLogo(
  * saved icon opens in a browser chrome instead of standalone.
  */
 export function pageShell(b: BrandConfig, title: string, body: string): string {
-	return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+	return `<!doctype html><html lang="en" data-brand="${b.id}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>try{const m=localStorage.getItem("mail-portal:theme");document.documentElement.dataset.mode=m==="dark"||m!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}catch{document.documentElement.dataset.mode=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}</script>
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="${b.themeColor}">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -388,5 +247,7 @@ export function pageShell(b: BrandConfig, title: string, body: string): string {
 <link rel="icon" href="${b.favicon}" type="image/svg+xml">
 <link rel="icon" href="${b.legacyFavicon}" type="${b.legacyFaviconType}" sizes="${b.legacyFaviconSizes}">
 <link rel="apple-touch-icon" href="${b.appleTouchIcon}">
-${b.preloadFont ? `<link rel="preload" href="${b.preloadFont}" as="font" type="font/woff2" crossorigin>\n` : ""}<title>${title}</title><style>${brandCss(b)}</style></head><body>${body}</body></html>`;
+<link rel="stylesheet" href="/mail-house.css">
+<link rel="stylesheet" href="/mail-worker.css">
+<title>${title}</title></head><body>${body}</body></html>`;
 }

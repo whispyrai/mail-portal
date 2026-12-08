@@ -1,7 +1,7 @@
 import { Button, Loader } from "@cloudflare/kumo";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate } from "react-router";
 import AutomationWorkspace from "~/components/automations/AutomationWorkspace";
 import { useFolders } from "~/queries/folders";
 import { useLabels } from "~/queries/labels";
@@ -16,8 +16,7 @@ function isSupportingAccessRevoked(error: unknown): boolean {
 	return error instanceof ApiError && error.status === 403;
 }
 
-export default function AutomationsRoute() {
-	const { mailboxId = "" } = useParams<{ mailboxId: string }>();
+export default function AutomationsRoute({ mailboxId }: { mailboxId: string }) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const mailboxQuery = useMailbox(mailboxId);

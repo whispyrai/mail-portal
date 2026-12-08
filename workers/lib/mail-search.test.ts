@@ -50,7 +50,6 @@ test("mail search ANDs free-text terms across mail fields and attachment filenam
 	assert.equal(result.count.total, 1);
 	assert.equal(result.rows[0]?.matched_attachment_filename, "signed-proposal.pdf");
 	assert.equal(Number(result.rows[0]?.body_external), 1);
-	assert.ok(Number(result.rows[0]?.relevance) > 0);
 	assert.match(String(result.rows[0]?.snippet), /final package/);
 	db.close();
 });
@@ -88,25 +87,17 @@ test("ordinary search executes the complete public 32-token query limit", () => 
 	db.close();
 });
 
-test("mail search accepts exactly 100 binds and rejects the next combined filter", () => {
+test("every text filter folds into one index match, so the full query limit fits the bind budget", () => {
 	const terms = Array.from({ length: 32 }, (_, index) => `term${index + 1}`);
-	assert.doesNotThrow(() => buildMailSearchPlan({
+	const plan = buildMailSearchPlan({
 		terms,
 		from: "alice@example.com",
 		to: "team@example.com",
-	}));
-	assert.throws(
-		() => buildMailSearchPlan({
-			terms,
-			from: "alice@example.com",
-			to: "team@example.com",
-			subject: "renewal",
-		}),
-		(error) =>
-			error instanceof SearchQueryError &&
-			error.code === "QUERY_TOO_LARGE" &&
-			error.message === "Search uses too many combined filters",
-	);
+		subject: "renewal",
+		filename: "proposal",
+	});
+	assert.equal((plan.countSql.match(/MATCH/g) ?? []).length, 1);
+	assert.equal(plan.countParams.length, 1);
 });
 
 test("mail search treats repeated structured values as OR and different filters as AND", () => {
@@ -129,7 +120,7 @@ test("mail search treats repeated structured values as OR and different filters 
 	db.close();
 });
 
-test("mail search defaults to relevance then recency and has stable id pagination", () => {
+test("mail search lists newest first, ties by arrival, with stable pagination", () => {
 	const db = database();
 	db.exec(`
 		INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
@@ -142,9 +133,9 @@ test("mail search defaults to relevance then recency and has stable id paginatio
 	`);
 	assert.deepEqual(
 		run(db, { terms: ["apollo"] }).rows.map((row) => row.id),
-		["older-subject", "a", "b"],
+		["b", "a", "older-subject"],
 	);
-	assert.deepEqual(run(db, { terms: ["apollo"], page: 1, limit: 1 }).rows.map((row) => row.id), ["older-subject"]);
+	assert.deepEqual(run(db, { terms: ["apollo"], page: 1, limit: 1 }).rows.map((row) => row.id), ["b"]);
 	assert.deepEqual(run(db, { terms: ["apollo"], page: 2, limit: 1 }).rows.map((row) => row.id), ["a"]);
 	db.close();
 });
@@ -185,7 +176,6 @@ test("explicit sort keeps the selected column and deterministic id tie-break", (
 		sortDirection: "ASC",
 	});
 	assert.match(plan.dataSql, /ORDER BY e\.sender ASC, e\.id ASC/);
-	assert.doesNotMatch(plan.dataSql, /relevance DESC/);
 });
 
 test("authoritative planning rejects oversized structured input instead of truncating it", () => {
@@ -199,39 +189,17 @@ test("authoritative planning rejects oversized structured input instead of trunc
 	);
 });
 
-test("mail search enforces the Durable Object 50-byte LIKE pattern boundary", () => {
-	assert.doesNotThrow(() => buildMailSearchPlan({ terms: ["a".repeat(48)] }));
-	assert.throws(
-		() => buildMailSearchPlan({ terms: ["a".repeat(49)] }),
-		(error) =>
-			error instanceof SearchQueryError &&
-			error.code === "QUERY_TOO_LARGE" &&
-			error.message === "Search value exceeds the mailbox pattern limit",
-	);
-});
-
-test("mail search counts LIKE escape expansion and UTF-8 bytes", () => {
-	assert.doesNotThrow(() => buildMailSearchPlan({ terms: ["%".repeat(24)] }));
-	assert.throws(
-		() => buildMailSearchPlan({ terms: ["%".repeat(25)] }),
-		SearchQueryError,
-	);
-	assert.doesNotThrow(() => buildMailSearchPlan({ terms: ["€".repeat(16)] }));
-	assert.throws(
-		() => buildMailSearchPlan({ terms: ["€".repeat(17)] }),
-		SearchQueryError,
-	);
-});
-
-test("mail search applies the LIKE byte limit to every structured LIKE filter", () => {
-	for (const options of [
-		{ from: "a".repeat(49) },
-		{ to: "a".repeat(49) },
-		{ subject: "a".repeat(49) },
-		{ filename: "a".repeat(49) },
-	]) {
-		assert.throws(() => buildMailSearchPlan(options), SearchQueryError);
-	}
+test("long values and punctuation-only values plan without a pattern limit", () => {
+	const db = database();
+	db.exec(`
+		INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
+			('long', 'inbox', 'Note', 'one@example.com', 'team@example.com', NULL, NULL,
+			 '2026-07-10T10:00:00.000Z', 0, 0, '${"a".repeat(120)} tail', NULL, NULL, 't1', NULL, NULL);
+	`);
+	assert.deepEqual(run(db, { terms: ["a".repeat(120)] }).rows.map((row) => row.id), ["long"]);
+	assert.deepEqual(run(db, { terms: ["%%%"] }).rows, []);
+	assert.deepEqual(run(db, { from: "€".repeat(40) }).rows, []);
+	db.close();
 });
 
 test("search rows carry the sender name and attachment flag the shared row renders", () => {

@@ -8,6 +8,7 @@ import {
 	resolveMailShortcut,
 	type MailCommand,
 } from "~/lib/mail-keyboard";
+import { mailboxPath } from "~/lib/mail-path";
 import { useUIStore } from "~/hooks/useUIStore";
 
 export const MAIL_COMMAND_EVENT = "mail-portal:command";
@@ -36,9 +37,9 @@ const SHORTCUT_GROUPS: ReadonlyArray<{
 			["#", "Move to Trash"],
 			["U", "Mark read / unread"],
 			["S", "Star / unstar"],
-			["Z", "Snooze / return"],
+			["H", "Later"],
 			["/", "Search"],
-			["⌘K / Ctrl K", "Open the command palette"],
+			["⌘K / Ctrl K", "Search mail"],
 		],
 	},
 	{
@@ -158,7 +159,7 @@ export default function MailKeyboardController() {
 						"go-drafts": "draft",
 						"go-archive": "archive",
 					}[resolution.command];
-					if (mailboxId) navigate(`/mailbox/${mailboxId}/emails/${folder}`);
+					if (mailboxId) navigate(mailboxPath(mailboxId, folder));
 					return;
 				}
 				default:

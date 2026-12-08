@@ -200,7 +200,7 @@ test("strict parser accepts grounded cited excerpts or the exact insufficient re
 			JSON.stringify({
 				state: "answered",
 				claims: [
-					{ text: "The revised price is $12,000", messageIds: ["m1"] },
+					{ text: "The revised price is $12,000", messageIds: "m1" },
 					{ text: "  Please   confirm by Friday. ", messageIds: ["m2"] },
 				],
 			}),

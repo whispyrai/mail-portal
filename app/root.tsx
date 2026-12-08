@@ -6,7 +6,6 @@ import {
 	Button,
 	Empty,
 	LinkProvider,
-	Loader,
 	Toasty,
 	TooltipProvider,
 } from "@cloudflare/kumo";
@@ -26,6 +25,7 @@ import { useBrand } from "~/hooks/useBrand";
 import { ServiceWorkerRegistrar } from "~/components/pwa/ServiceWorkerRegistrar";
 import PasskeySetupDialog from "~/components/PasskeySetupDialog";
 import { ConfirmProvider } from "~/components/ui/Confirm";
+import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import SendOutcomeWatcher from "~/components/SendOutcomeWatcher";
 import { createMailQueryClient } from "~/lib/mail-query-client";
 import { themeBootScript, watchTheme } from "~/lib/theme";
@@ -143,9 +143,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
 export function HydrateFallback() {
 	return (
-		<div className="flex items-center justify-center h-screen">
-			<Loader size="lg" />
-		</div>
+		<main className="mx-auto max-w-3xl py-8"><SkeletonRows /></main>
 	);
 }
 

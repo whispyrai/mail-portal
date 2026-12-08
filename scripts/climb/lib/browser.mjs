@@ -1,6 +1,6 @@
 /** Shared browser steps for the gates. */
 
-export const inboxPath = (app, folder = "inbox") => `/mailbox/${encodeURIComponent(app.mailbox)}/emails/${folder}`;
+export const inboxPath = (app, folder = "inbox") => `/mailbox/${encodeURIComponent(app.mailbox)}/${folder}`;
 
 export async function openInbox(page, app, folder = "inbox") {
 	await page.goto(`${app.baseUrl}${inboxPath(app, folder)}`);

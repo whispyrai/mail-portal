@@ -170,12 +170,10 @@ export function insertComposeSignatureManually(
 	return insertComposeSignature(bodyHtml, signatureText, mode);
 }
 
-export function replaceAiAuthoredContent(
+/** An AI draft arrives with the mailbox's signature already in it, so it replaces the written part and the signature; a forward's tail stays. */
+export function replaceWithAiDraft(
 	currentBodyHtml: string,
-	aiAuthoredHtml: string,
+	aiDraftHtml: string,
 ): string {
-	const signature = extractComposeSignature(authoredContent(currentBodyHtml));
-	const tail = quotedTail(currentBodyHtml);
-	const replacement = extractAiAuthoredContent(aiAuthoredHtml);
-	return `${replacement}${signature ?? ""}${tail ?? ""}`;
+	return `${aiDraftHtml}${quotedTail(currentBodyHtml) ?? ""}`;
 }

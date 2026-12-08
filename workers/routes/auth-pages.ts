@@ -92,7 +92,7 @@ function renderLogin(
   opts: { error?: string; bootstrap?: boolean; returnTo?: string | null } = {},
 ): string {
   const errorBlock = opts.error ? `<div class="err">${opts.error}</div>` : "";
-  const heading = opts.bootstrap ? "Create the first admin" : "Sign in";
+  const heading = opts.bootstrap ? "Create the First Admin" : "Sign In";
   const sub = opts.bootstrap
     ? "No users exist yet. Sign in with the bootstrap email to create the admin account."
     : brand.loginTagline;
@@ -102,26 +102,26 @@ function renderLogin(
     : "";
   return pageShell(
     brand,
-    `Sign in · ${brand.appName}`,
-    `<div class="wrap--center">
+    `Sign In · ${brand.appName}`,
+    `<main class="wrap--center">
   <div class="card card--auth">
     ${brandLogo(brand, { href: "/login" })}
-    <p class="sub" style="margin-top:18px">${sub}</p>
-    <h2>${heading}</h2>
+    <h1 class="auth-heading">${heading}</h1>
+    <p class="sub">${sub}</p>
     ${errorBlock}
     <form method="post" action="/login" autocomplete="off">
       ${returnToField}
       <label for="email">Email</label>
-      <input id="email" name="email" type="email" required autocapitalize="off" spellcheck="false" placeholder="you@${brand.mailDomain}">
+      <input id="email" name="email" type="email" required autocapitalize="off" spellcheck="false" autocomplete="username" placeholder="you@${brand.mailDomain}">
       <label for="password">Password</label>
-      <input id="password" name="password" type="password" required placeholder="••••••••••••">
+      <input id="password" name="password" type="password" required autocomplete="current-password">
       <button type="submit" class="block">${opts.bootstrap ? "Create admin & sign in" : "Sign in"}</button>
       ${opts.bootstrap ? "" : PASSKEY_SIGN_IN}
     </form>
 	    <p class="note"><a href="/account/recover/request">Forgot your password?</a></p>
 	    <p class="note">${brand.loginNote}</p>
   </div>
-</div>`,
+</main>`,
   );
 }
 
@@ -276,17 +276,18 @@ export function landingPage(c: Ctx) {
     pageShell(
       brand,
       brand.appName,
-      `<div class="wrap--center" style="text-align:center">
+      `<main class="wrap--center"><div class="card card--auth auth-landing">
   ${brandLogo(brand, { href: brand.websiteUrl })}
-  <p class="sub" style="max-width:520px;font-size:17px;line-height:1.6;margin-top:22px">
+  <h1 class="auth-heading">Team Mail</h1>
+  <p class="sub">
     ${brand.landingBlurb}
   </p>
-  <div class="row" style="margin-top:28px;justify-content:center">
-    <a class="btn" href="${brand.websiteUrl}">Visit ${websiteLabel}</a>
-    <a class="btn secondary" href="/login">Team sign in</a>
+  <div class="row">
+    <a class="btn" href="/login">Team sign in</a>
+    <a class="btn secondary" href="${brand.websiteUrl}">Visit ${websiteLabel}</a>
   </div>
-  <p class="note" style="margin-top:40px">© ${brand.name}</p>
-</div>`,
+  <p class="note">© ${brand.name}</p>
+</div></main>`,
     ),
   );
 }

@@ -66,7 +66,7 @@ test("maps primary mail navigation and triage shortcuts", () => {
 	assert.deepEqual(shortcut("#"), { command: "trash" });
 	assert.deepEqual(shortcut("u"), { command: "toggle-unread" });
 	assert.deepEqual(shortcut("s"), { command: "toggle-star" });
-	assert.deepEqual(shortcut("z"), { command: "snooze" });
+	assert.deepEqual(shortcut("h"), { command: "later" });
 	assert.deepEqual(shortcut("?"), { command: "show-shortcuts" });
 });
 

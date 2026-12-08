@@ -5,7 +5,11 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 export const repo = resolve(import.meta.dirname, "../../..");
-export const work = join(homedir(), "climb/mail/gates");
+export const work = process.env.CLIMB_GATES_WORK ?? join(homedir(), "climb/mail/gates");
+/** First app port; a builder running gates beside another sets its own range. */
+export const portBase = Number(process.env.CLIMB_GATES_PORT ?? 5321);
+/** The two ports that build the fixture and large-mailbox templates. */
+export const templatePort = Number(process.env.CLIMB_GATES_TEMPLATE_PORT ?? 5338);
 export const tree = join(work, "tree");
 export const brand = "wiser";
 export const admin = { email: "gates-admin@wiserchat.ai", password: "GatesLocal!2026" };

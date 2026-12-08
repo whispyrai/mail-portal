@@ -1,0 +1,257 @@
+import { Button, Dialog, Input, useKumoToastManager } from "@cloudflare/kumo";
+import { BellIcon, UsersIcon } from "@phosphor-icons/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import { Navigate, useNavigate, useParams } from "react-router";
+import { teamApi } from "../../shared/team-api";
+import type { Person, PersonRole } from "../../shared/team";
+import { MailPage } from "~/components/global/MailPage";
+import { fieldsFrom, Section, SubmitForm, TextFields } from "~/components/settings/SettingsFields";
+import { useConfirm } from "~/components/ui/Confirm";
+import { EmptyState } from "~/components/ui/EmptyState";
+import { ErrorState } from "~/components/ui/ErrorState";
+import { Moment } from "~/components/ui/Moment";
+import { Initials } from "~/components/ui/PersonChip";
+import { RecordTable } from "~/components/ui/RecordTable";
+import { Select } from "~/components/ui/Select";
+import { SkeletonRows } from "~/components/ui/SkeletonRows";
+import { useCurrentActor } from "~/queries/shell";
+import { teamSettings } from "~/queries/team-settings";
+
+const tabs = [
+	{ value: "people", label: "People" }, { value: "shared-mailboxes", label: "Shared Mailboxes" },
+	{ value: "company", label: "Company" }, { value: "ai-usage", label: "AI Usage" }, { value: "alerts", label: "Alerts" },
+];
+
+const peopleKey = ["team", "people"] as const;
+const boxesKey = ["team", "mailboxes"] as const;
+
+function AdminDialog({ title, children }: { title: string; children: ReactNode }) {
+	return <Dialog.Root open>
+		<Dialog className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto p-4 sm:w-96 sm:p-5">
+			<Dialog.Title className="mb-4 text-base font-semibold">{title}</Dialog.Title>
+			{children}
+		</Dialog>
+	</Dialog.Root>;
+}
+
+const roles = [{ value: "AGENT", label: "Member" }, { value: "ADMIN", label: "Admin" }] as const;
+
+function AddPerson({ close }: { close(): void }) {
+	const [role, setRole] = useState<PersonRole>("AGENT");
+	const cache = useQueryClient();
+	return <AdminDialog title="Add Teammate">
+		<SubmitForm label="Add teammate" cancel={close} saved="Teammate added" submit={async (data) => {
+			await teamApi.createPerson({ address: String(data.get("address")), name: String(data.get("name")), password: String(data.get("password")), role });
+			void cache.invalidateQueries({ queryKey: peopleKey });
+			void cache.invalidateQueries({ queryKey: ["mailboxes"] });
+			close();
+		}}>
+			<Input name="name" label="Name" dir="auto" required />
+			<Input name="address" label="Email address" dir="ltr" type="email" required />
+			<Input name="password" label="Password" type="password" autoComplete="new-password" minLength={8} required />
+			<Select<PersonRole> label="Role" value={role} options={[...roles]} onChange={setRole} />
+		</SubmitForm>
+	</AdminDialog>;
+}
+
+function People({ actorEmail }: { actorEmail: string }) {
+	const people = useQuery({ queryKey: peopleKey, queryFn: teamApi.people });
+	const cache = useQueryClient();
+	const ask = useConfirm();
+	const toast = useKumoToastManager();
+	const [add, setAdd] = useState(false);
+	const [password, setPassword] = useState<Person | null>(null);
+	const refresh = () => {
+		void cache.invalidateQueries({ queryKey: peopleKey });
+		void cache.invalidateQueries({ queryKey: ["mailboxes"] });
+	};
+	const rows = people.data?.people ?? [];
+	return <>
+		<div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+			{people.data && <p className="text-sm text-kumo-subtle">{rows.length} {rows.length === 1 ? "teammate" : "teammates"}</p>}
+			<Button variant="primary" onClick={() => setAdd(true)} className="w-full sm:ms-auto sm:w-auto">Add teammate</Button>
+		</div>
+		{people.isPending ? <SkeletonRows count={4} /> : people.isError ? <ErrorState title="People Could Not Load" onRetry={() => void people.refetch()} /> :
+			!rows.length ? <EmptyState title="Your Team Starts Here" icon={<UsersIcon size={20} />} /> :
+			<RecordTable label="Teammates" rows={rows} rowKey={(row) => row.id} columns={[
+				{ label: "Teammate", width: "w-2/5", render: (row) => <div className="flex items-center gap-2"><Initials name={row.name || row.email} /><span className="min-w-0">{row.name && <span dir="auto" className="block font-medium">{row.name}</span>}<span dir="ltr" className="block break-all text-start text-sm text-kumo-subtle">{row.email}</span></span></div> },
+				{ label: "Role", render: (row) => row.role === "ADMIN" ? "Admin" : "Member" },
+				{ label: "Status", render: (row) => row.isActive ? "Active" : "Deactivated" },
+				{ label: "Actions", render: (row) => row.email !== actorEmail && <div className="flex flex-wrap gap-1">
+					{row.isActive && <Button variant="ghost" size="sm" onClick={() => setPassword(row)}>Set password</Button>}
+					<Button variant="ghost" size="sm" onClick={() => ask({
+						title: row.isActive ? "Deactivate Teammate?" : "Reactivate Teammate?",
+						description: row.isActive ? `${row.name || row.email} will lose access. Admins can still read their mail.` : `${row.name || row.email} can sign in again.`,
+						confirmLabel: row.isActive ? "Deactivate" : "Reactivate",
+						destructive: row.isActive,
+						action: async () => {
+							await (row.isActive ? teamApi.deactivate(row.id) : teamApi.reactivate(row.id));
+							refresh();
+							toast.add({ title: row.isActive ? "Teammate deactivated" : "Teammate reactivated" });
+						},
+					})}>{row.isActive ? "Deactivate" : "Reactivate"}</Button>
+				</div> },
+			]} />}
+		{add && <AddPerson close={() => setAdd(false)} />}
+		{password && <AdminDialog title="Set Password">
+			<p dir="auto" className="mb-3 break-all text-sm text-kumo-subtle">{password.name || password.email}</p>
+			<SubmitForm label="Set password" saved="Password changed" cancel={() => setPassword(null)} submit={async (data) => { await teamApi.setPassword(password.id, String(data.get("password"))); setPassword(null); }}>
+				<Input name="password" label="New password" type="password" minLength={8} required autoComplete="new-password" />
+			</SubmitForm>
+		</AdminDialog>}
+	</>;
+}
+
+function Members({ mailboxId }: { mailboxId: string }) {
+	const key = ["team", "members", mailboxId] as const;
+	const query = useQuery({ queryKey: key, queryFn: () => teamSettings.members(mailboxId) });
+	const people = useQuery({ queryKey: peopleKey, queryFn: teamApi.people });
+	const [adding, setAdding] = useState(false);
+	const [member, setMember] = useState("");
+	const cache = useQueryClient();
+	const ask = useConfirm();
+	const refresh = () => {
+		void cache.invalidateQueries({ queryKey: key });
+		void cache.invalidateQueries({ queryKey: boxesKey });
+		void cache.invalidateQueries({ queryKey: ["mailboxes"] });
+	};
+	const members = query.data?.members ?? [];
+	const available = (people.data?.people ?? []).filter((person) => person.isActive && !members.some((row) => row.id === person.id));
+	if (query.isError) return <ErrorState title="Members Could Not Load" onRetry={() => void query.refetch()} />;
+	if (!query.data) return <SkeletonRows count={3} />;
+	return <Section heading="Members">
+		{available.length > 0 && <div><Button variant="secondary" onClick={() => { setMember(available[0].id); setAdding(true); }}>Add member</Button></div>}
+		<RecordTable label="Mailbox members" rows={members} rowKey={(row) => row.id} columns={[
+			{ label: "Email", render: (row) => <bdi dir="ltr" className="break-all">{row.email}</bdi> },
+			{ label: "Access", render: (row) => row.isActive ? "Active" : "Deactivated" },
+			{ label: "Actions", render: (row) => <Button variant="ghost" size="sm" onClick={() => ask({
+				title: "Remove Mailbox Member?", description: `${row.email} will lose access to this mailbox.`, confirmLabel: "Remove", destructive: true,
+				action: async () => { await teamSettings.removeMember(mailboxId, row.id); refresh(); },
+			})}>Remove</Button> },
+		]} />
+		{adding && <AdminDialog title="Add Mailbox Member">
+			<SubmitForm label="Add member" saved="Member added" cancel={() => setAdding(false)} submit={async () => {
+				await teamSettings.addMember(mailboxId, member);
+				refresh();
+				setAdding(false);
+			}}><Select label="Teammate" value={member} options={available.map((person) => ({ value: person.id, label: person.name || person.email, detail: person.name ? person.email : undefined }))} onChange={setMember} /></SubmitForm>
+		</AdminDialog>}
+	</Section>;
+}
+
+function SharedMailboxes() {
+	const boxes = useQuery({ queryKey: boxesKey, queryFn: teamApi.mailboxes });
+	const cache = useQueryClient();
+	const [selected, setSelected] = useState("");
+	const [create, setCreate] = useState(false);
+	const rows = (boxes.data?.mailboxes ?? []).filter((row) => row.type === "SHARED");
+	return <>
+		<div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+			{boxes.data && <p className="text-sm text-kumo-subtle">{rows.length} shared {rows.length === 1 ? "mailbox" : "mailboxes"}</p>}
+			<Button variant="primary" className="w-full sm:ms-auto sm:w-auto" onClick={() => setCreate(true)}>Add shared mailbox</Button>
+		</div>
+		{boxes.isPending ? <SkeletonRows count={3} /> : boxes.isError ? <ErrorState title="Shared Mailboxes Could Not Load" onRetry={() => void boxes.refetch()} /> :
+			!rows.length ? <EmptyState title="Add a Shared Mailbox" description="Give teammates one address they can read and reply from together." icon={<UsersIcon size={20} />} /> :
+			<RecordTable label="Shared mailboxes" rows={rows} rowKey={(row) => row.id} columns={[
+				{ label: "Address", render: (row) => <bdi dir="ltr" className="break-all">{row.address}</bdi> },
+				{ label: "Members", render: (row) => row.memberCount },
+				{ label: "Actions", render: (row) => <Button variant="ghost" size="sm" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? "" : row.id)}>{selected === row.id ? "Hide members" : "View members"}</Button> },
+			]} />}
+		{selected && <Members key={selected} mailboxId={selected} />}
+		{create && <AdminDialog title="Add Shared Mailbox">
+			<SubmitForm label="Add mailbox" saved="Shared mailbox added" cancel={() => setCreate(false)} submit={async (data) => {
+				const box = await teamApi.createSharedMailbox(String(data.get("address")));
+				void cache.invalidateQueries({ queryKey: boxesKey });
+				void cache.invalidateQueries({ queryKey: ["mailboxes"] });
+				setSelected(box.id);
+				setCreate(false);
+			}}><Input name="address" label="Email address" type="email" dir="ltr" required /></SubmitForm>
+		</AdminDialog>}
+	</>;
+}
+
+const companyFields = [
+	["whatWeDo", "What we do", 800], ["whoWeWriteTo", "Who we write to", 800], ["neverSay", "Never say", 800],
+	["howWeSignOff", "How we sign off", 800], ["facts", "Facts the AI may use", 1200],
+] as const;
+
+function Company() {
+	const key = ["team", "company"] as const;
+	const query = useQuery({ queryKey: key, queryFn: teamSettings.company });
+	const cache = useQueryClient();
+	const [edit, setEdit] = useState(false);
+	if (query.isError) return <ErrorState title="Company Notes Could Not Load" onRetry={() => void query.refetch()} />;
+	if (!query.data) return <SkeletonRows count={5} />;
+	const { notes } = query.data;
+	return <Section heading="Company Notes" description="Guide what AI drafts say about your company.">
+		{edit ? <SubmitForm cancel={() => setEdit(false)} saved="Company notes saved" submit={async (data) => {
+			cache.setQueryData(key, await teamSettings.saveCompany(fieldsFrom(data, companyFields)));
+			setEdit(false);
+		}}><TextFields fields={companyFields} values={notes} /></SubmitForm> :
+			<><dl className="grid gap-4">{companyFields.map(([name, label]) => notes[name] && <div key={name}><dt className="text-sm font-semibold">{label}</dt><dd dir="auto" className="mt-1 whitespace-pre-wrap break-words text-sm text-kumo-strong">{notes[name]}</dd></div>)}</dl>
+				<div><Button variant="secondary" onClick={() => setEdit(true)}>Edit company notes</Button></div></>}
+	</Section>;
+}
+
+const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+function Usage() {
+	const query = useQuery({ queryKey: ["team", "usage"], queryFn: teamSettings.usage });
+	if (query.isError) return <ErrorState title="AI Usage Could Not Load" onRetry={() => void query.refetch()} />;
+	if (!query.data) return <SkeletonRows count={4} />;
+	const usage = query.data;
+	const month = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${usage.month}-01T00:00:00Z`));
+	return <Section heading={month}>
+		<p className="text-sm"><strong className="text-base">{money.format(usage.spentUsd)}</strong> spent of {money.format(usage.budgetUsd)} monthly budget</p>
+		<progress aria-label="Monthly AI budget used" value={Math.min(usage.spentUsd, usage.budgetUsd)} max={usage.budgetUsd} className="w-full accent-kumo-brand" />
+		<p className="text-sm text-kumo-subtle">{money.format(usage.projectedUsd)} projected this month</p>
+		{usage.paused && <p className="text-sm text-ai">AI is paused for this month’s budget.</p>}
+		<RecordTable label="AI use by feature" rows={usage.features} rowKey={(row) => row.feature} columns={[
+			{ label: "Feature", render: (row) => <span className="capitalize">{row.feature.replaceAll("_", " ")}</span> },
+			{ label: "Requests", render: (row) => row.calls.toLocaleString("en-US") },
+			{ label: "Input tokens", render: (row) => row.inputTokens.toLocaleString("en-US") },
+			{ label: "Output tokens", render: (row) => row.outputTokens.toLocaleString("en-US") },
+		]} />
+	</Section>;
+}
+
+function Alerts() {
+	const [status, setStatus] = useState<"open" | "resolved">("open");
+	const cache = useQueryClient();
+	const ask = useConfirm();
+	const toast = useKumoToastManager();
+	const query = useQuery({ queryKey: ["team", "alerts", status], queryFn: () => teamApi.alerts(status) });
+	const rows = query.data?.alerts ?? [];
+	return <>
+		<Select<"open" | "resolved"> label="Show alerts" className="mb-4 max-w-xs" value={status} options={[{ value: "open", label: "Open" }, { value: "resolved", label: "Resolved" }]} onChange={setStatus} />
+		{query.isPending ? <SkeletonRows count={4} /> : query.isError ? <ErrorState title="Alerts Could Not Load" onRetry={() => void query.refetch()} /> :
+			!rows.length ? <EmptyState title={status === "open" ? "All Clear" : "Resolved Alerts"} description={status === "open" ? "Mail delivery and AI alerts appear here." : "Alerts you resolve appear here."} icon={<BellIcon size={20} />} /> :
+			<RecordTable label="Team alerts" rows={rows} rowKey={(row) => row.id} columns={[
+				{ label: "Alert", render: (row) => <><p dir="auto" className="font-semibold">{row.title}</p><p dir="auto" className="mt-1 text-sm text-kumo-subtle">{row.detail}</p></> },
+				{ label: "Last seen", render: (row) => <Moment date={new Date(row.lastSeenAt)} /> },
+				{ label: "Occurrences", render: (row) => row.occurrences },
+				...(status === "open" ? [{ label: "Actions", render: (row: typeof rows[number]) => <Button variant="ghost" size="sm" onClick={() => ask({
+					title: "Resolve Alert?", confirmLabel: "Resolve", action: async () => {
+						await teamApi.resolveAlert(row.id);
+						void cache.invalidateQueries({ queryKey: ["team", "alerts"] });
+						toast.add({ title: "Alert resolved" });
+					},
+				})}>Resolve</Button> }] : []),
+			]} />}
+	</>;
+}
+
+export default function Team() {
+	const actor = useCurrentActor();
+	const { tab } = useParams();
+	const navigate = useNavigate();
+	if (actor.isSuccess && actor.data.role !== "ADMIN") return <Navigate to="/inbox" replace />;
+	if (!tab || !tabs.some((item) => item.value === tab)) return <Navigate to="/team/people" replace />;
+	return <MailPage title="Team" tabs={actor.data?.role === "ADMIN" ? tabs : undefined} active={tab} onTab={(next) => navigate(`/team/${next}`)}>
+		<div className="mx-auto w-full max-w-5xl px-4 py-4 md:px-6">
+			{actor.isPending ? <SkeletonRows count={4} /> : actor.isError ? <ErrorState title="Team Could Not Load" onRetry={() => void actor.refetch()} /> :
+				tab === "people" ? <People actorEmail={actor.data.email} /> : tab === "shared-mailboxes" ? <SharedMailboxes /> :
+				tab === "company" ? <Company /> : tab === "ai-usage" ? <Usage /> : <Alerts />}
+		</div>
+	</MailPage>;
+}

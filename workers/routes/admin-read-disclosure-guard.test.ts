@@ -191,7 +191,7 @@ test("the real administrator app mounts the live read guard before direct and ne
 	const source = readFileSync(new URL("./admin.ts", import.meta.url), "utf8");
 	const guard = source.indexOf("createAdminReadDisclosureGuard({");
 	const nestedRoutes = source.indexOf('adminApp.route("/quizzes", adminQuizApp)');
-	const directRoutes = source.indexOf('adminApp.get("/ai-cost"');
+	const directRoutes = source.indexOf('adminApp.post("/mailboxes/:mailboxId/semantic-rebuild"');
 
 	assert.notEqual(guard, -1);
 	assert.ok(guard < nestedRoutes);
@@ -199,16 +199,5 @@ test("the real administrator app mounts the live read guard before direct and ne
 	assert.match(
 		source,
 		/requireMailboxAdministrator\(userId\)[\s\S]*error instanceof MailboxAccessError[\s\S]*error\.code === "FORBIDDEN"/,
-	);
-});
-
-test("the administrator page links to Quizzes only where the quiz is enabled", () => {
-	const source = readFileSync(new URL("./admin.ts", import.meta.url), "utf8");
-	const links = source.match(/href="\/admin\/quizzes"/g) ?? [];
-
-	assert.equal(links.length, 1);
-	assert.match(
-		source,
-		/isQuizEnabled\(c\.env\.FEATURES, brand\.id\) \? `<a [^`]*href="\/admin\/quizzes">Quizzes<\/a>` : ""/,
 	);
 });

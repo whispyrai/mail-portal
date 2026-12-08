@@ -54,7 +54,7 @@ test("the shared alarm executes bounded Automation work before push and recovers
 	);
 	assert.match(
 		durableObject.slice(alarmStart, pushPass),
-		/\[automation-rules\] alarm pass failed[\s\S]*?throw error/u,
+		/"automation_rules",[\s\S]*?#processAutomationRulesAlarm\(\)[\s\S]*?\[alarm\] lane failed[\s\S]*?alarm_lane_failures/u,
 	);
 });
 

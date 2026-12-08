@@ -5,13 +5,13 @@ const threadOpen = (page) => page.getByRole("button", { name: "Move to folder" }
 
 /** Each state: how a person enters it, and how to tell it is on screen. */
 const STATES = [
-	{ name: "thread", enter: (page) => page.locator("[data-email-id]").nth(1).click(), shown: threadOpen },
+	{ name: "thread", enter: (page) => page.locator("[data-row-open]").nth(1).click(), shown: threadOpen },
 	{ name: "folder", enter: (page) => page.keyboard.press("g").then(() => page.keyboard.press("a")), shown: (page) => page.locator("a[aria-current=page]", { hasText: "Archive" }).first().isVisible() },
 	{ name: "search", enter: async (page) => {
 		await page.keyboard.press("/");
 		await page.keyboard.type(QUERY);
 		await page.keyboard.press("Enter");
-	}, shown: (page) => page.locator(`input[value="${QUERY}"]`).first().isVisible() },
+	}, shown: (page) => new URL(page.url()).pathname === "/search" && page.getByRole("searchbox", { name: "Search mail" }).inputValue().then((value) => value === QUERY) },
 	{ name: "selection", enter: (page) => page.getByRole("checkbox", { name: "Select all visible conversations" }).check(), shown: (page) => page.getByText(/\d+ selected/).first().isVisible() },
 ];
 
@@ -33,7 +33,12 @@ export default {
 				await settle(page);
 				const entered = await state.shown(page);
 				const url = page.url();
-				const checks = { entered, inUrl: url !== before };
+				const address = new URL(url);
+				const inUrl = state.name === "thread" ? address.pathname.split("/").length === 5 && !address.searchParams.has("c") :
+					state.name === "folder" ? address.pathname.endsWith("/archive") :
+					state.name === "search" ? address.pathname === "/search" && address.searchParams.get("q") === QUERY :
+					Boolean(address.searchParams.get("sel"));
+				const checks = { entered, inUrl };
 				await page.reload();
 				await settle(page);
 				checks.reload = await state.shown(page);

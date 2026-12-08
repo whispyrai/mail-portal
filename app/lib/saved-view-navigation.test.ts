@@ -45,7 +45,7 @@ test("search views preserve the exact strict grammar without dropping labels", (
 	});
 	assert.match(
 		appliedSearchSql(appliedParams),
-		/ORDER BY relevance DESC, e\.date DESC, e\.id ASC/,
+		/ORDER BY emails_fts\.rowid DESC/,
 	);
 });
 

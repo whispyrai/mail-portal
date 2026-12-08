@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import {
 	resolveBrand,
 	brandLogo,
-	brandCss,
 	pageShell,
 	pwaManifestFor,
 } from "./brand.ts";
@@ -33,7 +32,6 @@ assert.equal(
 	"/wiser-favicon-32.png",
 	"wiser raster favicon",
 );
-assert.match(resolveBrand("wiser").fontFamily, /Inter/, "wiser font is Inter");
 
 assert.equal(resolveBrand("whispyr").id, "whispyr", "whispyr id");
 assert.equal(resolveBrand("whispyr").name, "Whispyr", "whispyr name");
@@ -52,7 +50,6 @@ assert.equal(
 	"whispyr notification badge",
 );
 assert.equal(resolveBrand("whispyr").legacyFavicon, "/favicon.ico", "whispyr legacy favicon");
-assert.match(resolveBrand("whispyr").fontFamily, /Kamerik 105/, "whispyr font is Kamerik");
 
 // ── fail-safe default: unset/unknown → whispyr (a missing var never breaks the
 //    live Whispyr portal — this is the load-bearing byte-identical guarantee) ──
@@ -174,26 +171,12 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 	);
 }
 
-// ── brandCss: each brand emits ONLY its own palette + font, never the other's ──
-{
-	const wiser = brandCss(resolveBrand("wiser"));
-	assert.match(wiser, /Inter/, "wiser css declares Inter");
-	assert.match(wiser, /70 28% 38%/, "wiser css uses the olive accent");
-	const whispyr = brandCss(resolveBrand("whispyr"));
-	assert.match(whispyr, /Kamerik 105/, "whispyr css declares Kamerik");
-	assert.match(whispyr, /#1a1a1a/, "whispyr css uses charcoal");
-	assert.ok(!whispyr.includes("70 28% 38%"), "whispyr css contains no olive");
-	assert.ok(!wiser.includes("Kamerik"), "wiser css contains no Kamerik");
-}
-
-
 // ── marquista: system Helvetica, so the shell must not preload a font file ──
 {
 	const marquista = resolveBrand("marquista");
 	assert.equal(marquista.id, "marquista", "marquista id");
 	assert.equal(marquista.appName, "Marquista Mail", "marquista appName");
 	assert.equal(marquista.mailDomain, "marquista.co", "marquista mail domain");
-	assert.match(marquista.fontFamily, /Helvetica/, "marquista font is Helvetica");
 	assert.equal(resolveBrand("MARQUISTA").id, "marquista", "case-insensitive → marquista");
 	const shell = pageShell(marquista, "Marquista", "<main>Marquista</main>");
 	assert.match(shell, /href="\/marquista-mark\.svg" type="image\/svg\+xml"/, "marquista favicon");
@@ -205,7 +188,7 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 	);
 	assert.match(brandLogo(marquista), />\s*Marquista/, "marquista wordmark says Marquista");
 	const wiserShell = pageShell(resolveBrand("wiser"), "Wiser", "<main>Wiser</main>");
-	assert.match(wiserShell, /rel="preload" href="\/fonts\/Inter-Regular\.woff2"/, "wiser still preloads Inter");
+	assert.match(wiserShell, /data-brand="wiser"/);
 }
 
 // ── 1997visuals: the mark is the wordmark, so the logo never repeats the name ──
@@ -224,14 +207,9 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 		/<b>Marquista <span>Mail<\/span><\/b>/,
 		"a brand with a symbol mark still spells its name",
 	);
-	const css = brandCss(visuals);
-	assert.match(css, /Manrope-Variable\.woff2/, "1997visuals css declares Manrope");
-	assert.match(css, /--accent:#0b3db7/, "1997visuals css uses the logo blue");
-	assert.match(css, /--mark-height:18px/, "1997visuals sizes its wordmark to the text beside it");
-	assert.doesNotMatch(brandCss(resolveBrand("marquista")), /--mark-height:|Manrope|0b3db7/, "other brands keep the default mark size and their own palette");
 	const shell = pageShell(visuals, "1997", "<main>1997</main>");
 	assert.match(shell, /href="\/1997visuals-favicon\.svg" type="image\/svg\+xml"/, "1997visuals favicon");
-	assert.match(shell, /rel="preload" href="\/fonts\/Manrope-Variable\.woff2"/, "1997visuals preloads Manrope");
+	assert.match(shell, /href="\/mail-house\.css"/);
 	assert.match(
 		shell,
 		/<meta name="apple-mobile-web-app-title" content="1997 Mail">/,

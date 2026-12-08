@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { ensureBuild, sessionCookie, startApp } from "./runtime.mjs";
+import { ensureBuild, portBase, sessionCookie, startApp } from "./runtime.mjs";
 import { fixtureState, largeState, snapshotState } from "./state.mjs";
 
 /** Lazily started shared resources; each gate asks only for what it measures. */
@@ -11,7 +11,7 @@ export function createContext({ evidence, snapshot, log }) {
 		return () => (promise ??= factory());
 	};
 	const build = once(() => ensureBuild(log));
-	let nextPort = 5321;
+	let nextPort = portBase;
 
 	async function launch(source, prepare) {
 		await build();

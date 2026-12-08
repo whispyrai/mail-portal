@@ -82,7 +82,7 @@ test("settings CAS stops after the bounded retry budget with a stable conflict",
 	assert.equal(writes, 4);
 });
 
-test("general settings CAS preserves the latest signature and unrelated fields", async () => {
+test("general settings CAS preserves the latest signature and drops the retired forwarding field", async () => {
 	const fixture = racingBucket((settings) => ({
 		...settings,
 		signature: { enabled: true, text: "Concurrent signature" },
@@ -100,7 +100,6 @@ test("general settings CAS preserves the latest signature and unrelated fields",
 	assert.deepEqual(fixture.read(), {
 		fromName: "Updated display name",
 		signature: { enabled: true, text: "Concurrent signature" },
-		forwarding: { enabled: true },
 	});
 });
 

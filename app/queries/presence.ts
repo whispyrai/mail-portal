@@ -1,0 +1,45 @@
+import { useEffect, useSyncExternalStore } from "react";
+import type { PresenceEntry, PresenceHeartbeat } from "../../shared/mailbox-change-feed.ts";
+
+/** Who else has a conversation open, as the one change feed last heard it, and what this tab says about itself. */
+let byMailbox: Record<string, PresenceEntry[]> = {};
+let self: string | null = null;
+/** Every mounted report; the open reply outranks the pane that shows the same conversation. */
+const reports = new Set<PresenceHeartbeat>();
+const listeners = new Set<() => void>();
+const NONE: PresenceEntry[] = [];
+
+export function publishPresence(mailboxId: string, entries: PresenceEntry[], selfEmail: string | null) {
+	self = selfEmail;
+	byMailbox = { ...byMailbox, [mailboxId]: entries };
+	for (const listener of listeners) listener();
+}
+
+export function currentHeartbeat(): PresenceHeartbeat | null {
+	const all = [...reports].reverse();
+	return all.find((report) => report.state === "replying") ?? all[0] ?? null;
+}
+
+const subscribe = (listener: () => void) => {
+	listeners.add(listener);
+	return () => listeners.delete(listener);
+};
+
+/** Teammates in this conversation right now, never the viewer. */
+export function useConversationPresence(mailboxId: string | undefined, conversationId: string | null | undefined): PresenceEntry[] {
+	const entries = useSyncExternalStore(subscribe, () => (mailboxId ? byMailbox[mailboxId] ?? NONE : NONE), () => NONE);
+	if (!conversationId) return NONE;
+	return entries.filter((entry) => entry.conversationId === conversationId && entry.email.toLowerCase() !== self?.toLowerCase());
+}
+
+/** Say "I am viewing / replying to this conversation" on the next feed calls, for as long as the caller is mounted. */
+export function useReportPresence(mailboxId: string | undefined, conversationId: string | null | undefined, state: PresenceHeartbeat["state"]) {
+	useEffect(() => {
+		if (!mailboxId || !conversationId) return;
+		const mine = { mailboxId, conversationId, state };
+		reports.add(mine);
+		return () => {
+			reports.delete(mine);
+		};
+	}, [mailboxId, conversationId, state]);
+}

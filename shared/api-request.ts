@@ -1,0 +1,28 @@
+/** A failed API call: the status and the server's `{error, code}`. */
+export class ApiError extends Error {
+	readonly status: number;
+	readonly code?: string;
+	constructor(status: number, message: string, code?: string) {
+		super(message);
+		this.name = "ApiError";
+		this.status = status;
+		this.code = code;
+	}
+}
+
+/** One same-origin JSON call with the session cookie. 204 resolves to undefined. */
+export async function apiRequest<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+	const response = await fetch(path, {
+		method,
+		credentials: "same-origin",
+		headers: body === undefined ? undefined : { "content-type": "application/json" },
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+	if (!response.ok) {
+		const failure = (await response.json().catch(() => null)) as { error?: string; code?: string } | null;
+		throw new ApiError(response.status, failure?.error ?? response.statusText, failure?.code);
+	}
+	return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+export const mailboxPath = (mailboxId: string) => `/api/v1/mailboxes/${encodeURIComponent(mailboxId)}`;

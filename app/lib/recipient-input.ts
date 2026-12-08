@@ -178,7 +178,33 @@ export function filterRecipientSuggestions(
 			excluded.add(normalizedAddress(address));
 		}
 	}
-	return suggestions.filter(({ address }) => !excluded.has(normalizedAddress(address)));
+	return suggestions.filter(({ address }) => !excluded.has(normalizedAddress(address)) && !isNoReplyAddress(address));
+}
+
+/** Addresses that never read a reply (no-reply, do-not-reply, mailer daemons); they are never offered as recipients. */
+export function isNoReplyAddress(address: string): boolean {
+	const local = normalizedAddress(address).split("@")[0] ?? "";
+	return /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|mailer[-_.]?daemon|bounces?)([-_.+].*)?$/.test(local);
+}
+
+/** Names seen for addresses (senders, participants, suggestions), so a recipient chip can say who it is. */
+const knownNames = new Map<string, string>();
+
+export function rememberRecipientName(address: string | null | undefined, name: string | null | undefined): void {
+	const cleaned = name?.replace(/^["']+|["']+$/g, "").trim();
+	if (!address || !cleaned || cleaned.includes("@")) return;
+	knownNames.set(normalizedAddress(address), cleaned);
+}
+
+export function recipientName(address: string): string | null {
+	return knownNames.get(normalizedAddress(address)) ?? null;
+}
+
+/** Learn every "Name <address>" in an address header. */
+export function rememberHeaderNames(header: string | null | undefined): void {
+	for (const match of (header ?? "").matchAll(/(?:"([^"]+)"|([^,;<>"]+?))\s*<([^<>\s]+@[^<>\s]+)>/g)) {
+		rememberRecipientName(match[3], match[1] ?? match[2]);
+	}
 }
 
 export type RecipientComboboxAction =

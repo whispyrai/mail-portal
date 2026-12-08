@@ -3,507 +3,699 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { useKumoToastManager } from "@cloudflare/kumo";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { updateEmailFailureTitle } from "~/lib/conversation-actions";
-import { resolveEmailListRefetchInterval } from "~/lib/email-list-read-state";
 import {
-	countDeliveriesNeedingAttention,
-	SEND_OUTCOME_POLL_MS,
-} from "~/lib/send-outcome";
-import api from "~/services/api";
-import type { Email, AttachmentRef, OutboundDelivery } from "~/types";
-import type { BatchTriageCommand } from "../../shared/batch-triage";
-import type { AiComposeDraftRequest } from "../../shared/ai-drafting";
+  type InfiniteData,
+  replaceEqualDeep,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { holdFolderCounts } from "~/lib/folder-counts";
+import { Folders } from "../../shared/folders.ts";
+import { mailApi } from "../../shared/mail-api.ts";
+import { updateEmailFailureTitle } from "~/lib/conversation-actions";
+import { useCallback, useSyncExternalStore } from "react";
+import { countDeliveriesNeedingAttention } from "~/lib/send-outcome";
+import api, { ApiError } from "~/services/api";
+import type { Email, OutboundDelivery } from "~/types";
+import {
+  type BatchTriageCommand,
+  MAX_BATCH_TRIAGE_TARGETS,
+} from "../../shared/batch-triage";
 import { queryKeys } from "./keys";
 
-// ---------- Types ----------
+// ---------- Lists ----------
 
-interface EmailListResponse {
-	emails: Email[];
-	totalCount: number;
+export interface EmailListPage {
+  emails: Email[];
+  totalCount: number;
 }
+export type EmailListData = InfiniteData<EmailListPage, number>;
 
-// ---------- Queries ----------
+/** Rows a work list asks for at a time; the next page loads as the reader nears the end. */
+export const LIST_PAGE_SIZE = 50;
 
-export function useEmails(
-	mailboxId: string | undefined,
-	params: Record<string, string>,
-	options?: { enabled?: boolean; refetchInterval?: number },
+const listKey = (mailboxId: string, params: Record<string, string>) =>
+  ["emails", mailboxId, "list", params] as const;
+
+/** A folder's conversations, newest first, endlessly scrolled, with this tab's optimistic changes laid over. The one change feed refreshes it; nothing polls. */
+export function useEmailList(
+  mailboxId: string | undefined,
+  params: { folder: string; label_id?: string; category?: string },
 ) {
-	const queryParams = params.folder
-		? { ...params, threaded: "true" }
-		: params;
-
-	return useQuery<EmailListResponse>({
-		queryKey: mailboxId
-			? queryKeys.emails.list(mailboxId, queryParams)
-			: ["emails", "_disabled"],
-		queryFn: async () => {
-			const data = await api.listEmails(mailboxId!, queryParams) as
-				| EmailListResponse
-				| Email[];
-			if (data && typeof data === "object" && "emails" in data) {
-				return {
-					emails: (data as EmailListResponse).emails ?? [],
-					totalCount: (data as EmailListResponse).totalCount ?? 0,
-				};
-			}
-			const arr = Array.isArray(data) ? data : [];
-			return { emails: arr, totalCount: arr.length };
-		},
-		enabled: !!mailboxId && (options?.enabled ?? true),
-		refetchInterval: (query) =>
-			resolveEmailListRefetchInterval({
-				isError: query.state.status === "error",
-				interval: options?.refetchInterval,
-			}),
-	});
-}
-
-export function useEmail(
-	mailboxId: string | undefined,
-	emailId: string | undefined,
-) {
-	return useQuery<Email>({
-		queryKey: mailboxId && emailId
-			? queryKeys.emails.detail(mailboxId, emailId)
-			: ["emails", "_disabled_detail"],
-		queryFn: ({ signal }) =>
-			api.getEmail(mailboxId!, emailId!, { signal }) as Promise<Email>,
-		enabled: !!mailboxId && !!emailId,
-	});
-}
-
-export function useOutboundDeliveries(
-	mailboxId: string | undefined,
-	emails: Array<Email | string> = [],
-	enabled = true,
-	includeThreadHighlights = false,
-) {
-	const emailIds = emails.map((email) => typeof email === "string" ? email : email.id);
-	const threadIds = includeThreadHighlights
-		? [...new Set(emails.flatMap((email) =>
-			typeof email !== "string" && email.thread_id ? [email.thread_id] : [],
-		))]
-		: [];
-	const emailIdsKey = [...new Set(emailIds)].sort().join(",");
-	const threadIdsKey = [...threadIds].sort().join(",");
-	return useQuery<OutboundDelivery[]>({
-		queryKey: mailboxId
-			? queryKeys.outbound.list(mailboxId, `${emailIdsKey}|${threadIdsKey}`)
-			: ["outbound", "_disabled"],
-		queryFn: async () =>
-			(await api.listOutboundDeliveries(mailboxId!, emailIds, threadIds)).deliveries,
-		enabled: Boolean(mailboxId) && enabled && emailIds.length > 0,
-		refetchInterval: (query) =>
-			resolveEmailListRefetchInterval({
-				isError: query.state.status === "error",
-				interval: enabled ? SEND_OUTCOME_POLL_MS : undefined,
-			}),
-	});
+  const query = { ...params, threaded: "true", limit: String(LIST_PAGE_SIZE) };
+  const version = useSyncExternalStore(
+    subscribeOverrides,
+    () => overrideVersion,
+    () => 0,
+  );
+  const select = useCallback(
+    (data: EmailListData) => applyOverrides(data),
+    [version],
+  );
+  return useInfiniteQuery({
+    queryKey: mailboxId ? listKey(mailboxId, query) : ["emails", "_disabled"],
+    initialPageParam: 1,
+    queryFn: async ({ pageParam, signal }) => {
+      const data = (await api.listEmails(
+        mailboxId!,
+        { ...query, page: String(pageParam) },
+        { signal },
+      )) as EmailListPage;
+      return { emails: data.emails ?? [], totalCount: data.totalCount ?? 0 };
+    },
+    getNextPageParam: (last, pages, lastParam) =>
+      pages.reduce((sum, page) => sum + page.emails.length, 0) <
+        last.totalCount && last.emails.length > 0
+        ? lastParam + 1
+        : undefined,
+    enabled: Boolean(mailboxId),
+    select,
+    structuralSharing: shareRowsById,
+  });
 }
 
 /**
- * Mailbox-wide delivery snapshot backing ambient failure surfacing. Deliberately
- * slow: the send toast owns the fast path, this only has to notice a delivery
- * that failed while the user was elsewhere.
+ * The default sharing compares arrays by index, so once a row leaves every row after it becomes a new object and the whole list re-renders.
+ * Rows are matched by id instead: an unchanged row keeps its object, and its memoized row skips the render.
  */
+function shareRowsById(previous: unknown, next: unknown): EmailListData {
+  const data = next as EmailListData;
+  if (!previous) return data;
+  const before = new Map(
+    (previous as EmailListData).pages
+      .flatMap((page) => page.emails)
+      .map((email) => [email.id, email]),
+  );
+  return {
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      emails: page.emails.map((email) =>
+        replaceEqualDeep(before.get(email.id), email),
+      ),
+    })),
+  };
+}
+
+/** The newest page of a folder, for readers that only need its head (new-mail toasts). */
+export function useEmails(
+  mailboxId: string | undefined,
+  params: Record<string, string>,
+  options?: { enabled?: boolean },
+) {
+  const queryParams = params.folder ? { ...params, threaded: "true" } : params;
+  return useQuery<EmailListPage>({
+    queryKey: mailboxId
+      ? queryKeys.emails.list(mailboxId, queryParams)
+      : ["emails", "_disabled"],
+    queryFn: async () => {
+      const data = (await api.listEmails(
+        mailboxId!,
+        queryParams,
+      )) as EmailListPage;
+      return { emails: data.emails ?? [], totalCount: data.totalCount ?? 0 };
+    },
+    enabled: Boolean(mailboxId) && (options?.enabled ?? true),
+  });
+}
+
+/**
+ * Optimistic rows: a change waiting on the server, applied to every list as it is read, so no refetch can undo it early.
+ * `null` hides the row. Each change returns its own undo, which leaves any later change to the same row in place.
+ */
+type RowChange = (email: Email) => Email | null;
+const overrides = new Map<string, RowChange>();
+let overrideVersion = 0;
+const overrideListeners = new Set<() => void>();
+const subscribeOverrides = (listener: () => void) => {
+  overrideListeners.add(listener);
+  return () => overrideListeners.delete(listener);
+};
+const bump = () => {
+  overrideVersion++;
+  for (const listener of overrideListeners) listener();
+};
+
+export function useRowOverrides() {
+  useSyncExternalStore(subscribeOverrides, () => overrideVersion, () => 0);
+  return (email: Email) => {
+    const change = overrides.get(email.id);
+    return change ? change(email) : email;
+  };
+}
+
+function applyOverrides(data: EmailListData): EmailListData {
+  if (overrides.size === 0) return data;
+  return {
+    ...data,
+    pages: data.pages.map((page) => {
+      let hidden = 0;
+      const emails = page.emails.flatMap((email) => {
+        const change = overrides.get(email.id);
+        if (!change) return [email];
+        const next = change(email);
+        if (next) return [next];
+        hidden++;
+        return [];
+      });
+      return { emails, totalCount: page.totalCount - hidden };
+    }),
+  };
+}
+
+export function overrideRows(
+  ids: Iterable<string>,
+  change: RowChange,
+): () => void {
+  const mine = [...ids];
+  for (const id of mine) {
+    const before = overrides.get(id);
+    overrides.set(
+      id,
+      before
+        ? (email) => {
+            const first = before(email);
+            return first && change(first);
+          }
+        : change,
+    );
+  }
+  const set = mine.map((id) => overrides.get(id));
+  bump();
+  return () => {
+    mine.forEach((id, index) => {
+      if (overrides.get(id) === set[index]) overrides.delete(id);
+    });
+    bump();
+  };
+}
+
+/** Why a write failed, as the server said it, or the house line for no answer at all. */
+export function failureReason(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  return "We could not reach the server. Check your connection and try again.";
+}
+
+export function useEmail(
+  mailboxId: string | undefined,
+  emailId: string | undefined,
+) {
+  return useQuery<Email>({
+    queryKey:
+      mailboxId && emailId
+        ? queryKeys.emails.detail(mailboxId, emailId)
+        : ["emails", "_disabled_detail"],
+    queryFn: ({ signal }) =>
+      api.getEmail(mailboxId!, emailId!, { signal }) as Promise<Email>,
+    enabled: !!mailboxId && !!emailId,
+  });
+}
+
+export function useOutboundDeliveries(
+  mailboxId: string | undefined,
+  emails: Array<Email | string> = [],
+  enabled = true,
+  includeThreadHighlights = false,
+  /** Only a send still waiting on its outcome polls; every other reader is refreshed by the change feed. */
+  pollMs?: number,
+) {
+  const emailIds = emails.map((email) =>
+    typeof email === "string" ? email : email.id,
+  );
+  const threadIds = includeThreadHighlights
+    ? [
+        ...new Set(
+          emails.flatMap((email) =>
+            typeof email !== "string" && email.thread_id
+              ? [email.thread_id]
+              : [],
+          ),
+        ),
+      ]
+    : [];
+  const emailIdsKey = [...new Set(emailIds)].sort().join(",");
+  const threadIdsKey = [...threadIds].sort().join(",");
+  return useQuery<OutboundDelivery[]>({
+    queryKey: mailboxId
+      ? queryKeys.outbound.list(mailboxId, `${emailIdsKey}|${threadIdsKey}`)
+      : ["outbound", "_disabled"],
+    queryFn: async () =>
+      (await api.listOutboundDeliveries(mailboxId!, emailIds, threadIds))
+        .deliveries,
+    enabled: Boolean(mailboxId) && enabled && emailIds.length > 0,
+    refetchInterval: (query) =>
+      pollMs && query.state.status !== "error" ? pollMs : false,
+  });
+}
+
+/** Mailbox-wide delivery snapshot behind the Outbox attention count; the change feed refreshes it. */
 export function useOutboundAttentionCount(mailboxId: string | undefined) {
-	const { data = [] } = useQuery<OutboundDelivery[]>({
-		queryKey: mailboxId
-			? queryKeys.outbound.list(mailboxId, "mailbox")
-			: ["outbound", "_disabled_mailbox"],
-		queryFn: async () =>
-			(await api.listOutboundDeliveries(mailboxId!)).deliveries,
-		enabled: Boolean(mailboxId),
-		refetchInterval: (query) =>
-			resolveEmailListRefetchInterval({
-				isError: query.state.status === "error",
-				interval: 60_000,
-			}),
-	});
-	return countDeliveriesNeedingAttention(data);
+  const { data = [] } = useQuery<OutboundDelivery[]>({
+    queryKey: mailboxId
+      ? queryKeys.outbound.list(mailboxId, "mailbox")
+      : ["outbound", "_disabled_mailbox"],
+    queryFn: async () =>
+      (await api.listOutboundDeliveries(mailboxId!)).deliveries,
+    enabled: Boolean(mailboxId),
+  });
+  return countDeliveriesNeedingAttention(data);
 }
 
 export function useCancelOutboundDelivery() {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: ({ mailboxId, deliveryId }: { mailboxId: string; deliveryId: string }) =>
-			api.cancelOutboundDelivery(mailboxId, deliveryId),
-		onSuccess: (_data, { mailboxId }) => {
-			qc.invalidateQueries({ queryKey: ["outbound", mailboxId] });
-			qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
-		},
-	});
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      mailboxId,
+      deliveryId,
+    }: {
+      mailboxId: string;
+      deliveryId: string;
+    }) => api.cancelOutboundDelivery(mailboxId, deliveryId),
+    onSuccess: (_data, { mailboxId }) => {
+      qc.invalidateQueries({ queryKey: ["outbound", mailboxId] });
+      qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
+    },
+  });
 }
 
 export function useRetryOutboundDelivery() {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			deliveryId,
-			acknowledgeDuplicateRisk,
-		}: {
-			mailboxId: string;
-			deliveryId: string;
-			acknowledgeDuplicateRisk: boolean;
-		}) =>
-			api.retryOutboundDelivery(
-				mailboxId,
-				deliveryId,
-				acknowledgeDuplicateRisk,
-			),
-		onSuccess: (_data, { mailboxId }) => {
-			qc.invalidateQueries({ queryKey: ["outbound", mailboxId] });
-			qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
-		},
-	});
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      mailboxId,
+      deliveryId,
+      acknowledgeDuplicateRisk,
+    }: {
+      mailboxId: string;
+      deliveryId: string;
+      acknowledgeDuplicateRisk: boolean;
+    }) =>
+      api.retryOutboundDelivery(
+        mailboxId,
+        deliveryId,
+        acknowledgeDuplicateRisk,
+      ),
+    onSuccess: (_data, { mailboxId }) => {
+      qc.invalidateQueries({ queryKey: ["outbound", mailboxId] });
+      qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
+    },
+  });
 }
 
 export function useThreadReplies(
-	mailboxId: string | undefined,
-	threadId: string | undefined | null,
+  mailboxId: string | undefined,
+  threadId: string | undefined | null,
 ) {
-	const qc = useQueryClient();
+  const qc = useQueryClient();
 
-	return useQuery<Email[]>({
-		queryKey: mailboxId && threadId
-			? queryKeys.emails.thread(mailboxId, threadId)
-			: ["emails", "_disabled_thread"],
-		queryFn: async ({ signal }) => {
-			// Single request returns every thread email with bounded body previews
-			// and attachments. External full bodies load only while their message
-			// is selected or expanded.
-			const emails = await api.getThread(mailboxId!, threadId!, { signal }) as Email[];
+  return useQuery<Email[]>({
+    queryKey:
+      mailboxId && threadId
+        ? queryKeys.emails.thread(mailboxId, threadId)
+        : ["emails", "_disabled_thread"],
+    queryFn: async ({ signal }) => {
+      // Single request returns every thread email with bounded body previews
+      // and attachments. External full bodies load only while their message
+      // is selected or expanded.
+      const emails = (await api.getThread(mailboxId!, threadId!, {
+        signal,
+      })) as Email[];
 
-			// Populate individual email detail caches so clicking a thread
-			// message in the panel doesn't re-fetch.
-			for (const email of emails) {
-				if (email.body_external) continue;
-				qc.setQueryData(
-					queryKeys.emails.detail(mailboxId!, email.id),
-					email,
-				);
-			}
+      // Populate individual email detail caches so clicking a thread
+      // message in the panel doesn't re-fetch.
+      for (const email of emails) {
+        if (email.body_external) continue;
+        qc.setQueryData(queryKeys.emails.detail(mailboxId!, email.id), email);
+      }
 
-			return emails;
-		},
-		enabled: !!mailboxId && !!threadId,
-	});
+      return emails;
+    },
+    enabled: !!mailboxId && !!threadId,
+  });
 }
 
 // ---------- Mutations ----------
 
-/** Invalidate both the email list and folder counts after any email mutation. */
+/** Invalidate both the email lists and folder counts after a write settles. */
 function useInvalidateEmailData() {
-	const qc = useQueryClient();
-	return (mailboxId: string) => {
-		qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
-		qc.invalidateQueries({
-			queryKey: queryKeys.folders.list(mailboxId),
-		});
-	};
+  const qc = useQueryClient();
+  return (mailboxId: string) =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ["emails", mailboxId] }),
+      qc.invalidateQueries({ queryKey: queryKeys.folders.list(mailboxId) }),
+      qc.invalidateQueries({ queryKey: ["all-inboxes"] }),
+      qc.invalidateQueries({ queryKey: ["follow-up"] }),
+      qc.invalidateQueries({ queryKey: ["unified-search"] }),
+    ]);
 }
 
-export function useSendEmail() {
-	const invalidate = useInvalidateEmailData();
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			email,
-		}: { mailboxId: string; email: unknown }) =>
-			api.sendEmail(mailboxId, email),
-		onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
-	});
-}
-
+/** One-click facts (star, read) change at once, roll back with the reason on failure, and never toast on success. */
 export function useUpdateEmail() {
-	const qc = useQueryClient();
-	const toastManager = useKumoToastManager();
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			id,
-			data,
-		}: { mailboxId: string; id: string; data: unknown }) =>
-			api.updateEmail(mailboxId, id, data),
-		onMutate: async ({ mailboxId, id, data }) => {
-			// Only target list queries (3rd key element is an object = params),
-			// NOT detail queries (string = emailId) or thread queries.
-			const isListQuery = (query: { queryKey: readonly unknown[] }) =>
-				query.queryKey[0] === "emails" &&
-				query.queryKey[1] === mailboxId &&
-				typeof query.queryKey[2] === "object" &&
-				query.queryKey[2] !== null;
-
-			// Cancel in-flight list queries so they don't overwrite our optimistic update
-			await qc.cancelQueries({
-				queryKey: ["emails", mailboxId],
-				predicate: isListQuery,
-			});
-
-			// Snapshot current email list caches for rollback
-			const listQueries = qc.getQueriesData<{ emails: Email[]; totalCount: number }>({
-				queryKey: ["emails", mailboxId],
-				predicate: isListQuery,
-			});
-
-			// Optimistically patch every cached email list that contains this email
-			for (const [key, cached] of listQueries) {
-				if (!cached?.emails) continue;
-				qc.setQueryData(key, {
-					...cached,
-					emails: cached.emails.map((e) =>
-						e.id === id ? { ...e, ...(data as Partial<Email>) } : e,
-					),
-				});
-			}
-
-			// Also patch the detail cache
-			const detailKey = queryKeys.emails.detail(mailboxId, id);
-			const prevDetail = qc.getQueryData<Email>(detailKey);
-			if (prevDetail) {
-				qc.setQueryData(detailKey, { ...prevDetail, ...(data as Partial<Email>) });
-			}
-
-			return { listQueries, prevDetail, detailKey };
-		},
-		onError: (_err, { data }, context) => {
-			// Roll back optimistic updates on failure
-			if (context?.listQueries) {
-				for (const [key, cached] of context.listQueries) {
-					qc.setQueryData(key, cached);
-				}
-			}
-			if (context?.prevDetail) {
-				qc.setQueryData(context.detailKey, context.prevDetail);
-			}
-			// The rollback is visible, so the reason has to be too. Owning this
-			// here keeps every bare .mutate() call site honest.
-			toastManager.add({
-				title: updateEmailFailureTitle(data),
-				variant: "error",
-			});
-		},
-		onSettled: (_data, _err, { mailboxId }) => {
-			// Always refetch to ensure server truth
-			qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
-			qc.invalidateQueries({
-				queryKey: queryKeys.folders.list(mailboxId),
-			});
-		},
-	});
+  const qc = useQueryClient();
+  const toastManager = useKumoToastManager();
+  const invalidate = useInvalidateEmailData();
+  return useMutation({
+    mutationFn: ({
+      mailboxId,
+      id,
+      data,
+    }: {
+      mailboxId: string;
+      id: string;
+      data: Partial<Pick<Email, "read" | "starred">>;
+    }) => api.updateEmail(mailboxId, id, data),
+    onMutate: ({ mailboxId, id, data }) => {
+      const rollbackRows = overrideRows([id], (email) => ({
+        ...email,
+        ...data,
+        ...(data.read === undefined
+          ? {}
+          : {
+              thread_unread_count: data.read
+                ? 0
+                : Math.max(1, email.thread_unread_count ?? 1),
+            }),
+      }));
+      const detailKey = queryKeys.emails.detail(mailboxId, id);
+      const prevDetail = qc.getQueryData<Email>(detailKey);
+      if (prevDetail) qc.setQueryData(detailKey, { ...prevDetail, ...data });
+      return { rollbackRows, prevDetail, detailKey };
+    },
+    onError: (error, { data }, context) => {
+      context?.rollbackRows();
+      if (context?.prevDetail)
+        qc.setQueryData(context.detailKey, context.prevDetail);
+      toastManager.add({
+        title: updateEmailFailureTitle(data),
+        description: failureReason(error),
+        variant: "error",
+      });
+    },
+    onSuccess: (_data, { mailboxId }, context) =>
+      void invalidate(mailboxId).finally(context.rollbackRows),
+  });
 }
 
-export function useMarkThreadRead() {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			threadId,
-		}: { mailboxId: string; threadId: string }) =>
-			api.markThreadRead(mailboxId, threadId),
-		onSuccess: (_data, { mailboxId }) => {
-			qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
-			qc.invalidateQueries({
-				queryKey: queryKeys.folders.list(mailboxId),
-			});
-		},
-	});
-}
-
-function useConversationMutation<TVariables extends { mailboxId: string }>(
-	mutationFn: (variables: TVariables) => Promise<unknown>,
-) {
-	const invalidate = useInvalidateEmailData();
-	return useMutation({
-		mutationFn,
-		onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
-	});
-}
-
+/** Read or unread for a whole conversation in one folder, shown at once. */
 export function useSetConversationRead() {
-	return useConversationMutation(
-		({ mailboxId, conversationId, folderId, read }: {
-			mailboxId: string;
-			conversationId: string;
-			folderId: string;
-			read: boolean;
-		}) => api.setConversationRead(mailboxId, conversationId, folderId, read),
-	);
+  const qc = useQueryClient();
+  const toastManager = useKumoToastManager();
+  const invalidate = useInvalidateEmailData();
+  return useMutation({
+    mutationFn: ({
+      mailboxId,
+      conversationId,
+      folderId,
+      read,
+    }: {
+      mailboxId: string;
+      emailId: string;
+      conversationId: string;
+      folderId: string;
+      read: boolean;
+    }) => api.setConversationRead(mailboxId, conversationId, folderId, read),
+    onMutate: ({ emailId, read }) => {
+      return {
+        rollbackRows: overrideRows([emailId], (email) => ({
+          ...email,
+          read,
+          thread_unread_count: read ? 0 : Math.max(1, email.thread_count ?? 1),
+        })),
+      };
+    },
+    onError: (error, { read }, context) => {
+      context?.rollbackRows();
+      toastManager.add({
+        title: updateEmailFailureTitle({ read }),
+        description: failureReason(error),
+        variant: "error",
+      });
+    },
+    onSuccess: (_data, { mailboxId }, context) =>
+      void invalidate(mailboxId).finally(context.rollbackRows),
+  });
 }
 
-export function useArchiveConversation() {
-	return useConversationMutation(
-		({ mailboxId, conversationId, folderId, representativeEmailId }: {
-			mailboxId: string;
-			conversationId: string;
-			folderId: string;
-			representativeEmailId: string;
-		}) => api.archiveConversation(
-			mailboxId,
-			conversationId,
-			folderId,
-			representativeEmailId,
-		),
-	);
+export type TriageKind = "archive" | "trash" | "move" | "later";
+
+/** One row a triage action acts on, with what the server needs to act on its whole conversation. */
+export function triageTarget(email: Email, folderId: string) {
+  const conversationId = email.conversation_id ?? email.thread_id ?? null;
+  return {
+    emailId: email.id,
+    folderId,
+    unreadCount: email.thread_unread_count ?? Number(!email.read),
+    conversationId:
+      conversationId && (email.thread_count ?? 1) > 1 ? conversationId : null,
+  };
+}
+export type TriageTarget = Omit<ReturnType<typeof triageTarget>, "unreadCount"> & { unreadCount?: number };
+
+export type TriageRequest = {
+  mailboxId: string;
+  targets: TriageTarget[];
+  kind: TriageKind;
+  /** Where "move" sends the rows. */
+  toFolderId?: string;
+  /** When "later" brings them back, and whether only when nobody replied. */
+  until?: string;
+  onlyIfNoReply?: boolean;
+  /** The toast line, e.g. "Archived" or "Later: Sun, Dec 13, 9:00 AM". */
+  done: string;
+};
+
+const UNDO_MS = 5_000;
+/** Writes still inside their undo window, flushed at once if the page goes away. */
+const held = new Set<() => void>();
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => {
+    for (const flush of [...held]) flush();
+  });
 }
 
-export function useTrashConversation() {
-	return useConversationMutation(
-		({ mailboxId, conversationId, folderId, representativeEmailId }: {
-			mailboxId: string;
-			conversationId: string;
-			folderId: string;
-			representativeEmailId: string;
-		}) => api.trashConversation(
-			mailboxId,
-			conversationId,
-			folderId,
-			representativeEmailId,
-		),
-	);
+const HANDLED_KEY = "mail-portal.handled";
+const today = () => new Date().toDateString();
+
+/** Conversations this person archived, deleted, moved or put away today, for the Inbox Zero line. */
+export function handledToday(): number {
+  try {
+    const stored = JSON.parse(localStorage.getItem(HANDLED_KEY) ?? "null") as {
+      day: string;
+      count: number;
+    } | null;
+    return stored?.day === today() ? stored.count : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function countHandled(count: number) {
+  try {
+    localStorage.setItem(
+      HANDLED_KEY,
+      JSON.stringify({ day: today(), count: handledToday() + count }),
+    );
+  } catch {
+    // Private browsing keeps no count; the milestone still shows.
+  }
+}
+
+async function writeTriage(request: TriageRequest): Promise<void> {
+  const { mailboxId, kind } = request;
+  if (kind === "later") {
+    await Promise.all(
+      request.targets.map((target) =>
+        mailApi.setLater(mailboxId, {
+          conversationId: target.conversationId ?? target.emailId,
+          emailId: target.emailId,
+          folderId: target.folderId,
+          until: request.until!,
+          onlyIfNoReply: request.onlyIfNoReply,
+        }),
+      ),
+    );
+    return;
+  }
+  if (kind === "move") {
+    await Promise.all(
+      request.targets.map((target) =>
+        api.moveEmail(mailboxId, target.emailId, request.toFolderId!),
+      ),
+    );
+    return;
+  }
+  const [one] = request.targets;
+  if (request.targets.length === 1 && !one.conversationId) {
+    if (kind === "archive")
+      await api.moveEmail(mailboxId, one.emailId, Folders.ARCHIVE);
+    else await api.deleteEmail(mailboxId, one.emailId);
+    return;
+  }
+  for (
+    let start = 0;
+    start < request.targets.length;
+    start += MAX_BATCH_TRIAGE_TARGETS
+  ) {
+    const chunk = request.targets.slice(
+      start,
+      start + MAX_BATCH_TRIAGE_TARGETS,
+    );
+    const result = await api.batchTriage(mailboxId, {
+      action: kind,
+      targets: chunk.map((target) => ({
+        emailId: target.emailId,
+        folderId: target.folderId,
+        ...(target.conversationId
+          ? { conversationId: target.conversationId }
+          : {}),
+      })),
+    });
+    if (result.failedCount > 0)
+      throw new Error(
+        `${result.failedCount} of ${result.requestedCount} could not be changed.`,
+      );
+  }
+}
+
+/**
+ * Archive, Delete, Move and Later: the rows leave the list at once, a toast offers Undo for five seconds,
+ * then the write goes out. Undo puts the rows back without writing; a failed write puts them back and says why.
+ */
+export function useTriage() {
+  const qc = useQueryClient();
+  const toastManager = useKumoToastManager();
+  const invalidate = useInvalidateEmailData();
+  return (request: TriageRequest) => {
+    // Later on sent mail keeps it in Sent; everything else leaves the list it was in.
+    const stays =
+      request.kind === "later" &&
+      request.targets.every((target) => target.folderId === Folders.SENT);
+    const rollbackRows = stays
+      ? () => {}
+      : overrideRows(
+          request.targets.map((target) => target.emailId),
+          () => null,
+        );
+    const to = request.kind === "archive" ? Folders.ARCHIVE : request.kind === "trash" ? Folders.TRASH : request.kind === "move" ? request.toFolderId : undefined;
+    const restoreCounts = holdFolderCounts(request.mailboxId, stays ? [] : request.targets.flatMap((target) => {
+      const unread = target.unreadCount ?? 0;
+      return [{ folder: target.folderId, count: -unread }, ...(to ? [{ folder: to, count: unread }] : [])];
+    }));
+    const rollback = () => { rollbackRows(); restoreCounts(); };
+    let toastId = "";
+    const flush = () => {
+      window.clearTimeout(timer);
+      held.delete(flush);
+      toastManager.close(toastId);
+      writeTriage(request).then(
+        () => {
+          countHandled(request.targets.length);
+          void invalidate(request.mailboxId).finally(rollback);
+          if (request.kind === "later")
+            qc.invalidateQueries({ queryKey: ["later"] });
+        },
+        (error: unknown) => {
+          rollback();
+          toastManager.add({
+            title: TRIAGE_FAILED[request.kind],
+            description: failureReason(error),
+            variant: "error",
+          });
+          invalidate(request.mailboxId);
+        },
+      );
+    };
+    const timer = window.setTimeout(flush, UNDO_MS);
+    held.add(flush);
+    // The toast mounts after the first paint so the row leaves at once.
+    requestAnimationFrame(() =>
+      setTimeout(() => {
+        if (!held.has(flush)) return;
+        toastId = toastManager.add({
+          title: request.done,
+          timeout: UNDO_MS,
+          actions: [
+            {
+              children: "Undo",
+              variant: "secondary" as const,
+              size: "sm" as const,
+              onClick: () => {
+                window.clearTimeout(timer);
+                held.delete(flush);
+                rollback();
+                toastManager.close(toastId);
+              },
+            },
+          ],
+        });
+      }),
+    );
+  };
+}
+
+const TRIAGE_FAILED: Record<TriageKind, string> = {
+  archive: "Couldn’t archive the conversation",
+  trash: "Couldn’t move the conversation to Trash",
+  move: "Couldn’t move the conversation",
+  later: "Couldn’t set Later",
+};
+
+/** Bring a conversation back from Later now. */
+export function useClearLater() {
+  const invalidate = useInvalidateEmailData();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      mailboxId,
+      conversationId,
+    }: {
+      mailboxId: string;
+      conversationId: string;
+    }) => mailApi.clearLater(mailboxId, conversationId),
+    onSettled: (_data, _error, { mailboxId }) => {
+      invalidate(mailboxId);
+      qc.invalidateQueries({ queryKey: ["later"] });
+    },
+  });
 }
 
 export function useBatchTriage() {
-	const invalidate = useInvalidateEmailData();
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			command,
-		}: {
-			mailboxId: string;
-			command: BatchTriageCommand;
-		}) => api.batchTriage(mailboxId, command),
-		onSettled: (_data, _error, { mailboxId }) => invalidate(mailboxId),
-	});
-}
-
-export function useDeleteEmail() {
-	const invalidate = useInvalidateEmailData();
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			id,
-		}: { mailboxId: string; id: string }) =>
-			api.deleteEmail(mailboxId, id),
-		onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
-	});
+  const invalidate = useInvalidateEmailData();
+  return useMutation({
+    mutationFn: ({
+      mailboxId,
+      command,
+    }: {
+      mailboxId: string;
+      command: BatchTriageCommand;
+    }) => api.batchTriage(mailboxId, command),
+    onSettled: (_data, _error, { mailboxId }) => invalidate(mailboxId),
+  });
 }
 
 export function useRestoreEmail() {
-	const invalidate = useInvalidateEmailData();
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			id,
-		}: { mailboxId: string; id: string }) => api.restoreEmail(mailboxId, id),
-		onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
-	});
+  const invalidate = useInvalidateEmailData();
+  return useMutation({
+    mutationFn: ({ mailboxId, id }: { mailboxId: string; id: string }) =>
+      api.restoreEmail(mailboxId, id),
+    onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
+  });
 }
 
 export function useDiscardDraft() {
-	const invalidate = useInvalidateEmailData();
-	return useMutation({
-		mutationFn: ({ mailboxId, id, version }: { mailboxId: string; id: string; version: number }) =>
-			api.discardDraft(mailboxId, id, version),
-		onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
-	});
-}
-
-export function useMoveEmail() {
-	const invalidate = useInvalidateEmailData();
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			id,
-			folderId,
-		}: { mailboxId: string; id: string; folderId: string }) =>
-			api.moveEmail(mailboxId, id, folderId),
-		onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
-	});
-}
-
-export function useSaveDraft() {
-	const invalidate = useInvalidateEmailData();
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			draft,
-		}: {
-			mailboxId: string;
-			draft: {
-				to?: string;
-				cc?: string;
-				bcc?: string;
-				subject?: string;
-				body: string;
-				in_reply_to?: string;
-				thread_id?: string;
-				draft_id?: string;
-					draft_version?: number;
-					draft_create_key?: string;
-					draft_save_key?: string;
-					attachments?: AttachmentRef[];
-			};
-		}) => api.saveDraft(mailboxId, draft),
-		onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
-	});
-}
-
-export function useReplyToEmail() {
-	const invalidate = useInvalidateEmailData();
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			emailId,
-			email,
-		}: { mailboxId: string; emailId: string; email: unknown }) =>
-			api.replyToEmail(mailboxId, emailId, email),
-		onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
-	});
-}
-
-export function useForwardEmail() {
-	const invalidate = useInvalidateEmailData();
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			emailId,
-			email,
-		}: { mailboxId: string; emailId: string; email: unknown }) =>
-			api.forwardEmail(mailboxId, emailId, email),
-		onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
-	});
-}
-
-/** One-shot AI reply draft for an email/thread. Returns { to, subject, body } to seed the composer. */
-export function useAiDraftReply() {
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			emailId,
-		}: { mailboxId: string; emailId: string }) =>
-			api.aiDraftReply(mailboxId, emailId),
-	});
-}
-
-/** Generate or refine a new email while keeping the request pinned to its origin mailbox. */
-export function useAiDraftCompose() {
-	return useMutation({
-		mutationFn: ({
-			mailboxId,
-			prompt,
-			currentSubject,
-			currentBody,
-			preserveSignature,
-		}: AiComposeDraftRequest & { mailboxId: string }) =>
-			api.aiDraftCompose(mailboxId, {
-				prompt,
-				currentSubject,
-				currentBody,
-				preserveSignature,
-			}),
-	});
+  const invalidate = useInvalidateEmailData();
+  return useMutation({
+    mutationFn: ({
+      mailboxId,
+      id,
+      version,
+    }: {
+      mailboxId: string;
+      id: string;
+      version: number;
+    }) => api.discardDraft(mailboxId, id, version),
+    onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
+  });
 }

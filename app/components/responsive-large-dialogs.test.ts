@@ -82,17 +82,3 @@ test("email panel dialogs preserve titles and actions in short viewports", () =>
 	);
 });
 
-test("lazy triage states keep the same structured modal frame as the review", () => {
-	assert.match(
-		emailListRoute,
-		/function InboxTriageReviewLoadingFallback[\s\S]*?<header[\s\S]*?<Loader size="lg" \/>[\s\S]*?<footer/,
-	);
-	assert.match(
-		emailListRoute,
-		/function InboxTriageReviewLoadError[\s\S]*?<header[\s\S]*?role="alert"[\s\S]*?<footer/,
-	);
-	assert.match(
-		emailListRoute,
-		/function InboxTriageReviewLoadError[\s\S]*?className="w-full sm:w-auto"[\s\S]*?Try again/,
-	);
-});

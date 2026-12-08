@@ -13,7 +13,7 @@ export type SavedViewSortDirection = "ASC" | "DESC";
 export interface SavedViewFilters {
   /** Exact Search v2 grammar, including repeated filters and quoted phrases. */
   searchQuery?: string;
-  /** Apply Search v2's relevance/recency order instead of the D1 sort placeholder. */
+  /** Apply Search newest-first order instead of the D1 sort placeholder. */
   useDefaultSearchOrder?: true;
   /** Legacy free-text filter retained for existing saved records. */
   query?: string;

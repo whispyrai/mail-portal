@@ -1,3 +1,4 @@
+import { MAIL_SEARCH_LIMITS } from "../../shared/mail-search.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AI_SEARCH_INTERPRETER_LIMITS } from "../../shared/ai-search-interpreter.ts";
@@ -164,7 +165,7 @@ test("model output is closed and rejects unknown catalog IDs, markup, empty, and
 				before: null,
 			},
 		}),
-		output({ filters: { ...filters, terms: ["a".repeat(49)] } }),
+		output({ filters: { ...filters, terms: ["a".repeat(MAIL_SEARCH_LIMITS.tokenChars + 1)] } }),
 		`${" ".repeat(8_001)}${output()}`,
 		"not-json",
 	];
@@ -236,4 +237,14 @@ test("cache key covers private identity, local date, timezone, model, and catalo
 	}
 	assert.equal(AI_SEARCH_INTERPRETER_AI_CONFIG.requestedTier, "cheap");
 	assert.equal(AI_SEARCH_INTERPRETER_AI_CONFIG.temperature, 0);
+});
+
+
+test("provider sparse structured output becomes a validated filename and date search", () => {
+	const raw = { status: "ready", folders: ["inbox"], filters: { after: "2026-11-01", before: "2026-12-01", filename: ["*.pdf"], hasAttachment: true } };
+	const result = parseAiSearchInterpreterModelOutput(JSON.stringify(raw), catalog).response;
+	assert.ok(result.state === "generated");
+	assert.deepEqual(result.filters.filename, [".pdf"]);
+	assert.deepEqual(result.filters.folders, []);
+	assert.equal(result.filters.after, "2026-11-01");
 });

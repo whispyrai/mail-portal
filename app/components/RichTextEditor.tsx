@@ -45,7 +45,15 @@ interface RichTextEditorProps {
 	fileTransfersDisabled?: boolean;
 	/** Places the caret above any quoted or forwarded tail when the editor mounts. */
 	autoFocus?: boolean;
+	/** A reply: one line that grows with what is written, no formatting bar (shortcuts still format). */
+	compact?: boolean;
+	/** Hands the editor to the composer, which reads and replaces the selection for AI rewrites. */
+	onEditor?: (editor: Editor) => void;
 }
+
+/** An empty reply says what it is for; ProseMirror renders an empty document as one paragraph holding one break. */
+const EMPTY_REPLY_PROMPT =
+	"[&>p:only-child:has(>br:only-child)]:before:float-start [&>p:only-child:has(>br:only-child)]:before:h-0 [&>p:only-child:has(>br:only-child)]:before:pointer-events-none [&>p:only-child:has(>br:only-child)]:before:text-kumo-subtle [&>p:only-child:has(>br:only-child)]:before:content-['Write_a_reply']";
 
 export default function RichTextEditor({
 	value,
@@ -55,6 +63,8 @@ export default function RichTextEditor({
 	inlineImagePreviews = {},
 	fileTransfersDisabled = false,
 	autoFocus = false,
+	compact = false,
+	onEditor,
 }: RichTextEditorProps) {
 	const onFilesRef = useRef(onFiles);
 	onFilesRef.current = onFiles;
@@ -137,8 +147,7 @@ export default function RichTextEditor({
 			attributes: {
 				"aria-label": "Message body",
 				dir: "auto",
-				class:
-					"prose prose-sm max-w-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-brand min-h-[180px] break-words p-3 text-sm [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm",
+				class: `prose prose-sm max-w-none focus:outline-none break-words text-base sm:text-sm ${compact ? `min-h-10 px-1 py-2 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
 			},
 		},
 		onUpdate: ({ editor }) => {
@@ -146,6 +155,11 @@ export default function RichTextEditor({
 		},
 	});
 	editorRef.current = editor;
+	const onEditorRef = useRef(onEditor);
+	onEditorRef.current = onEditor;
+	useEffect(() => {
+		if (editor) onEditorRef.current?.(editor);
+	}, [editor]);
 
 	useEffect(() => {
 		previewRegistry.replace(inlineImagePreviews);
@@ -181,10 +195,12 @@ export default function RichTextEditor({
 
 	if (!editor) return null;
 
+	if (compact) return <EditorContent editor={editor} />;
+
 	return (
-		<div className="rounded-lg border border-kumo-line overflow-hidden flex flex-col h-full">
+		<div className="flex h-full flex-col overflow-hidden rounded-lg border border-kumo-line focus-within:ring-2 focus-within:ring-kumo-ring">
 			{/* Toolbar */}
-			<div className="flex flex-wrap items-center gap-0.5 bg-kumo-recessed px-2 py-1.5 border-b border-kumo-line shrink-0" role="toolbar" aria-label="Message formatting">
+			<div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-kumo-line bg-kumo-recessed px-2 py-1" role="toolbar" aria-label="Message formatting">
 				{/* Text formatting */}
 				<Tooltip content="Bold" side="bottom" asChild>
 					<Button

@@ -52,7 +52,6 @@ type StoredEmail = {
 	recipient_memory_origin: RecipientMemoryOrigin;
 	/** Exact live RFC/token thread identity allowed to wake Snoozed mail. */
 	snooze_wake_thread_id: string | null;
-	follow_up_reply_mailbox_address: string | null;
 	automation_trigger?: "live_inbound";
 	push_notification?: PushPayload;
 };
@@ -370,7 +369,6 @@ export type StoreEmailProjectionOptions = {
 	read?: boolean;
 	threadId?: string;
 	wakeSnoozedOnReply?: boolean;
-	followUpMailboxAddress?: string;
 	mailboxAddress?: string;
 	recipientMemoryOrigin: RecipientMemoryOrigin;
 	pushNotification?: PushPayload;
@@ -544,8 +542,6 @@ export async function storeEmailProjection(
 		raw_headers: JSON.stringify(parsed.headers),
 		recipient_memory_origin: options.recipientMemoryOrigin,
 		snooze_wake_thread_id: snoozeWakeThreadId,
-		follow_up_reply_mailbox_address:
-			options.followUpMailboxAddress?.toLowerCase() ?? null,
 		automation_trigger: options.automationTrigger,
 		push_notification: pushNotification,
 	};

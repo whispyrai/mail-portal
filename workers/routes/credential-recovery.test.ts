@@ -227,12 +227,14 @@ test("all four public recovery routes fail closed before request parsing or reco
     }),
   ];
   for (const request of requests) {
-    const response = await app.request(request, { BRAND: "wiser" } as Env);
+    const response = await app.request(request, undefined, { BRAND: "wiser" } as Env);
     const body = await response.text();
     assert.equal(response.status, 503);
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     assert.equal(response.headers.get("referrer-policy"), "no-referrer");
     assert.match(body, /temporarily unavailable/i);
+    assert.match(body, /<html lang="en" data-brand="wiser">/);
+    assert.match(body, /<title>Account Recovery/);
     assert.doesNotMatch(body, new RegExp(recoveryToken));
   }
   assert.deepEqual(calls, ["control", "control", "control", "control"]);

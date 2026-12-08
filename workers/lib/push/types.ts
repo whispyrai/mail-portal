@@ -26,6 +26,10 @@ export type PushPayload = {
 	data: { emailId: string; mailboxId: string };
 };
 
+/** An admin alert rides the same push path; its id takes the place of the email id and it opens the Team alerts. */
+export const ALERT_PUSH_PREFIX = "alert-";
+export const ALERT_PUSH_CLICK_URL = "/team/alerts";
+
 const PUSH_PAYLOAD_KEYS = ["title", "body", "icon", "badge", "clickUrl", "data"];
 const UNSAFE_PUSH_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u;
 
@@ -58,7 +62,9 @@ export function validateStoredPushPayload(
 		throw new Error("Push payload is invalid");
 	}
 	const mailboxId = input.mailboxId.trim().toLowerCase();
-	const expectedClick = `/mailbox/${encodeURIComponent(mailboxId)}/open/${encodeURIComponent(input.emailId)}`;
+	const expectedClick = input.emailId.startsWith(ALERT_PUSH_PREFIX)
+		? ALERT_PUSH_CLICK_URL
+		: `/mailbox/${encodeURIComponent(mailboxId)}/open/${encodeURIComponent(input.emailId)}`;
 	if (
 		data.emailId !== input.emailId ||
 		data.mailboxId !== mailboxId ||

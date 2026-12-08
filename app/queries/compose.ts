@@ -1,0 +1,60 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import api from "~/services/api";
+import type { AttachmentRef } from "~/types";
+import { queryKeys } from "./keys";
+
+export type DraftSave = {
+	to?: string;
+	cc?: string;
+	bcc?: string;
+	subject?: string;
+	body: string;
+	in_reply_to?: string;
+	thread_id?: string;
+	draft_id?: string;
+	draft_version?: number;
+	draft_create_key?: string;
+	draft_save_key?: string;
+	attachments?: AttachmentRef[];
+};
+
+/** Accepted sends change the lists and counts at once; the change feed carries the rest. */
+function useRefreshAfterSend() {
+	const qc = useQueryClient();
+	return (mailboxId: string) =>
+		Promise.all([
+			qc.invalidateQueries({ queryKey: ["emails", mailboxId] }),
+			qc.invalidateQueries({ queryKey: queryKeys.folders.list(mailboxId) }),
+		]);
+}
+
+/** Autosave runs every few hundred milliseconds while typing, so it refreshes nothing; the change feed brings the Drafts list along. */
+export function useSaveDraft() {
+	return useMutation({
+		mutationFn: ({ mailboxId, draft }: { mailboxId: string; draft: DraftSave }) => api.saveDraft(mailboxId, draft),
+	});
+}
+
+export function useSendEmail() {
+	const refresh = useRefreshAfterSend();
+	return useMutation({
+		mutationFn: ({ mailboxId, email }: { mailboxId: string; email: unknown }) => api.sendEmail(mailboxId, email),
+		onSuccess: (_data, { mailboxId }) => refresh(mailboxId),
+	});
+}
+
+export function useReplyToEmail() {
+	const refresh = useRefreshAfterSend();
+	return useMutation({
+		mutationFn: ({ mailboxId, emailId, email }: { mailboxId: string; emailId: string; email: unknown }) => api.replyToEmail(mailboxId, emailId, email),
+		onSuccess: (_data, { mailboxId }) => refresh(mailboxId),
+	});
+}
+
+export function useForwardEmail() {
+	const refresh = useRefreshAfterSend();
+	return useMutation({
+		mutationFn: ({ mailboxId, emailId, email }: { mailboxId: string; emailId: string; email: unknown }) => api.forwardEmail(mailboxId, emailId, email),
+		onSuccess: (_data, { mailboxId }) => refresh(mailboxId),
+	});
+}

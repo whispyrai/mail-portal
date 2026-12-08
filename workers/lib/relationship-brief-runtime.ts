@@ -1,3 +1,4 @@
+import { readStructuredModelResult, runChatModel } from "./ai/model-output.ts";
 import {
 	RELATIONSHIP_BRIEF_LIMITS,
 	validateRelationshipBriefResponse,
@@ -540,22 +541,11 @@ export function createRelationshipBriefRuntime(
 		completeUsage: (reservationId, actual) => cost.completeUsage(reservationId, actual),
 		failUsage: (reservationId, failure) => cost.failUsage(reservationId, failure),
 		runModel: async (model, messages) => {
-			const ai = env.AI as unknown as {
-				run(modelName: string, modelInput: Record<string, unknown>): Promise<unknown>;
-			};
-			const response = await ai.run(model, {
+			return readStructuredModelResult(await runChatModel(env.AI, model, {
 				messages,
 				max_tokens: RELATIONSHIP_BRIEF_AI_CONFIG.maxTokens,
 				temperature: RELATIONSHIP_BRIEF_AI_CONFIG.temperature,
-			}) as {
-				response?: string;
-				usage?: { prompt_tokens?: number; completion_tokens?: number };
-			};
-			return {
-				text: (response.response ?? "").trim(),
-				promptTokens: Math.max(0, Math.floor(response.usage?.prompt_tokens ?? 0)),
-				completionTokens: Math.max(0, Math.floor(response.usage?.completion_tokens ?? 0)),
-			};
+			}));
 		},
 	};
 }

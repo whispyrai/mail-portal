@@ -6,9 +6,6 @@ import { useKumoToastManager } from "@cloudflare/kumo";
 import { useEffect, useRef } from "react";
 import { Folders } from "shared/folders";
 import { useEmails } from "~/queries/emails";
-import { useFolders } from "~/queries/folders";
-import { useMailbox } from "~/queries/mailboxes";
-import { useBrand } from "~/hooks/useBrand";
 
 /**
  * Foreground new-mail notifications. Web Push owns the background/closed-app path.
@@ -17,20 +14,16 @@ import { useBrand } from "~/hooks/useBrand";
  *   silently on first load so existing mail never toasts). The mailbox change
  *   feed already polls and invalidates the emails cache, so this reads that
  *   cache rather than running a second poll of its own.
- * - Mirrors the total unread count into the browser tab title.
  */
 export function useMailNotifications(mailboxId: string | undefined) {
 	const toast = useKumoToastManager();
-	const { appName: baseTitle } = useBrand();
-	const { data: mailbox } = useMailbox(mailboxId);
-	const { data: folders = [] } = useFolders(mailboxId);
 	const { data: inbox } = useEmails(
 		mailboxId,
 		{ folder: Folders.INBOX, page: "1", limit: "15" },
 		{ enabled: !!mailboxId },
 	);
 
-	const myEmail = (mailbox?.email || mailboxId || "").toLowerCase();
+	const myEmail = (mailboxId || "").toLowerCase();
 	const lastInboundIdRef = useRef<string | null>(null);
 	const primedRef = useRef(false);
 	const mailboxKeyRef = useRef<string | undefined>(undefined);
@@ -65,16 +58,8 @@ export function useMailNotifications(mailboxId: string | undefined) {
 			lastInboundIdRef.current = newestInbound.id;
 			const fromName = (newestInbound.sender || "").split("@")[0] || "someone";
 			const subject = newestInbound.subject || "(no subject)";
-			toast.add({ title: `New email from ${fromName} — ${subject}` });
+			toast.add({ title: `New email from ${fromName}`, description: subject });
 		}
 	}, [inbox, myEmail, toast]);
 
-	// Reflect total unread in the tab title.
-	useEffect(() => {
-		const unread = folders.reduce((sum, f) => sum + (f.unreadCount || 0), 0);
-		document.title = unread > 0 ? `(${unread}) ${baseTitle}` : baseTitle;
-		return () => {
-			document.title = baseTitle;
-		};
-	}, [folders, baseTitle]);
 }

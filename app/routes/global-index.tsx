@@ -1,5 +1,9 @@
-import { Navigate } from "react-router";
+import { redirect } from "react-router";
 
-export default function GlobalIndexRoute() {
-	return <Navigate to="/today" replace />;
+export function loader() {
+	return redirect("/inbox");
+}
+
+export default function AppIndex() {
+	return null;
 }

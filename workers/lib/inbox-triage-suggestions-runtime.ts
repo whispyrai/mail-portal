@@ -1,3 +1,4 @@
+import { readStructuredModelResult, runChatModel } from "./ai/model-output.ts";
 import type { Env } from "../types.ts";
 import type { NormalizedInboxTriageSuggestionRequest } from "../../shared/inbox-triage-suggestions.ts";
 import {
@@ -455,28 +456,11 @@ export function createInboxTriageSuggestionRuntime(
 		failUsage: (reservationId, failure) =>
 			cost.failUsage(reservationId, failure),
 		runModel: async (model, messages) => {
-			const ai = env.AI as unknown as {
-				run(model: string, input: Record<string, unknown>): Promise<unknown>;
-			};
-			const response = (await ai.run(model, {
+			return readStructuredModelResult(await runChatModel(env.AI, model, {
 				messages,
 				max_tokens: INBOX_TRIAGE_SUGGESTION_AI_CONFIG.maxTokens,
 				temperature: INBOX_TRIAGE_SUGGESTION_AI_CONFIG.temperature,
-			})) as {
-				response?: string;
-				usage?: { prompt_tokens?: number; completion_tokens?: number };
-			};
-			return {
-				text: (response.response ?? "").trim(),
-				promptTokens: Math.max(
-					0,
-					Math.floor(response.usage?.prompt_tokens ?? 0),
-				),
-				completionTokens: Math.max(
-					0,
-					Math.floor(response.usage?.completion_tokens ?? 0),
-				),
-			};
+			}));
 		},
 	};
 }

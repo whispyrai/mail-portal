@@ -12,6 +12,7 @@ import {
 	type AiUsageEvent,
 	type AiUsageReservation,
 } from "./ai-cost-control.ts";
+import { NEURON_RATES } from "./ai/model-rates.ts";
 import type { Env } from "../types.ts";
 
 type MonthRow = {
@@ -21,23 +22,47 @@ type MonthRow = {
 	reserved_micros: number;
 	approved_budget_micros: number;
 	alert_emitted_at: number | null;
+	net_committed_micros?: number;
 };
+
+const FREE_MODELS = Object.keys(NEURON_RATES).map((model) => `'${model}'`).join(",");
+const eventDay = "date(e.created_at / 1000, 'unixepoch')";
+
+// Both the reservation and its free credit are calculated inside the ledger write transaction.
+function freeCreditSql(dailyFreeMicros: number, pending?: { createdAt: number; micros: number; model: string }) {
+	if (!dailyFreeMicros) return "0";
+	const newUse = pending && Object.hasOwn(NEURON_RATES, pending.model)
+		? `UNION ALL SELECT date(${pending.createdAt} / 1000,'unixepoch'), ${pending.micros}`
+		: "";
+	return `(SELECT COALESCE(SUM(MIN(${dailyFreeMicros}, daily_micros)), 0) FROM (
+		SELECT SUM(micros) AS daily_micros FROM (
+			SELECT ${eventDay} AS day,
+				CASE WHEN e.state = 'reserved' THEN e.estimated_cost_micros ELSE e.actual_cost_micros END AS micros
+			FROM ai_usage_events e WHERE e.environment = ai_usage_months.environment AND e.month_key = ai_usage_months.month_key
+			AND e.model IN (${FREE_MODELS})
+			${newUse}
+		) GROUP BY day
+	))`;
+}
 
 /** D1-backed store. Migration 0004 owns the aggregate-accounting triggers. */
 export class D1AiCostControlStore implements AiCostControlStore {
 	readonly #db: D1Database;
 	readonly #defaultApprovedBudgetMicros: number;
+	readonly #dailyFreeMicros: number;
 
-	constructor(db: D1Database, defaultApprovedBudgetMicros: number) {
+	constructor(db: D1Database, defaultApprovedBudgetMicros: number, dailyFreeMicros = 0) {
 		this.#db = db;
 		this.#defaultApprovedBudgetMicros = defaultApprovedBudgetMicros;
+		this.#dailyFreeMicros = dailyFreeMicros;
 	}
 
 	async getMonth(environment: string, monthKey: string): Promise<AiMonthLedger | null> {
 		const row = await this.#db
 			.prepare(
 				`SELECT environment, month_key, spent_micros, reserved_micros,
-				        approved_budget_micros, alert_emitted_at
+				        approved_budget_micros, alert_emitted_at,
+				        spent_micros + reserved_micros - ${freeCreditSql(this.#dailyFreeMicros)} AS net_committed_micros
 				 FROM ai_usage_months
 				 WHERE environment = ? AND month_key = ?`,
 			)
@@ -107,7 +132,10 @@ export class D1AiCostControlStore implements AiCostControlStore {
 		reservation: AiUsageReservation,
 		maximumTotalMicros: number,
 		defaultApprovedBudgetMicros: number,
-	): Promise<{ reserved: boolean; month: AiMonthLedger }> {
+	): Promise<{ reserved: boolean; month: AiMonthLedger; projectedNetMicros?: number }> {
+		const projected = `spent_micros + reserved_micros + ${reservation.estimatedCostMicros} - ${freeCreditSql(this.#dailyFreeMicros, {
+			createdAt: reservation.createdAt, micros: reservation.estimatedCostMicros, model: reservation.model,
+		})}`;
 		const results = await this.#db.batch([
 			this.#ensureMonth(
 				reservation.environment,
@@ -126,7 +154,7 @@ export class D1AiCostControlStore implements AiCostControlStore {
 					 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?
 					 FROM ai_usage_months
 					 WHERE environment = ? AND month_key = ?
-					   AND spent_micros + reserved_micros + ? <= ?
+					   AND ${projected} <= ?
 					 RETURNING id`,
 				)
 				.bind(
@@ -147,15 +175,17 @@ export class D1AiCostControlStore implements AiCostControlStore {
 					reservation.createdAt,
 					reservation.environment,
 					reservation.monthKey,
-					reservation.estimatedCostMicros,
 					maximumTotalMicros,
 				),
+			this.#db.prepare(`SELECT ${projected} AS net FROM ai_usage_months WHERE environment = ? AND month_key = ?`)
+				.bind(reservation.environment, reservation.monthKey),
 		]);
 		const month = await this.#requiredMonth(
 			reservation.environment,
 			reservation.monthKey,
 		);
-		return { reserved: rowCount(results[1]) === 1, month };
+		const reserved = rowCount(results[1]) === 1;
+		return { reserved, month, projectedNetMicros: reserved ? undefined : (results[2]?.results[0] as { net: number }).net };
 	}
 
 	async completeReservation(
@@ -189,7 +219,7 @@ export class D1AiCostControlStore implements AiCostControlStore {
 					`UPDATE ai_usage_months
 					 SET alert_emitted_at = ?, updated_at = ?
 					 WHERE alert_emitted_at IS NULL
-					   AND spent_micros >= ?
+					   AND spent_micros + reserved_micros - ${freeCreditSql(this.#dailyFreeMicros)} >= ?
 					   AND (environment, month_key) = (
 					     SELECT environment, month_key FROM ai_usage_events WHERE id = ?
 					   )
@@ -281,7 +311,7 @@ export class D1AiCostControlStore implements AiCostControlStore {
 					 FROM ai_usage_months
 					 WHERE environment = ? AND month_key = ?
 					   AND ? > approved_budget_micros
-					   AND ? > spent_micros + reserved_micros
+					   AND ? > spent_micros + reserved_micros - ${freeCreditSql(this.#dailyFreeMicros)}
 					 RETURNING id`,
 				)
 				.bind(
@@ -348,7 +378,7 @@ export function createAiCostController(
 	),
 ): AiCostController {
 	return new AiCostController(
-		new D1AiCostControlStore(env.DB, config.reviewThresholdMicros),
+		new D1AiCostControlStore(env.DB, config.reviewThresholdMicros, config.dailyFreeMicros),
 		config,
 	);
 }
@@ -475,6 +505,7 @@ function mapMonth(row: MonthRow): AiMonthLedger {
 		reservedMicros: row.reserved_micros,
 		approvedBudgetMicros: row.approved_budget_micros,
 		alertEmittedAt: row.alert_emitted_at,
+		...(row.net_committed_micros === undefined ? {} : { netCommittedMicros: row.net_committed_micros }),
 	};
 }
 

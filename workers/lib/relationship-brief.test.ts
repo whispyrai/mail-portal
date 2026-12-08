@@ -96,7 +96,11 @@ test("normalization bounds the complete injection-safe model envelope and keeps 
 
 test("valid output is side-proven and enriched only from authoritative Message coordinates", () => {
 	const input = normalizeRelationshipBriefInput(projection());
-	const parsed = parseRelationshipBriefOutput(JSON.stringify(output()), input);
+	const model = output();
+	const parsed = parseRelationshipBriefOutput(JSON.stringify({
+		...model, topics: model.topics.map((topic) => ({ ...topic, messageIds: topic.messageIds.join(", ") })),
+	}), input);
+	assert.deepEqual(parsed.modelOutput.topics, model.topics);
 	assert.deepEqual(parsed.brief.openQuestions[0], {
 		askedBy: "them",
 		text: "They asked for the signed proposal.",

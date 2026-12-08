@@ -25,7 +25,6 @@ import {
 } from "./lib/emergency-forward.ts";
 import { EmailMCP } from "./mcp";
 import { adminApp } from "./routes/admin";
-import { bulkPage } from "./routes/bulk";
 import { resolveBrand } from "./routes/brand";
 import { quizApp } from "./quiz/rep-routes";
 import {
@@ -81,6 +80,7 @@ import {
   withPrivateNoStore,
 } from "./lib/response-privacy";
 import { runScheduledMaintenance } from "./lib/scheduled-maintenance.ts";
+import { raiseAlert, sweepAdminAlerts } from "./lib/admin-alerts.ts";
 import type { Env } from "./types";
 
 export { MailboxDO } from "./durableObject";
@@ -140,7 +140,6 @@ function isPublicPath(path: string): boolean {
     path === "/webhooks/ses" ||
     path === "/account/recover" ||
     path === "/account/recover/request" ||
-    path === "/landing" ||
     path === "/favicon.ico" ||
     path === "/favicon.svg" ||
     path.startsWith("/assets/") ||
@@ -167,7 +166,6 @@ app.post("/login", handleLogin);
 app.post("/login/passkey/options", passkeyLoginStart);
 app.post("/login/passkey", handlePasskeyLogin);
 app.post("/logout", handleLogout);
-app.get("/landing", landingPage);
 app.post("/webhooks/ses", handleSesEvent);
 app.get("/account/recover", credentialRecoveryPage);
 app.post("/account/recover", handleCredentialRecovery);
@@ -290,9 +288,6 @@ app.use("*", async (c, next) => {
 // ── Turn on Face ID or fingerprint sign-in for the signed-in person ──
 app.post("/api/v1/passkey/options", passkeySetupStart);
 app.post("/api/v1/passkey", handlePasskeySetup);
-
-// ── Bulk send (mail merge) page, with API authorization per mailbox ──
-app.get("/bulk", bulkPage);
 
 // ── Quiz tool (any authed rep; role-gating for admin routes lives in adminApp) ──
 app.route("/quizzes", quizApp);
@@ -449,6 +444,13 @@ async function fetchWithBranding(
   return res;
 }
 
+/** Every batch on these queues is incoming mail that did not land; an admin hears of it. */
+async function alertInboundFailed(env: Env, batch: MessageBatch<unknown>, what: string) {
+	await raiseAlert(env, "inbound_failed", batch.queue, `${batch.messages.length} incoming message(s) ${what} ${batch.queue}.`).catch((error) =>
+		console.error("[admin-alerts] raise failed", { kind: "inbound_failed", errorName: error instanceof Error ? error.name : "UnknownError" }),
+	);
+}
+
 export default {
   fetch: fetchWithBranding,
   async scheduled(controller: ScheduledController, env: Env) {
@@ -458,11 +460,15 @@ export default {
 		const results = await Promise.allSettled([
 			reconcileInboundArchives(env),
 			reconcileEmergencyForwardMarkers(env),
+			sweepAdminAlerts(env),
 		]);
 		const failures = results
 			.filter((result): result is PromiseRejectedResult => result.status === "rejected")
 			.map((result) => result.reason);
 		if (failures.length > 0) {
+			for (const failure of failures) {
+				console.error("[scheduled] inbound maintenance lane failed", { errorName: failure instanceof Error ? failure.name : "UnknownError", error: failure instanceof Error ? failure.message.slice(0, 300) : String(failure) });
+			}
 			throw new AggregateError(failures, "Inbound recovery maintenance failed");
 		}
 		return;
@@ -478,6 +484,7 @@ export default {
 		batch.queue === env.INBOUND_DLQ_NAME ||
 		batch.queue === env.INBOUND_PARKING_NAME
 	) {
+		await alertInboundFailed(env, batch, "failed every retry and reached");
 		await processInboundDeadLetterBatch(batch, env);
 		return;
 	}
@@ -490,6 +497,7 @@ export default {
 		batch.queue === env.EMERGENCY_FORWARD_QUEUE_NAME ||
 		batch.queue === env.EMERGENCY_FORWARD_PARKING_NAME
 	) {
+		await alertInboundFailed(env, batch, "could not be stored in their mailbox and are being forwarded through");
 		await processEmergencyForwardBatch(batch, env, {
 			now: () => new Date(),
 			retryDelaySeconds:

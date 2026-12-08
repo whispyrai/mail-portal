@@ -1,0 +1,74 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiRequest, mailboxPath } from "../../shared/api-request.ts";
+
+/** The AI answers a paused budget or an ungrounded ask as HTTP 200 with its own words for the control it disables. */
+export type AiHeld = { state: "budget_paused" | "unsupported"; message: string };
+
+export type AiDraft = { state: "ready"; body: string; text: string; signature: string; subject?: string };
+export type AiDraftRequest =
+	| { kind: "reply" | "follow-up"; conversationId: string }
+	| { kind: "new"; prompt: string; recipient?: string }
+	| { kind: "refine"; action: AiRefineAction; text: string };
+export type AiRefineAction = "shorter" | "warmer" | "more-formal" | "arabic" | "english";
+
+export type BriefLine = { text: string; citations: string[] };
+export type AiBrief = { state: "ready"; brief: { about: BriefLine; owed: BriefLine; next: BriefLine } } | { state: "not_needed" } | AiHeld;
+
+export type AiTranslation = { state: "ready"; language: string; text: string; truncated: boolean } | AiHeld;
+
+const aiPath = (mailboxId: string) => `${mailboxPath(mailboxId)}/ai`;
+
+export const aiApi = {
+	draft: (mailboxId: string, input: AiDraftRequest) => apiRequest<AiDraft | AiHeld>("POST", `${aiPath(mailboxId)}/draft`, input),
+	brief: (mailboxId: string, conversationId: string) =>
+		apiRequest<AiBrief>("GET", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief`),
+	correctBrief: (mailboxId: string, conversationId: string, correction: string) =>
+		apiRequest<{ state: "saved" }>("PUT", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief/correction`, { correction }),
+	translate: (mailboxId: string, messageId: string, target?: "ar" | "en") =>
+		apiRequest<AiTranslation>("POST", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/translate`, target ? { target } : {}),
+};
+
+export const isAiHeld = (value: { state: string }): value is AiHeld => value.state === "budget_paused" || value.state === "unsupported";
+
+const aiKeys = {
+	brief: (mailboxId: string, conversationId: string) => ["ai", mailboxId, "brief", conversationId] as const,
+	translation: (mailboxId: string, messageId: string) => ["ai", mailboxId, "translation", messageId] as const,
+};
+
+/** The conversation's brief; cached until new mail arrives in it (the caller passes the latest message id). */
+export function useConversationBrief(mailboxId: string | undefined, conversationId: string | undefined, latestMessageId: string | undefined) {
+	return useQuery({
+		queryKey: [...aiKeys.brief(mailboxId ?? "", conversationId ?? ""), latestMessageId ?? ""],
+		queryFn: () => aiApi.brief(mailboxId!, conversationId!),
+		enabled: Boolean(mailboxId && conversationId),
+		staleTime: Number.POSITIVE_INFINITY,
+		retry: false,
+	});
+}
+
+export function useCorrectBrief() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: ({ mailboxId, conversationId, correction }: { mailboxId: string; conversationId: string; correction: string }) =>
+			aiApi.correctBrief(mailboxId, conversationId, correction),
+		onSuccess: (_result, { mailboxId, conversationId }) =>
+			queryClient.invalidateQueries({ queryKey: aiKeys.brief(mailboxId, conversationId) }),
+	});
+}
+
+/** Translation of one message, fetched only once the person asks, then kept. */
+export function useTranslation(mailboxId: string | undefined, messageId: string, enabled: boolean, target?: "ar" | "en") {
+	return useQuery({
+		queryKey: [...aiKeys.translation(mailboxId ?? "", messageId), target ?? ""],
+		queryFn: () => aiApi.translate(mailboxId!, messageId, target),
+		enabled: Boolean(mailboxId) && enabled,
+		staleTime: Number.POSITIVE_INFINITY,
+		retry: false,
+	});
+}
+
+export function useAiDraft() {
+	return useMutation({
+		mutationFn: ({ mailboxId, request }: { mailboxId: string; request: AiDraftRequest }) => aiApi.draft(mailboxId, request),
+	});
+}

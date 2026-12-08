@@ -17,13 +17,13 @@ import {
   toEmailListValue,
 } from "~/lib/utils";
 import { sendableRecipients } from "../../shared/recipient-addresses";
+import { useDiscardDraft } from "~/queries/emails";
 import {
-  useDiscardDraft,
   useForwardEmail,
   useReplyToEmail,
   useSaveDraft,
   useSendEmail,
-} from "~/queries/emails";
+} from "~/queries/compose";
 import { useMailbox } from "~/queries/mailboxes";
 import { useMailboxSignatureSettings } from "~/queries/mailbox-signature-settings";
 import { useUIStore } from "~/hooks/useUIStore";
@@ -36,9 +36,11 @@ import {
 	planComposeSend,
 } from "~/lib/compose-delivery";
 import {
+  insertComposeSignature,
   insertComposeSignatureManually,
   planDelayedComposeSignature,
-  replaceAiAuthoredContent,
+  removeComposeSignatures,
+  replaceWithAiDraft,
 } from "~/lib/compose-signature";
 import { ApiError } from "~/services/api";
 import type { MailboxSignature } from "../../shared/mailbox-signature-settings";
@@ -94,18 +96,20 @@ type PendingMissingAttachment = {
   scheduledFor?: string;
 };
 
+/** Every change reaches the server draft this soon; edits made while a save runs follow as soon as it returns. */
+const AUTOSAVE_MS = 150;
+
 export function useComposeForm(mailboxId?: string, _folder?: string) {
   const toastManager = useKumoToastManager();
   const { composeOptions, closeCompose, trackSend } = useUIStore();
   const recoveryAtMountRef = useRef(peekComposeRecovery());
-  const composeMailboxIdRef = useRef(
+  // The mailbox this message is written in and sent from. It starts where the
+  // composer opened and moves only when the writer picks another From.
+  const [composeMailboxState, setComposeMailboxState] = useState(
 		recoveryAtMountRef.current?.mailboxId ?? mailboxId,
 	);
-  if (!composeMailboxIdRef.current && mailboxId) {
-    composeMailboxIdRef.current = mailboxId;
-  }
-  const composeMailboxId = composeMailboxIdRef.current ?? mailboxId;
-  const mailboxChanged = Boolean(
+  const composeMailboxId = composeMailboxState ?? mailboxId;
+  const leftOriginMailbox = Boolean(
     composeMailboxId && mailboxId && composeMailboxId !== mailboxId,
   );
   const { data: currentMailbox } = useMailbox(composeMailboxId);
@@ -464,12 +468,39 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
     setBodyState(result.bodyHtml);
   }, [composeOptions.draftEmail, composeOptions.mode]);
 
+  /** An AI draft replaces what was written and the signature (it brings its own), keeping a forward's tail. */
   const applyAiBody = useCallback((nextAiBody: string) => {
     bodyUserDirtyRef.current = true;
-    setBodyState(
-      replaceAiAuthoredContent(snapshotRef.current.body, nextAiBody),
-    );
+    setBodyState(replaceWithAiDraft(snapshotRef.current.body, nextAiBody));
   }, []);
+
+  // Choosing another From moves the message to that mailbox: the draft there
+  // starts fresh, the one already saved here goes, and the signature follows.
+  const signatureFollowsFromRef = useRef(false);
+  const changeFrom = useCallback((nextMailboxId: string) => {
+    if (!composeMailboxId || nextMailboxId === composeMailboxId) return;
+    const left = draftIdentityRef.current;
+    if (left) {
+      discardDraftMutation.mutate({ mailboxId: composeMailboxId, id: left.id, version: left.version });
+    }
+    draftIdentityRef.current = null;
+    setDraftIdentity(null);
+    lastConfirmedDraftRef.current = { identity: null, attachmentRefs: [] };
+    draftCreateKeyRef.current = crypto.randomUUID();
+    signatureSnapshotRef.current = undefined;
+    signatureFollowsFromRef.current = true;
+    setCanInsertSignature(false);
+    setBodyState(removeComposeSignatures(snapshotRef.current.body));
+    setComposeMailboxState(nextMailboxId);
+  }, [composeMailboxId, discardDraftMutation]);
+  useEffect(() => {
+    const signature = signatureSettings?.signature;
+    if (!signatureFollowsFromRef.current || !signature) return;
+    signatureFollowsFromRef.current = false;
+    signatureSnapshotRef.current = { ...signature };
+    if (!signature.enabled) return;
+    setBodyState(insertComposeSignature(snapshotRef.current.body, signature.text, "new").bodyHtml);
+  }, [signatureSettings?.signature]);
 
 	const removeAttachment = useCallback((localId: string) => {
 		const attachment = snapshotRef.current.attachments.find(
@@ -661,6 +692,10 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
     ],
   );
 
+  // Keyed on the phase alone: typing keeps the phase "pending", so the timer
+  // runs from the first unsaved keystroke and is never pushed back by the next.
+  const saveCurrentDraftRef = useRef(saveCurrentDraft);
+  saveCurrentDraftRef.current = saveCurrentDraft;
   useEffect(() => {
 		const shouldAutosave =
 			lifecycle.phase === "pending" ||
@@ -670,16 +705,10 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
     }
     const timer = window.setTimeout(() => {
 			recoveryAutosaveNeededRef.current = false;
-      void saveCurrentDraft().catch(() => undefined);
-    }, 1_200);
+      void saveCurrentDraftRef.current().catch(() => undefined);
+    }, AUTOSAVE_MS);
     return () => window.clearTimeout(timer);
-  }, [
-    closePrompt,
-    isSending,
-    isUploading,
-    lifecycle.phase,
-    saveCurrentDraft,
-  ]);
+  }, [closePrompt, isSending, isUploading, lifecycle.phase]);
 
   const hasUnconfirmedWork =
     composeDraftIsDirty(lifecycle) ||
@@ -699,9 +728,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
   const finishClose = useCallback(() => {
     const complete = closeCompletionRef.current;
     closeCompletionRef.current = null;
-    closeCompose(!mailboxChanged);
+    closeCompose(!leftOriginMailbox);
     complete?.();
-  }, [closeCompose, mailboxChanged]);
+  }, [closeCompose, leftOriginMailbox]);
 
   const requestClose = useCallback(async (onClosed?: () => void) => {
     if (isSending || isResolvingClose) return;
@@ -1017,18 +1046,13 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 
   const cancelMissingAttachment = () => setPendingMissingAttachment(null);
 
+  // Saves follow typing within a fraction of a second, so the face says only what holds: saved, or a save that failed.
   const draftStatusLabel =
-    lifecycle.phase === "saving"
-      ? "Saving…"
-      : lifecycle.phase === "failed"
-        ? "Save failed"
-        : lifecycle.phase === "pending"
-          ? "Unsaved changes"
-          : draftIdentity
-            ? "Saved"
-            : hasUnpersistedInitialDraft
-              ? "Not saved yet"
-              : "";
+    lifecycle.phase === "failed"
+      ? "Save failed"
+      : draftIdentity
+        ? "Draft saved"
+        : "";
 
   return {
     to,
@@ -1052,6 +1076,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
     formTitle,
     handleSaveDraft,
     handleSend,
+    sendLater: (at: Date) => void requestSend(at.toISOString()),
     isMissingAttachmentWarningOpen: Boolean(pendingMissingAttachment),
     confirmMissingAttachment,
     cancelMissingAttachment,
@@ -1066,8 +1091,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
     draftStatusLabel,
     hasPersistedDraft: Boolean(draftIdentity),
     hasUnconfirmedWork,
-    mailboxChanged,
     originMailboxId: composeMailboxId,
+    changeFrom,
     attachments,
     addFiles,
 		addInlineImages,

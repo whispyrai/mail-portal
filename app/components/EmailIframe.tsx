@@ -2,6 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { Button } from "@cloudflare/kumo";
 import DOMPurify from "dompurify";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -743,23 +744,16 @@ ul, ol { padding-inline-start: 20px; margin: 4px 0; }
 	return (
 		<div className={autoSize ? "w-full" : "flex h-full w-full flex-col"}>
 			{hasRemoteImages && (
-				<div className="flex items-center justify-between gap-3 border-b border-kumo-line bg-kumo-recessed px-3 py-2 text-xs text-kumo-subtle">
-					<span>
-						{loadRemoteImages
-							? "Remote images are visible for this message."
-							: "Remote images are blocked to protect your privacy."}
-					</span>
-					<button
-						type="button"
-						className="shrink-0 rounded-md border border-kumo-line bg-kumo-control px-2.5 py-1 font-medium text-kumo-default shadow-sm hover:bg-kumo-tint focus:outline-none focus:ring-2 focus:ring-kumo-ring"
-						onClick={() =>
-							setRemoteImagesForMessageId((current) =>
-								current === messageId ? null : messageId,
-							)
-						}
+				<div className="flex items-center justify-between gap-3 rounded-md bg-kumo-recessed px-3 py-1.5 text-xs text-kumo-subtle">
+					<span>{loadRemoteImages ? "Images are showing for this message." : "Images in this message load when you ask."}</span>
+					<Button
+						size="xs"
+						variant="secondary"
+						className="shrink-0"
+						onClick={() => setRemoteImagesForMessageId((current) => (current === messageId ? null : messageId))}
 					>
 						{loadRemoteImages ? "Hide images" : "Load images"}
-					</button>
+					</Button>
 				</div>
 			)}
 			{frame}

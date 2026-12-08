@@ -1,17 +1,172 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { repo } from "../lib/runtime.mjs";
+import { homedir } from "node:os";
+import PostalMime from "postal-mime";
+import { mapPool, practice } from "../../../workers/lib/ai/gate-practice.mjs";
+
+const neuronMigration = new URL("../../../workers/lib/ai/ledger-neurons.sql", import.meta.url);
+
+async function practicePdf(brand) {
+	const root = join(homedir(), "climb/mail/corpus", brand);
+	for (const { file } of JSON.parse(readFileSync(join(root, "index.json"), "utf8"))) {
+		const raw = readFileSync(join(root, "eml", file));
+		if (raw.length > 1_000_000 || raw.indexOf("application/pdf") < 0) continue;
+		const mail = await PostalMime.parse(raw);
+		const pdf = mail.attachments.find((attachment) => attachment.mimeType === "application/pdf");
+		if (pdf) return { filename: pdf.filename, mimetype: pdf.mimeType, bytes: pdf.content, format: "pdf" };
+	}
+	throw new Error(`No small PDF in ${brand}'s seeded corpus`);
+}
+
+const ledger = (db) => db.prepare(`SELECT feature, model, state, prompt_tokens AS input, completion_tokens AS output,
+	neurons FROM ai_usage_events WHERE provider_started_at IS NOT NULL ORDER BY created_at, id`).all();
+
+async function calibrate(brand, lib) {
+	brand.db.exec(readFileSync(neuronMigration, "utf8"));
+	const started = ledger(brand.db).length;
+	const repeats = [];
+	const misses = [];
+	const rejected = [];
+	const repeat = async (name, action, valid) => {
+		try {
+			const measured = async () => {
+				try { return await action(); }
+				catch (error) {
+					if (!(error instanceof lib.UnsupportedDraft)) throw error;
+					return { refused: true };
+				}
+			};
+			const first = await measured();
+			if (first?.refused) rejected.push(name);
+			else if (!valid(first)) throw new Error("Unexpected feature output");
+			const paidBefore = ledger(brand.db).length;
+			const second = await measured();
+			const payload = (value) => name === "search_interpreter" ? value?.filters : value;
+			repeats.push({ name, cached: JSON.stringify(payload(first)) === JSON.stringify(payload(second)) && ledger(brand.db).length === paidBefore });
+			return first;
+		} catch (error) {
+			misses.push({ name, error: error.message });
+			return null;
+		}
+	};
+	const account = brand.manifest.accounts[0];
+	const { email: mailboxId, userId: actorUserId } = account;
+	const history = brand.history(mailboxId);
+	const data = brand.cases(mailboxId);
+	const fittingBrief = data.find((x) => x.thread.length >= 3 || x.thread.some((m) => m.body.length >= 1800));
+	const brandBrief = fittingBrief ?? brand.manifest.accounts.flatMap((a) => brand.cases(a.email, { allFolders: true })).find((x) => x.thread.length >= 3 || x.thread.some((m) => m.body.length >= 1800));
+	const latest = data.find((x) => x.thread[0]?.body.trim())?.thread.at(-1);
+	const arabic = brand.manifest.accounts.flatMap((a) => brand.cases(a.email)).flatMap((x) => x.thread).find((m) => lib.arabicText(m.body)) ?? latest;
+	const query = "find PDF attachments from last month";
+	const args = { mailboxId, actorUserId };
+	await lib.writeCompanyNotes(brand.env, brand.company);
+	const voice = await repeat("writing_voice", () => lib.learnVoice(brand.env, mailboxId, actorUserId, { total: history.length, samples: history.slice(0, 40) }), (x) => !!x?.card);
+	await repeat("people_label", () => lib.classifyPeopleConversation(brand.env, { mailboxId, newest: latest, category: "people", outgoing: false }), (x) => x?.citation === latest.id);
+	if (brandBrief) await repeat("conversation_brief", () => lib.conversationBrief(brand.env, mailboxId, brandBrief.id, brandBrief.thread), (x) => !!x?.about?.citations.length);
+	await repeat("message_translation", () => lib.translateMessage(brand.env, mailboxId, arabic), (x) => !!x?.text);
+	const call = (feature, ...text) => lib.createSemanticEmbeddingRunner(brand.env, { ...args, feature })(text);
+	await repeat("semantic_query_embedding", () => call("semantic_query_embedding", query), (x) => x[0]?.length === lib.VECTOR_DIMENSIONS);
+	await repeat("semantic_message_index", () => call("semantic_message_index", latest.body.slice(0, 3000)), (x) => x[0]?.length === lib.VECTOR_DIMENSIONS);
+	const pdf = await practicePdf(brand.brand);
+	const markdown = await repeat("semantic_document_markdown", () => lib.createWorkersAiSemanticRichDocumentConverter(brand.env, mailboxId).convert(pdf), (x) => !!x?.trim());
+	if (markdown) await repeat("semantic_attachment_index", () => call("semantic_attachment_index", markdown.slice(0, 3000)), (x) => x[0]?.length === lib.VECTOR_DIMENSIONS);
+	const searchDeps = lib.createAiSearchInterpreterRuntime(brand.env, {
+		stub: { async getAiSearchInterpreterCatalog() { return { folders: [{ id: "inbox", name: "Inbox" }], labels: [] }; } }, ...args,
+	});
+	await repeat("search_interpreter", () => lib.runAiSearchInterpreter(searchDeps, { ...args, request: { intent: query, timezone: "Africa/Cairo" } }), (x) => x?.state === "generated" || x?.state === "cached");
+	const draftParams = { ...args, company: brand.company, voice: voice?.card ?? null, examples: history.slice(0, 40),
+		signature: brand.manifest.voices[mailboxId].signature, shared: false, thread: data[0].thread };
+	for (const model of [lib.SCOUT, lib.LLAMA]) {
+		await repeat(`writing_draft:${model}`, () => lib.makeDraft(brand.env, { ...draftParams, model,
+			request: { kind: "reply", conversationId: data[0].id },
+		}), (x) => x?.text.endsWith(draftParams.signature));
+	}
+	await repeat("followup", () => lib.makeDraft(brand.env, { ...draftParams,
+		request: { kind: "follow-up", conversationId: data[0].id },
+	}), (x) => x?.text.endsWith(draftParams.signature));
+	await repeat("new", () => lib.makeDraft(brand.env, { ...draftParams, thread: [],
+		request: { kind: "new", prompt: "Write a quick introduction and ask if they'd like to discuss their needs." },
+	}), (x) => x?.text.endsWith(draftParams.signature));
+	await repeat("draft_refinement", () => lib.makeDraft(brand.env, { ...draftParams, thread: [],
+		request: { kind: "refine", action: "shorter", text: "Thanks for getting in touch. Would you have time for a short conversation to talk through what you need?" },
+	}), (x) => !!x?.text && !x.signature);
+	return { brand: brand.brand, ledger: ledger(brand.db).slice(started), repeats, misses, rejected, dailyInbound: brand.dailyInbound(),
+		people: brand.manifest.accounts.length, counts: brand.month(), storedVectors: Object.values(brand.manifest.counts).reduce((a, b) => a + b, 0) + brand.attachmentCount(),
+		attachments: brand.attachmentCount(), usage: await lib.readAiUsage(brand.env) };
+}
+
+function replay(brands, model, lib) {
+	const daily = Array(30).fill(0);
+	const detail = [];
+	for (const brand of brands) {
+		const cost = (feature, onlyModel) => {
+			const rows = brand.ledger.some((r) => r.feature === feature) ? brand.ledger : brands.flatMap((b) => b.ledger);
+			const match = rows.filter((r) => r.state === "completed" && r.feature === feature && (!onlyModel || r.model === onlyModel));
+			return match.length ? Math.max(...match.map((r) => r.neurons)) : null;
+		};
+		const people = brand.people;
+		const expected = {
+			people_label: brand.dailyInbound.reduce((a, b) => a + b, 0),
+			semantic_message_index: brand.dailyInbound.reduce((a, b) => a + b, 0) + brand.counts.sent,
+			semantic_attachment_index: brand.attachments,
+			semantic_document_markdown: brand.attachments,
+			writing_voice: Math.max(people, Math.ceil(brand.counts.sent / 25)),
+			writing_draft: people * 30 * 5,
+			draft_refinement: people * 30 * 2,
+			draft_grounding: people * 30 * 7,
+			conversation_brief: people * 30 * 12,
+			message_translation: people * 30 * 4,
+			search_interpreter: people * 30 * 8,
+			semantic_query_embedding: people * 30 * 8,
+		};
+		const units = Object.fromEntries(Object.keys(expected).map((feature) => [feature, cost(feature, feature === "writing_draft" ? model : undefined)]));
+		daily.forEach((_, day) => {
+			daily[day] += Object.entries(expected).reduce((sum, [feature, count]) => {
+				const calls = feature === "people_label" ? brand.dailyInbound[day]
+					: feature === "semantic_message_index" ? brand.dailyInbound[day] + brand.counts.sent / 30 : count / 30;
+				return sum + (units[feature] ?? 0) * calls;
+			}, 0);
+		});
+		detail.push({ brand: brand.brand, expected, measuredNeuronsPerCall: units });
+	}
+	const searches = brands.reduce((n, b) => n + b.people * 30 * 8 * Math.max(1, b.people + (b.brand === "wiser" ? 2 : 0)), 0);
+	const stored = brands.reduce((n, b) => n + b.storedVectors, 0);
+	const vectorize = lib.projectVectorize(searches, stored);
+	const workersAiUsd = lib.pricedNeurons(daily, lib.DAILY_FREE_NEURONS);
+	return {
+		model, complete: detail.every((x) => Object.values(x.measuredNeuronsPerCall).every((n) => n !== null)),
+		workersAiUsd, vectorize, totalUsd: workersAiUsd + vectorize.usd, daily, detail,
+	};
+}
 
 export default {
 	title: "AI cost",
-	threshold: "a replayed month of production-volume traffic projects <= $2 a month of Workers AI + Vectorize across four brands after the free allocation; every feature cached",
-	async run() {
-		const schema = readdirSync(join(repo, "migrations")).map((name) => readFileSync(join(repo, "migrations", name), "utf8")).join("\n");
-		const neurons = /neurons/i.test(schema);
-		return {
-			status: "not-measured",
-			value: null,
-			detail: `The AI ledger (migrations/0004_create_ai_cost_controls.sql) records each call's feature, tier, tokens and cost in micro-dollars, ${neurons ? "and now records neurons" : "but not neurons"}, and Vectorize queries and writes are not recorded at all. Pricing a replayed month needs neurons and Vectorize units per call plus a local AI stub that returns recorded usage (the gates' build has no AI binding). Waits for per-call neuron and Vectorize accounting.`,
-		};
+	threshold: "replay across four brands <= $2 per month after 10,000 free neurons/day and included Vectorize dimensions; all replayed features cached",
+	async run(ctx) {
+		return practice(ctx, "g21", async ({ lib, world, runDir }) => {
+			const measured = await mapPool(world, 4, (brand) => calibrate(brand, lib));
+			const replayed = [lib.SCOUT, lib.LLAMA].map((model) => replay(measured, model, lib));
+			const compare = replayed.map(({ daily, detail, ...summary }) => summary);
+			const observed = readFileSync(join(runDir, "ai-calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+			const booked = measured.flatMap((b) => b.ledger);
+			const meterKey = (model, input, output, neurons) =>
+				[model, input, output, typeof neurons === "number" ? neurons.toFixed(4) : neurons].join(":");
+			const providerMeter = observed.map((r) =>
+				r.kind === "toMarkdown" ? meterKey(r.model, 0, r.tokens, 0)
+					: meterKey(r.model, r.usage?.prompt_tokens, r.usage?.completion_tokens, r.neurons),
+			).sort();
+			const ledgerMeter = booked.map((r) => meterKey(r.model, r.input, r.output, r.neurons)).sort();
+			const hasMeter = observed.every((r) => r.status === 200) && booked.every((r) => r.feature && r.neurons !== null)
+				&& JSON.stringify(providerMeter) === JSON.stringify(ledgerMeter);
+			const allMisses = measured.flatMap((b) => b.misses.map((m) => ({ brand: b.brand, ...m })));
+			const caches = measured.flatMap((b) => b.repeats);
+			const cacheHits = caches.filter((x) => x.cached).length;
+			writeFileSync(join(runDir, "replay.json"), JSON.stringify({ measured, replayed, observedCalls: observed.length }, null, 2));
+			return {
+				status: hasMeter && !allMisses.length && cacheHits === caches.length && compare.every((r) => r.complete && r.totalUsd <= lib.MONTHLY_AI_LIMIT_USD) ? "pass" : "fail",
+				value: { brands: measured.length, observedCalls: observed.length, ledgerCalls: booked.length, meterMatches: hasMeter, cacheHits, cacheChecks: caches.length, models: compare, errors: allMisses, groundedRefusals: measured.flatMap((b) => b.rejected.map((name) => ({ brand: b.brand, name }))) },
+				detail: runDir,
+			};
+		});
 	},
 };

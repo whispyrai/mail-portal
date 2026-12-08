@@ -104,6 +104,85 @@ function txn(sql: string): string {
 	return `BEGIN TRANSACTION;\n${trimmed}\nCOMMIT;`;
 }
 
+const CONVERSATION_KEY = "COALESCE(thread_id, id)";
+
+/** Headers and senders that mark machine mail (newsletters, notifications, receipts, auto-replies). */
+const UPDATES_SIGNAL_SQL = (row: string) => `(
+	${row}.recipient_memory_origin IN ('live_inbound', 'admin_import') AND (
+		instr(lower(COALESCE(${row}.raw_headers, '')), '"key":"list-unsubscribe"') > 0
+		OR instr(lower(COALESCE(${row}.raw_headers, '')), '"key":"list-id"') > 0
+		OR instr(lower(COALESCE(${row}.raw_headers, '')), '"key":"precedence","value":"bulk"') > 0
+		OR instr(lower(COALESCE(${row}.raw_headers, '')), '"key":"precedence","value":"list"') > 0
+		OR instr(lower(COALESCE(${row}.raw_headers, '')), '"key":"precedence","value":"junk"') > 0
+		OR instr(lower(COALESCE(${row}.raw_headers, '')), '"key":"auto-submitted","value":"auto-') > 0
+		OR lower(COALESCE(${row}.sender, '')) GLOB '*no-reply*'
+		OR lower(COALESCE(${row}.sender, '')) GLOB '*noreply*'
+		OR lower(COALESCE(${row}.sender, '')) GLOB '*donotreply*'
+		OR lower(COALESCE(${row}.sender, '')) GLOB '*do-not-reply*'
+		OR lower(COALESCE(${row}.sender, '')) GLOB 'notification*@*'
+		OR lower(COALESCE(${row}.sender, '')) GLOB 'notify*@*'
+		OR lower(COALESCE(${row}.sender, '')) GLOB 'newsletter*@*'
+		OR lower(COALESCE(${row}.sender, '')) GLOB 'alert*@*'
+		OR lower(COALESCE(${row}.sender, '')) GLOB 'mailer-daemon@*'
+		OR lower(COALESCE(${row}.sender, '')) GLOB 'postmaster@*'
+		OR lower(COALESCE(${row}.sender, '')) GLOB 'bounce*@*'
+		OR substr(lower(COALESCE(${row}.sender, '')), instr(COALESCE(${row}.sender, ''), '@') + 1) IN (
+			'facebookmail.com', 'linkedin.com', 'github.com', 'slack.com', 'notion.so',
+			'stripe.com', 'paypal.com', 'mailchimp.com', 'intercom-mail.com', 'hubspot.com',
+			'canva.com', 'figma.com', 'atlassian.net', 'trello.com', 'zoom.us', 'calendly.com',
+			'accounts.google.com', 'shopify.com', 'medium.com', 'substack.com', 'x.com', 'twitter.com',
+			'instagram.com', 'tiktok.com', 'uber.com', 'amazon.com', 'aws.amazon.com'
+		)
+	)
+)`;
+
+/**
+ * Rebuild the list summary of one conversation from its messages. Every list
+ * and count reads these two tables, so they are kept by triggers on every
+ * write path (live, import, send, move, read, delete) instead of by callers.
+ */
+const RECOMPUTE_CONVERSATION_SQL = (key: string) => `
+	DELETE FROM conversation_folders WHERE conversation_id = ${key};
+	INSERT INTO conversation_folders (conversation_id, folder_id, latest_at, latest_email_id, message_count, unread_count, category)
+		SELECT ${key}, folder_id, MAX(COALESCE(date, '')), id, COUNT(*), SUM(COALESCE(read, 0) = 0),
+			(SELECT CASE WHEN SUM(category = 'people') > 0 THEN 'people' ELSE 'updates' END
+			 FROM emails WHERE ${CONVERSATION_KEY} = ${key} AND folder_id <> '_cancelled_outbound')
+		FROM emails WHERE ${CONVERSATION_KEY} = ${key} AND folder_id <> '_cancelled_outbound'
+		GROUP BY folder_id;
+	INSERT INTO conversations (id, message_count, unread_count, read_count, latest_at, latest_email_id, latest_folder_id, category)
+		SELECT ${key}, COUNT(*), SUM(COALESCE(read, 0) = 0), SUM(COALESCE(read, 0) = 1), MAX(COALESCE(date, '')), id, folder_id,
+			CASE WHEN SUM(category = 'people') > 0 THEN 'people' ELSE 'updates' END
+		FROM emails WHERE ${CONVERSATION_KEY} = ${key} AND folder_id <> '_cancelled_outbound'
+		HAVING COUNT(*) > 0
+		ON CONFLICT(id) DO UPDATE SET
+			message_count = excluded.message_count, unread_count = excluded.unread_count,
+			read_count = excluded.read_count, latest_at = excluded.latest_at,
+			latest_email_id = excluded.latest_email_id, latest_folder_id = excluded.latest_folder_id,
+			category = excluded.category;
+	DELETE FROM conversations WHERE id = ${key} AND NOT EXISTS (
+		SELECT 1 FROM emails WHERE ${CONVERSATION_KEY} = ${key} AND folder_id <> '_cancelled_outbound'
+	);`;
+
+/**
+ * Re-index one message for search. A message's search document id orders by
+ * its date (seconds << 24, plus the low rowid bits), so the newest matches
+ * come straight off the index and a common word never sorts the mailbox.
+ * Retired outbound copies are never indexed.
+ */
+const SEARCH_REINDEX_SQL = (id: string) => `
+	DELETE FROM emails_fts WHERE rowid IN (SELECT doc FROM email_search_docs WHERE email_id = ${id});
+	DELETE FROM email_search_docs WHERE email_id = ${id};
+	INSERT OR IGNORE INTO email_search_docs (doc, email_id)
+		SELECT (COALESCE(CAST(strftime('%s', e.date) AS INTEGER), 0) << 24) | (e.rowid & 16777215), e.id
+		FROM emails e WHERE e.id = ${id} AND e.folder_id <> '_cancelled_outbound';
+	INSERT INTO emails_fts (rowid, subject, sender, recipients, body, files)
+		SELECT d.doc, COALESCE(e.subject, ''),
+			COALESCE(e.sender, '') || ' ' || COALESCE(e.sender_name, ''),
+			COALESCE(e.recipient, '') || ' ' || COALESCE(e.cc, '') || ' ' || COALESCE(e.bcc, ''),
+			COALESCE(e.body, ''),
+			COALESCE((SELECT group_concat(filename, ' ') FROM attachments WHERE email_id = e.id), '')
+		FROM email_search_docs d JOIN emails e ON e.id = d.email_id WHERE d.email_id = ${id};`;
+
 export const mailboxMigrations: Migration[] = [
   {
     name: "1_initial_setup",
@@ -2524,4 +2603,165 @@ export const mailboxMigrations: Migration[] = [
 				);
 			`),
 		},
-	];
+		{
+		name: "44_add_conversation_summaries_and_search_index",
+		sql: txn(`
+			ALTER TABLE emails ADD COLUMN category TEXT NOT NULL DEFAULT 'people'
+				CHECK(category IN ('people', 'updates'));
+			UPDATE emails SET category = 'updates' WHERE ${UPDATES_SIGNAL_SQL("emails")};
+			CREATE INDEX idx_emails_message_id ON emails(message_id);
+			CREATE TABLE inbound_duplicate_deliveries (
+				ingress_id TEXT PRIMARY KEY,
+				email_id TEXT NOT NULL,
+				received_at TEXT NOT NULL
+			);
+			CREATE INDEX idx_emails_conversation ON emails(${CONVERSATION_KEY}, folder_id, date);
+			CREATE INDEX idx_emails_folder_unread ON emails(folder_id, read);
+
+			CREATE TABLE conversations (
+				id TEXT PRIMARY KEY,
+				message_count INTEGER NOT NULL,
+				unread_count INTEGER NOT NULL,
+				read_count INTEGER NOT NULL,
+				latest_at TEXT NOT NULL,
+				latest_email_id TEXT NOT NULL,
+				latest_folder_id TEXT NOT NULL,
+				category TEXT NOT NULL CHECK(category IN ('people', 'updates')),
+				ai_label TEXT CHECK(ai_label IS NULL OR ai_label IN ('needs_reply', 'waiting', 'fyi')),
+				ai_label_at TEXT,
+				follow_up_dismissed_at TEXT
+			) WITHOUT ROWID;
+			CREATE INDEX idx_conversations_follow_up ON conversations(latest_folder_id, latest_at);
+
+			CREATE TABLE conversation_folders (
+				conversation_id TEXT NOT NULL,
+				folder_id TEXT NOT NULL,
+				latest_at TEXT NOT NULL,
+				latest_email_id TEXT NOT NULL,
+				message_count INTEGER NOT NULL,
+				unread_count INTEGER NOT NULL,
+				category TEXT NOT NULL,
+				PRIMARY KEY (conversation_id, folder_id)
+			) WITHOUT ROWID;
+			CREATE INDEX idx_conversation_folders_list
+				ON conversation_folders(folder_id, latest_at DESC, conversation_id);
+			CREATE INDEX idx_conversation_folders_category
+				ON conversation_folders(folder_id, category, latest_at DESC, conversation_id);
+
+			INSERT INTO conversation_folders (conversation_id, folder_id, latest_at, latest_email_id, message_count, unread_count, category)
+				SELECT ${CONVERSATION_KEY}, folder_id, MAX(COALESCE(date, '')), id, COUNT(*), SUM(COALESCE(read, 0) = 0), 'people'
+				FROM emails WHERE folder_id <> '_cancelled_outbound'
+				GROUP BY ${CONVERSATION_KEY}, folder_id;
+			INSERT INTO conversations (id, message_count, unread_count, read_count, latest_at, latest_email_id, latest_folder_id, category)
+				SELECT ${CONVERSATION_KEY}, COUNT(*), SUM(COALESCE(read, 0) = 0), SUM(COALESCE(read, 0) = 1), MAX(COALESCE(date, '')), id, folder_id,
+					CASE WHEN SUM(category = 'people') > 0 THEN 'people' ELSE 'updates' END
+				FROM emails WHERE folder_id <> '_cancelled_outbound'
+				GROUP BY ${CONVERSATION_KEY};
+			UPDATE conversation_folders SET category = 'updates'
+				WHERE conversation_id IN (SELECT id FROM conversations WHERE category = 'updates');
+
+			CREATE TRIGGER emails_conversation_insert AFTER INSERT ON emails BEGIN
+				UPDATE emails SET category = 'updates' WHERE id = NEW.id AND ${UPDATES_SIGNAL_SQL("NEW")};
+				${RECOMPUTE_CONVERSATION_SQL("COALESCE(NEW.thread_id, NEW.id)")}
+			END;
+			CREATE TRIGGER emails_conversation_delete AFTER DELETE ON emails BEGIN
+				${RECOMPUTE_CONVERSATION_SQL("COALESCE(OLD.thread_id, OLD.id)")}
+			END;
+			CREATE TRIGGER emails_conversation_update
+			AFTER UPDATE OF folder_id, read, date, thread_id, category ON emails BEGIN
+				${RECOMPUTE_CONVERSATION_SQL("COALESCE(NEW.thread_id, NEW.id)")}
+			END;
+			CREATE TRIGGER emails_conversation_rekey
+			AFTER UPDATE OF thread_id ON emails
+			WHEN COALESCE(OLD.thread_id, OLD.id) <> COALESCE(NEW.thread_id, NEW.id) BEGIN
+				${RECOMPUTE_CONVERSATION_SQL("COALESCE(OLD.thread_id, OLD.id)")}
+			END;
+
+			CREATE VIRTUAL TABLE emails_fts USING fts5(
+				subject, sender, recipients, body, files,
+				content = '', contentless_delete = 1,
+				tokenize = 'unicode61 remove_diacritics 2'
+			);
+			CREATE TABLE email_search_docs (
+				doc INTEGER PRIMARY KEY,
+				email_id TEXT NOT NULL UNIQUE
+			);
+			INSERT OR IGNORE INTO email_search_docs (doc, email_id)
+				SELECT (COALESCE(CAST(strftime('%s', date) AS INTEGER), 0) << 24) | (rowid & 16777215), id
+				FROM emails WHERE folder_id <> '_cancelled_outbound';
+			INSERT INTO emails_fts (rowid, subject, sender, recipients, body, files)
+				SELECT d.doc, COALESCE(e.subject, ''),
+					COALESCE(e.sender, '') || ' ' || COALESCE(e.sender_name, ''),
+					COALESCE(e.recipient, '') || ' ' || COALESCE(e.cc, '') || ' ' || COALESCE(e.bcc, ''),
+					COALESCE(e.body, ''),
+					COALESCE((SELECT group_concat(filename, ' ') FROM attachments WHERE email_id = e.id), '')
+				FROM email_search_docs d JOIN emails e ON e.id = d.email_id;
+			CREATE TRIGGER emails_search_insert AFTER INSERT ON emails BEGIN
+				${SEARCH_REINDEX_SQL("NEW.id")}
+			END;
+			CREATE TRIGGER emails_search_update
+			AFTER UPDATE OF subject, sender, sender_name, recipient, cc, bcc, body, date, folder_id ON emails BEGIN
+				${SEARCH_REINDEX_SQL("NEW.id")}
+			END;
+			CREATE TRIGGER emails_search_delete AFTER DELETE ON emails BEGIN
+				DELETE FROM emails_fts WHERE rowid IN (SELECT doc FROM email_search_docs WHERE email_id = OLD.id);
+				DELETE FROM email_search_docs WHERE email_id = OLD.id;
+			END;
+			CREATE TRIGGER attachments_search_insert AFTER INSERT ON attachments BEGIN
+				${SEARCH_REINDEX_SQL("NEW.email_id")}
+			END;
+		`),
+	},
+	{
+		name: "45_add_later_and_alarm_lane_failures",
+		sql: txn(`
+			CREATE TABLE later (
+				conversation_id TEXT PRIMARY KEY,
+				until TEXT NOT NULL,
+				only_if_no_reply INTEGER NOT NULL DEFAULT 0 CHECK(only_if_no_reply IN (0, 1)),
+				state TEXT NOT NULL DEFAULT 'waiting' CHECK(state IN ('waiting', 'due')),
+				set_by TEXT,
+				set_at TEXT NOT NULL,
+				legacy_reminder_id TEXT UNIQUE
+			) WITHOUT ROWID;
+			CREATE INDEX idx_later_state_until ON later(state, until);
+			INSERT INTO later (conversation_id, until, set_at)
+				SELECT ${CONVERSATION_KEY}, MIN(snoozed_until), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+				FROM emails WHERE folder_id = 'snoozed' AND snoozed_until IS NOT NULL
+				GROUP BY ${CONVERSATION_KEY};
+
+			-- Later and AI labels change what a list shows without touching a
+			-- message, so they announce the conversation's latest message.
+			CREATE TRIGGER later_changes_insert AFTER INSERT ON later BEGIN
+				INSERT INTO mailbox_changes(schema_version, committed_at, resource, entity_id, parent_id, operation)
+				SELECT 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'message', latest_email_id, NULL, 'updated'
+				FROM conversations WHERE id = NEW.conversation_id;
+			END;
+			CREATE TRIGGER later_changes_update AFTER UPDATE ON later BEGIN
+				INSERT INTO mailbox_changes(schema_version, committed_at, resource, entity_id, parent_id, operation)
+				SELECT 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'message', latest_email_id, NULL, 'updated'
+				FROM conversations WHERE id = NEW.conversation_id;
+			END;
+			CREATE TRIGGER later_changes_delete AFTER DELETE ON later BEGIN
+				INSERT INTO mailbox_changes(schema_version, committed_at, resource, entity_id, parent_id, operation)
+				SELECT 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'message', latest_email_id, NULL, 'updated'
+				FROM conversations WHERE id = OLD.conversation_id;
+			END;
+			CREATE TRIGGER conversation_label_changes
+			AFTER UPDATE OF ai_label, follow_up_dismissed_at ON conversations BEGIN
+				INSERT INTO mailbox_changes(schema_version, committed_at, resource, entity_id, parent_id, operation)
+				VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'message', NEW.latest_email_id, NULL, 'updated');
+			END;
+
+			CREATE TABLE alarm_lane_failures (
+				lane TEXT PRIMARY KEY,
+				failures INTEGER NOT NULL,
+				last_error TEXT NOT NULL,
+				first_failed_at TEXT NOT NULL,
+				last_failed_at TEXT NOT NULL
+			) WITHOUT ROWID;
+
+			DROP TABLE follow_up_reply_completion_queue;
+		`),
+	},
+];

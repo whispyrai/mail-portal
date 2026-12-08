@@ -1,9 +1,10 @@
-// Copyright (c) 2026 Cloudflare, Inc.
-// Licensed under the Apache 2.0 license found in the LICENSE file or at:
-//     https://opensource.org/licenses/Apache-2.0
+import { redirect, type LoaderFunctionArgs } from "react-router";
+import { mailboxPath } from "~/lib/mail-path";
 
-import { Navigate } from "react-router";
+export function loader({ params }: LoaderFunctionArgs) {
+	return redirect(mailboxPath(params.mailboxId!));
+}
 
-export default function MailboxIndexRoute() {
-  return <Navigate to="emails/inbox" replace />;
+export default function MailboxIndex() {
+	return null;
 }

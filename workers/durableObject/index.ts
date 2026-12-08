@@ -2,6 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { readOwnSentWriting } from "../lib/ai/writing.ts";
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import {
@@ -15,6 +16,7 @@ import {
   isNotNull,
   isNull,
   lte,
+  ne,
   sql,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
@@ -76,15 +78,27 @@ import {
 // Shared with push notifications: both surfaces reduce the same raw-HTML body
 // to one line of human text, so they must agree on what counts as prose.
 import { htmlToSnippet } from "../lib/push/payload";
+import type {
+  ConversationListRow,
+  LaterItem,
+  LaterMutationStatus,
+  MailCategory,
+} from "../../shared/conversation";
+import { normalizeLaterRequest, type LegacyReminder } from "../lib/later";
+import { pushDeliveryPreferences } from "../lib/push/delivery-preferences";
+import { explainDeliveryFailure } from "../lib/delivery-failure";
+import type { DeliveryFailure } from "../../shared/delivery-failure";
+import { parseRecipientText } from "../../shared/recipient-addresses";
+import { ALARM_LANE_ALERT_FAILURES, raiseAlert } from "../lib/admin-alerts";
 import {
   hasAttachmentsSql,
-  SENDER_DISPLAY_SQL,
+  senderDisplaySql,
   SNIPPET_LENGTH,
   snippetSourceSql,
 } from "../lib/list-projection";
 import { vapidConfig } from "../lib/push/transport";
 import { sendWebPush } from "../lib/push/send";
-import type { PushPayload } from "../lib/push/types";
+import { ALERT_PUSH_CLICK_URL, ALERT_PUSH_PREFIX, type PushPayload } from "../lib/push/types";
 import {
   enqueuePushNotification,
   processPushOutbox,
@@ -122,7 +136,6 @@ import {
   type OutboundDeliveryActor,
   type OutboundDeliveryStatus,
 } from "../lib/outbound-delivery-contract";
-import { CONVERSATION_ID_SQL } from "../lib/conversation-identity";
 import {
 	aggregateAcceptedAttemptProviderTruth,
 	canReconcileConcurrentProviderTerminal,
@@ -199,6 +212,7 @@ import {
 import { resourceCreateReplayCutoff } from "../lib/resource-create-idempotency.ts";
 import {
   earliestMailboxAlarm,
+  isSnoozeSourceFolder,
   normalizeSnoozeRequest,
   normalizeSnoozeScope,
   planDueSnoozeWake,
@@ -207,6 +221,7 @@ import {
 import {
   executeSnooze,
   executeUnsnooze,
+  type SnoozeMutationResult,
   type SnoozeRepository,
 } from "./snooze-state.ts";
 import { finalizeCommittedSnooze } from "../lib/snooze-liveness.ts";
@@ -219,17 +234,10 @@ import {
   validateNormalizedInboxTriageSuggestionRequest,
   type NormalizedInboxTriageSuggestionRequest,
 } from "../../shared/inbox-triage-suggestions.ts";
-import { readStoredReminderAnchor } from "../lib/follow-up-reminder-anchor.ts";
-import { readFollowUpReminderPreviews } from "../lib/follow-up-reminder-previews.ts";
-import { followUpReminderD1Store } from "../lib/follow-up-reminders-d1.ts";
 import {
   InlineImageMappingError,
   validateResolvedInlineImages,
 } from "../lib/inline-image-authority.ts";
-import {
-  processOneFollowUpReplyCompletion,
-  type FollowUpReplyQueueRepository,
-} from "../lib/follow-up-reminder-queue.ts";
 import {
   readRecipientSuggestions,
   recipientMemoryFolderEligible,
@@ -242,14 +250,6 @@ import {
   type RecipientMemoryOrigin,
 } from "../../shared/recipient-suggestions.ts";
 import { classifyDraftCreateReplay } from "../lib/draft-create-replay.ts";
-import {
-  readGlobalTodayBriefEvidence,
-  readGlobalTodayBriefMetadata,
-  readTodayBriefCandidates,
-  type GlobalTodayBriefEvidenceRequest,
-} from "../lib/today-brief-candidates.ts";
-import { readGlobalTodayMailboxSnapshot } from "../lib/global-today-mailbox-snapshot.ts";
-import type { FollowUpReminder } from "../../shared/follow-up-reminders.ts";
 import {
   validateNormalizedMailboxAttachmentListOptions,
   type NormalizedMailboxAttachmentListOptions,
@@ -278,8 +278,12 @@ import {
   readMailboxCurrentSequence,
 } from "../lib/mailbox-change-feed.ts";
 import {
+  decodeMailboxChangeCursor,
+  encodeMailboxChangeCursor,
   validateNormalizedMailboxChangeQuery,
+  type MailboxFeed,
   type NormalizedMailboxChangeQuery,
+  type PresenceEntry,
 } from "../../shared/mailbox-change-feed.ts";
 import { createMailPeopleProjector } from "../lib/people/index.ts";
 import type {
@@ -334,16 +338,40 @@ class OutboundAttachmentIntegrityError extends Error {
 }
 
 /**
- * SQL expression to normalize email subjects by stripping common
- * reply/forward prefixes (Re:, Fwd:, FW:, AW:, WG:, Réf:, SV:).
- * Used for conversation grouping. Hardcoded to the `subject` column.
+ * One threaded list row: the conversation's latest message in the listed
+ * folder (`e`), its conversation summary (`c`) and the page entry (`page`).
+ * Participants and attachments come through idx_emails_conversation; the
+ * unary + drops the column's TEXT affinity so that expression index applies.
  */
-const NORMALIZED_SUBJECT_SQL = `LOWER(TRIM(
-	REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
-		LOWER(subject),
-		'aw: ', ''), 'wg: ', ''), 'réf: ', ''), 'sv: ', ''),
-		're: ', ''), 'fwd: ', ''), 'fw: ', '')
-))`;
+/** Who on the team last replied in the conversation, from its newest accepted send by a person. */
+function lastHandledSql(column: "actor_id" | "sent_at") {
+  return `(SELECT d.${column} FROM emails s JOIN outbound_deliveries d ON d.email_id = s.id
+	 WHERE COALESCE(s.thread_id, s.id) = +page.conversation_id AND d.status = 'sent' AND d.actor_kind = 'user'
+	 ORDER BY d.sent_at DESC LIMIT 1)`;
+}
+
+/** Conversations parked by a reply of ours this long without an answer show in Follow Up. */
+const FOLLOW_UP_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
+
+const CONVERSATION_ROW_COLUMNS = `
+	e.id, e.subject, e.sender, e.sender_name, e.recipient, e.date,
+	e.read, e.starred, e.thread_id, e.folder_id,
+	e.snooze_source_folder_id, e.snoozed_until,
+	page.conversation_id, e.in_reply_to, e.email_references,
+	${snippetSourceSql("e")} AS snippet,
+	c.message_count AS thread_count, c.unread_count AS thread_unread_count,
+	c.category, c.ai_label,
+	(SELECT GROUP_CONCAT(DISTINCT p.sender) FROM emails p
+	 WHERE COALESCE(p.thread_id, p.id) = +page.conversation_id AND p.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}') AS participants,
+	(SELECT GROUP_CONCAT(DISTINCT ${senderDisplaySql("p")}) FROM emails p
+	 WHERE COALESCE(p.thread_id, p.id) = +page.conversation_id AND p.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}') AS participant_names,
+	EXISTS(SELECT 1 FROM emails p JOIN attachments a ON a.email_id = p.id
+	 WHERE COALESCE(p.thread_id, p.id) = +page.conversation_id AND p.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}') AS has_attachments,
+	(c.latest_folder_id NOT IN ('${Folders.SENT}', '${Folders.DRAFT}') AND c.read_count > 0) AS needs_reply,
+	EXISTS(SELECT 1 FROM conversation_folders d
+	 WHERE d.conversation_id = page.conversation_id AND d.folder_id = '${Folders.DRAFT}') AS has_draft,
+	${lastHandledSql("actor_id")} AS last_handled_by,
+	${lastHandledSql("sent_at")} AS last_handled_at`;
 
 const ALLOWED_SORT_COLUMNS = [
   "id",
@@ -354,6 +382,18 @@ const ALLOWED_SORT_COLUMNS = [
   "read",
   "starred",
 ] as const;
+
+function laterStatus(status: SnoozeMutationResult["status"]): LaterMutationStatus {
+  if (status === "snoozed") return "later";
+  if (status === "unsnoozed") return "cleared";
+  return status;
+}
+
+/** How soon the alarm re-runs after a lane failed. */
+const ALARM_LANE_RETRY_MS = 10_000;
+
+/** A presence heartbeat holds for this long; the client beats with each feed call. */
+const PRESENCE_TTL_MS = 45_000;
 
 const SEMANTIC_SCHEDULER_MAILBOX_KEY = "semantic:index:mailbox";
 const SEMANTIC_SCHEDULER_FAILURES_KEY = "semantic:index:failures";
@@ -388,6 +428,7 @@ const SORT_COLUMN_MAP = {
 
 interface GetEmailsOptions {
   folder?: string;
+  category?: MailCategory;
   label_id?: string;
   thread_id?: string;
   page?: number;
@@ -415,7 +456,6 @@ interface EmailData {
   raw_headers?: string | null;
   recipient_memory_origin?: RecipientMemoryOrigin | null;
   snooze_wake_thread_id?: string | null;
-  follow_up_reply_mailbox_address?: string | null;
   automation_trigger?: "live_inbound";
   push_notification?: PushPayload;
 }
@@ -650,6 +690,8 @@ export class MailboxDO extends DurableObject<Env> {
   declare __DURABLE_OBJECT_BRAND: never;
   db: ReturnType<typeof drizzle>;
   #semanticPreparation: Promise<SemanticIndexReadiness> | null = null;
+  /** Who has which conversation open, kept in memory: it is only true for the next heartbeat. */
+  #presence = new Map<string, PresenceEntry & { until: number }>();
 
   constructor(state: DurableObjectState, env: Env) {
     super(state, env);
@@ -849,40 +891,30 @@ export class MailboxDO extends DurableObject<Env> {
     return folder && !isInternalFolderId(folder.id) ? folder.id : null;
   }
 
-  async getThreadedEmails(options: GetEmailsOptions = {}) {
+  async getThreadedEmails(
+    options: GetEmailsOptions = {},
+  ): Promise<ConversationListRow[] | Awaited<ReturnType<MailboxDO["getEmails"]>>> {
     await this.#selfHealSnoozes();
-    const { folder, label_id, page = 1, limit: rawLimit = 25 } = options;
+    const { folder, label_id, category, page = 1, limit: rawLimit = 25 } = options;
     const limit = Math.min(Math.max(rawLimit, 1), 100);
 
-    if (!folder) {
-      // Fallback to regular getEmails if no folder specified
-      return this.getEmails(options);
-    }
+    if (!folder) return this.getEmails(options);
     await this.#selfHealCleanupAlarm();
     const visibleFolderId = this.#visibleFolderId(folder);
     if (!visibleFolderId) return [];
 
     const offset = (page - 1) * limit;
 
-    // Thread grouping strategy:
-    // For DRAFT folder: group by in_reply_to (the email being replied to).
-    //   This ensures reply-drafts to different emails stay separate, even if
-    //   they share a thread_id or subject. New drafts (no in_reply_to) each
-    //   get their own group via their unique id.
-    // For other folders:
-    //   1. Primary: group by thread_id (from email threading headers)
-    //   2. Fallback: group by normalized subject (strips Re:/Fwd:/FW: prefixes)
-    //      for legacy emails that lack threading headers (thread_id IS NULL).
-    const isDraftFolder = visibleFolderId === Folders.DRAFT;
-
-    if (isDraftFolder) {
+    // Drafts group by the message they answer, so two reply drafts in one
+    // conversation stay two rows; a new draft is its own group.
+    if (visibleFolderId === Folders.DRAFT) {
       const result = this.ctx.storage.sql.exec(
         `WITH
 				folder_emails AS (
 					SELECT *,
 						COALESCE(in_reply_to, id) as draft_group_key
 					FROM emails
-					WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
+					WHERE folder_id = ?1
 						AND (?4 IS NULL OR EXISTS (
 							SELECT 1 FROM email_labels el
 							WHERE el.email_id = emails.id AND el.label_id = ?4
@@ -942,107 +974,111 @@ export class MailboxDO extends DurableObject<Env> {
       }));
     }
 
-    // Non-draft folders: full threading logic
-    const result = this.ctx.storage.sql.exec(
-      `WITH
-			folder_emails AS (
-				SELECT *,
-					COALESCE(thread_id, id) as raw_thread_id,
-					${NORMALIZED_SUBJECT_SQL} as normalized_subject
-				FROM emails
-				WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
-					AND (?4 IS NULL OR EXISTS (
-						SELECT 1 FROM email_labels el
-						WHERE el.email_id = emails.id AND el.label_id = ?4
-					))
-			),
-			thread_to_conversation AS (
-				SELECT
-					raw_thread_id,
-					normalized_subject,
-					${CONVERSATION_ID_SQL} as conversation_id
-				FROM folder_emails
-				GROUP BY raw_thread_id, normalized_subject, thread_id
-			),
-			all_emails_with_conversation AS (
-				SELECT
-					e.*,
-					COALESCE(tc.conversation_id, COALESCE(e.thread_id, e.id)) as conversation_id
-				FROM emails e
-				LEFT JOIN thread_to_conversation tc
-					ON COALESCE(e.thread_id, e.id) = tc.raw_thread_id
-				WHERE e.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}'
-			),
-			conversation_stats AS (
-				SELECT
-					conversation_id,
-					COUNT(*) as thread_count,
-					SUM(CASE WHEN read = 0 THEN 1 ELSE 0 END) as thread_unread_count,
-					SUM(CASE WHEN read = 1 THEN 1 ELSE 0 END) as thread_read_count,
-					GROUP_CONCAT(DISTINCT sender) as participants,
-					GROUP_CONCAT(DISTINCT ${SENDER_DISPLAY_SQL}) as participant_names,
-					SUM(CASE WHEN EXISTS(
-						SELECT 1 FROM attachments a
-						WHERE a.email_id = all_emails_with_conversation.id
-					) THEN 1 ELSE 0 END) as attachment_count,
-					SUM(CASE WHEN folder_id = (SELECT id FROM folders WHERE name = 'draft' LIMIT 1) THEN 1 ELSE 0 END) as has_draft
-				FROM all_emails_with_conversation
-				WHERE conversation_id IN (
-					SELECT DISTINCT conversation_id FROM all_emails_with_conversation
-					WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
-				)
-				GROUP BY conversation_id
-			),
-			latest_message_per_conversation AS (
-				SELECT
-					conversation_id,
-					folder_id,
-					ROW_NUMBER() OVER (PARTITION BY conversation_id ORDER BY date DESC, id DESC) as rn
-				FROM all_emails_with_conversation
-			),
-			latest_in_folder AS (
-				SELECT
-					fe.*,
-					COALESCE(tc.conversation_id, fe.raw_thread_id) as conversation_id,
-					ROW_NUMBER() OVER (
-						PARTITION BY COALESCE(tc.conversation_id, fe.raw_thread_id)
-						ORDER BY fe.date DESC, fe.id DESC
-					) as rn
-				FROM folder_emails fe
-				LEFT JOIN thread_to_conversation tc
-					ON fe.raw_thread_id = tc.raw_thread_id
-			)
-			SELECT
-				lif.id, lif.subject, lif.sender, lif.sender_name, lif.recipient, lif.date,
-				lif.read, lif.starred, lif.thread_id, lif.folder_id,
-				lif.snooze_source_folder_id, lif.snoozed_until,
-				lif.conversation_id,
-				lif.in_reply_to, lif.email_references,
-				${snippetSourceSql("lif")} as snippet,
-				cs.thread_count, cs.thread_unread_count, cs.participants,
-				cs.participant_names,
-				CASE WHEN cs.attachment_count > 0 THEN 1 ELSE 0 END as has_attachments,
-				CASE WHEN lmc.folder_id != (SELECT id FROM folders WHERE name = 'sent' LIMIT 1)
-					AND lmc.folder_id != (SELECT id FROM folders WHERE name = 'draft' LIMIT 1)
-					AND cs.thread_read_count > 0
-					THEN 1 ELSE 0 END as needs_reply,
-				CASE WHEN cs.has_draft > 0 THEN 1 ELSE 0 END as has_draft
-			FROM latest_in_folder lif
-			JOIN conversation_stats cs ON lif.conversation_id = cs.conversation_id
-			LEFT JOIN latest_message_per_conversation lmc
-				ON lmc.conversation_id = lif.conversation_id AND lmc.rn = 1
-			WHERE lif.rn = 1
-			ORDER BY lif.date DESC, lif.conversation_id ASC, lif.id ASC
-			LIMIT ?2 OFFSET ?3`,
-      visibleFolderId,
-      limit,
-      offset,
-      label_id ?? null,
-    );
+    const page_ = label_id
+      ? `SELECT COALESCE(e.thread_id, e.id) AS conversation_id,
+					MAX(COALESCE(e.date, '')) AS latest_at, e.id AS latest_email_id
+				FROM email_labels el
+				JOIN emails e ON e.id = el.email_id
+				WHERE el.label_id = ?4 AND e.folder_id = ?1
+					AND (?5 IS NULL OR e.category = ?5)
+				GROUP BY COALESCE(e.thread_id, e.id)
+				ORDER BY latest_at DESC, conversation_id ASC
+				LIMIT ?2 OFFSET ?3`
+      : `SELECT conversation_id, latest_at, latest_email_id
+				FROM conversation_folders
+				WHERE folder_id = ?1 ${category ? "AND category = ?5" : "AND ?5 IS NULL"}
+				ORDER BY latest_at DESC, conversation_id ASC
+				LIMIT ?2 OFFSET ?3`;
+    const rows = [
+      ...this.ctx.storage.sql.exec(
+        `WITH page AS MATERIALIZED (${page_})
+			SELECT ${CONVERSATION_ROW_COLUMNS}
+			FROM page
+			JOIN emails e ON e.id = page.latest_email_id
+			JOIN conversations c ON c.id = page.conversation_id
+			ORDER BY page.latest_at DESC, page.conversation_id ASC`,
+        visibleFolderId,
+        limit,
+        offset,
+        label_id ?? null,
+        category ?? null,
+      ),
+    ];
+    return this.#conversationRows(rows);
+  }
 
-    const rows = [...result];
+  /** One keyset page of this mailbox's Inbox for All Inboxes, newest first; `ties` admits rows at `at` after `after`. */
+  async getInboxPage(input: {
+    category: MailCategory | null;
+    at: string | null;
+    ties: boolean;
+    after: string;
+    limit: number;
+  }): Promise<ConversationListRow[]> {
+    await this.#selfHealSnoozes();
+    return this.#conversationRows([
+      ...this.ctx.storage.sql.exec(
+        `WITH page AS MATERIALIZED (
+				SELECT conversation_id, latest_at, latest_email_id FROM conversation_folders
+				WHERE folder_id = ?1 AND (?2 IS NULL OR category = ?2)
+				  AND (?3 IS NULL OR latest_at < ?3 OR (?4 = 1 AND latest_at = ?3 AND conversation_id > ?5))
+				ORDER BY latest_at DESC, conversation_id ASC LIMIT ?6)
+			SELECT ${CONVERSATION_ROW_COLUMNS}, page.latest_at
+			FROM page JOIN emails e ON e.id = page.latest_email_id JOIN conversations c ON c.id = page.conversation_id
+			ORDER BY page.latest_at DESC, page.conversation_id ASC`,
+        Folders.INBOX,
+        input.category,
+        input.at,
+        input.ties ? 1 : 0,
+        input.after,
+        Math.min(Math.max(input.limit, 1), 100),
+      ),
+    ]);
+  }
+
+  /** Conversations whose last message is ours, unanswered for three days, not archived, dismissed or put away for Later. */
+  async listFollowUp(limit = 100, now = Date.now()): Promise<ConversationListRow[]> {
+    return this.#conversationRows([
+      ...this.ctx.storage.sql.exec(
+        `WITH page AS MATERIALIZED (
+				SELECT c.id AS conversation_id, c.latest_at, c.latest_email_id FROM conversations c
+				WHERE c.latest_folder_id = ?1 AND c.latest_at < ?2
+				  AND (c.follow_up_dismissed_at IS NULL OR c.follow_up_dismissed_at < c.latest_at)
+				  AND NOT EXISTS (SELECT 1 FROM conversation_folders f WHERE f.conversation_id = c.id AND f.folder_id IN (?3, ?4, ?5))
+				  AND NOT EXISTS (SELECT 1 FROM later l WHERE l.conversation_id = c.id)
+				ORDER BY c.latest_at DESC LIMIT ?6)
+			SELECT ${CONVERSATION_ROW_COLUMNS}, page.latest_at
+			FROM page JOIN emails e ON e.id = page.latest_email_id JOIN conversations c ON c.id = page.conversation_id
+			ORDER BY page.latest_at DESC`,
+        Folders.SENT,
+        new Date(now - FOLLOW_UP_AFTER_MS).toISOString(),
+        Folders.ARCHIVE,
+        Folders.TRASH,
+        Folders.SPAM,
+        Math.min(Math.max(limit, 1), 200),
+      ),
+    ]);
+  }
+
+  /** Take a conversation off Follow Up until we write in it again. */
+  async dismissFollowUp(conversationId: string) {
+    return (
+      [
+        ...this.ctx.storage.sql.exec(
+          "UPDATE conversations SET follow_up_dismissed_at = ?2 WHERE id = ?1 RETURNING id",
+          conversationId,
+          new Date().toISOString(),
+        ),
+      ].length > 0
+    );
+  }
+
+  /** Shape threaded list rows: booleans, snippet, labels and who handled the conversation last. */
+  #conversationRows(
+    rows: Record<string, SqlStorageValue>[],
+  ): ConversationListRow[] {
     const labelsByEmail = this.#labelsForEmailIds(
-      rows.map((row: any) => String(row.id)),
+      rows.map((row) => String(row.id)),
     );
     return rows.map((row: any) => ({
       ...row,
@@ -1064,68 +1100,95 @@ export class MailboxDO extends DurableObject<Env> {
    * Count threaded conversations in a folder (for pagination).
    * Returns the number of conversation groups, not individual emails.
    */
-  async countThreadedEmails(folder: string, labelId?: string) {
+  async countThreadedEmails(
+    folder: string,
+    labelId?: string,
+    category?: MailCategory,
+  ) {
     await this.#selfHealSnoozes();
     const visibleFolderId = this.#visibleFolderId(folder);
     if (!visibleFolderId) return 0;
-    const isDraftFolder = visibleFolderId === Folders.DRAFT;
+    const count = (query: string, ...bindings: SqlStorageValue[]) =>
+      Number(
+        (
+          [...this.ctx.storage.sql.exec(query, ...bindings)][0] as
+            | { total: number }
+            | undefined
+        )?.total ?? 0,
+      );
 
-    if (isDraftFolder) {
-      const row = [
-        ...this.ctx.storage.sql.exec(
-          `SELECT COUNT(DISTINCT COALESCE(in_reply_to, id)) as total
-					 FROM emails
-					 WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
-						AND (?2 IS NULL OR EXISTS (
-							SELECT 1 FROM email_labels el
-							WHERE el.email_id = emails.id AND el.label_id = ?2
-						))`,
-          visibleFolderId,
-          labelId ?? null,
-        ),
-      ][0] as { total: number } | undefined;
-      return row?.total ?? 0;
-    }
-
-    const row = [
-      ...this.ctx.storage.sql.exec(
-        `WITH
-				folder_emails AS (
-					SELECT
-						COALESCE(thread_id, id) as raw_thread_id,
-						thread_id,
-					${NORMALIZED_SUBJECT_SQL} as normalized_subject
-					FROM emails
-					WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
-						AND (?2 IS NULL OR EXISTS (
-							SELECT 1 FROM email_labels el
-							WHERE el.email_id = emails.id AND el.label_id = ?2
-						))
-				),
-				thread_to_conversation AS (
-					SELECT
-						raw_thread_id,
-						${CONVERSATION_ID_SQL} as conversation_id
-					FROM folder_emails
-					GROUP BY raw_thread_id, normalized_subject, thread_id
-				)
-				SELECT COUNT(DISTINCT conversation_id) as total
-				FROM thread_to_conversation`,
+    if (visibleFolderId === Folders.DRAFT) {
+      return count(
+        `SELECT COUNT(DISTINCT COALESCE(in_reply_to, id)) as total
+				 FROM emails
+				 WHERE folder_id = ?1
+					AND (?2 IS NULL OR EXISTS (
+						SELECT 1 FROM email_labels el
+						WHERE el.email_id = emails.id AND el.label_id = ?2
+					))`,
         visibleFolderId,
         labelId ?? null,
-      ),
-    ][0] as { total: number } | undefined;
-    return row?.total ?? 0;
+      );
+    }
+    if (labelId) {
+      return count(
+        `SELECT COUNT(DISTINCT COALESCE(e.thread_id, e.id)) AS total
+				 FROM email_labels el JOIN emails e ON e.id = el.email_id
+				 WHERE el.label_id = ?2 AND e.folder_id = ?1
+					AND (?3 IS NULL OR e.category = ?3)`,
+        visibleFolderId,
+        labelId,
+        category ?? null,
+      );
+    }
+    return category
+      ? count(
+          `SELECT COUNT(*) AS total FROM conversation_folders WHERE folder_id = ?1 AND category = ?2`,
+          visibleFolderId,
+          category,
+        )
+      : count(
+          `SELECT COUNT(*) AS total FROM conversation_folders WHERE folder_id = ?1`,
+          visibleFolderId,
+        );
+  }
+
+  /** Conversations and unread conversations per tab of one folder. */
+  async getCategoryCounts(folder: string) {
+    const visibleFolderId = this.#visibleFolderId(folder);
+    const counts = {
+      people: { conversations: 0, unread: 0 },
+      updates: { conversations: 0, unread: 0 },
+    };
+    if (!visibleFolderId) return counts;
+    for (const row of this.ctx.storage.sql.exec<{
+      category: MailCategory;
+      conversations: number;
+      unread: number;
+    }>(
+      `SELECT category, COUNT(*) AS conversations, SUM(unread_count > 0) AS unread
+			 FROM conversation_folders WHERE folder_id = ?1 GROUP BY category`,
+      visibleFolderId,
+    )) {
+      counts[row.category] = {
+        conversations: Number(row.conversations),
+        unread: Number(row.unread ?? 0),
+      };
+    }
+    return counts;
   }
 
   // ── Single email operations (Drizzle) ──────────────────────────
+  /** Whether the mailbox holds this delivery: stored, or acknowledged as a redelivery of a stored copy. */
   async hasEmail(id: string): Promise<boolean> {
-    return Boolean(
-      this.db
-        .select({ id: schema.emails.id })
-        .from(schema.emails)
-        .where(eq(schema.emails.id, id))
-        .get(),
+    return (
+      Boolean(
+        this.db
+          .select({ id: schema.emails.id })
+          .from(schema.emails)
+          .where(eq(schema.emails.id, id))
+          .get(),
+      ) || this.#isDuplicateDelivery(id)
     );
   }
 
@@ -1142,6 +1205,10 @@ export class MailboxDO extends DurableObject<Env> {
       .where(eq(schema.emailBodyObjects.email_id, emailId))
       .orderBy(asc(schema.emailBodyObjects.part_index))
       .all();
+  }
+
+  async getOwnSentWriting(userId: string) {
+    return readOwnSentWriting(this.ctx.storage.sql, userId);
   }
 
   async getEmail(id: string) {
@@ -1213,7 +1280,7 @@ export class MailboxDO extends DurableObject<Env> {
     const emailRows = [
       ...this.ctx.storage.sql.exec(
         `SELECT * FROM emails
-				 WHERE thread_id = ?1 AND folder_id <> ?2
+				 WHERE (thread_id = ?1 OR (id = ?1 AND thread_id IS NULL)) AND folder_id <> ?2
 				 ORDER BY date ASC`,
         threadId,
         InternalFolders.RETIRED_OUTBOUND,
@@ -1598,12 +1665,24 @@ export class MailboxDO extends DurableObject<Env> {
     const terminalAuthority = exactArchive ? authority : exactDirect ? directAuthority : null;
     if (
       !terminalAuthority ||
-      liveEmail?.origin !== RecipientMemoryOrigins.LIVE_INBOUND ||
+      (liveEmail?.origin !== RecipientMemoryOrigins.LIVE_INBOUND &&
+        !this.#isDuplicateDelivery(input.ingressId)) ||
       tombstone
     ) {
       return null;
     }
     return { generation: terminalAuthority.generation };
+  }
+
+  #isDuplicateDelivery(ingressId: string): boolean {
+    return (
+      [
+        ...this.ctx.storage.sql.exec(
+          "SELECT 1 FROM inbound_duplicate_deliveries WHERE ingress_id = ?",
+          ingressId,
+        ),
+      ].length > 0
+    );
   }
 
   async getDirectInboundDeletionAuthority(
@@ -1698,7 +1777,8 @@ export class MailboxDO extends DurableObject<Env> {
     const terminalAuthority = exactDirect ? authority : exactArchive ? archiveAuthority : null;
     if (
       !terminalAuthority ||
-      liveEmail?.origin !== RecipientMemoryOrigins.LIVE_INBOUND ||
+      (liveEmail?.origin !== RecipientMemoryOrigins.LIVE_INBOUND &&
+        !this.#isDuplicateDelivery(input.ingressId)) ||
       tombstone
     ) {
       return null;
@@ -2548,81 +2628,6 @@ export class MailboxDO extends DurableObject<Env> {
     );
   }
 
-  /** Resolve reminder identity from stored mail, never from client thread claims. */
-  async getFollowUpReminderAnchor(emailId: string) {
-    await this.#selfHealSnoozes();
-    return readStoredReminderAnchor(this.ctx.storage.sql, emailId);
-  }
-
-  /** Project one bounded page of display-only reminder context. */
-  async getFollowUpReminderPreviews(
-    baselineMessageIds: string[],
-    mailboxAddress: string,
-  ) {
-    await this.#selfHealSnoozes();
-    return readFollowUpReminderPreviews(
-      this.ctx.storage.sql,
-      mailboxAddress,
-      baselineMessageIds,
-    );
-  }
-
-  /**
-   * Read the global Today pulse without self-healing, queue work, alarms, or
-   * activity. Merely viewing the cross-Mailbox hub must never mutate mail.
-   */
-  async getGlobalTodaySnapshot(
-    mailboxAddress: string,
-    baselineMessageIds: string[],
-  ) {
-    return readGlobalTodayMailboxSnapshot(
-      this.ctx.storage.sql,
-      mailboxAddress,
-      baselineMessageIds,
-    );
-  }
-
-  /** Project bounded authoritative mail evidence for one actor's Today brief. */
-  async getTodayBriefCandidates(
-    mailboxAddress: string,
-    reminders: FollowUpReminder[],
-    boundaries: { now: string; tomorrowStart: string },
-  ) {
-    await this.#selfHealSnoozes();
-    return readTodayBriefCandidates(
-      this.ctx.storage.sql,
-      mailboxAddress,
-      reminders,
-      boundaries,
-    );
-  }
-
-  /** Mutation-free aggregate Today AI metadata. No mail body crosses this RPC. */
-  async getGlobalTodayBriefMetadata(
-    mailboxAddress: string,
-    reminders: FollowUpReminder[],
-    boundaries: { now: string; tomorrowStart: string },
-  ) {
-    return readGlobalTodayBriefMetadata(
-      this.ctx.storage.sql,
-      mailboxAddress,
-      reminders,
-      boundaries,
-    );
-  }
-
-  /** Mutation-free evidence for only globally selected compound Conversations. */
-  async getGlobalTodayBriefEvidence(
-    requests: GlobalTodayBriefEvidenceRequest[],
-  ) {
-    return readGlobalTodayBriefEvidence(this.ctx.storage.sql, requests);
-  }
-
-  /** Mutation-free sequence check for aggregate Today AI freshness gates. */
-  async getGlobalTodayBriefSequence() {
-    return readMailboxCurrentSequence(this.ctx.storage.sql);
-  }
-
   /** Advance the bounded local semantic projection and return truthful readiness. */
   async prepareSemanticIndex() {
     if (!this.#semanticPreparation) {
@@ -2846,8 +2851,8 @@ export class MailboxDO extends DurableObject<Env> {
     };
   }
 
-  /** Coordinate paid Today inference across every Worker isolate for this mailbox. */
-  async claimTodayBriefGeneration(
+  /** Coordinate paid brief inference across every Worker isolate for this mailbox. */
+  async #claimBriefGeneration(
     cacheKey: string,
     ownerUserId: string,
     claimToken: string,
@@ -2908,7 +2913,7 @@ export class MailboxDO extends DurableObject<Env> {
     return true;
   }
 
-  async releaseTodayBriefGeneration(
+  async #releaseBriefGeneration(
     cacheKey: string,
     ownerUserId: string,
     claimToken: string,
@@ -3066,24 +3071,7 @@ export class MailboxDO extends DurableObject<Env> {
     if (!folder || isInternalFolderId(folder.id)) return null;
     const rows = [
       ...this.ctx.storage.sql.exec(
-        `WITH
-			folder_emails AS (
-				SELECT id, thread_id,
-					COALESCE(thread_id, id) as raw_thread_id,
-					${NORMALIZED_SUBJECT_SQL} as normalized_subject
-				FROM emails
-				WHERE folder_id = ?1
-			),
-			thread_to_conversation AS (
-				SELECT raw_thread_id,
-					${CONVERSATION_ID_SQL} as conversation_id
-				FROM folder_emails
-				GROUP BY raw_thread_id, normalized_subject, thread_id
-			)
-			SELECT fe.id
-			FROM folder_emails fe
-			LEFT JOIN thread_to_conversation tc ON fe.raw_thread_id = tc.raw_thread_id
-			WHERE COALESCE(tc.conversation_id, fe.raw_thread_id) = ?2`,
+        `SELECT id FROM emails WHERE COALESCE(thread_id, id) = ?2 AND folder_id = ?1`,
         folder.id,
         conversationId,
       ),
@@ -3401,6 +3389,153 @@ export class MailboxDO extends DurableObject<Env> {
       normalizeSnoozeScope(input),
       actor,
     );
+  }
+
+  /**
+   * Put a conversation away until a time. Mail in a Later-able folder moves
+   * to the Later folder and comes back to the Inbox; a conversation with
+   * nothing to move (only sent mail) is kept as a reminder that turns due.
+   * With onlyIfNoReply, an inbound reply ends it.
+   */
+  async setLater(
+    input: unknown,
+    actor: ActivityActor = { kind: "system" },
+  ): Promise<{ status: LaterMutationStatus; affectedCount: number }> {
+    const request = normalizeLaterRequest(input);
+    let affectedCount = 0;
+    if (isSnoozeSourceFolder(request.folderId)) {
+      const snoozed = executeSnooze(
+        this.#snoozeRepository(),
+        {
+          scope: {
+            kind: "conversation",
+            conversationId: request.conversationId,
+            emailId: request.emailId,
+            folderId: request.folderId,
+          },
+          wakeAt: request.until,
+        },
+        actor,
+      );
+      if (snoozed.status !== "snoozed") {
+        return { status: laterStatus(snoozed.status), affectedCount: 0 };
+      }
+      affectedCount = snoozed.affectedCount;
+    } else {
+      const scope = this.#conversationScope(
+        request.conversationId,
+        request.folderId,
+      );
+      if (!scope?.emailIds.includes(request.emailId)) {
+        return { status: "not_found", affectedCount: 0 };
+      }
+    }
+    this.ctx.storage.sql.exec(
+      `INSERT INTO later (conversation_id, until, only_if_no_reply, state, set_by, set_at)
+			 VALUES (?1, ?2, ?3, 'waiting', ?4, ?5)
+			 ON CONFLICT(conversation_id) DO UPDATE SET until = excluded.until,
+				only_if_no_reply = excluded.only_if_no_reply, state = 'waiting',
+				set_by = excluded.set_by, set_at = excluded.set_at`,
+      request.conversationId,
+      request.until,
+      request.onlyIfNoReply ? 1 : 0,
+      actor.id ?? null,
+      new Date().toISOString(),
+    );
+    await this.#scheduleAlarmAt(Date.parse(request.until)).catch((error) =>
+      console.error("failed to schedule Later alarm", {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return { status: "later", affectedCount };
+  }
+
+  /** Bring a conversation back from Later now. */
+  async clearLater(
+    conversationId: string,
+    actor: ActivityActor = { kind: "system" },
+  ): Promise<{ status: LaterMutationStatus; affectedCount: number }> {
+    const removed = [
+      ...this.ctx.storage.sql.exec(
+        "DELETE FROM later WHERE conversation_id = ? RETURNING conversation_id",
+        conversationId,
+      ),
+    ].length;
+    const snoozed = [
+      ...this.ctx.storage.sql.exec<{ id: string }>(
+        `SELECT id FROM emails WHERE COALESCE(thread_id, id) = ?1 AND folder_id = ?2 LIMIT 1`,
+        conversationId,
+        Folders.SNOOZED,
+      ),
+    ][0];
+    if (!snoozed) {
+      return { status: removed ? "cleared" : "not_found", affectedCount: 0 };
+    }
+    const result = executeUnsnooze(
+      this.#snoozeRepository(),
+      {
+        kind: "conversation",
+        conversationId,
+        emailId: snoozed.id,
+        folderId: Folders.SNOOZED,
+      },
+      actor,
+    );
+    return { status: laterStatus(result.status), affectedCount: result.affectedCount };
+  }
+
+  /** This mailbox's Later: due first, then soonest. */
+  async listLater(mailboxId: string, limit = 100): Promise<LaterItem[]> {
+    await this.#selfHealSnoozes();
+    return [
+      ...this.ctx.storage.sql.exec<Record<string, SqlStorageValue>>(
+        `SELECT l.conversation_id, l.until, l.only_if_no_reply, l.state, l.set_by, l.set_at,
+					e.id AS latest_email_id, e.folder_id, e.subject, e.sender, e.sender_name, e.date,
+					${snippetSourceSql("e")} AS snippet
+				 FROM later l
+				 JOIN conversations c ON c.id = l.conversation_id
+				 JOIN emails e ON e.id = c.latest_email_id
+				 ORDER BY l.state = 'due' DESC, l.until ASC
+				 LIMIT ?1`,
+        Math.min(Math.max(limit, 1), 200),
+      ),
+    ].map((row) => ({
+      mailboxId,
+      conversationId: String(row.conversation_id),
+      latestEmailId: String(row.latest_email_id),
+      folderId: String(row.folder_id),
+      subject: (row.subject as string | null) ?? null,
+      sender: (row.sender as string | null) ?? null,
+      senderName: (row.sender_name as string | null) ?? null,
+      snippet: htmlToSnippet(String(row.snippet ?? ""), SNIPPET_LENGTH),
+      date: (row.date as string | null) ?? null,
+      until: String(row.until),
+      onlyIfNoReply: row.only_if_no_reply === 1,
+      state: row.state as LaterItem["state"],
+      setBy: (row.set_by as string | null) ?? null,
+      setAt: String(row.set_at),
+    }));
+  }
+
+  /** Bring the old per-user follow-up reminders of this mailbox into Later; one already answered is dropped. */
+  async importLegacyReminders(reminders: LegacyReminder[]) {
+    for (const reminder of reminders) {
+      this.ctx.storage.sql.exec(
+        `INSERT OR IGNORE INTO later (conversation_id, until, only_if_no_reply, state, set_by, set_at, legacy_reminder_id)
+				 SELECT ?1, ?2, 1, 'waiting', ?3, ?4, ?5
+				 WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?1)
+				   AND NOT EXISTS (
+				     SELECT 1 FROM emails WHERE COALESCE(thread_id, id) = ?1
+				       AND recipient_memory_origin = 'live_inbound' AND datetime(date) > datetime(?6))`,
+        reminder.conversationKey,
+        new Date(reminder.remindAt).toISOString(),
+        reminder.ownerUserId,
+        new Date(reminder.createdAt).toISOString(),
+        reminder.id,
+        new Date(reminder.baselineMessageDate).toISOString(),
+      );
+    }
+    await this.#processLater(Date.now());
   }
 
   #moveConversationInFolder(
@@ -5654,6 +5789,41 @@ export class MailboxDO extends DurableObject<Env> {
     );
   }
 
+  /** One mailbox's slice of the unified feed: changes since the cursor, fresh counts when anything moved, and who is here. */
+  async feed(
+    after: string | null,
+    viewer: Omit<PresenceEntry, "conversationId"> & { conversationId: string | null },
+    now = Date.now(),
+  ): Promise<MailboxFeed> {
+    const page = after
+      ? readMailboxChanges(this.ctx.storage.sql, validateNormalizedMailboxChangeQuery({ after: decodeMailboxChangeCursor(after), limit: 100 }))
+      : { changes: [], nextCursor: encodeMailboxChangeCursor(readMailboxCurrentSequence(this.ctx.storage.sql)) };
+    this.#presence.delete(viewer.userId);
+    if (viewer.conversationId) {
+      this.#presence.set(viewer.userId, { ...viewer, conversationId: viewer.conversationId, until: now + PRESENCE_TTL_MS });
+    }
+    const presence = [...this.#presence.values()]
+      .filter((entry) => entry.until > now || !this.#presence.delete(entry.userId))
+      .map(({ until: _until, ...entry }) => entry);
+    if (after && page.changes.length === 0) return { ...page, presence };
+    const outbox = [
+      ...this.ctx.storage.sql.exec<{ pending: number; failed: number }>(
+        `SELECT COALESCE(SUM(status IN ('queued', 'sending', 'retrying')), 0) AS pending,
+				COALESCE(SUM(status IN ('failed', 'bounced', 'unknown')), 0) AS failed
+				 FROM outbound_deliveries WHERE status IN ('queued', 'sending', 'retrying', 'failed', 'bounced', 'unknown')`,
+      ),
+    ][0]!;
+    return {
+      ...page,
+      counts: {
+        folders: await this.getFolders(),
+        inbox: await this.getCategoryCounts(Folders.INBOX),
+        outbox: { pending: Number(outbox.pending), failed: Number(outbox.failed) },
+      },
+      presence,
+    };
+  }
+
   async listMailboxChanges(options: NormalizedMailboxChangeQuery) {
     return readMailboxChanges(
       this.ctx.storage.sql,
@@ -6346,21 +6516,18 @@ export class MailboxDO extends DurableObject<Env> {
 
   async getFolders() {
     await this.#selfHealSnoozes();
-    const result = this.db
-      .select({
-        id: schema.folders.id,
-        name: schema.folders.name,
-        unreadCount:
-          sql<number>`COALESCE(SUM(CASE WHEN ${schema.emails.read} = 0 THEN 1 ELSE 0 END), 0)`.mapWith(
-            Number,
-          ),
-      })
-      .from(schema.folders)
-      .leftJoin(schema.emails, eq(schema.emails.folder_id, schema.folders.id))
-      .where(sql`${schema.folders.id} <> ${InternalFolders.RETIRED_OUTBOUND}`)
-      .groupBy(schema.folders.id, schema.folders.name)
-      .all();
-    return result;
+    return [
+      ...this.ctx.storage.sql.exec<{
+        id: string;
+        name: string;
+        unreadCount: number;
+      }>(
+        `SELECT f.id, f.name,
+					(SELECT COUNT(*) FROM emails e WHERE e.folder_id = f.id AND e.read = 0) AS unreadCount
+				 FROM folders f WHERE f.id <> ?1 ORDER BY f.id`,
+        InternalFolders.RETIRED_OUTBOUND,
+      ),
+    ].map((row) => ({ ...row, unreadCount: Number(row.unreadCount) }));
   }
 
   async listLabels() {
@@ -7266,6 +7433,29 @@ export class MailboxDO extends DurableObject<Env> {
     );
   }
 
+  /** The stored inbound or imported copy of the same message from the same sender, if any. */
+  #storedCopyOfMessage(email: EmailData) {
+    if (!email.message_id) return null;
+    return (
+      this.db
+        .select({ id: schema.emails.id, folder: schema.emails.folder_id })
+        .from(schema.emails)
+        .where(
+          and(
+            eq(schema.emails.message_id, email.message_id),
+            eq(schema.emails.sender, email.sender),
+            inArray(schema.emails.recipient_memory_origin, [
+              RecipientMemoryOrigins.LIVE_INBOUND,
+              RecipientMemoryOrigins.ADMIN_IMPORT,
+            ]),
+            ne(schema.emails.id, email.id),
+          ),
+        )
+        .limit(1)
+        .get() ?? null
+    );
+  }
+
   async createEmail(
     folder: string,
     email: EmailData,
@@ -7575,6 +7765,8 @@ export class MailboxDO extends DurableObject<Env> {
               "Import promotion commitment is not live and sealed",
             );
           }
+          const original = this.#storedCopyOfMessage(email);
+          if (original) return { status: "duplicate", folder: original.folder };
           for (
             let offset = 0;
             offset < intent.object_count;
@@ -7813,6 +8005,25 @@ export class MailboxDO extends DurableObject<Env> {
             !inboundProjection.allowTerminalRecovery
           )
             return finishInboundProjection("terminal");
+
+          // A redelivery of mail this mailbox already holds is acknowledged,
+          // not stored: its delivery is sealed and pointed at the stored copy.
+          const original = this.#storedCopyOfMessage(email);
+          if (original) {
+            const duplicateResult = finishInboundProjection("duplicate");
+            if (duplicateResult.status === "cleanup_conflict") {
+              return duplicateResult;
+            }
+            sealInboundAuthority();
+            this.ctx.storage.sql.exec(
+              `INSERT OR IGNORE INTO inbound_duplicate_deliveries (ingress_id, email_id, received_at)
+							 VALUES (?, ?, ?)`,
+              email.id,
+              original.id,
+              email.date,
+            );
+            return duplicateResult;
+          }
         }
         let storedProjectionResult: InboundProjectionResult | undefined;
         if (inboundProjection) {
@@ -7944,22 +8155,13 @@ export class MailboxDO extends DurableObject<Env> {
         }
         if (
           folderId === Folders.INBOX &&
-          email.follow_up_reply_mailbox_address
+          email.recipient_memory_origin === RecipientMemoryOrigins.LIVE_INBOUND
         ) {
-          this.db
-            .insert(schema.followUpReplyCompletionQueue)
-            .values({
-              inbound_message_id: email.id,
-              mailbox_address: email.follow_up_reply_mailbox_address,
-              conversation_key: email.thread_id?.trim() || email.id,
-              inbound_message_date: email.date,
-              attempts: 0,
-              next_attempt_at: Date.now(),
-              created_at: Date.now(),
-              last_error: null,
-            })
-            .onConflictDoNothing()
-            .run();
+          // A reply ends a "Later, only if nobody replies" reminder.
+          this.ctx.storage.sql.exec(
+            "DELETE FROM later WHERE conversation_id = ? AND only_if_no_reply = 1",
+            email.thread_id?.trim() || email.id,
+          );
         }
         if (actor) {
           this.#recordActivity(
@@ -8037,14 +8239,6 @@ export class MailboxDO extends DurableObject<Env> {
           }),
         );
       }
-    }
-    if (folderId === Folders.INBOX && email.follow_up_reply_mailbox_address) {
-      await this.#scheduleAlarmAt(Date.now() + 100).catch((error) =>
-        console.error("failed to schedule follow-up reply completion", {
-          inboundMessageId: email.id,
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
     }
     return result;
   }
@@ -8203,6 +8397,31 @@ export class MailboxDO extends DurableObject<Env> {
    * represented thread. Failure states rank ahead of routine sent history so
    * an older bounce cannot disappear behind the thread's latest row.
    */
+  /** What went wrong with a sent message, for Fix and resend; null when it was delivered or is still on its way. */
+  async getDeliveryFailure(emailId: string): Promise<DeliveryFailure | null> {
+    const row = this.db
+      .select({ id: schema.outboundDeliveries.id })
+      .from(schema.outboundDeliveries)
+      .where(eq(schema.outboundDeliveries.email_id, emailId))
+      .get();
+    const delivery = row && this.#outboxService().get(row.id);
+    if (!delivery || !(delivery.status === "bounced" || delivery.status === "failed" || delivery.status === "unknown")) return null;
+    const email = [
+      ...this.ctx.storage.sql.exec<{ recipient: string | null; cc: string | null; bcc: string | null }>(
+        "SELECT recipient, cc, bcc FROM emails WHERE id = ?",
+        emailId,
+      ),
+    ][0];
+    return {
+      deliveryId: delivery.id,
+      emailId,
+      status: delivery.status,
+      recipients: [email?.recipient, email?.cc, email?.bcc].flatMap((field) => (field ? parseRecipientText(field) : [])),
+      ...explainDeliveryFailure(delivery),
+      failedAt: delivery.failedAt ?? delivery.unknownAt ?? null,
+    };
+  }
+
   async listOutboundDeliveryHighlights(
     emailIds: string[],
     threadIds: string[],
@@ -9806,16 +10025,7 @@ export class MailboxDO extends DurableObject<Env> {
         Folders.SNOOZED,
       ),
     ] as Array<{ id: string; sourceFolderId: string | null; wakeAt: string }>;
-    const visibleFolders = new Set(
-      this.db
-        .select({ id: schema.folders.id })
-        .from(schema.folders)
-        .all()
-        .map((folder) => folder.id),
-    );
-    const plan = planDueSnoozeWake(rows, now, (folderId) =>
-      visibleFolders.has(folderId),
-    );
+    const plan = planDueSnoozeWake(rows, now);
     if (plan.wake.length > 0) {
       const occurredAt = new Date(now).toISOString();
       this.ctx.storage.transactionSync(() => {
@@ -9922,105 +10132,64 @@ export class MailboxDO extends DurableObject<Env> {
     );
   }
 
-  async #processFollowUpReplyCompletionQueue(
-    now: number,
-  ): Promise<number | null> {
-    const repository: FollowUpReplyQueueRepository = {
-      nextDue: async (dueAt) => {
-        const row = this.db
-          .select()
-          .from(schema.followUpReplyCompletionQueue)
-          .where(
-            lte(schema.followUpReplyCompletionQueue.next_attempt_at, dueAt),
-          )
-          .orderBy(
-            asc(schema.followUpReplyCompletionQueue.next_attempt_at),
-            asc(schema.followUpReplyCompletionQueue.inbound_message_id),
-          )
-          .limit(1)
-          .get();
-        return row
-          ? {
-              inboundMessageId: row.inbound_message_id,
-              mailboxAddress: row.mailbox_address,
-              conversationKey: row.conversation_key,
-              inboundMessageDate: row.inbound_message_date,
-              attempts: row.attempts,
-            }
-          : null;
-      },
-      remove: async (inboundMessageId) => {
-        this.db
-          .delete(schema.followUpReplyCompletionQueue)
-          .where(
-            eq(
-              schema.followUpReplyCompletionQueue.inbound_message_id,
-              inboundMessageId,
-            ),
-          )
-          .run();
-      },
-      retry: async (input) => {
-        this.db
-          .update(schema.followUpReplyCompletionQueue)
-          .set({
-            attempts: input.attempts,
-            next_attempt_at: input.nextAttemptAt,
-            last_error: input.lastError,
-          })
-          .where(
-            eq(
-              schema.followUpReplyCompletionQueue.inbound_message_id,
-              input.inboundMessageId,
-            ),
-          )
-          .run();
-      },
-      nextAttemptAt: async () =>
-        this.db
-          .select({
-            nextAttemptAt: schema.followUpReplyCompletionQueue.next_attempt_at,
-          })
-          .from(schema.followUpReplyCompletionQueue)
-          .orderBy(
-            asc(schema.followUpReplyCompletionQueue.next_attempt_at),
-            asc(schema.followUpReplyCompletionQueue.inbound_message_id),
-          )
-          .limit(1)
-          .get()?.nextAttemptAt ?? null,
-    };
-    return processOneFollowUpReplyCompletion({
-      repository,
-      now,
-      complete: (item) =>
-        followUpReminderD1Store(this.env).completeForInboundReply({
-          mailboxAddress: item.mailboxAddress,
-          conversationKey: item.conversationKey,
-          inboundMessageId: item.inboundMessageId,
-          inboundMessageDate: item.inboundMessageDate,
-          occurredAt: Date.now(),
-        }),
-    });
-  }
-
-  async #selfHealSnoozes(now = Date.now()) {
+  /**
+   * Later: wake snoozed mail that is due or answered, and settle Later rows
+   * whose time has come. Runs from the alarm and from every read, so a missed
+   * alarm never hides mail.
+   */
+  async #processLater(now = Date.now()) {
     const replyWakePending = this.#processReplyWakeBatch();
     const nextDueAt = this.#processDueSnoozeBatch(now);
-    const nextFollowUpAt = await this.#processFollowUpReplyCompletionQueue(now);
+    const nextLaterAt = this.#processDueLater(now);
     const next = earliestMailboxAlarm([
       replyWakePending ? now + 100 : null,
       nextDueAt,
-      nextFollowUpAt,
+      nextLaterAt,
     ]);
-    if (next !== null) {
-      await finalizeCommittedSnooze({
-        ensureAlarm: () => this.#scheduleAlarmAt(Math.max(now, next)),
-        logFailure: (error) =>
-          console.error("failed to re-arm Snooze during read self-heal", {
-            error: error instanceof Error ? error.message : String(error),
-          }),
-      });
-    }
+    if (next !== null) await this.#scheduleAlarmAt(Math.max(now, next));
+  }
+
+  async #selfHealSnoozes(now = Date.now()) {
+    await this.#processLater(now).catch((error) =>
+      console.error("failed to settle Later during read self-heal", {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
+
+  /**
+   * A due Later row whose conversation is back in the Inbox is done. One with
+   * nothing to bring back (a sent conversation) stays in Later as due until
+   * the person acts on it.
+   */
+  #processDueLater(now: number): number | null {
+    const nowIso = new Date(now).toISOString();
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        `DELETE FROM later
+				 WHERE until <= ?1 AND EXISTS (
+					SELECT 1 FROM conversation_folders cf
+					WHERE cf.conversation_id = later.conversation_id AND cf.folder_id = ?2
+				 )`,
+        nowIso,
+        Folders.INBOX,
+      );
+      this.ctx.storage.sql.exec(
+        `UPDATE later SET state = 'due' WHERE state = 'waiting' AND until <= ?1
+				 AND NOT EXISTS (
+					SELECT 1 FROM conversation_folders cf
+					WHERE cf.conversation_id = later.conversation_id AND cf.folder_id = ?2
+				 )`,
+        nowIso,
+        Folders.SNOOZED,
+      );
+    });
+    const next = [
+      ...this.ctx.storage.sql.exec<{ until: string }>(
+        "SELECT until FROM later WHERE state = 'waiting' ORDER BY until LIMIT 1",
+      ),
+    ][0];
+    return next ? Date.parse(next.until) : null;
   }
 
   async #selfHealCleanupAlarm(now = Date.now()) {
@@ -10288,7 +10457,7 @@ export class MailboxDO extends DurableObject<Env> {
     claimToken: string,
     expiresAt: number,
   ) {
-    return this.claimTodayBriefGeneration(
+    return this.#claimBriefGeneration(
       cacheKey,
       ownerUserId,
       claimToken,
@@ -10301,7 +10470,7 @@ export class MailboxDO extends DurableObject<Env> {
     ownerUserId: string,
     claimToken: string,
   ) {
-    return this.releaseTodayBriefGeneration(cacheKey, ownerUserId, claimToken);
+    return this.#releaseBriefGeneration(cacheKey, ownerUserId, claimToken);
   }
 
   async #consumeAcceptedSourceDraft(
@@ -13118,62 +13287,134 @@ export class MailboxDO extends DurableObject<Env> {
 	  return result;
 	}
 
-	  /** Enqueue the next recipient of the head job, persist progress, reschedule. */
+  /**
+   * Every lane runs on every pass. A lane that throws is logged and recorded
+   * in alarm_lane_failures, the other lanes still run, and the alarm re-arms
+   * so the failed lane is retried.
+   */
   async alarm(): Promise<void> {
     const alarmNow = Date.now();
-    await runOutboundAlarmLane({
-      process: () => this.#processOutboundAlarm(),
-      ensureAlarm: () => this.#ensureOutboundAlarm(),
-      logFailure: ({ stage, error }) =>
-        console.error("[outbound] alarm lane failed", {
-          operation: "outbound_alarm_lane",
-          stage,
+    const lanes: Array<[string, () => Promise<unknown> | unknown]> = [
+      [
+        "outbound",
+        () =>
+          runOutboundAlarmLane({
+            process: () => this.#processOutboundAlarm(),
+            ensureAlarm: () => this.#ensureOutboundAlarm(),
+            logFailure: ({ stage, error }) =>
+              console.error("[outbound] alarm lane failed", {
+                operation: "outbound_alarm_lane",
+                stage,
+                status: "failure",
+                errorName: error instanceof Error ? error.name : "UnknownError",
+                retryDecision:
+                  stage === "rearm" ? "cloudflare_alarm_retry" : "durable_rearm",
+              }),
+          }),
+      ],
+      ["later", () => this.#processLater(alarmNow)],
+      ["import_promotion", () => this.#processImportPromotionIntents(alarmNow)],
+      [
+        "r2_deletion",
+        async () => {
+          const next = await this.#processR2DeletionOutbox(Date.now());
+          // Alarms are at-least-once with bounded automatic retries, so every
+          // handled pass schedules its own durable follow-up.
+          if (next !== null) {
+            await this.#scheduleAlarmAt(Math.max(Date.now() + 100, next));
+          }
+        },
+      ],
+      [
+        "semantic_index",
+        async () => {
+          const next = await this.#processSemanticIndexAlarm(alarmNow);
+          if (next !== null) await this.#scheduleAlarmAt(next);
+        },
+      ],
+      [
+        "automation_rules",
+        async () => {
+          const next = this.#processAutomationRulesAlarm();
+          if (next !== null) {
+            await this.#scheduleAlarmAt(Math.max(Date.now() + 100, next));
+          }
+        },
+      ],
+      ["push", () => this.#processPushAlarm()],
+      ["draft_save_cleanup", () => this.#processDraftSaveCleanupAlarm()],
+      [
+        "attachment_cleanup",
+        async () => {
+          const next = await this.#processAttachmentCleanup();
+          if (next !== null) {
+            await this.#scheduleAlarmAt(Math.max(Date.now() + 100, next));
+          }
+        },
+      ],
+      [
+        "bulk_maintenance",
+        async () => {
+          this.ctx.storage.transactionSync(() => {
+            this.#expireBulkPreparationsSync(alarmNow);
+            this.#pruneBulkTerminalSync(alarmNow);
+            this.#pruneBulkReservationsSync(alarmNow);
+          });
+          await this.#ensureBulkMaintenanceAlarm();
+          await this.#processBulkAdmissionPreparation();
+          await this.#processBulkAttachmentCleanup();
+        },
+      ],
+      ["bulk_send", () => this.#processBulkSendAlarm(alarmNow)],
+    ];
+    let failed = false;
+    for (const [lane, run] of lanes) {
+      try {
+        await run();
+        this.ctx.storage.sql.exec(
+          "DELETE FROM alarm_lane_failures WHERE lane = ?",
+          lane,
+        );
+      } catch (error) {
+        failed = true;
+        const message = error instanceof Error ? error.message : String(error);
+        console.error("[alarm] lane failed", {
+          operation: "alarm_lane",
+          lane,
           status: "failure",
           errorName: error instanceof Error ? error.name : "UnknownError",
-          retryDecision:
-            stage === "rearm" ? "cloudflare_alarm_retry" : "durable_rearm",
-        }),
-    });
-	try {
-		await this.#processImportPromotionIntents(alarmNow);
-	} catch (error) {
-		console.error("[import-promotion] alarm lane failed", {
-			operation: "import_promotion_alarm_lane",
-			status: "failure",
-			errorName: error instanceof Error ? error.name : "UnknownError",
-			retryDecision: "durable_rearm",
-		});
-		await this.#scheduleAlarmAt(Date.now() + 1_000);
-	}
-    const nextR2DeletionAt = await this.#processR2DeletionOutbox(Date.now());
-    if (nextR2DeletionAt !== null) {
-      // Durable Object alarms are at-least-once and automatic retries stop after
-      // six attempts, so every handled pass explicitly schedules durable follow-up.
-      // https://developers.cloudflare.com/durable-objects/api/alarms/
-      await this.#scheduleAlarmAt(Math.max(Date.now() + 100, nextR2DeletionAt));
-    }
-    this.ctx.storage.transactionSync(() => {
-      this.#expireBulkPreparationsSync(alarmNow);
-      this.#pruneBulkTerminalSync(alarmNow);
-      this.#pruneBulkReservationsSync(alarmNow);
-    });
-    await this.#ensureBulkMaintenanceAlarm();
-    await this.#processBulkAdmissionPreparation();
-    const nextSemanticAt = await this.#processSemanticIndexAlarm(alarmNow);
-    if (nextSemanticAt !== null) await this.#scheduleAlarmAt(nextSemanticAt);
-    try {
-      const nextAutomationAt = this.#processAutomationRulesAlarm();
-      if (nextAutomationAt !== null) {
-        await this.#scheduleAlarmAt(
-          Math.max(Date.now() + 100, nextAutomationAt),
-        );
+          error: message.slice(0, 500),
+          retryDecision: "durable_rearm",
+        });
+        const failures = this.ctx.storage.sql
+          .exec<{ failures: number }>(
+            `INSERT INTO alarm_lane_failures (lane, failures, last_error, first_failed_at, last_failed_at)
+					 VALUES (?1, 1, ?2, ?3, ?3)
+					 ON CONFLICT(lane) DO UPDATE SET failures = failures + 1,
+						last_error = excluded.last_error, last_failed_at = excluded.last_failed_at
+					 RETURNING failures`,
+            lane,
+            message.slice(0, 500),
+            new Date().toISOString(),
+          )
+          .one().failures;
+        if (failures === ALARM_LANE_ALERT_FAILURES) {
+          const mailboxId = this.ctx.id.name ?? this.ctx.id.toString();
+          await raiseAlert(
+            this.env,
+            "alarm_lane",
+            `${mailboxId}:${lane}`,
+            `The ${lane.replaceAll("_", " ")} timer of ${mailboxId} failed ${failures} times in a row: ${message.slice(0, 200)}`,
+          ).catch((alertError) =>
+            console.error("[admin-alerts] raise failed", { kind: "alarm_lane", lane, errorName: alertError instanceof Error ? alertError.name : "UnknownError" }),
+          );
+        }
       }
-    } catch (error) {
-      console.error("[automation-rules] alarm pass failed", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      throw error;
     }
+    if (failed) await this.#scheduleAlarmAt(Date.now() + ALARM_LANE_RETRY_MS);
+  }
+
+  async #processPushAlarm() {
     const pushVapid = vapidConfig(this.env);
     const nextPushAt = await processPushOutbox({
       storage: {
@@ -13184,6 +13425,11 @@ export class MailboxDO extends DurableObject<Env> {
       createToken: () => crypto.randomUUID(),
       canAccess: (userId, mailboxId) =>
         mailboxAccess(this.env).canAccessMailbox(userId, mailboxId),
+      shouldDeliver: pushDeliveryPreferences({
+        db: this.env.DB,
+        sql: this.ctx.storage.sql,
+        now: Date.now,
+      }),
       send: (subscription, payload, options) => {
         if (!pushVapid) {
           return Promise.resolve({
@@ -13201,23 +13447,14 @@ export class MailboxDO extends DurableObject<Env> {
       scheduleAlarmAt: (timestamp) => this.#scheduleAlarmAt(timestamp),
     });
     if (nextPushAt !== null) await this.#scheduleAlarmAt(nextPushAt);
-    const replyWakePending = this.#processReplyWakeBatch();
-    const nextSnoozeAt = this.#processDueSnoozeBatch(alarmNow);
-    const nextFollowUpAt =
-      await this.#processFollowUpReplyCompletionQueue(alarmNow);
-    const nextSnoozeAlarm = earliestMailboxAlarm([
-      replyWakePending ? alarmNow + 100 : null,
-      nextSnoozeAt,
-      nextFollowUpAt,
-    ]);
-    if (nextSnoozeAlarm !== null) {
-      await this.#scheduleAlarmAt(Math.max(alarmNow, nextSnoozeAlarm));
-    }
+  }
+
+  async #processDraftSaveCleanupAlarm() {
     const draftSaveNow = Date.now();
     const expiredDraftSaveClaims =
       this.#promoteExpiredDraftSaveClaimsToCleanup(draftSaveNow);
     if (expiredDraftSaveClaims.integrityFailures > 0) {
-	      console.error("[draft-save-cleanup] invalid plans are durably parked", {
+      console.error("[draft-save-cleanup] invalid plans are durably parked", {
         code: "draft_save_destination_plan_invalid",
         operationCount: expiredDraftSaveClaims.integrityFailures,
       });
@@ -13234,13 +13471,10 @@ export class MailboxDO extends DurableObject<Env> {
         Math.max(Date.now() + 100, nextDraftSaveAlarm),
       );
     }
-	    const nextAttachmentCleanupAt = await this.#processAttachmentCleanup();
-	    await this.#processBulkAttachmentCleanup();
-	    if (nextAttachmentCleanupAt !== null) {
-	      await this.#scheduleAlarmAt(
-			Math.max(Date.now() + 100, nextAttachmentCleanupAt),
-		  );
-	    }
+  }
+
+  /** Enqueue the next recipient of the head job, persist progress, reschedule. */
+  async #processBulkSendAlarm(alarmNow: number): Promise<void> {
     let queue: string[];
     try {
       queue = (await this.ctx.storage.get<string[]>(BULK_QUEUE_KEY)) ?? [];
@@ -14295,6 +14529,27 @@ export class MailboxDO extends DurableObject<Env> {
   // Per-device capabilities for this mailbox. Live inbound writes snapshot their
   // opaque IDs into the durable outbox; alarm dispatch rechecks actor access and
   // the current capability generation before using any endpoint or key material.
+
+  /** Push one admin alert to one person's devices registered on this mailbox. */
+  async pushAlert(userId: string, mailboxId: string, alert: { id: string; title: string; body: string }) {
+    const emailId = `${ALERT_PUSH_PREFIX}${alert.id}`;
+    const brand = resolveBrand(this.env.BRAND);
+    enqueuePushNotification(this.ctx.storage.sql, {
+      emailId,
+      mailboxId,
+      targetUserId: userId,
+      now: new Date().toISOString(),
+      payload: {
+        title: alert.title.slice(0, 120),
+        body: alert.body.slice(0, 400),
+        icon: brand.pwaIcon192,
+        badge: brand.notificationBadge,
+        clickUrl: ALERT_PUSH_CLICK_URL,
+        data: { emailId, mailboxId },
+      },
+    });
+    await this.#scheduleAlarmAt(Date.now() + 100);
+  }
 
   async upsertPushSubscription(input: {
     userId: string;

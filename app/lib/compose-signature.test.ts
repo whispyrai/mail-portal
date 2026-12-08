@@ -12,7 +12,7 @@ import {
 	planDelayedComposeSignature,
 	QUOTED_REPLY_ATTRIBUTE,
 	removeComposeSignatures,
-	replaceAiAuthoredContent,
+	replaceWithAiDraft,
 	renderComposeSignature,
 } from "./compose-signature.ts";
 
@@ -45,19 +45,13 @@ test("plain-text signatures normalize newlines and escape hostile markup", () =>
 	);
 });
 
-test("AI replacement preserves exactly one current signature and the complete forwarded block", () => {
-	const currentSignature =
-		'<div data-mail-signature="v1">Hesham<br>Wiser</div>';
-	const forwarded =
-		'<div data-mail-forwarded-message="v1"><p>Original</p><div><p>Nested quote</p></div></div>';
-	const current = `<p>Old authored text</p>${currentSignature}${currentSignature}${forwarded}`;
-	const ai =
-		'<p>AI replacement</p><div data-mail-signature="v1">Do not trust this</div>' +
-		'<div data-mail-forwarded-message="v1"><p>Do not trust this quote</p></div>';
-	assert.equal(
-		replaceAiAuthoredContent(current, ai),
-		`<p>AI replacement</p>${currentSignature}${forwarded}`,
-	);
+test("an AI draft replaces the written part and the signature, keeping the forwarded block", () => {
+	const signature = '<div data-mail-signature="v1">Hesham<br>Wiser</div>';
+	const forwarded = '<div data-mail-forwarded-message="v1"><p>Original</p></div>';
+	const current = `<p>Old authored text</p>${signature}${forwarded}`;
+	const draft = "<p>AI replacement</p><p>Hesham<br>Wiser</p>";
+	assert.equal(replaceWithAiDraft(current, draft), `${draft}${forwarded}`);
+	assert.equal(replaceWithAiDraft(`<p>Old</p>${signature}`, draft), draft);
 });
 
 test("manual insertion preserves authored and forwarded content and refuses a duplicate", () => {
@@ -227,14 +221,10 @@ test("a quoted reply is treated as the same untouchable tail as a forward", () =
 	);
 	assert.equal(hasAiAuthoredContent(`<p>&nbsp;</p>${quotedReply}`), false);
 
-	// ...and never lost when the model rewrites what the author did write.
-	const signature = renderComposeSignature("Hesham");
+	// ...and never lost when an AI draft replaces what the author did write.
 	assert.equal(
-		replaceAiAuthoredContent(
-			`<p>Old text</p>${signature}${quotedReply}`,
-			"<p>AI replacement</p>",
-		),
-		`<p>AI replacement</p>${signature}${quotedReply}`,
+		replaceWithAiDraft(`<p>Old text</p>${renderComposeSignature("Hesham")}${quotedReply}`, "<p>AI replacement</p>"),
+		`<p>AI replacement</p>${quotedReply}`,
 	);
 });
 

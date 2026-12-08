@@ -1,3 +1,4 @@
+import { costedCached, MARKDOWN } from "./ai/usage.ts";
 import {
 	SemanticAttachmentExtractionError,
 	semanticAttachmentText,
@@ -141,13 +142,27 @@ export function createSemanticRichDocumentConverter(
 }
 
 export function createWorkersAiSemanticRichDocumentConverter(
-	env: Pick<Env, "AI">,
+	env: Env,
+	mailboxId?: string,
 ): SemanticRichDocumentConverter {
-	return createSemanticRichDocumentConverter({
-		// The installed Workers types define the singular binding overload and the
-		// DOCX/PDF image controls used here. Cloudflare's binding has no AbortSignal,
-		// so the caller owns elapsed timeout and stale-lease fencing.
-		// https://developers.cloudflare.com/workers-ai/features/markdown-conversion/usage/binding/
-		convert: (document, options) => env.AI.toMarkdown(document, options),
-	});
+	return {
+		async convert(input) {
+			const document = { name: input.filename, blob: new Blob([input.bytes], { type: input.mimetype }) };
+			const options = requestOptions(input.format);
+			const digest = await crypto.subtle.digest("SHA-256", input.bytes);
+			const hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+			try {
+				return await costedCached(env, {
+					feature: "semantic_document_markdown", model: MARKDOWN, mailboxId,
+					key: [hash, document.name, document.blob.type, options ?? null],
+					inputTokens: 0, maxOutputTokens: 0,
+					run: () => env.AI.toMarkdown(document, options),
+					decode: (raw) => providerResult(raw, input),
+				});
+			} catch (error) {
+				if (error instanceof SemanticAttachmentExtractionError || error instanceof SemanticRichDocumentProviderError) throw error;
+				throw new SemanticRichDocumentProviderError("provider_error");
+			}
+		},
+	};
 }
