@@ -8,7 +8,7 @@ const search = read("../routes/search-results.tsx");
 
 const row = read("./EmailRow.tsx");
 const split = read("./MailboxSplitView.tsx");
-const keyboard = read("./MailKeyboardController.tsx");
+const keyboard = read("./MailShortcutGuide.tsx");
 const outbox = read("./OutboundDeliveryActions.tsx");
 const compose = read("./ComposeEmail.tsx");
 const attachments = read("./ComposeAttachments.tsx");

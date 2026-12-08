@@ -132,5 +132,7 @@ export async function snapshotState(snapshotDir, brand = "wiser") {
 	const account = accounts.find((entry) => /admin/i.test(JSON.stringify(entry))) ?? accounts[0];
 	if (!account) throw new Error("snapshot manifest names no account with a password");
 	const root = existsSync(join(dir, "v3")) ? dir : join(dir, readdirSync(dir)[0]);
+	// A deploy applies the D1 migrations added since the seed was cut; so does a restore.
+	await migrate(root);
 	return { dir: root, mailbox: account.mailbox ?? account.email, account: { email: account.email, password: account.password }, ids: {} };
 }

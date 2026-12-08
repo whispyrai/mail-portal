@@ -11,11 +11,8 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  getNonInlineAttachments,
-  htmlToPlainText,
-  toEmailListValue,
-} from "~/lib/utils";
+import { getNonInlineAttachments, toEmailListValue } from "~/lib/utils";
+import { htmlToPlainText } from "~/lib/html-to-plain-text";
 import { sendableRecipients } from "../../shared/recipient-addresses";
 import { useDiscardDraft } from "~/queries/emails";
 import {

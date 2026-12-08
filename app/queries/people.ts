@@ -11,10 +11,11 @@ import {
 	type MailPersonTimelineItem,
 	type MailPersonTimelineResponse,
 } from "../../shared/mail-people.ts";
-import api, {
+import {
+	peopleApi,
 	type MailPeopleListRequest,
 	type MailPersonTimelineRequest,
-} from "../services/api.ts";
+} from "../services/people-api.ts";
 import { queryKeys } from "./keys.ts";
 
 export type MailPeopleFilters = {
@@ -117,7 +118,7 @@ export function flattenMailPeoplePages(
 export function buildMailPeopleQueryOptions(
 	mailboxId: string,
 	filters: MailPeopleFilters,
-	request: MailPeopleRequest = api.listMailPeople,
+	request: MailPeopleRequest = peopleApi.listMailPeople,
 ) {
 	const initialPageParam: MailPeoplePageParam = {
 		cursor: null,
@@ -195,7 +196,7 @@ export function useMailPerson(
 		queryKey: personId
 			? queryKeys.people.detail(mailboxId, personId)
 			: ["people", mailboxId, "detail", "_disabled"],
-		queryFn: ({ signal }) => api.getMailPerson(mailboxId, personId!, { signal }),
+		queryFn: ({ signal }) => peopleApi.getMailPerson(mailboxId, personId!, { signal }),
 		enabled: Boolean(mailboxId && personId),
 		refetchInterval: (query) => detailRetryInterval(query.state.data),
 	});
@@ -254,7 +255,7 @@ export function flattenMailPersonTimelinePages(
 export function buildMailPersonTimelineQueryOptions(
 	mailboxId: string,
 	personId: string,
-	request: MailPersonTimelineRequestFn = api.listMailPersonTimeline,
+	request: MailPersonTimelineRequestFn = peopleApi.listMailPersonTimeline,
 ) {
 	const initialPageParam: MailPersonTimelinePageParam = {
 		cursor: null,

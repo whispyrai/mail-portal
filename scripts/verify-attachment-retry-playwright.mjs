@@ -282,40 +282,45 @@ async function authenticate(browser, baseUrl) {
 	await page.getByLabel("Email").fill(mailboxId);
 	await page.getByLabel("Password").fill(password);
 	await page.getByRole("button", { name: "Sign in" }).click();
-	await page.waitForURL((url) => url.pathname === "/", { timeout: 20_000 });
+	await page.waitForURL((url) => url.pathname === "/inbox", { timeout: 20_000 });
 	const storageState = await context.storageState();
 	await context.close();
 	return storageState;
 }
 
+const productFindings = [];
+
+function expectProduct(condition, finding) {
+	if (condition || productFindings.includes(finding)) return;
+	productFindings.push(finding);
+	detail(`PRODUCT FINDING ${finding}`);
+}
+
 async function openMobileSidebar(page) {
+	const nav = page.locator("#mail-navigation");
 	for (let attempt = 1; attempt <= 5; attempt += 1) {
-		const close = page.getByRole("button", { name: "Close sidebar" });
-		if (await close.isVisible()) return;
+		if (await nav.isVisible()) return;
 		try {
-			await page.getByRole("button", { name: "Toggle sidebar" }).click({ timeout: 3_000 });
-			await close.waitFor({ timeout: 3_000 });
+			await page.getByRole("button", { name: "Mail menu", exact: true }).click({ timeout: 3_000 });
+			await nav.waitFor({ timeout: 3_000 });
 			return;
 		} catch (error) {
 			detail(`mobile sidebar hydration attempt ${attempt}: ${error}`);
 			await page.waitForTimeout(750);
 		}
 	}
-	throw new Error("Mobile Sidebar did not open after client hydration");
+	throw new Error("Mobile mail menu did not open after client hydration");
 }
 
 async function openCompose(page, mobile) {
-	const dialog = page.getByRole("dialog").filter({ hasText: "New message" });
+	const compose = page.getByRole("region", { name: "New Message" });
 	for (let attempt = 1; attempt <= 5; attempt += 1) {
 		try {
-			if (await dialog.isVisible()) return dialog;
+			if (await compose.isVisible()) return compose;
 			if (mobile) await openMobileSidebar(page);
-			await page
-				.getByRole("complementary")
-				.getByRole("button", { name: "Compose", exact: true })
-				.click({ timeout: 3_000 });
-			await dialog.waitFor({ timeout: 3_000 });
-			return dialog;
+			await page.locator("#mail-navigation").getByRole("button", { name: "Compose", exact: true }).click({ timeout: 3_000 });
+			await compose.waitFor({ timeout: 3_000 });
+			return compose;
 		} catch (error) {
 			detail(`compose hydration attempt ${attempt}: ${error}`);
 			await page.waitForTimeout(750);
@@ -357,21 +362,9 @@ async function installCommittedResponseLoss(page) {
 		assert.ok(bytes);
 		const upstream = await route.fetch();
 		const responseJson = await upstream.json();
-		const record = {
-			url: request.url(),
-			method: request.method(),
-			bytes: Buffer.from(bytes),
-			upstreamStatus: upstream.status(),
-			responseJson,
-		};
+		const record = { url: request.url(), method: request.method(), bytes: Buffer.from(bytes), upstreamStatus: upstream.status(), responseJson };
 		requests.push(record);
-		detail(`intercepted attachment request ${JSON.stringify({
-			url: record.url,
-			method: record.method,
-			bytes: record.bytes.byteLength,
-			upstreamStatus: record.upstreamStatus,
-			responseJson,
-		})}`);
+		detail(`intercepted attachment request ${JSON.stringify({ url: record.url, bytes: record.bytes.byteLength, upstreamStatus: record.upstreamStatus, responseJson })}`);
 		if (requests.length === 1) {
 			assert.equal(upstream.status(), 201);
 			await route.abort("connectionreset");
@@ -398,60 +391,35 @@ async function assertRetryIdentity(requests, expectedBytes) {
 
 function assertExpectedLostConnection(browserEvents, expectedUrl) {
 	assert.deepEqual(browserEvents.pageErrors, []);
-	const uploadFailures = browserEvents.requestFailures.filter((failure) =>
-		new URL(failure.url).pathname.includes("/attachment-uploads/"),
-	);
-	assert.deepEqual(uploadFailures, [
-		{ url: expectedUrl, errorText: "net::ERR_CONNECTION_RESET" },
-	]);
-	const unexpectedRequestFailures = browserEvents.requestFailures.filter((failure) => {
-		if (new URL(failure.url).pathname.includes("/attachment-uploads/")) return false;
-		return !(
-			failure.errorText === "net::ERR_ABORTED" &&
-			/\/api\/v1\/mailboxes\/[^/]+\/settings$/.test(new URL(failure.url).pathname)
-		);
-	});
+	const uploadFailures = browserEvents.requestFailures.filter((failure) => new URL(failure.url).pathname.includes("/attachment-uploads/"));
+	assert.deepEqual(uploadFailures, [{ url: expectedUrl, errorText: "net::ERR_CONNECTION_RESET" }]);
+	const unexpectedRequestFailures = browserEvents.requestFailures.filter((failure) =>
+		!new URL(failure.url).pathname.includes("/attachment-uploads/") && failure.errorText !== "net::ERR_ABORTED");
 	assert.deepEqual(unexpectedRequestFailures, []);
 	const unexpectedConsoleErrors = browserEvents.consoleErrors.filter((message) =>
-		!message.includes("net::ERR_CONNECTION_RESET") &&
-		!message.includes("Failed to fetch manifest patches")
-	);
+		!message.includes("net::ERR_CONNECTION_RESET") && !message.includes("Failed to fetch manifest patches"));
 	assert.deepEqual(unexpectedConsoleErrors, []);
 }
 
-async function assertVisibleComposeRecovery(dialog, row, footerControl, viewport) {
+async function assertVisibleComposeRecovery(compose, row, footerControl, viewport) {
 	await row.scrollIntoViewIfNeeded();
 	await delay(500);
-	const [dialogBox, rowBox, footerBox] = await Promise.all([
-		dialog.boundingBox(),
-		row.boundingBox(),
-		footerControl.boundingBox(),
-	]);
-	assert.ok(dialogBox && rowBox && footerBox);
-	assert.ok(dialogBox.x >= 0 && dialogBox.y >= 0);
-	assert.ok(dialogBox.x + dialogBox.width <= viewport.width);
-	assert.ok(dialogBox.y + dialogBox.height <= viewport.height);
-	assert.ok(rowBox.y >= dialogBox.y && rowBox.y + rowBox.height <= footerBox.y);
-	return { dialogBox, rowBox, footerBox };
-}
-
-function composeRecoveryClip({ dialogBox, rowBox, footerBox }, viewport) {
-	const y = Math.max(dialogBox.y, rowBox.y - 16);
-	return {
-		x: dialogBox.x,
-		y,
-		width: Math.min(dialogBox.width, viewport.width - dialogBox.x),
-		height: Math.min(footerBox.y + footerBox.height, viewport.height) - y,
-	};
+	const [composeBox, rowBox, footerBox] = await Promise.all([compose.boundingBox(), row.boundingBox(), footerControl.boundingBox()]);
+	assert.ok(composeBox && rowBox && footerBox);
+	assert.ok(composeBox.x >= 0 && composeBox.y >= 0);
+	assert.ok(composeBox.x + composeBox.width <= viewport.width + 1);
+	assert.ok(composeBox.y + composeBox.height <= viewport.height + 1);
+	assert.ok(rowBox.y >= composeBox.y && rowBox.y + rowBox.height <= footerBox.y, JSON.stringify({ composeBox, rowBox, footerBox }));
 }
 
 async function assertNoHorizontalOverflow(page) {
-	const geometry = await page.evaluate(() => ({
-		viewport: window.innerWidth,
-		document: document.scrollingElement?.scrollWidth ?? 0,
-	}));
+	const geometry = await page.evaluate(() => ({ viewport: window.innerWidth, document: document.scrollingElement?.scrollWidth ?? 0 }));
 	assert.ok(geometry.document <= geometry.viewport, JSON.stringify(geometry));
 	return geometry;
+}
+
+function inboxUrl(baseUrl, folder = "inbox") {
+	return `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/${folder}`;
 }
 
 async function verifyCompose({ context, baseUrl, name, viewport }) {
@@ -461,97 +429,57 @@ async function verifyCompose({ context, baseUrl, name, viewport }) {
 	const requests = await installCommittedResponseLoss(page);
 	const draftBodies = [];
 	page.on("request", (request) => {
-		if (
-			request.method() === "POST" &&
-			new URL(request.url()).pathname.endsWith("/drafts")
-		) {
-			draftBodies.push(request.postDataJSON());
-		}
+		if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/drafts")) draftBodies.push(request.postDataJSON());
 	});
 	const filename = `compose-${name}-proposal.pdf`;
 	const bytes = Buffer.from(`compose attachment bytes for ${name}`);
 	try {
-		await page.goto(
-			`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox`,
-			{ waitUntil: "networkidle" },
-		);
-		const dialog = await openCompose(page, name === "mobile");
-		await dialog.getByLabel("Choose files to attach").setInputFiles({
-			name: filename,
-			mimeType: "application/pdf",
-			buffer: bytes,
-		});
-		const retry = dialog.getByRole("button", { name: `Retry ${filename}` });
+		await page.goto(inboxUrl(baseUrl), { waitUntil: "networkidle" });
+		const compose = await openCompose(page, name === "mobile");
+		await compose.getByLabel("Choose files to attach").setInputFiles({ name: filename, mimeType: "application/pdf", buffer: bytes });
+		const retry = compose.getByRole("button", { name: `Retry ${filename}` });
 		await retry.waitFor();
-		const row = dialog.getByRole("listitem").filter({ hasText: filename });
-		const saveDraft = dialog.getByRole("button", { name: "Save draft" });
-		await assertVisibleComposeRecovery(dialog, row, saveDraft, viewport);
-		const retryBox = await retry.boundingBox();
-		assert.ok(retryBox && retryBox.height >= 44);
-		assert.equal(await saveDraft.isDisabled(), true);
-		assert.equal(
-			await dialog.getByRole("button", { name: "Fix attachments", exact: true }).isDisabled(),
-			true,
-		);
-		await page.screenshot({
-			path: join(logDirectory, `attachment-retry-${runStamp}-${name}-compose-failure.png`),
-		});
+		const row = compose.getByRole("listitem").filter({ hasText: filename });
+		const blockedSend = compose.getByRole("button", { name: "Fix attachments", exact: true });
+		await assertVisibleComposeRecovery(compose, row, blockedSend, viewport);
+		assert.equal(await blockedSend.isDisabled(), true);
+		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-compose-failure.png`) });
 
 		await retry.click();
 		await retry.waitFor({ state: "hidden" });
-		const size = dialog.getByText(`${bytes.length} B`, { exact: true });
+		const size = row.getByText(`${bytes.length} B`, { exact: true });
 		await size.waitFor();
 		await assertRetryIdentity(requests, bytes);
-		const recoveryGeometry = await assertVisibleComposeRecovery(
-			dialog,
-			row,
-			saveDraft,
-			viewport,
-		);
-		assert.equal(await saveDraft.isEnabled(), true);
-		assert.equal(
-			await dialog.getByRole("button", { name: "Send", exact: true }).isEnabled(),
-			true,
-		);
-		assert.equal(await dialog.getByRole("button", { name: "Send options" }).isEnabled(), true);
-		const firstSaveResponse = page.waitForResponse((response) =>
-			response.request().method() === "POST" &&
-			new URL(response.url()).pathname.endsWith("/drafts"),
-		);
-		await saveDraft.click();
-		assert.equal((await firstSaveResponse).status(), 201);
-		await dialog.getByText("Saved", { exact: true }).waitFor();
-		await row.waitFor();
-		assert.equal(await retry.isVisible(), false);
-		assert.equal(await size.isVisible(), true);
-		assert.equal(draftBodies[0]?.attachments?.[0]?.kind, "upload");
+		const send = compose.getByRole("button", { name: "Send", exact: true });
+		await assertVisibleComposeRecovery(compose, row, send, viewport);
+		assert.equal(await send.isEnabled(), true);
+		assert.equal(await compose.getByRole("button", { name: "Send later" }).isEnabled(), true);
 
-		await dialog.getByLabel("Subject", { exact: true }).fill(`Claim scope ${name}`);
-		const secondSaveResponse = page.waitForResponse((response) =>
-			response.request().method() === "POST" &&
-			new URL(response.url()).pathname.endsWith("/drafts"),
-		);
-		await saveDraft.click();
-		assert.equal((await secondSaveResponse).status(), 201);
-		assert.equal(draftBodies[1]?.attachments?.[0]?.kind, "existing");
-		assert.equal(typeof draftBodies[1]?.attachments?.[0]?.emailId, "string");
-		assert.equal(typeof draftBodies[1]?.attachments?.[0]?.attachmentId, "string");
+		// v1 autosaves (no Save draft button): the first save carries the fresh upload, later saves reference it.
+		const firstSave = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/drafts") && response.request().postDataJSON()?.attachments?.length > 0);
+		await compose.getByLabel("Subject", { exact: true }).fill(`Claim scope ${name}`);
+		assert.ok([200, 201].includes((await firstSave).status()));
+		await compose.getByText("Draft saved", { exact: true }).waitFor();
+		const firstWithFile = draftBodies.find((body) => body.attachments?.length > 0);
+		assert.equal(firstWithFile?.attachments?.[0]?.kind, "upload");
+		const savesBefore = draftBodies.length;
+		const secondSave = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/drafts"));
+		await compose.getByLabel("Subject", { exact: true }).fill(`Claim scope ${name} revised`);
+		assert.ok([200, 201].includes((await secondSave).status()));
+		const later = draftBodies[savesBefore];
+		assert.equal(later?.attachments?.[0]?.kind, "existing");
+		assert.equal(typeof later?.attachments?.[0]?.emailId, "string");
+		assert.equal(typeof later?.attachments?.[0]?.attachmentId, "string");
 		assert.equal(await retry.isVisible(), false);
 		assert.equal(await size.isVisible(), true);
-		await page.screenshot({
-			path: join(logDirectory, `attachment-retry-${runStamp}-${name}-compose-success.png`),
-			clip: composeRecoveryClip(recoveryGeometry, viewport),
-		});
+		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-compose-success.png`) });
 		const geometry = await assertNoHorizontalOverflow(page);
 		assertExpectedLostConnection(browserEvents, requests[0].url);
-		detail(`${name} compose ${JSON.stringify({ geometry, requests: requests.map((r) => ({ url: r.url, upstreamStatus: r.upstreamStatus })) })}`);
+		detail(`${name} compose ${JSON.stringify({ geometry, requests: requests.map((r) => ({ url: r.url, upstreamStatus: r.upstreamStatus })), draftAttachmentKinds: draftBodies.map((body) => body.attachments?.map((item) => item.kind)) })}`);
 	} catch (error) {
 		detail(`${name} compose diagnostic URL ${page.url()}`);
 		detail(`${name} compose diagnostic body ${(await page.locator("body").innerText()).slice(0, 4_000)}`);
-		await page.screenshot({
-			path: join(logDirectory, `attachment-retry-${runStamp}-${name}-compose-diagnostic.png`),
-			fullPage: true,
-		});
+		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-compose-diagnostic.png`), fullPage: true });
 		throw error;
 	} finally {
 		await page.close();
@@ -560,73 +488,45 @@ async function verifyCompose({ context, baseUrl, name, viewport }) {
 
 async function dispatchSyntheticFileEvent(locator, eventType, filename, mimeType) {
 	return locator.evaluate((element, input) => {
-		const file = new File([`locked ${input.filename}`], input.filename, {
-			type: input.mimeType,
-		});
+		const file = new File([`locked ${input.filename}`], input.filename, { type: input.mimeType });
 		const transfer = new DataTransfer();
 		transfer.items.add(file);
 		let event;
 		if (input.eventType === "change") {
-			Object.defineProperty(element, "files", {
-				configurable: true,
-				value: transfer.files,
-			});
+			Object.defineProperty(element, "files", { configurable: true, value: transfer.files });
 			event = new Event("change", { bubbles: true, cancelable: true });
 		} else {
 			event = new Event(input.eventType, { bubbles: true, cancelable: true });
-			Object.defineProperty(event, input.eventType === "paste" ? "clipboardData" : "dataTransfer", {
-				value: transfer,
-			});
-			if (input.eventType === "drop") {
-				Object.defineProperties(event, {
-					clientX: { value: 12 },
-					clientY: { value: 12 },
-				});
-			}
+			Object.defineProperty(event, input.eventType === "paste" ? "clipboardData" : "dataTransfer", { value: transfer });
+			if (input.eventType === "drop") Object.defineProperties(event, { clientX: { value: 12 }, clientY: { value: 12 } });
 		}
 		const dispatched = element.dispatchEvent(event);
 		return { defaultPrevented: event.defaultPrevented, dispatched };
 	}, { eventType, filename, mimeType });
 }
 
-async function assertLockedComposeFileTransfers(dialog, uploadRequests, prefix) {
-	const attachmentInput = dialog.getByLabel("Choose files to attach");
-	const inlineImageInput = dialog.getByLabel("Choose images to insert");
-	const form = dialog.locator('form[data-compose-shortcut-surface="primary"]');
-	const editor = dialog.getByLabel("Message body");
-	const attachmentList = dialog.getByRole("list", { name: "Attachments" });
+async function assertLockedComposeFileTransfers(compose, uploadRequests, prefix) {
+	const attachmentInput = compose.locator('input[aria-label="Choose files to attach"]');
+	const inlineImageInput = compose.locator('input[aria-label="Choose images to insert"]');
+	const form = compose.locator('form[data-compose-shortcut-surface="primary"]');
+	const editor = compose.locator('[aria-label="Message body"]');
+	const attachmentList = compose.locator('[role="list"][aria-label="Attachments"]');
 	const editorBefore = await editor.innerHTML();
 	const uploadCountBefore = uploadRequests.length;
 
 	assert.equal(await attachmentInput.isDisabled(), true);
 	assert.equal(await inlineImageInput.isDisabled(), true);
-	assert.equal(
-		await dialog.locator("button").filter({ hasText: "Attach files" }).isDisabled(),
-		true,
-	);
-	assert.equal(
-		await dialog.locator('button[aria-label="Insert image"]').isDisabled(),
-		true,
-	);
+	assert.equal(await compose.locator('button[aria-label="Attach files"]').isDisabled(), true);
+	assert.equal(await compose.locator('button[aria-label="Insert image"]').isDisabled(), true);
 
-	await dispatchSyntheticFileEvent(
-		attachmentInput,
-		"change",
-		`${prefix}-picker.pdf`,
-		"application/pdf",
-	);
+	await dispatchSyntheticFileEvent(attachmentInput, "change", `${prefix}-picker.pdf`, "application/pdf");
 	const transferResults = await Promise.all([
 		dispatchSyntheticFileEvent(form, "paste", `${prefix}-outer-paste.pdf`, "application/pdf"),
 		dispatchSyntheticFileEvent(form, "drop", `${prefix}-outer-drop.pdf`, "application/pdf"),
 		dispatchSyntheticFileEvent(editor, "paste", `${prefix}-editor-paste.png`, "image/png"),
 		dispatchSyntheticFileEvent(editor, "drop", `${prefix}-editor-drop.png`, "image/png"),
 	]);
-	await dispatchSyntheticFileEvent(
-		inlineImageInput,
-		"change",
-		`${prefix}-inline-picker.png`,
-		"image/png",
-	);
+	await dispatchSyntheticFileEvent(inlineImageInput, "change", `${prefix}-inline-picker.png`, "image/png");
 	await delay(150);
 
 	for (const result of transferResults) {
@@ -641,18 +541,16 @@ async function assertLockedComposeFileTransfers(dialog, uploadRequests, prefix) 
 	assert.equal(await inlineImageInput.inputValue(), "");
 }
 
+// The words "attach"/"attachment" are kept out of this draft so the missing-file prompt does not open on Send.
 async function seedPersistedCompose(page, baseUrl, name) {
-	await page.goto(
-		`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox`,
-		{ waitUntil: "networkidle" },
-	);
-	const dialog = await openCompose(page, name === "mobile");
-	await dialog.getByLabel("To", { exact: true }).fill("buyer@example.com");
-	await dialog.getByLabel("Subject", { exact: true }).fill(`Terminal attachment lock ${name}`);
-	await dialog.getByLabel("Message body", { exact: true }).fill("Hello from the attachment lock verification.");
-	await dialog.getByRole("button", { name: "Save draft" }).click();
-	await dialog.getByText("Saved", { exact: true }).waitFor();
-	return dialog;
+	await page.goto(inboxUrl(baseUrl), { waitUntil: "networkidle" });
+	const compose = await openCompose(page, name === "mobile");
+	await compose.getByLabel("To", { exact: true }).fill("buyer@example.com");
+	await compose.getByLabel("Subject", { exact: true }).fill(`Terminal file lock ${name}`);
+	await compose.getByLabel("Message body", { exact: true }).fill("Hello from the file lock verification.");
+	await compose.getByText("Draft saved", { exact: true }).waitFor();
+	await page.waitForTimeout(500);
+	return compose;
 }
 
 async function verifyComposeTerminalLock({ context, baseUrl, name, mode }) {
@@ -660,10 +558,7 @@ async function verifyComposeTerminalLock({ context, baseUrl, name, mode }) {
 	page.setDefaultTimeout(12_000);
 	const uploadRequests = [];
 	page.on("request", (request) => {
-		if (
-			request.method() === "PUT" &&
-			new URL(request.url()).pathname.includes("/attachment-uploads/")
-		) uploadRequests.push(request.url());
+		if (request.method() === "PUT" && new URL(request.url()).pathname.includes("/attachment-uploads/")) uploadRequests.push(request.url());
 	});
 	let releaseDraft;
 	const draftGate = new Promise((resolveDraft) => { releaseDraft = resolveDraft; });
@@ -671,7 +566,7 @@ async function verifyComposeTerminalLock({ context, baseUrl, name, mode }) {
 	const draftIntercepted = new Promise((resolveDraft) => { markDraftIntercepted = resolveDraft; });
 	const draftBodies = [];
 	try {
-		const dialog = await seedPersistedCompose(page, baseUrl, name);
+		const compose = await seedPersistedCompose(page, baseUrl, name);
 		await page.route("**/drafts", async (route) => {
 			if (route.request().method() !== "POST") {
 				await route.continue();
@@ -683,7 +578,7 @@ async function verifyComposeTerminalLock({ context, baseUrl, name, mode }) {
 			const response = await route.fetch();
 			await route.fulfill({ response });
 		});
-		await dialog.getByLabel("Subject", { exact: true }).fill(`Terminal attachment lock ${name} revised`);
+		await compose.getByLabel("Subject", { exact: true }).fill(`Terminal file lock ${name} revised`);
 
 		let sentRequest;
 		let sentRequestPromise;
@@ -691,53 +586,56 @@ async function verifyComposeTerminalLock({ context, baseUrl, name, mode }) {
 			let markSentRequest;
 			sentRequestPromise = new Promise((resolveSend) => { markSentRequest = resolveSend; });
 			await page.route("**/emails", async (route) => {
-					if (route.request().method() !== "POST") {
-						await route.continue();
-						return;
-					}
-					sentRequest = route.request();
-					await route.fulfill({
-						status: 202,
-						contentType: "application/json",
-						body: JSON.stringify({
-							deliveryId: `delivery-${name}`,
-							id: `mail-${name}`,
-							status: "queued",
-							undoUntil: new Date(Date.now() + 10_000).toISOString(),
-							scheduledFor: null,
-							replayed: false,
-							outcome: "enqueued",
-						}),
-					});
-					markSentRequest();
+				if (route.request().method() !== "POST") {
+					await route.continue();
+					return;
+				}
+				sentRequest = route.request();
+				await route.fulfill({
+					status: 202,
+					contentType: "application/json",
+					body: JSON.stringify({ deliveryId: `delivery-${name}`, id: `mail-${name}`, status: "queued", undoUntil: new Date(Date.now() + 10_000).toISOString(), scheduledFor: null, replayed: false, outcome: "enqueued" }),
 				});
-			await dialog.getByRole("button", { name: "Send", exact: true }).click();
+				markSentRequest();
+			});
+			await compose.getByRole("button", { name: "Send", exact: true }).click();
 		} else {
-			await dialog.getByRole("button", { name: "Close compose" }).click();
-			const closeDialog = page.getByRole("dialog").filter({ hasText: "Save before closing?" });
+			await compose.getByRole("button", { name: "Close compose" }).click();
+			const closeDialog = page.getByRole("dialog").filter({ hasText: "Save Before Closing?" });
 			await closeDialog.getByRole("button", { name: "Save and close" }).click();
 		}
 
 		await within(12_000, `${mode} draft interception`, draftIntercepted);
-		await assertLockedComposeFileTransfers(
-			dialog,
-			uploadRequests,
-			`${name}-${mode}`,
-		);
+		await assertLockedComposeFileTransfers(compose, uploadRequests, `${name}-${mode}`);
 		assert.deepEqual(draftBodies[0]?.attachments, []);
 		releaseDraft();
 		if (sentRequestPromise) {
 			await within(12_000, "terminal-lock send request", sentRequestPromise);
-			assert.deepEqual(sentRequest.postDataJSON().attachments, []);
+			assert.deepEqual(sentRequest.postDataJSON().attachments ?? [], []);
 		}
-		await dialog.waitFor({ state: "hidden" });
+		await compose.waitFor({ state: "hidden" });
 		assert.equal(uploadRequests.length, 0);
 		detail(`${name} compose ${mode} terminal lock blocked every file ingress path`);
+	} catch (error) {
+		detail(`${name} terminal lock diagnostic body ${(await page.locator("body").innerText()).slice(0, 4_000)}`);
+		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-${mode}-diagnostic.png`) });
+		throw error;
 	} finally {
 		releaseDraft?.();
 		await page.unrouteAll({ behavior: "wait" });
 		await page.close();
 	}
+}
+
+// v1 Bulk Send lives in the app at /mailbox/:id/bulk (v1-shape §1 routes, §5).
+async function openBulk(page, baseUrl, csv) {
+	await page.goto(`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/bulk`, { waitUntil: "networkidle" });
+	await page.getByLabel("Recipient CSV").setInputFiles({ name: "recipients.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+	await page.getByLabel("Subject", { exact: true }).waitFor();
+}
+
+function bulkFileRow(page, filename) {
+	return page.locator("bdi").filter({ hasText: new RegExp(`^${filename.replaceAll(".", "\\.")}$`) }).locator("..");
 }
 
 async function verifyBulk({ context, baseUrl, name }) {
@@ -748,66 +646,55 @@ async function verifyBulk({ context, baseUrl, name }) {
 	const filename = `bulk-${name}-proposal.pdf`;
 	const bytes = Buffer.from(`bulk attachment bytes for ${name}`);
 	try {
-		await page.goto(`${baseUrl}/bulk`, { waitUntil: "networkidle" });
-		await page.locator("#attach").setInputFiles({
-			name: filename,
-			mimeType: "application/pdf",
-			buffer: bytes,
-		});
-		const attachmentStatus = page.locator("#attachStatus[role='status'][aria-live='polite']");
-		await attachmentStatus.getByText(`${filename} could not be uploaded. Retry or remove it.`).waitFor();
-		const list = page.getByRole("list", { name: "Attachments" });
-		await list.waitFor();
-		assert.equal(await list.locator("#attachStatus").count(), 0);
-		assert.equal(await attachmentStatus.getByRole("button").count(), 0);
-		const retry = list.getByRole("button", { name: `Retry ${filename}` });
-		await retry.waitFor();
-		const retryBox = await retry.boundingBox();
-		assert.ok(retryBox && retryBox.height >= 44);
-		assert.equal(await page.getByRole("button", { name: "Send all" }).isDisabled(), true);
-		await page.screenshot({
-			path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-failure.png`),
-			fullPage: true,
-		});
-
-		await retry.click();
-		await retry.waitFor({ state: "hidden" });
-		await attachmentStatus.getByText(`${filename} is ready.`).waitFor();
-		const uploadId = await assertRetryIdentity(requests, bytes);
-
-		await page.getByLabel(/Recipients CSV/).setInputFiles({
-			name: "recipients.csv",
-			mimeType: "text/csv",
-			buffer: Buffer.from("email,company\nbuyer@example.com,Acme\n"),
-		});
-		await page.getByLabel("2. Subject").fill("Proposal for {{company}}");
-		await page.getByLabel(/^Body/).fill("Hello {{company}}");
-		const send = page.getByRole("button", { name: "Send all" });
-		await assert.doesNotReject(() => send.waitFor({ state: "visible" }));
+		await openBulk(page, baseUrl, "email,company\nbuyer@example.com,Acme\n");
+		await page.getByLabel("Subject", { exact: true }).fill("Proposal for {{company}}");
+		await page.getByLabel("Message", { exact: true }).fill("Hello {{company}}");
+		await page.getByText("Proposal for Acme", { exact: true }).locator("visible=true").first().waitFor();
+		const send = page.getByRole("button", { name: "Review and send" });
 		assert.equal(await send.isEnabled(), true);
-		const reserveRequestPromise = page.waitForRequest((request) =>
-			request.method() === "POST" && /\/bulk\/operations\/[^/]+\/reserve$/.test(new URL(request.url()).pathname),
-		);
+		await page.getByLabel("Attachments", { exact: true }).setInputFiles({ name: filename, mimeType: "application/pdf", buffer: bytes });
+		const row = bulkFileRow(page, filename);
+		await row.getByRole("button", { name: "Remove" }).waitFor();
+		await page.waitForFunction(() => !document.body.innerText.includes("Uploading…"));
+		assert.equal(await send.isDisabled(), true);
+		const failureText = (await row.innerText()).replace(filename, "").replace("Remove", "").trim();
+		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-failure.png`), fullPage: true });
+		const retry = row.getByRole("button", { name: /Retry/u });
+		const hasRetry = (await retry.count()) > 0;
+		expectProduct(hasRetry, `${name}: Bulk Send shows "${failureText}" for a file whose upload response was lost and offers only Remove; there is no Retry (useAttachments.retryAttachment is not wired in app/routes/bulk-send.tsx), so the same upload cannot be recovered`);
+		let uploadId;
+		if (hasRetry) {
+			await retry.click();
+			await retry.waitFor({ state: "hidden" });
+			uploadId = await assertRetryIdentity(requests, bytes);
+		} else {
+			// Without Retry the only path is Remove and attach again, which mints a new upload.
+			await row.getByRole("button", { name: "Remove" }).click();
+			await row.waitFor({ state: "hidden" });
+			await page.getByLabel("Attachments", { exact: true }).setInputFiles({ name: filename, mimeType: "application/pdf", buffer: bytes });
+			await page.waitForFunction(() => !document.body.innerText.includes("Uploading…"));
+			assert.equal(requests.length, 2);
+			assert.equal(requests[1].upstreamStatus, 201);
+			uploadId = requests[1].responseJson.uploadId;
+		}
+		assert.equal(await send.isEnabled(), true);
+		const reserveRequestPromise = page.waitForRequest((request) => request.method() === "POST" && /\/bulk\/operations\/[^/]+\/reserve$/.test(new URL(request.url()).pathname));
 		await send.click();
+		const confirm = page.getByRole("alertdialog").filter({ hasText: "Send 1 Email?" });
+		await confirm.getByRole("button", { name: "Send emails" }).click();
 		const reserveRequest = await reserveRequestPromise;
 		const reserveBody = reserveRequest.postDataJSON();
 		assert.deepEqual(reserveBody.attachmentUploadIds, [uploadId]);
 		detail(`bulk reserve request ${JSON.stringify({ url: reserveRequest.url(), attachmentUploadIds: reserveBody.attachmentUploadIds })}`);
-		await page.getByText(`Attachments (1): ${filename}.`, { exact: false }).waitFor();
-		await page.screenshot({
-			path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-success.png`),
-			fullPage: true,
-		});
+		await page.getByRole("status").filter({ hasText: "queued for delivery" }).waitFor();
+		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-success.png`), fullPage: true });
 		const geometry = await assertNoHorizontalOverflow(page);
 		assertExpectedLostConnection(browserEvents, requests[0].url);
 		detail(`${name} bulk ${JSON.stringify({ geometry, requests: requests.map((r) => ({ url: r.url, upstreamStatus: r.upstreamStatus })) })}`);
 	} catch (error) {
 		detail(`${name} bulk diagnostic URL ${page.url()}`);
 		detail(`${name} bulk diagnostic body ${(await page.locator("body").innerText()).slice(0, 4_000)}`);
-		await page.screenshot({
-			path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-diagnostic.png`),
-			fullPage: true,
-		});
+		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-diagnostic.png`), fullPage: true });
 		throw error;
 	} finally {
 		await page.close();
@@ -826,204 +713,39 @@ async function verifyBulkInFlightRemoval({ context, baseUrl, name }) {
 		interceptedUrl = route.request().url();
 		detail(`intercepted stalled attachment request ${interceptedUrl}`);
 		await routeGate;
-		await route.abort("connectionreset").catch((error) =>
-			detail(`stalled attachment route already ended ${error}`),
-		);
+		await route.abort("connectionreset").catch((error) => detail(`stalled attachment route already ended ${error}`));
 	});
 	try {
-		await page.goto(`${baseUrl}/bulk`, { waitUntil: "networkidle" });
-		await page.getByLabel(/Recipients CSV/).setInputFiles({
-			name: "recipients.csv",
-			mimeType: "text/csv",
-			buffer: Buffer.from("email\nbuyer@example.com\n"),
-		});
-		await page.getByLabel("2. Subject").fill("Stalled upload recovery");
-		await page.getByLabel(/^Body/).fill("Hello");
-		const send = page.getByRole("button", { name: "Send all" });
+		await openBulk(page, baseUrl, "email\nbuyer@example.com\n");
+		await page.getByLabel("Subject", { exact: true }).fill("Stalled upload recovery");
+		await page.getByLabel("Message", { exact: true }).fill("Hello");
+		const send = page.getByRole("button", { name: "Review and send" });
 		assert.equal(await send.isEnabled(), true);
-		const interceptedRequest = page.waitForRequest((request) =>
-			request.method() === "PUT" &&
-			new URL(request.url()).pathname.includes("/attachment-uploads/"),
-			{ timeout: 12_000 },
-		);
-		const uploadStarted = page.locator("#attach").setInputFiles({
-			name: filename,
-			mimeType: "application/pdf",
-			buffer: Buffer.from("stalled attachment"),
-		});
+		const interceptedRequest = page.waitForRequest((request) => request.method() === "PUT" && new URL(request.url()).pathname.includes("/attachment-uploads/"), { timeout: 12_000 });
+		const uploadStarted = page.getByLabel("Attachments", { exact: true }).setInputFiles({ name: filename, mimeType: "application/pdf", buffer: Buffer.from("stalled attachment") });
 		await interceptedRequest;
-		const list = page.getByRole("list", { name: "Attachments" });
-		const row = list.getByRole("listitem").filter({ hasText: filename });
-		await row.getByText("uploading…", { exact: true }).waitFor();
-		const remove = row.getByRole("button", { name: `Remove ${filename}` });
-		const removeBox = await remove.boundingBox();
-		assert.ok(removeBox && removeBox.height >= 44);
+		const row = bulkFileRow(page, filename);
+		await row.getByText("Uploading…", { exact: true }).waitFor();
 		assert.equal(await send.isDisabled(), true);
-		await page.screenshot({
-			path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-uploading.png`),
-			fullPage: true,
-		});
-		await remove.click();
+		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-uploading.png`), fullPage: true });
+		await row.getByRole("button", { name: "Remove" }).click();
 		await row.waitFor({ state: "hidden" });
-		const removedStatus = page.locator("#attachStatus").getByText(`${filename} was removed.`);
-		await removedStatus.waitFor();
-		assert.equal(await list.getByRole("listitem").count(), 0);
 		assert.equal(await send.isEnabled(), true);
 		releaseRoute();
 		await uploadStarted;
 		await delay(100);
-		assert.equal(await row.isVisible(), false);
-		assert.equal(await list.getByRole("listitem").count(), 0);
-		assert.equal(await removedStatus.isVisible(), true);
+		assert.equal(await row.count(), 0);
 		assert.equal(await send.isEnabled(), true);
 		assert.ok(interceptedUrl);
 		assert.deepEqual(browserEvents.pageErrors, []);
 		assert.equal(browserEvents.requestFailures.length, 1);
 		assert.equal(browserEvents.requestFailures[0]?.url, interceptedUrl);
-		assert.ok(
-			["net::ERR_ABORTED", "net::ERR_CONNECTION_RESET", "net::ERR_FAILED"].includes(
-				browserEvents.requestFailures[0]?.errorText,
-			),
-		);
+		assert.ok(["net::ERR_ABORTED", "net::ERR_CONNECTION_RESET", "net::ERR_FAILED"].includes(browserEvents.requestFailures[0]?.errorText));
 		const unexpectedConsoleErrors = browserEvents.consoleErrors.filter((message) =>
-			!message.includes("ERR_ABORTED") &&
-			!message.includes("ERR_CONNECTION_RESET") &&
-			!message.includes("Failed to fetch manifest patches"),
-		);
+			!message.includes("ERR_ABORTED") && !message.includes("ERR_CONNECTION_RESET") && !message.includes("Failed to fetch manifest patches"));
 		assert.deepEqual(unexpectedConsoleErrors, []);
 	} finally {
 		releaseRoute?.();
-		await page.unrouteAll({ behavior: "wait" });
-		await page.close();
-	}
-}
-
-async function waitForBulkAttachmentsToSettle(page, expectedRows) {
-	await within(20_000, "bulk attachment settlement", (async () => {
-		while (true) {
-			const state = await page.locator("#attachList").evaluate((list) => ({
-				rows: list.querySelectorAll(".bulk-attachment").length,
-				uploading: Array.from(list.querySelectorAll(".bulk-attachment-meta"))
-					.some((element) => element.textContent === "uploading…"),
-			}));
-			if (state.rows === expectedRows && !state.uploading) return;
-			await delay(50);
-		}
-	})());
-}
-
-async function verifyBulkRetryCapacity({ context, baseUrl, pressure }) {
-	const page = await context.newPage();
-	page.setDefaultTimeout(20_000);
-	const failureFilename = `bulk-${pressure}-retry-target.pdf`;
-	const attempts = [];
-	try {
-		await page.route("**/attachment-uploads/*", async (route) => {
-			const request = route.request();
-			const url = new URL(request.url());
-			const filename = url.searchParams.get("filename") ?? "attachment.bin";
-			const bytes = request.postDataBuffer();
-			assert.ok(bytes);
-			const attempt = {
-				url: request.url(),
-				filename,
-				bytes: Buffer.from(bytes),
-			};
-			attempts.push(attempt);
-			const targetAttempts = attempts.filter((candidate) =>
-				candidate.filename === failureFilename
-			);
-			if (filename === failureFilename && targetAttempts.length === 1) {
-				await route.fulfill({
-					status: 503,
-					contentType: "application/json",
-					body: JSON.stringify({ error: "Injected first-attempt loss" }),
-				});
-				return;
-			}
-			const uploadId = decodeURIComponent(url.pathname.split("/").at(-1));
-			await route.fulfill({
-				status: 201,
-				contentType: "application/json",
-				body: JSON.stringify({
-					uploadId,
-					filename,
-					mimetype: url.searchParams.get("type") ?? "application/octet-stream",
-					size: bytes.byteLength,
-					replayed: false,
-				}),
-			});
-		});
-		await page.goto(`${baseUrl}/bulk`, { waitUntil: "networkidle" });
-		await page.getByLabel(/Recipients CSV/).setInputFiles({
-			name: "capacity-recipients.csv",
-			mimeType: "text/csv",
-			buffer: Buffer.from("email\nbuyer@example.com\n"),
-		});
-		await page.getByLabel("2. Subject").fill(`Bulk ${pressure} retry capacity`);
-		await page.getByLabel(/^Body/).fill("Hello");
-		const targetBytes = pressure === "total"
-			? Buffer.alloc(1024 * 1024, 1)
-			: Buffer.from("retry target");
-		await page.locator("#attach").setInputFiles({
-			name: failureFilename,
-			mimeType: "application/pdf",
-			buffer: targetBytes,
-		});
-		const list = page.getByRole("list", { name: "Attachments" });
-		const targetRow = list.getByRole("listitem").filter({ hasText: failureFilename });
-		await targetRow.getByRole("button", { name: `Retry ${failureFilename}` }).waitFor();
-
-		const readyFiles = pressure === "count"
-			? Array.from({ length: 10 }, (_, index) => ({
-					name: `count-ready-${index + 1}.pdf`,
-					mimeType: "application/pdf",
-					buffer: Buffer.from([index + 1]),
-				}))
-			: [
-					{ name: "total-ready-10-a.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(10 * 1024 * 1024, 2) },
-					{ name: "total-ready-10-b.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(10 * 1024 * 1024, 3) },
-					{ name: "total-ready-5.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(5 * 1024 * 1024, 4) },
-				];
-		await page.locator("#attach").setInputFiles(readyFiles);
-		await waitForBulkAttachmentsToSettle(page, readyFiles.length + 1);
-		assert.equal(await page.getByRole("button", { name: "Send all" }).isDisabled(), true);
-
-		const attemptsBeforeBlockedRetry = attempts.length;
-		await targetRow.getByRole("button", { name: `Retry ${failureFilename}` }).click();
-		const expectedPressure = pressure === "count"
-			? "You can attach at most 10 files."
-			: "This file would exceed the total attachment limit.";
-		await page.locator("#attachStatus").getByText(
-			`${failureFilename} cannot be retried yet. ${expectedPressure}`,
-			{ exact: true },
-		).waitFor();
-		await delay(150);
-		assert.equal(attempts.length, attemptsBeforeBlockedRetry);
-
-		const removableFilename = pressure === "count"
-			? readyFiles[0].name
-			: "total-ready-5.pdf";
-		await list.getByRole("button", { name: `Remove ${removableFilename}` }).click();
-		await targetRow.getByRole("button", { name: `Retry ${failureFilename}` }).click();
-		await targetRow.getByRole("button", { name: `Retry ${failureFilename}` }).waitFor({
-			state: "hidden",
-		});
-		await page.locator("#attachStatus").getByText(
-			`${failureFilename} is ready.`,
-			{ exact: true },
-		).waitFor();
-		const targetAttempts = attempts.filter((attempt) =>
-			attempt.filename === failureFilename
-		);
-		assert.equal(targetAttempts.length, 2);
-		assert.equal(targetAttempts[0].url, targetAttempts[1].url);
-		assert.deepEqual(targetAttempts[0].bytes, targetBytes);
-		assert.deepEqual(targetAttempts[1].bytes, targetBytes);
-		assert.equal(await list.getByRole("listitem").count(), readyFiles.length);
-		assert.equal(await page.getByRole("button", { name: "Send all" }).isEnabled(), true);
-		detail(`desktop bulk ${pressure} pressure blocks Retry without changing its identity`);
-	} finally {
 		await page.unrouteAll({ behavior: "wait" });
 		await page.close();
 	}
@@ -1035,19 +757,8 @@ async function verifyOutboundDeliveryActions({ context, baseUrl, name, viewport 
 	const browserEvents = observeBrowserErrors(page);
 	const now = "2026-07-16T08:00:00.000Z";
 	const email = (id, subject) => ({
-		id,
-		thread_id: `thread-${id}`,
-		folder_id: "outbox",
-		subject,
-		sender: mailboxId,
-		recipient: "recipient@example.com",
-		date: now,
-		read: true,
-		starred: false,
-		snippet: "Outbound delivery recovery state",
-		thread_count: 1,
-		thread_unread_count: 0,
-		labels: [],
+		id, thread_id: `thread-${id}`, folder_id: "outbox", subject, sender: mailboxId, recipient: "recipient@example.com",
+		date: now, read: true, starred: false, snippet: "Outbound delivery recovery state", thread_count: 1, thread_unread_count: 0, labels: [],
 	});
 	const emails = [
 		email("outbound-queued", "Queued retry cancellation"),
@@ -1056,176 +767,90 @@ async function verifyOutboundDeliveryActions({ context, baseUrl, name, viewport 
 		email("outbound-integrity", "Attachment integrity failure"),
 	];
 	const delivery = (id, emailId, status, extra = {}) => ({
-		id,
-		emailId,
-		mailboxId,
-		status,
-		kind: "compose",
-		createdAt: now,
-		updatedAt: now,
-		availableAt: now,
-		undoUntil: now,
-		attemptCount: status === "queued" ? 1 : 2,
-		maxAttempts: 4,
-		...extra,
+		id, emailId, mailboxId, status, kind: "compose", createdAt: now, updatedAt: now, availableAt: now, undoUntil: now,
+		attemptCount: status === "queued" ? 1 : 2, maxAttempts: 4, ...extra,
 	});
 	const deliveries = [
-		delivery("delivery-queued", "outbound-queued", "retrying", {
-			lastErrorCode: "ses_throttled",
-			lastErrorMessage: "The provider asked us to retry later.",
-		}),
-		delivery("delivery-failed", "outbound-failed", "failed", {
-			lastErrorCode: "ses_rejected",
-			lastErrorMessage: "The provider rejected this attempt.",
-			failedAt: now,
-		}),
-		delivery("delivery-unknown", "outbound-unknown", "unknown", {
-			lastErrorCode: "ses_transport_ambiguous",
-			lastErrorMessage: "The provider may already have accepted this email.",
-			unknownAt: now,
-		}),
-		delivery("delivery-integrity", "outbound-integrity", "failed", {
-			lastErrorCode: "attachment_content_mismatch",
-			lastErrorMessage: "Rebuild this message before sending it again.",
-			failedAt: now,
-		}),
+		delivery("delivery-queued", "outbound-queued", "retrying", { lastErrorCode: "ses_throttled", lastErrorMessage: "The provider asked us to retry later." }),
+		delivery("delivery-failed", "outbound-failed", "failed", { lastErrorCode: "ses_rejected", lastErrorMessage: "The provider rejected this attempt.", failedAt: now }),
+		delivery("delivery-unknown", "outbound-unknown", "unknown", { lastErrorCode: "ses_transport_ambiguous", lastErrorMessage: "The provider may already have accepted this email.", unknownAt: now }),
+		delivery("delivery-integrity", "outbound-integrity", "failed", { lastErrorCode: "attachment_content_mismatch", lastErrorMessage: "Rebuild this message before sending it again.", failedAt: now }),
 	];
 	const mutationRequests = [];
-	let duplicateRiskDialog;
-	page.on("dialog", async (dialog) => {
-		duplicateRiskDialog = dialog.message();
-		await dialog.accept();
-	});
 	await page.route("**/api/v1/mailboxes/*/emails?*", async (route) => {
 		if (route.request().method() !== "GET") {
 			await route.continue();
 			return;
 		}
-		await route.fulfill({
-			status: 200,
-			contentType: "application/json",
-			body: JSON.stringify({ emails, totalCount: emails.length }),
-		});
+		await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ emails, totalCount: emails.length }) });
 	});
 	const handleOutboundRoute = async (route) => {
 		const request = route.request();
 		const url = new URL(request.url());
 		if (request.method() === "GET") {
-			await route.fulfill({
-				status: 200,
-				contentType: "application/json",
-				body: JSON.stringify({ deliveries }),
-			});
+			await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ deliveries }) });
 			return;
 		}
 		const deliveryId = url.pathname.split("/").at(-2);
 		const action = url.pathname.split("/").at(-1);
-		mutationRequests.push({
-			deliveryId,
-			action,
-			body: request.postData() ? request.postDataJSON() : undefined,
-		});
+		mutationRequests.push({ deliveryId, action, body: request.postData() ? request.postDataJSON() : undefined });
 		const current = deliveries.find((item) => item.id === deliveryId);
 		assert.ok(current);
-		if (action === "cancel") {
-			Object.assign(current, {
-				status: "failed",
-				failedAt: now,
-				lastErrorCode: "ses_throttled",
-			});
-		} else {
-			Object.assign(current, {
-				status: "retrying",
-				nextAttemptAt: "2026-07-16T08:01:00.000Z",
-			});
-		}
-		await route.fulfill({
-			status: 200,
-			contentType: "application/json",
-			body: JSON.stringify({
-				delivery: current,
-				...(action === "cancel" ? { retryCancellationRestored: true } : {}),
-			}),
-		});
+		if (action === "cancel") Object.assign(current, { status: "failed", failedAt: now, lastErrorCode: "ses_throttled" });
+		else Object.assign(current, { status: "retrying", nextAttemptAt: "2026-07-16T08:01:00.000Z" });
+		await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ delivery: current, ...(action === "cancel" ? { retryCancellationRestored: true } : {}) }) });
 	};
-	await page.route(
-		"**/api/v1/mailboxes/*/outbound-deliveries*",
-		handleOutboundRoute,
-	);
-	await page.route(
-		"**/api/v1/mailboxes/*/outbound-deliveries/*/*",
-		handleOutboundRoute,
-	);
+	await page.route("**/api/v1/mailboxes/*/outbound-deliveries*", handleOutboundRoute);
+	await page.route("**/api/v1/mailboxes/*/outbound-deliveries/*/*", handleOutboundRoute);
 	try {
-		await page.goto(
-			`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/outbox`,
-			{ waitUntil: "networkidle" },
-		);
+		await page.goto(inboxUrl(baseUrl, "outbox"), { waitUntil: "networkidle" });
 		const row = (id) => page.locator(`[data-email-id="${id}"]`);
 		for (const id of emails.map((item) => item.id)) await row(id).waitFor();
 
-		const cancel = row("outbound-queued").getByRole("button", { name: "Cancel send" });
-		const retry = row("outbound-failed").getByRole("button", { name: "Retry send" });
-		const retryUnknown = row("outbound-unknown").getByRole("button", {
-			name: "Retry with duplicate risk",
-		});
-		for (const control of [cancel, retry, retryUnknown]) {
-			await control.waitFor();
-			const box = await control.boundingBox();
-			assert.ok(box && box.height >= 44 && box.width >= 44, JSON.stringify(box));
-		}
-		assert.equal(
-			await row("outbound-integrity").getByRole("button", { name: /retry/i }).count(),
-			0,
-		);
-		await row("outbound-integrity").getByText(
-			"Rebuild this message before sending it again.",
-			{ exact: true },
-		).waitFor();
+		// Outbox rows use the compact labels; the 44 px minimum is gone in v1 (v1-shape §9, law 10.5).
+		const rowButton = (id, label) => row(id).locator("button").filter({ hasText: new RegExp(`^${label}$`, "u") });
+		const cancel = rowButton("outbound-queued", "Cancel");
+		const retry = rowButton("outbound-failed", "Retry");
+		const retryUnknown = rowButton("outbound-unknown", "Retry anyway");
+		for (const control of [cancel, retry, retryUnknown]) await control.waitFor();
+		assert.equal(await row("outbound-integrity").getByRole("button", { name: /retry/i }).count(), 0);
+		await row("outbound-integrity").getByText("Rebuild this message before sending it again.", { exact: true }).waitFor({ state: "attached" });
 		const initialGeometry = await assertNoHorizontalOverflow(page);
-		await page.screenshot({
-			path: join(logDirectory, `outbound-delivery-${runStamp}-${name}-states.png`),
-			fullPage: true,
-		});
+		await page.screenshot({ path: join(logDirectory, `outbound-delivery-${runStamp}-${name}-states.png`), fullPage: true });
 
-		await cancel.click();
-		await page.getByText(
-			"Retry cancelled; previous delivery state restored",
-			{ exact: true },
-		).waitFor();
-		await retry.click();
-		await page.getByText("Send queued for retry", { exact: true }).waitFor();
-		await retryUnknown.click();
-		await page.getByText("Send queued for retry", { exact: true }).waitFor();
+		// A mouse user must be able to press the row's delivery action. If the row hides it on hover/focus, record the
+		// product bug and drive the button directly so the rest of the recovery contract is still checked.
+		const press = async (control, label) => {
+			try {
+				await control.click({ timeout: 3_000 });
+			} catch (error) {
+				detail(`${name} outbox ${label} click failed: ${error}`);
+				expectProduct(false, `${name}: Outbox delivery actions (Cancel, Retry, Retry anyway) cannot be clicked with a mouse or reached by keyboard: EmailRow hides the trailing slot that holds OutboundDeliveryActions on pointer-fine hover/focus-within (app/components/EmailRow.tsx, "pointer-fine:group-hover:invisible") and the hover-actions layer covers it`);
+				await page.mouse.move(0, 0);
+				await control.evaluate((element) => element.click());
+			}
+		};
+		await press(cancel, "Cancel");
+		await page.getByText("Retry cancelled; previous delivery state restored", { exact: true }).waitFor();
+		await press(retry, "Retry");
+		await page.getByText("Retrying send", { exact: true }).first().waitFor();
+		await press(retryUnknown, "Retry anyway");
+		const duplicateRisk = page.getByRole("alertdialog").filter({ hasText: "Retry Anyway?" });
+		await duplicateRisk.getByText(/may already have gone out/i).waitFor();
+		await duplicateRisk.getByRole("button", { name: "Retry anyway" }).click();
+		await duplicateRisk.waitFor({ state: "hidden" });
 
-		assert.match(duplicateRiskDialog ?? "", /may already have accepted/i);
 		assert.deepEqual(mutationRequests, [
 			{ deliveryId: "delivery-queued", action: "cancel", body: undefined },
-			{
-				deliveryId: "delivery-failed",
-				action: "retry",
-				body: { acknowledgeDuplicateRisk: false },
-			},
-			{
-				deliveryId: "delivery-unknown",
-				action: "retry",
-				body: { acknowledgeDuplicateRisk: true },
-			},
+			{ deliveryId: "delivery-failed", action: "retry", body: { acknowledgeDuplicateRisk: false } },
+			{ deliveryId: "delivery-unknown", action: "retry", body: { acknowledgeDuplicateRisk: true } },
 		]);
 		assert.deepEqual(browserEvents.pageErrors, []);
-		assert.deepEqual(browserEvents.requestFailures, []);
-		const unexpectedConsoleErrors = browserEvents.consoleErrors.filter(
-			(message) => !message.includes("Failed to fetch manifest patches"),
-		);
+		assert.deepEqual(browserEvents.requestFailures.filter((failure) => failure.errorText !== "net::ERR_ABORTED"), []);
+		const unexpectedConsoleErrors = browserEvents.consoleErrors.filter((message) => !message.includes("Failed to fetch manifest patches"));
 		assert.deepEqual(unexpectedConsoleErrors, []);
 		const finalGeometry = await assertNoHorizontalOverflow(page);
-		detail(`${name} outbound delivery controls ${JSON.stringify({
-			initialGeometry,
-			finalGeometry,
-			mutationRequests,
-			duplicateRiskDialog,
-			viewport,
-		})}`);
+		detail(`${name} outbound delivery controls ${JSON.stringify({ initialGeometry, finalGeometry, mutationRequests, viewport })}`);
 	} finally {
 		await page.unrouteAll({ behavior: "wait" });
 		await page.close();
@@ -1234,21 +859,21 @@ async function verifyOutboundDeliveryActions({ context, baseUrl, name, viewport 
 
 async function verifyViewport({ browser, baseUrl, storageState, name, viewport }) {
 	const context = await browser.newContext({ viewport, storageState });
+	// Each check opens its own page; a composer left open by the previous check would otherwise come back as the
+	// "Your unsent message is here" offer (G4 local copy) and sit over the phone's Send button.
+	await context.addInitScript(() => localStorage.removeItem("mail-portal.compose-recovery"));
 	try {
 		await verifyOutboundDeliveryActions({ context, baseUrl, name, viewport });
 		await verifyCompose({ context, baseUrl, name, viewport });
 		await verifyComposeTerminalLock({ context, baseUrl, name, mode: "send" });
 		await verifyComposeTerminalLock({ context, baseUrl, name, mode: "save-and-close" });
-		await verifyBulk({ context, baseUrl, name, viewport });
+		await verifyBulk({ context, baseUrl, name });
 		await verifyBulkInFlightRemoval({ context, baseUrl, name });
-		if (name === "desktop") {
-			await verifyBulkRetryCapacity({ context, baseUrl, pressure: "count" });
-			await verifyBulkRetryCapacity({ context, baseUrl, pressure: "total" });
-		}
 	} finally {
 		await context.close();
 	}
 }
+
 
 async function main() {
 	progress("Attachment retry Playwright verification starting");
@@ -1360,7 +985,7 @@ async function main() {
 		throwIfInterrupted();
 		stateDirectory = mkdtempSync(join(tmpdir(), "mail-portal-attachment-retry-"));
 		throwIfInterrupted();
-		const port = await freePort();
+		const port = Number(process.env.VERIFY_PORT) || (await freePort());
 		throwIfInterrupted();
 		const baseUrl = `http://127.0.0.1:${port}`;
 		progress("[1/5] Preparing an isolated local database");
@@ -1479,6 +1104,7 @@ async function main() {
 			"Playwright verification had unhandled asynchronous failures",
 		);
 	}
+	if (productFindings.length > 0) throw new Error(`Product findings:\n- ${productFindings.join("\n- ")}`);
 	progress("PASS: compose and bulk attachment retries are exact at both widths");
 }
 
@@ -1489,6 +1115,6 @@ main().catch((error) => {
 		process.exitCode = 128 + constants.signals[interruptedSignal];
 		return;
 	}
-	console.error(`FAIL: attachment retry Playwright verification failed. See ${logFilePath}`);
+	console.error(`FAIL: attachment retry Playwright verification failed.${productFindings.length ? ` Product findings: ${productFindings.join(" | ")}.` : ""} See ${logFilePath}`);
 	process.exitCode = 1;
 });

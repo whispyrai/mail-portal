@@ -4,6 +4,6 @@ export { useCurrentActor } from "./push";
 
 export const accountKey = ["account"] as const;
 
-export function useAccount() {
-	return useQuery({ queryKey: accountKey, queryFn: accountApi.get });
+export function useAccount(enabled = true) {
+	return useQuery({ queryKey: accountKey, queryFn: accountApi.get, enabled });
 }

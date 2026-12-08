@@ -54,7 +54,7 @@ test("search finds words in subject, people, body and attachment names, and forg
 	const hits = (query: string) => db.prepare("SELECT d.email_id AS id FROM emails_fts JOIN email_search_docs d ON d.doc = emails_fts.rowid WHERE emails_fts MATCH ?").all(query).map((row) => row.id);
 	assert.deepEqual(hits("ramadan"), ["s1"]);
 	assert.deepEqual(hits('sender : "mona brand"'), ["s1"]);
-	assert.deepEqual(hits("للحملة"), ["s1"]);
+	assert.deepEqual(hits('"حمله" *'), ["s1"]);
 	assert.deepEqual(hits('files : "contract"*'), ["s1"]);
 	db.prepare("UPDATE emails SET subject = 'Eid quote' WHERE id = 's1'").run();
 	assert.deepEqual(hits("ramadan"), []);

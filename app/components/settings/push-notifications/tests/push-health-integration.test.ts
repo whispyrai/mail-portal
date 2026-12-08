@@ -42,7 +42,7 @@ test("push health uses the shared parser and renders semantic accessible status"
 test("background push rebind immediately suppresses a revoked Mailbox", () => {
 	assert.match(pushHook, /error instanceof ApiError && error\.status === 403/);
 	assert.match(pushHook, /onAccessRevoked\?\.\(mailboxId\)/);
-	assert.match(mailboxRoute, /useRebindExistingPushSubscription\(mailboxId \?\? actor\?\.mailbox, onMailboxGone\)/);
+	assert.match(mailboxRoute, /useRebindExistingPushSubscription\(backgroundMailbox, onMailboxGone\)/);
 	assert.match(mailboxRoute, /exitRevokedMailbox\(/);
 	assert.match(settings, /onAccessRevoked/);
 });

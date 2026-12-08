@@ -254,3 +254,21 @@ test("attachment presence is per message, not per thread", () => {
 	assert.equal(Number(rows.get("sibling")?.has_attachments), 0);
 	db.close();
 });
+
+test("Arabic search folds letter forms and finds a word behind its article and particles", () => {
+	const db = database();
+	db.exec(`
+		INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
+			('cairo', 'inbox', 'زيارة الموقع', 'mona@brand.example', 'team@example.com', NULL, NULL,
+			 '2026-07-10T10:00:00.000Z', 0, 0, '<p>نلتقي بالقاهرة يوم الأحد</p>', NULL, NULL, 'a1', NULL, NULL),
+			('admin', 'inbox', 'العاصمة الإدارية', 'omar@brand.example', 'team@example.com', NULL, NULL,
+			 '2026-07-09T10:00:00.000Z', 0, 0, 'تسليمات جديدة', NULL, NULL, 'a2', NULL, NULL);
+	`);
+	const ids = (query: string) => run(db, { query }).rows.map((row) => row.id);
+	assert.deepEqual(ids("القاهرة"), ["cairo"]);
+	assert.deepEqual(ids("القاهره"), ["cairo"]);
+	assert.deepEqual(ids("زياره"), ["cairo"]);
+	assert.deepEqual(ids("الادارية"), ["admin"]);
+	assert.deepEqual(ids('"العاصمة الإدارية"'), ["admin"]);
+	assert.deepEqual(ids("subject:الإدارية"), ["admin"]);
+});

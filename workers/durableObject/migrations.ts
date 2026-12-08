@@ -2,6 +2,8 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { foldArabicSql } from "../../shared/arabic-search.ts";
+
 export interface Migration {
 	name: string;
 	sql: string;
@@ -163,6 +165,14 @@ const RECOMPUTE_CONVERSATION_SQL = (key: string) => `
 		SELECT 1 FROM emails WHERE ${CONVERSATION_KEY} = ${key} AND folder_id <> '_cancelled_outbound'
 	);`;
 
+/** One message's search document, Arabic folded (shared/arabic-search.ts) so letter forms and the article never split a match. */
+const SEARCH_COLUMNS_SQL = `d.doc, ${foldArabicSql("COALESCE(e.subject, '')")},
+			${foldArabicSql("COALESCE(e.sender, '') || ' ' || COALESCE(e.sender_name, '')")},
+			${foldArabicSql("COALESCE(e.recipient, '') || ' ' || COALESCE(e.cc, '') || ' ' || COALESCE(e.bcc, '')")},
+			${foldArabicSql("COALESCE(e.body, '')")},
+			${foldArabicSql("COALESCE((SELECT group_concat(filename, ' ') FROM attachments WHERE email_id = e.id), '')")}
+		FROM email_search_docs d JOIN emails e ON e.id = d.email_id`;
+
 /**
  * Re-index one message for search. A message's search document id orders by
  * its date (seconds << 24, plus the low rowid bits), so the newest matches
@@ -176,12 +186,19 @@ const SEARCH_REINDEX_SQL = (id: string) => `
 		SELECT (COALESCE(CAST(strftime('%s', e.date) AS INTEGER), 0) << 24) | (e.rowid & 16777215), e.id
 		FROM emails e WHERE e.id = ${id} AND e.folder_id <> '_cancelled_outbound';
 	INSERT INTO emails_fts (rowid, subject, sender, recipients, body, files)
-		SELECT d.doc, COALESCE(e.subject, ''),
-			COALESCE(e.sender, '') || ' ' || COALESCE(e.sender_name, ''),
-			COALESCE(e.recipient, '') || ' ' || COALESCE(e.cc, '') || ' ' || COALESCE(e.bcc, ''),
-			COALESCE(e.body, ''),
-			COALESCE((SELECT group_concat(filename, ' ') FROM attachments WHERE email_id = e.id), '')
-		FROM email_search_docs d JOIN emails e ON e.id = d.email_id WHERE d.email_id = ${id};`;
+		SELECT ${SEARCH_COLUMNS_SQL} WHERE d.email_id = ${id};`;
+
+const SEARCH_TRIGGERS_SQL = `
+	CREATE TRIGGER emails_search_insert AFTER INSERT ON emails BEGIN
+		${SEARCH_REINDEX_SQL("NEW.id")}
+	END;
+	CREATE TRIGGER emails_search_update
+	AFTER UPDATE OF subject, sender, sender_name, recipient, cc, bcc, body, date, folder_id ON emails BEGIN
+		${SEARCH_REINDEX_SQL("NEW.id")}
+	END;
+	CREATE TRIGGER attachments_search_insert AFTER INSERT ON attachments BEGIN
+		${SEARCH_REINDEX_SQL("NEW.email_id")}
+	END;`;
 
 export const mailboxMigrations: Migration[] = [
   {
@@ -2690,25 +2707,11 @@ export const mailboxMigrations: Migration[] = [
 				SELECT (COALESCE(CAST(strftime('%s', date) AS INTEGER), 0) << 24) | (rowid & 16777215), id
 				FROM emails WHERE folder_id <> '_cancelled_outbound';
 			INSERT INTO emails_fts (rowid, subject, sender, recipients, body, files)
-				SELECT d.doc, COALESCE(e.subject, ''),
-					COALESCE(e.sender, '') || ' ' || COALESCE(e.sender_name, ''),
-					COALESCE(e.recipient, '') || ' ' || COALESCE(e.cc, '') || ' ' || COALESCE(e.bcc, ''),
-					COALESCE(e.body, ''),
-					COALESCE((SELECT group_concat(filename, ' ') FROM attachments WHERE email_id = e.id), '')
-				FROM email_search_docs d JOIN emails e ON e.id = d.email_id;
-			CREATE TRIGGER emails_search_insert AFTER INSERT ON emails BEGIN
-				${SEARCH_REINDEX_SQL("NEW.id")}
-			END;
-			CREATE TRIGGER emails_search_update
-			AFTER UPDATE OF subject, sender, sender_name, recipient, cc, bcc, body, date, folder_id ON emails BEGIN
-				${SEARCH_REINDEX_SQL("NEW.id")}
-			END;
+				SELECT ${SEARCH_COLUMNS_SQL};
+			${SEARCH_TRIGGERS_SQL}
 			CREATE TRIGGER emails_search_delete AFTER DELETE ON emails BEGIN
 				DELETE FROM emails_fts WHERE rowid IN (SELECT doc FROM email_search_docs WHERE email_id = OLD.id);
 				DELETE FROM email_search_docs WHERE email_id = OLD.id;
-			END;
-			CREATE TRIGGER attachments_search_insert AFTER INSERT ON attachments BEGIN
-				${SEARCH_REINDEX_SQL("NEW.email_id")}
 			END;
 		`),
 	},
@@ -2762,6 +2765,41 @@ export const mailboxMigrations: Migration[] = [
 			) WITHOUT ROWID;
 
 			DROP TABLE follow_up_reply_completion_queue;
+		`),
+	},
+	{
+		name: "46_fold_arabic_in_search_index",
+		sql: txn(`
+			DROP TRIGGER emails_search_insert;
+			DROP TRIGGER emails_search_update;
+			DROP TRIGGER attachments_search_insert;
+			${SEARCH_TRIGGERS_SQL}
+			DELETE FROM emails_fts;
+			INSERT INTO emails_fts (rowid, subject, sender, recipients, body, files)
+				SELECT ${SEARCH_COLUMNS_SQL};
+		`),
+	},
+	{
+		name: "47_add_ai_label_queue_and_sent_writing_index",
+		sql: txn(`
+			-- Live mail (never imports) queues its conversation for an AI label; the alarm drains it.
+			CREATE TABLE ai_label_queue (
+				conversation_id TEXT PRIMARY KEY,
+				email_id TEXT NOT NULL,
+				outgoing INTEGER NOT NULL CHECK(outgoing IN (0, 1)),
+				attempts INTEGER NOT NULL DEFAULT 0,
+				queued_at TEXT NOT NULL
+			) WITHOUT ROWID;
+			CREATE TRIGGER emails_ai_label_queue AFTER INSERT ON emails
+			WHEN NEW.recipient_memory_origin IN ('live_inbound', 'accepted_outbound') BEGIN
+				INSERT INTO ai_label_queue (conversation_id, email_id, outgoing, queued_at)
+				VALUES (COALESCE(NEW.thread_id, NEW.id), NEW.id, NEW.recipient_memory_origin = 'accepted_outbound', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+				ON CONFLICT(conversation_id) DO UPDATE SET email_id = excluded.email_id, outgoing = excluded.outgoing,
+					attempts = 0, queued_at = excluded.queued_at;
+			END;
+			CREATE INDEX idx_outbound_deliveries_own_sent
+				ON outbound_deliveries(actor_id, sent_at DESC, email_id DESC)
+				WHERE actor_kind = 'user' AND sent_at IS NOT NULL AND kind != 'bulk';
 		`),
 	},
 ];

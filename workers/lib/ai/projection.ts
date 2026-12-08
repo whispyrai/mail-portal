@@ -67,7 +67,8 @@ export async function readAiUsage(env: Env, now = new Date()) {
 	const approved = await env.DB.prepare(
 		"SELECT approved_budget_micros FROM ai_usage_months WHERE environment=? AND month_key=?",
 	).bind(config.environment, month).first<{ approved_budget_micros: number }>();
-	const index = await env.SEMANTIC_INDEX?.describe() as VectorizeIndexDetails | VectorizeIndexInfo | undefined;
+	// The index is described for its storage cost only; an index Vectorize cannot describe yet costs nothing to store.
+	const index = await env.SEMANTIC_INDEX?.describe().catch(() => undefined) as VectorizeIndexDetails | VectorizeIndexInfo | undefined;
 	const storedDimensions = index
 		? "vectorCount" in index ? index.vectorCount * index.dimensions : index.vectorsCount * ("dimensions" in index.config ? index.config.dimensions : VECTOR_DIMENSIONS)
 		: 0;

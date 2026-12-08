@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import api from "./api.ts";
+import { peopleApi as api } from "./people-api.ts";
 
 const summary = {
 	id: "person-1",

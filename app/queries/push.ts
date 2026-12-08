@@ -20,11 +20,12 @@ import {
 } from "~/services/push-health.ts";
 
 /** App config (domains, addresses, VAPID public key). Static per deploy. */
-export function useAppConfig() {
+export function useAppConfig(enabled = true) {
 	return useQuery({
 		queryKey: queryKeys.config,
 		queryFn: () => api.getConfig(),
 		staleTime: Number.POSITIVE_INFINITY,
+		enabled,
 	});
 }
 

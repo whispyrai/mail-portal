@@ -6,6 +6,7 @@ import { mailApi } from "../../shared/mail-api.ts";
 import type { MailboxFeed, PresenceHeartbeat } from "../../shared/mailbox-change-feed.ts";
 import { currentHeartbeat, publishPresence } from "./presence.ts";
 import { invalidateMailboxChangeQueries } from "./mailbox-change-feed.ts";
+import { queryKeys } from "./keys.ts";
 
 /** How often the one feed asks while someone is looking, and while every tab is hidden. */
 export const FEED_VISIBLE_MS = 15_000;
@@ -57,7 +58,7 @@ export function applyFeedResult(queryClient: QueryClient, result: FeedResult, pr
  */
 function startFeed(queryClient: QueryClient, events: FeedEvents) {
 	let me: string | null = null;
-	void api.getCurrentActor().then((actor) => {
+	void queryClient.ensureQueryData({ queryKey: queryKeys.currentActor, queryFn: () => api.getCurrentActor() }).then((actor) => {
 		me = actor.email;
 	}, () => {});
 	const selfEmail = () => me;
@@ -160,12 +161,13 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 
 let running: { stop: () => void; listeners: Set<{ current: FeedEvents }> } | null = null;
 
-/** Mount anywhere the mail is on screen; every mount in a tab shares the one feed. */
-export function useMailFeed(events: FeedEvents) {
+/** Mount anywhere the mail is on screen; every mount in a tab shares the one feed. It starts once `enabled`. */
+export function useMailFeed(events: FeedEvents, enabled = true) {
 	const queryClient = useQueryClient();
 	const latest = useRef(events);
 	latest.current = events;
 	useEffect(() => {
+		if (!enabled) return;
 		if (!running) {
 			const listeners = new Set<{ current: FeedEvents }>();
 			running = {
@@ -185,5 +187,5 @@ export function useMailFeed(events: FeedEvents) {
 				running = null;
 			}
 		};
-	}, [queryClient]);
+	}, [enabled, queryClient]);
 }

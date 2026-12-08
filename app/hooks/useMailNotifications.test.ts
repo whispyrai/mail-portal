@@ -13,6 +13,6 @@ test("new-mail toasts ride the change feed instead of a second inbox poll", () =
 	assert.doesNotMatch(hook, /refetchInterval/);
 	// Both are mounted on the same route, so the feed's invalidation of the
 	// emails root is what refreshes the inbox this hook watches.
-	assert.match(mailboxRoute, /useMailNotifications\(mailboxId \?\? actor\?\.mailbox\)/);
+	assert.match(mailboxRoute, /useMailNotifications\(backgroundMailbox\)/);
 	assert.match(mailboxRoute, /useMailFeed\(/);
 });

@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import PostalMime from "postal-mime";
 import { mapPool, practice } from "../../../workers/lib/ai/gate-practice.mjs";
 
-const neuronMigration = new URL("../../../workers/lib/ai/ledger-neurons.sql", import.meta.url);
+const neuronMigration = new URL("../../../migrations/0018_add_ai_usage_neurons.sql", import.meta.url);
 
 async function practicePdf(brand) {
 	const root = join(homedir(), "climb/mail/corpus", brand);

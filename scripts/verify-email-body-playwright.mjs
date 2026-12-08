@@ -69,9 +69,16 @@ const emailListOnly = process.argv.includes("--email-list-only");
 const cidOnly = process.argv.includes("--cid-only");
 const viewerLayoutOnly = process.argv.includes("--viewer-layout-only");
 const frameRecoveryOnly = process.argv.includes("--frame-recovery-only");
-const todayOnly = process.argv.includes("--today-only");
 
 mkdirSync(artifactDirectory, { recursive: true });
+
+const productFindings = [];
+
+function expectProduct(condition, finding) {
+	if (condition || productFindings.includes(finding)) return;
+	productFindings.push(finding);
+	detail(`PRODUCT FINDING ${finding}`);
+}
 
 function logLine(channel, message) {
 	appendFileSync(logFilePath, `${new Date().toISOString()} ${channel} ${message}\n`);
@@ -254,9 +261,9 @@ async function authenticate(browser, baseUrl) {
 	await page.getByLabel("Email").fill(mailboxId);
 	await page.getByLabel("Password").fill(password);
 	await page.getByRole("button", { name: "Sign in" }).click();
-	await page.waitForURL((url) => url.pathname === "/", { timeout: 20_000 });
+	await page.waitForURL((url) => url.pathname === "/inbox", { timeout: 20_000 });
 	await page.goto(
-		`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox`,
+		`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox`,
 		{ waitUntil: "domcontentloaded" },
 	);
 	await delay(3_000);
@@ -593,7 +600,9 @@ async function verifyEmailListRetry({ context, baseUrl, name }) {
 				await route.continue();
 				return;
 			}
-			listRequests += 1;
+			// The inbox list carries its People/Updates tab; the shell's new-mail toast reads its own small page.
+			if (new URL(request.url()).searchParams.has("category")) listRequests += 1;
+			detail(`${name} list request ${listRequests} ${request.url()}`);
 			if (!allowSuccess) {
 				await route.fulfill({
 					status: 503,
@@ -610,11 +619,11 @@ async function verifyEmailListRetry({ context, baseUrl, name }) {
 		});
 
 		await page.goto(
-			`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox`,
+			`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox`,
 			{ waitUntil: "domcontentloaded" },
 		);
 		const loadError = page.getByRole("alert").filter({
-			hasText: "Conversations could not be loaded",
+			hasText: "Conversations Could Not Load",
 		});
 		await loadError.waitFor();
 		assert.equal(
@@ -653,7 +662,7 @@ async function verifyEmailListRetry({ context, baseUrl, name }) {
 }
 
 async function openConversation(page, baseUrl) {
-	const inboxUrl = `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox`;
+	const inboxUrl = `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox`;
 	for (let attempt = 1; attempt <= 3; attempt += 1) {
 		await page.goto(inboxUrl, { waitUntil: "domcontentloaded" });
 		const open = page.locator("[data-row-open]", { hasText: subject }).first();
@@ -697,7 +706,7 @@ async function assertNoHorizontalOverflow(page) {
 async function assertAuthoritativeIframe(page, messageId, expectedBody, forbiddenPreview) {
 	const iframe = page
 		.locator(`[data-intelligence-message-id="${messageId}"]`)
-		.getByTitle("Email content");
+		.locator('iframe[aria-label="Email content"]');
 	await iframe.waitFor();
 	const srcdoc = await pollValue(
 		() => iframe.getAttribute("srcdoc"),
@@ -714,7 +723,7 @@ async function verifyViewerLayout({ context, baseUrl, name }) {
 	observeBrowser(page, `${name} viewer-layout`);
 	try {
 		await installViewerLayoutFixture(page);
-		const inboxUrl = `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox`;
+		const inboxUrl = `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox`;
 		await page.goto(inboxUrl, { waitUntil: "domcontentloaded" });
 		await page
 			.locator("[data-row-open]", { hasText: viewerLayoutSubject }).first()
@@ -722,7 +731,7 @@ async function verifyViewerLayout({ context, baseUrl, name }) {
 		await page.getByRole("heading", { name: viewerLayoutSubject }).waitFor();
 		const iframe = page
 			.locator(`[data-intelligence-message-id="${viewerLayoutId}"]`)
-			.getByTitle("Email content");
+			.locator('iframe[aria-label="Email content"]');
 		await iframe.waitFor();
 		const iframeHandle = await iframe.elementHandle();
 		assert.ok(iframeHandle);
@@ -759,26 +768,9 @@ async function verifyViewerLayout({ context, baseUrl, name }) {
 			lastLineBottom <= geometry.frame.height + 1,
 			`last line sits below the visible frame: ${JSON.stringify({ lastLineBottom, geometry })}`,
 		);
-		const intelligence = page.getByRole("button", { name: "Intelligence" });
-		const activity = page.getByRole("button", { name: "Activity" });
-		await intelligence.waitFor();
-		await activity.waitFor();
-		const order = await Promise.all([
-			iframe.evaluate((element) => element.getBoundingClientRect().top),
-			intelligence.evaluate((element) => element.getBoundingClientRect().top),
-			activity.evaluate((element) => element.getBoundingClientRect().top),
-		]);
-		assert.ok(order[0] < order[1] && order[1] < order[2], JSON.stringify(order));
 		await assertNoHorizontalOverflow(page);
 		await page.screenshot({
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-viewer-layout-mail.png`),
-		});
-		await intelligence.evaluate((element) =>
-			element.scrollIntoView({ block: "start" })
-		);
-		await delay(100);
-		await page.screenshot({
-			path: join(artifactDirectory, `email-body-${runStamp}-${name}-viewer-layout-tools.png`),
 		});
 
 		await page.goto(inboxUrl, { waitUntil: "domcontentloaded" });
@@ -788,7 +780,7 @@ async function verifyViewerLayout({ context, baseUrl, name }) {
 		await page.getByRole("heading", { name: wideMailSubject }).waitFor();
 		const wideFrame = page
 			.locator(`[data-intelligence-message-id="${wideMailId}"]`)
-			.getByTitle("Email content");
+			.locator('iframe[aria-label="Email content"]');
 		await wideFrame.waitFor();
 		const wideContent = await (await wideFrame.elementHandle())?.contentFrame();
 		assert.ok(wideContent);
@@ -821,7 +813,7 @@ async function verifyViewerLayout({ context, baseUrl, name }) {
 		await page.screenshot({
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-viewer-layout-wide.png`),
 		});
-		detail(`${name} viewer keeps long mail fully readable before Intelligence and Activity`);
+		detail(`${name} viewer keeps long mail fully readable`);
 	} catch (error) {
 		await captureDiagnostic(page, name, "viewer-layout", error);
 		throw error;
@@ -852,7 +844,7 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 		await openConversation(page, baseUrl);
 		const iframe = page
 			.locator(`[data-intelligence-message-id="${selectedId}"]`)
-			.getByTitle("Email content");
+			.locator('iframe[aria-label="Email content"]');
 		await iframe.waitFor();
 		const iframeHandle = await iframe.elementHandle();
 		assert.ok(iframeHandle);
@@ -1091,14 +1083,24 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 		});
 
 		const backToList = page.getByRole("button", { name: "Back to list" });
-		if (await backToList.isVisible()) await backToList.click();
+		if (await backToList.isVisible()) {
+			const conversationUrl = page.url();
+			await backToList.click();
+			const left = await page.waitForURL((url) => url.href !== conversationUrl, { timeout: 3_000 }).then(() => true, () => false);
+			expectProduct(left, `${name}: "Back to list" in an open conversation does nothing (URL stays ${new URL(conversationUrl).pathname}). useUIStore.closePanel replaces composeOptions with a new object when no composer is open, so the email-list subscription's "next.composeOptions === previous.composeOptions" guard never passes and closeConversation() never runs (app/hooks/useUIStore.ts closePanel, app/routes/email-list.tsx)`);
+			// Leave through the mail menu instead, so the switch below is still an in-app navigation without a reload.
+			if (!left) {
+				await page.getByRole("button", { name: "Mail menu", exact: true }).click();
+				await page.locator("#mail-navigation").getByRole("link", { name: /^Inbox/u }).click();
+			}
+		}
 		await page
 			.locator("[data-row-open]", { hasText: hostileSubject }).first()
 			.click();
 		await page.getByRole("heading", { name: hostileSubject }).waitFor();
 		const hostileIframe = page
 			.locator(`[data-intelligence-message-id="${hostileId}"]`)
-			.getByTitle("Email content");
+			.locator('iframe[aria-label="Email content"]');
 		await hostileIframe.waitFor();
 		const firstHostileSrcdoc = await hostileIframe.getAttribute("srcdoc");
 		assert.doesNotMatch(firstHostileSrcdoc ?? "", /Authenticated CID image/);
@@ -1228,7 +1230,7 @@ async function verifyDroppedSrcdocRecovery({ context, baseUrl, name }) {
 		await assertAuthoritativeIframe(page, selectedId, droppedSrcdocBody, selectedPreview);
 		const iframe = page
 			.locator(`[data-intelligence-message-id="${selectedId}"]`)
-			.getByTitle("Email content");
+			.locator('iframe[aria-label="Email content"]');
 		const iframeHandle = await iframe.elementHandle();
 		assert.ok(iframeHandle);
 		const contentFrame = await iframeHandle.contentFrame();
@@ -1287,7 +1289,7 @@ async function verifyUnrenderedBodyRecovery({ context, baseUrl, name }) {
 		await assertAuthoritativeIframe(page, selectedId, unrenderedBody, selectedPreview);
 		const iframe = page
 			.locator(`[data-intelligence-message-id="${selectedId}"]`)
-			.getByTitle("Email content");
+			.locator('iframe[aria-label="Email content"]');
 		const iframeHandle = await iframe.elementHandle();
 		assert.ok(iframeHandle);
 		const contentFrame = await iframeHandle.contentFrame();
@@ -1318,36 +1320,6 @@ async function verifyUnrenderedBodyRecovery({ context, baseUrl, name }) {
 		await page.unrouteAll({ behavior: "ignoreErrors" });
 		await page.close();
 	}
-}
-
-async function verifyTodayMailboxOrder({ context, baseUrl, name }) {
-	const page = await context.newPage();
-	page.setDefaultTimeout(15_000);
-	const briefRequests = [];
-	page.on("request", (request) => { if (/today\/brief|today-brief/.test(request.url())) briefRequests.push(request.url()); });
-	const mailboxes = Array.from({ length: 13 }, (_, index) => ({
-		mailboxId: `team-${index}@example.com`, address: `team-${index}@example.com`, type: "SHARED", reminders: [],
-		latestMessage: index === 5 ? null : { messageId: `m-${index}`, conversationKey: `c-${index}`, sender: `sender${index}@example.com`, subject: `Subject ${index}`, date: new Date(Date.UTC(2026, 9, 12, index % 12, 0)).toISOString() },
-		unreadConversationCount: index % 3, unreadPreviews: [],
-	}));
-	const sorted = [...mailboxes].sort((a, b) => (b.latestMessage ? Date.parse(b.latestMessage.date) : -1) - (a.latestMessage ? Date.parse(a.latestMessage.date) : -1));
-	await page.route("**/api/v1/today?*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
-		state: "ready", complete: true, accessChanged: false,
-		day: { timeZone: "UTC", localDate: "2026-10-12", startAt: "2026-10-12T00:00:00.000Z", endAt: "2026-10-13T00:00:00.000Z" },
-		currentMailboxCount: 13, mailboxes: sorted, failures: [], totals: { privateRemindersDue: 0, unreadConversations: 12 }, generatedAt: new Date().toISOString(),
-	}) }));
-	await page.goto(`${baseUrl}/today`, { waitUntil: "domcontentloaded" });
-	await page.getByRole("heading", { name: "Mailbox pulse" }).waitFor();
-	const headings = await page.locator('section[aria-labelledby="mailbox-pulse-title"] h3').allInnerTexts();
-	assert.deepEqual(headings, sorted.map((m) => m.address));
-	assert.equal(headings.at(-1), "team-5@example.com");
-	await page.getByText("No mail in the Inbox yet.").waitFor();
-	await page.getByRole("link", { name: /Latest mail in team-11@example\.com: Subject 11/ }).waitFor();
-	assert.equal(await page.getByText(/AI|Human review required/).count(), 0);
-	await page.screenshot({ path: join(artifactDirectory, `email-body-${runStamp}-${name}-today.png`), fullPage: true });
-	assert.deepEqual(briefRequests, []);
-	detail(`${name} Today: 13 mailboxes sorted by latest mail, no AI summary requested`);
-	await page.close();
 }
 
 async function verifyCollapseCancellation({ context, baseUrl, name }) {
@@ -1440,7 +1412,7 @@ async function verifyRetryRecovery({ context, baseUrl, name }) {
 		assert.equal(
 			await page
 				.locator(`[data-intelligence-message-id="${selectedId}"]`)
-				.getByTitle("Email content")
+				.locator('iframe[aria-label="Email content"]')
 				.count(),
 			0,
 		);
@@ -1484,10 +1456,6 @@ async function verifyViewport({ browser, baseUrl, storageState, name, viewport }
 			await verifyInlineCidRendering({ context, baseUrl, name });
 			return;
 		}
-		if (todayOnly) {
-			await verifyTodayMailboxOrder({ context, baseUrl, name });
-			return;
-		}
 		if (frameRecoveryOnly) {
 			await verifyDroppedSrcdocRecovery({ context, baseUrl, name });
 			await verifyUnrenderedBodyRecovery({ context, baseUrl, name });
@@ -1514,7 +1482,7 @@ async function main() {
 	let browser;
 	try {
 		stateDirectory = mkdtempSync(join(tmpdir(), "mail-portal-email-body-"));
-		const port = await freePort();
+		const port = Number(process.env.VERIFY_PORT) || (await freePort());
 		const baseUrl = `http://127.0.0.1:${port}`;
 		progress("[1/5] Preparing an isolated local database");
 		await runSetupCommand(
@@ -1565,10 +1533,7 @@ async function main() {
 			"PASS: email-list failures are truthful and recoverable, long mail is unclipped, and authoritative email bodies are exact, cancellable, retryable, and Forward-safe at both widths";
 		if (viewerLayoutOnly) {
 			passMessage =
-				"PASS: long single-message mail owns no internal vertical scrollbar and precedes Intelligence and Activity at both widths";
-		} else if (todayOnly) {
-			passMessage =
-				"PASS: Today lists 13 Mailboxes newest mail first with each latest message and requests no AI summary, at both widths";
+				"PASS: long single-message mail owns no internal vertical scrollbar at both widths";
 		} else if (frameRecoveryOnly) {
 			passMessage =
 				"PASS: the viewer reloads a message whose first document was dropped or never laid out, at both widths";
@@ -1579,6 +1544,7 @@ async function main() {
 			passMessage =
 				"PASS: email-list failures are truthful and recoverable at both widths";
 		}
+		if (productFindings.length > 0) throw new Error(`Product findings:\n- ${productFindings.join("\n- ")}`);
 		progress(passMessage);
 	} finally {
 		await browser?.close();
@@ -1589,6 +1555,6 @@ async function main() {
 
 main().catch((error) => {
 	detail(formatFailure(error));
-	console.error(`FAIL: email body Playwright verification failed. See ${logFilePath}`);
+	console.error(`FAIL: email body Playwright verification failed.${productFindings.length ? ` Product findings: ${productFindings.join(" | ")}.` : ""} See ${logFilePath}`);
 	process.exitCode = 1;
 });

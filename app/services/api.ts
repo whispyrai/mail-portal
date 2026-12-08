@@ -13,7 +13,6 @@ import type {
 	LabelColor,
 	LabelMutationResult,
 	LabelMutationTarget,
-	AttachmentKind,
 } from "~/types";
 import type {
 	BatchTriageCommand,
@@ -24,29 +23,6 @@ import type {
 	SnoozeScope,
 } from "../../shared/snooze";
 import type { MessageViewerReport } from "../../shared/message-viewer-diagnostics.ts";
-import { decodeMailboxAttachmentCursor } from "../../shared/mailbox-attachments.ts";
-import {
-	MailboxAttachmentResponseError,
-	parseMailboxAttachmentItem,
-	parseMailboxAttachmentPage,
-} from "./mailbox-attachment-response.ts";
-import {
-	decodeMailboxChangeCursor,
-	validateMailboxChangePage,
-	type MailboxChangePage,
-} from "../../shared/mailbox-change-feed.ts";
-import {
-	normalizeMailPeopleListQuery,
-	normalizeMailPersonTimelineQuery,
-	validateMailPeopleListResponse,
-	validateMailPersonDetailResponse,
-	validateMailPersonTimelineResponse,
-	type MailPeopleListResponse,
-	type MailPeopleSort,
-	type MailPersonDetailResponse,
-	type MailPersonTimelineResponse,
-} from "../../shared/mail-people.ts";
-
 const REQUEST_TIMEOUT_MS = 30_000;
 
 export class ApiError extends Error {
@@ -103,7 +79,7 @@ async function request<T>(
 	}
 }
 
-function get<T>(url: string, opts?: { params?: Record<string, string>; responseType?: string; signal?: AbortSignal }) {
+export function get<T>(url: string, opts?: { params?: Record<string, string>; responseType?: string; signal?: AbortSignal }) {
 	const query = opts?.params ? `?${new URLSearchParams(opts.params)}` : "";
 	return request<T>(`${url}${query}`, {
 		method: "GET",
@@ -140,26 +116,6 @@ interface EmailListResponse {
 	emails: Email[];
 	totalCount: number;
 }
-
-export interface MailboxAttachmentListRequest {
-	limit?: number;
-	q?: string;
-	kind?: AttachmentKind | "";
-	folder?: string;
-	cursor?: string | null;
-}
-
-export type MailPeopleListRequest = {
-	limit?: number;
-	q?: string;
-	sort?: MailPeopleSort;
-	cursor?: string | null;
-};
-
-export type MailPersonTimelineRequest = {
-	limit?: number;
-	cursor?: string | null;
-};
 
 function encodedPathPart(value: string): string {
 	return encodeURIComponent(value);
@@ -239,62 +195,6 @@ const api = {
 		put<Mailbox>(`/api/v1/mailboxes/${mailboxId}`, { settings }),
 	deleteMailbox: (mailboxId: string) =>
 		del<void>(`/api/v1/mailboxes/${mailboxId}`),
-	listMailboxChanges: (
-		mailboxId: string,
-		cursor: string | null,
-		opts?: { signal?: AbortSignal },
-	): Promise<MailboxChangePage> => {
-		const after = cursor === null ? null : decodeMailboxChangeCursor(cursor);
-		return get<unknown>(
-			`/api/v1/mailboxes/${encodedPathPart(mailboxId)}/changes`,
-			{
-				params: cursor === null ? undefined : { after: cursor },
-				signal: opts?.signal,
-			},
-		).then((value) => validateMailboxChangePage(value, after));
-	},
-	listMailPeople: (
-		mailboxId: string,
-		input: MailPeopleListRequest,
-		opts?: { signal?: AbortSignal },
-	): Promise<MailPeopleListResponse> => {
-		const params = new URLSearchParams();
-		if (input.limit !== undefined) params.set("limit", String(input.limit));
-		if (input.q) params.set("q", input.q);
-		if (input.sort) params.set("sort", input.sort);
-		if (input.cursor) params.set("cursor", input.cursor);
-		const normalized = normalizeMailPeopleListQuery(params);
-		return get<unknown>(
-			`/api/v1/mailboxes/${encodedPathPart(mailboxId)}/people`,
-			{ params: Object.fromEntries(params), signal: opts?.signal },
-		).then((value) => validateMailPeopleListResponse(value, normalized));
-	},
-	getMailPerson: (
-		mailboxId: string,
-		personId: string,
-		opts?: { signal?: AbortSignal },
-	): Promise<MailPersonDetailResponse> => get<unknown>(
-		`/api/v1/mailboxes/${encodedPathPart(mailboxId)}/people/${encodedPathPart(personId)}`,
-		{ signal: opts?.signal },
-	).then((value) => validateMailPersonDetailResponse(value, personId)),
-	listMailPersonTimeline: (
-		mailboxId: string,
-		personId: string,
-		input: MailPersonTimelineRequest,
-		opts?: { signal?: AbortSignal },
-	): Promise<MailPersonTimelineResponse> => {
-		const params = new URLSearchParams();
-		if (input.limit !== undefined) params.set("limit", String(input.limit));
-		if (input.cursor) params.set("cursor", input.cursor);
-		const normalized = normalizeMailPersonTimelineQuery(params, personId);
-		return get<unknown>(
-			`/api/v1/mailboxes/${encodedPathPart(mailboxId)}/people/${encodedPathPart(personId)}/timeline`,
-			{ params: Object.fromEntries(params), signal: opts?.signal },
-		).then((value) =>
-			validateMailPersonTimelineResponse(value, personId, normalized));
-	},
-
-	// Emails
 	listEmails: (mailboxId: string, params: Record<string, string>, opts?: { signal?: AbortSignal }) =>
 		get<EmailListResponse | Email[]>(`/api/v1/mailboxes/${mailboxId}/emails`, { params, signal: opts?.signal }),
 	sendEmail: (mailboxId: string, email: unknown) =>
@@ -414,44 +314,6 @@ const api = {
 			`/api/v1/mailboxes/${mailboxId}/snooze/clear`,
 			{ scope },
 		),
-	listMailboxAttachments: (
-		mailboxId: string,
-		input: MailboxAttachmentListRequest,
-		opts?: { signal?: AbortSignal },
-	) => {
-		const params: Record<string, string> = {};
-		if (input.limit !== undefined) params.limit = String(input.limit);
-		if (input.q) params.q = input.q;
-		if (input.kind) params.kind = input.kind;
-		if (input.folder) params.folder = input.folder;
-		if (input.cursor) params.cursor = input.cursor;
-		return get<unknown>(
-			`/api/v1/mailboxes/${encodedPathPart(mailboxId)}/attachments`,
-			{ params, signal: opts?.signal },
-		).then((value) => {
-			const page = parseMailboxAttachmentPage(value, input.limit ?? 25);
-			if (page.nextCursor) {
-				try {
-					decodeMailboxAttachmentCursor(page.nextCursor, {
-						q: input.q?.trim().normalize("NFC") || null,
-						kind: input.kind || null,
-						folder: input.folder?.trim() || null,
-					});
-				} catch {
-					throw new MailboxAttachmentResponseError();
-				}
-			}
-			return page;
-		});
-	},
-	getMailboxAttachment: (
-		mailboxId: string,
-		attachmentId: string,
-		opts?: { signal?: AbortSignal },
-	) => get<unknown>(
-		`/api/v1/mailboxes/${encodedPathPart(mailboxId)}/attachments/${encodedPathPart(attachmentId)}`,
-		{ signal: opts?.signal },
-	).then(parseMailboxAttachmentItem),
 	attachmentDownloadUrl: (mailboxId: string, emailId: string, attachmentId: string) =>
 		`/api/v1/mailboxes/${encodedPathPart(mailboxId)}/emails/${encodedPathPart(emailId)}/attachments/${encodedPathPart(attachmentId)}`,
 	getAttachment: (

@@ -14,19 +14,26 @@ type ListContext = {
 /** All Inboxes reads at most this many mailboxes; past it the list is the newest of the first ones in the sidebar. */
 const MAX_MAILBOXES = 50;
 
-type Cursor = { at: string; m: string; c: string };
+/** Where a cross-mailbox page ended: the sort time, the mailbox and conversation of its last row, and for Later whether it was due. */
+export type Cursor = { at: string; m: string; c: string; d?: boolean };
 
-const encodeCursor = (cursor: Cursor) => btoa(JSON.stringify(cursor)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export const encodeCursor = (cursor: Cursor) => btoa(JSON.stringify(cursor)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-function decodeCursor(value: string | undefined): Cursor | null {
+export function decodeCursor(value: string | undefined): Cursor | null {
 	if (!value) return null;
 	try {
 		const parsed = JSON.parse(atob(value.replace(/-/g, "+").replace(/_/g, "/")));
-		return typeof parsed.at === "string" && typeof parsed.m === "string" && typeof parsed.c === "string" ? parsed : null;
+		return typeof parsed.at === "string" && typeof parsed.m === "string" && typeof parsed.c === "string" && (parsed.d === undefined || typeof parsed.d === "boolean") ? parsed : null;
 	} catch {
 		return null;
 	}
 }
+
+/**
+ * The page size a cross-mailbox list was asked for. Each mailbox is asked for one more row so a next page is
+ * known, and a mailbox reads at most 100 (its row query binds one variable per row, 100 at most).
+ */
+export const pageLimit = (value: string | undefined) => Math.min(Math.max(Number(value) || 50, 1), 99);
 
 /** Fill in who handled each conversation last, by name. */
 export async function withHandlerNames<T extends Pick<ConversationListRow, "last_handled_by">>(env: Env, rows: T[]): Promise<(T & { last_handled_name?: string | null })[]> {
@@ -65,7 +72,7 @@ mailListRoutes.get("/api/v1/inbox", async (c) => {
 	const rawCategory = c.req.query("category");
 	if (rawCategory !== undefined && !isMailCategory(rawCategory)) return c.json({ error: "Unknown category" }, 400);
 	const category: MailCategory | null = rawCategory ?? null;
-	const limit = Math.min(Math.max(Number(c.req.query("limit")) || 50, 1), 100);
+	const limit = pageLimit(c.req.query("limit"));
 	const cursor = decodeCursor(c.req.query("cursor"));
 	if (c.req.query("cursor") && !cursor) return c.json({ error: "Invalid cursor" }, 400);
 	const mailboxes = await sidebarMailboxes(c.env, session);
@@ -78,7 +85,7 @@ mailListRoutes.get("/api/v1/inbox", async (c) => {
 					at: cursor?.at ?? null,
 					ties: !cursor || mailboxId >= cursor.m,
 					after: cursor && mailboxId === cursor.m ? cursor.c : "",
-					limit,
+					limit: limit + 1,
 				}),
 				stub.getCategoryCounts("inbox"),
 			]);
@@ -102,17 +109,31 @@ mailListRoutes.get("/api/v1/inbox", async (c) => {
 	});
 });
 
-/** Follow Up across every mailbox in the sidebar, newest first. */
+/** Follow Up across every mailbox in the sidebar, newest first, one page at a time. */
 mailListRoutes.get("/api/v1/follow-up", async (c) => {
 	const session = c.var.session;
 	if (!session) return c.json({ error: "Unauthorized" }, 401);
+	const limit = pageLimit(c.req.query("limit"));
+	const cursor = decodeCursor(c.req.query("cursor"));
+	if (c.req.query("cursor") && !cursor) return c.json({ error: "Invalid cursor" }, 400);
 	const mailboxes = await sidebarMailboxes(c.env, session);
 	const lists = await Promise.all(
 		mailboxes.map(async (mailboxId) =>
-			(await getMailboxStub(c.env, mailboxId).listFollowUp()).map((row) => ({ ...(row as CrossMailboxRow), mailboxId })),
+			(await getMailboxStub(c.env, mailboxId).listFollowUp({
+				at: cursor?.at ?? null,
+				ties: !cursor || mailboxId >= cursor.m,
+				after: cursor && mailboxId === cursor.m ? cursor.c : "",
+				limit: limit + 1,
+			})).map((row) => ({ ...(row as CrossMailboxRow), mailboxId })),
 		),
 	);
-	return c.json({ items: await withHandlerNames(c.env, lists.flat().sort(newestFirst).slice(0, 200)) });
+	const merged = lists.flat().sort(newestFirst);
+	const items = await withHandlerNames(c.env, merged.slice(0, limit));
+	const last = items.at(-1);
+	return c.json({
+		items,
+		nextCursor: merged.length > limit && last ? encodeCursor({ at: last.latest_at, m: last.mailboxId, c: last.conversation_id }) : null,
+	});
 });
 
 mailListRoutes.post("/api/v1/mailboxes/:mailboxId/follow-up/dismiss", async (c) => {

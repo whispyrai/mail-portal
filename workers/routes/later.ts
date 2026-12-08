@@ -6,6 +6,7 @@ import { getMailboxStub } from "../lib/email-helpers.ts";
 import type { LegacyReminder } from "../lib/later.ts";
 import { listStableLiveMailboxes } from "../lib/live-mailbox-authorization.ts";
 import { SnoozeValidationError } from "../lib/snooze.ts";
+import { decodeCursor, encodeCursor, pageLimit } from "./mail-lists.ts";
 import type { Env } from "../types.ts";
 import type { MailboxDO } from "../durableObject/index.ts";
 
@@ -63,19 +64,34 @@ laterRoutes.post("/api/v1/mailboxes/:mailboxId/later/clear", async (c) => {
 	return mutation(await c.var.mailboxStub!.clearLater(body.conversationId, actorFromSession(c.var.session)), c);
 });
 
-/** Later across every mailbox in the sidebar: due first, then soonest. */
+/** Later across every mailbox in the sidebar: due first, then soonest, one page at a time. */
 laterRoutes.get("/api/v1/later", async (c) => {
 	const session = c.var.session;
 	if (!session) return c.json({ error: "Unauthorized" }, 401);
+	const limit = pageLimit(c.req.query("limit"));
+	const cursor = decodeCursor(c.req.query("cursor"));
+	if (c.req.query("cursor") && !cursor) return c.json({ error: "Invalid cursor" }, 400);
 	const mailboxes = await listStableLiveMailboxes(c.env, session.sub, session.sessionVersion);
 	const lists = await Promise.all(
 		mailboxes.map(async ({ id }) => {
-			await importLegacyReminders(c.env, id);
-			return getMailboxStub(c.env, id).listLater(id);
+			if (!cursor) await importLegacyReminders(c.env, id);
+			return getMailboxStub(c.env, id).listLater(id, {
+				due: cursor ? Boolean(cursor.d) : null,
+				until: cursor?.at ?? "",
+				ties: !cursor || id >= cursor.m,
+				after: cursor && id === cursor.m ? cursor.c : "",
+				limit: limit + 1,
+			});
 		}),
 	);
-	const items: LaterItem[] = lists
+	const merged: LaterItem[] = lists
 		.flat()
-		.sort((a, b) => Number(b.state === "due") - Number(a.state === "due") || a.until.localeCompare(b.until));
-	return c.json({ items });
+		.sort((a, b) => Number(b.state === "due") - Number(a.state === "due") || a.until.localeCompare(b.until)
+			|| a.mailboxId.localeCompare(b.mailboxId) || a.conversationId.localeCompare(b.conversationId));
+	const items = merged.slice(0, limit);
+	const last = items.at(-1);
+	return c.json({
+		items,
+		nextCursor: merged.length > limit && last ? encodeCursor({ d: last.state === "due", at: last.until, m: last.mailboxId, c: last.conversationId }) : null,
+	});
 });

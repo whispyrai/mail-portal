@@ -13,7 +13,7 @@ import {
 	XIcon,
 } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { redirect, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { Folders } from "shared/folders";
 import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
@@ -23,7 +23,6 @@ import LabelPicker from "~/components/labels/LabelPicker";
 import LaterDialog from "~/components/LaterDialog";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
-import OutboundDeliveryActions from "~/components/OutboundDeliveryActions";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
@@ -37,6 +36,9 @@ import { useLabels, useMutateLabels } from "~/queries/labels";
 import { useMailbox } from "~/queries/mailboxes";
 import type { Email, Label } from "~/types";
 import { InboxZero } from "./inbox-zero";
+
+// Delivery actions show only on Outbox rows, after their delivery state loads; the inbox never needs them.
+const OutboundDeliveryActions = lazy(() => import("~/components/OutboundDeliveryActions"));
 
 export function loader({ params }: LoaderFunctionArgs) {
 	const { mailboxId, folder, conversationId } = params;
@@ -401,7 +403,7 @@ export default function EmailListRoute() {
 										icon: <UsersIcon size={16} />,
 										run: () => rowCalls.current.selectSender(email),
 									}] : undefined}
-									trailing={isOutbox && delivery ? <OutboundDeliveryActions mailboxId={mailboxId} delivery={delivery} compact /> : undefined}
+									trailing={isOutbox && delivery ? <Suspense><OutboundDeliveryActions mailboxId={mailboxId} delivery={delivery} compact /></Suspense> : undefined}
 								/>
 							);
 						})}

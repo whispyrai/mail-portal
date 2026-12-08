@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { WarningCircleIcon } from "@phosphor-icons/react";
 import Header from "~/components/Header";
 import Sidebar from "~/components/Sidebar";
@@ -16,6 +16,27 @@ import { setThemePreference } from "~/lib/theme";
 import { teamApi } from "../../../shared/team-api";
 
 const ComposeEmail = lazy(() => import("~/components/ComposeEmail"));
+
+/** How long after the page's first reads land the shell starts its own background reads. */
+const SECONDARY_READS_AFTER_MS = 1_000;
+
+/**
+ * True a beat after the page's first reads are in and on screen. The shell's background reads (account
+ * preferences, team alerts, push, new-mail toasts, the change feed) wait for it, so the list never queues
+ * behind them (law 8.2).
+ */
+function useFirstReadsSettled() {
+	const fetching = useIsFetching();
+	const started = useRef(false);
+	const [settled, setSettled] = useState(false);
+	useEffect(() => {
+		if (fetching > 0) started.current = true;
+		if (settled || fetching > 0 || !started.current) return;
+		const timer = window.setTimeout(() => setSettled(true), SECONDARY_READS_AFTER_MS);
+		return () => window.clearTimeout(timer);
+	}, [fetching, settled]);
+	return settled;
+}
 
 function AdminBanner() {
 	const { data } = useQuery({ queryKey: ["team", "alerts", "open"], queryFn: () => teamApi.alerts() });
@@ -35,7 +56,8 @@ export default function GlobalShell() {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const { data: actor } = useCurrentActor();
-	const { data: account } = useAccount();
+	const settled = useFirstReadsSettled();
+	const { data: account } = useAccount(settled);
 	const open = useUIStore((store) => store.isSidebarOpen);
 	const close = useUIStore((store) => store.closeSidebar);
 	const composing = useUIStore((store) => store.isComposing);
@@ -55,9 +77,10 @@ export default function GlobalShell() {
 	useMailFeed({
 		onMailboxGone,
 		onSessionLost: () => window.location.assign(`/login?${new URLSearchParams({ returnTo: pathname + search })}`),
-	});
-	useRebindExistingPushSubscription(mailboxId ?? actor?.mailbox, onMailboxGone);
-	useMailNotifications(mailboxId ?? actor?.mailbox);
+	}, settled);
+	const backgroundMailbox = settled ? mailboxId ?? actor?.mailbox : undefined;
+	useRebindExistingPushSubscription(backgroundMailbox, onMailboxGone);
+	useMailNotifications(backgroundMailbox);
 
 	return (
 		<div className="flex h-dvh min-w-0 overflow-hidden bg-kumo-base">
@@ -68,7 +91,7 @@ export default function GlobalShell() {
 			</div>
 			<div className="flex min-w-0 flex-1 flex-col">
 				<Header />
-				{actor?.role === "ADMIN" && <AdminBanner />}
+				{settled && actor?.role === "ADMIN" && <AdminBanner />}
 				<main className="min-h-0 min-w-0 flex-1 overflow-hidden">
 					<Outlet />
 				</main>

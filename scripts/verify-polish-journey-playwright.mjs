@@ -476,7 +476,7 @@ async function authenticate(browser, baseUrl) {
 	await page.getByLabel("Email").fill(mailboxId);
 	await page.getByLabel("Password").fill(password);
 	await page.getByRole("button", { name: "Sign in" }).click();
-	await page.waitForURL((url) => url.pathname === "/", { timeout: 30_000 });
+	await page.waitForURL((url) => url.pathname === "/inbox", { timeout: 30_000 });
 	await page.goto(`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/emails/inbox`, {
 		waitUntil: "domcontentloaded",
 	});
@@ -2579,7 +2579,7 @@ async function main() {
 	let browser;
 	try {
 		stateDirectory = mkdtempSync(join(tmpdir(), "mail-portal-polish-journey-"));
-		const port = await freePort();
+		const port = Number(process.env.VERIFY_PORT) || (await freePort());
 		const baseUrl = `http://127.0.0.1:${port}`;
 		progress("[1/5] Preparing an isolated local database");
 		await runSetupCommand(

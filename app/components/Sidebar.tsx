@@ -4,7 +4,7 @@ import {
 	PaperPlaneTiltIcon, PencilSimpleIcon, PlusIcon, TagIcon, TrayIcon, TrashIcon, WarningCircleIcon, XIcon,
 } from "@phosphor-icons/react";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useState, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink, useParams, useSearchParams } from "react-router";
 import { Folders, getFolderDisplayName } from "shared/folders";
 import { useCurrentActor } from "~/queries/shell";
@@ -15,10 +15,11 @@ import { useUIStore } from "~/hooks/useUIStore";
 import { useBrand } from "~/hooks/useBrand";
 import { mailboxPath } from "~/lib/mail-path";
 import BrandLogo from "./BrandLogo";
-import ManageLabelsDialog from "./labels/ManageLabelsDialog";
 import { Initials } from "./ui/PersonChip";
 import { Sheet, useIsPhone } from "./ui/Sheet";
 import type { Mailbox } from "~/types";
+
+const ManageLabelsDialog = lazy(() => import("./labels/ManageLabelsDialog"));
 
 const folders = [
 	[Folders.INBOX, TrayIcon], [Folders.SENT, PaperPlaneTiltIcon], [Folders.DRAFT, FileTextIcon],
@@ -71,7 +72,7 @@ function MailboxFolders({ mailbox, expanded, single }: { mailbox: Mailbox; expan
 				<Button variant="ghost" size="sm" icon={<TagIcon size={13} />} onClick={() => setManageLabels(true)}>Labels</Button>
 			</div>
 		</div>}
-		{manageLabels && <ManageLabelsDialog mailboxId={mailbox.id} open={manageLabels} onOpenChange={setManageLabels} />}
+		{manageLabels && <Suspense><ManageLabelsDialog mailboxId={mailbox.id} open={manageLabels} onOpenChange={setManageLabels} /></Suspense>}
 		<Dialog.Root open={newFolder} onOpenChange={(open) => { if (!createFolder.isPending) setNewFolder(open); }}>
 			<Dialog>
 				<Dialog.Title>New Folder</Dialog.Title>

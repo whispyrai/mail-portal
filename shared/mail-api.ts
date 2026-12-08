@@ -17,11 +17,13 @@ export const mailApi = {
 			})}`,
 		),
 
-	followUp: () => apiRequest<{ items: CrossMailboxRow[] }>("GET", "/api/v1/follow-up"),
+	followUp: (cursor: string | null) =>
+		apiRequest<{ items: CrossMailboxRow[]; nextCursor: string | null }>("GET", `/api/v1/follow-up${cursor ? `?${new URLSearchParams({ cursor })}` : ""}`),
 	dismissFollowUp: (mailboxId: string, conversationId: string) =>
 		apiRequest<{ dismissed: true }>("POST", `${mailboxPath(mailboxId)}/follow-up/dismiss`, { conversationId }),
 
-	later: () => apiRequest<{ items: LaterItem[] }>("GET", "/api/v1/later"),
+	later: (cursor: string | null) =>
+		apiRequest<{ items: LaterItem[]; nextCursor: string | null }>("GET", `/api/v1/later${cursor ? `?${new URLSearchParams({ cursor })}` : ""}`),
 	setLater: (mailboxId: string, input: { conversationId: string; emailId: string; folderId: string; until: string; onlyIfNoReply?: boolean }) =>
 		apiRequest<{ status: LaterMutationStatus; affectedCount: number }>("POST", `/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/later`, input),
 	clearLater: (mailboxId: string, conversationId: string) =>

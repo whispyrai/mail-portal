@@ -1,11 +1,13 @@
 import { Button, Dialog, Switch } from "@cloudflare/kumo";
 import { ClockIcon } from "@phosphor-icons/react";
-import { useMemo, useState } from "react";
-import { DateTimePicker } from "~/components/ui/DateTimePicker";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import { laterDone, laterPresets } from "~/lib/later-time";
 import { formatWallTime } from "~/lib/zoned-time";
 import { type TriageTarget, useTriage } from "~/queries/emails";
+
+// The calendar is the heavy part and only a custom time needs it, so it loads when the person asks for it.
+const DateTimePicker = lazy(() => import("~/components/ui/DateTimePicker").then((module) => ({ default: module.DateTimePicker })));
 
 /**
  * Later: one place for snoozing and reminders. A preset saves on tap; "Only if nobody replies"
@@ -63,7 +65,9 @@ export default function LaterDialog({
 			</div>
 			{picking && (
 				<div className="grid gap-2 px-2">
-					<DateTimePicker label="Bring it back on" value={custom} min={new Date()} onChange={setCustom} />
+					<Suspense fallback={<div className="grid gap-1.5" aria-hidden="true"><span className="text-sm font-medium text-kumo-default">Bring it back on</span><span className="h-9 animate-pulse rounded-lg bg-kumo-fill" /></div>}>
+						<DateTimePicker label="Bring it back on" value={custom} min={new Date()} onChange={setCustom} />
+					</Suspense>
 					<Button variant="primary" className="w-full justify-center sm:w-auto sm:justify-self-end" onClick={() => save(custom)} disabled={custom.getTime() <= Date.now()}>
 						Set Later
 					</Button>

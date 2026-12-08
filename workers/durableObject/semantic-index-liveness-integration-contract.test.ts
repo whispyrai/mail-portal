@@ -14,7 +14,7 @@ test("semantic indexing is durably scheduled and advances before later shared al
 	assert.match(durableObject, /advanceSemanticMailboxIndex\(/);
 	assert.match(
 		durableObject,
-		/converter: createWorkersAiSemanticRichDocumentConverter\(this\.env\)/,
+		/converter: createWorkersAiSemanticRichDocumentConverter\(this\.env, mailboxId\)/,
 	);
 	assert.doesNotMatch(durableObject, /advanceSemanticAttachmentExtraction\(/);
 	assert.match(durableObject, /\.nextAdvanceAt\(Date\.now\(\)\)/);

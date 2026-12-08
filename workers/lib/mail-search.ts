@@ -1,5 +1,6 @@
 import { InternalFolders } from "../../shared/folders.ts";
 import { hasAttachmentsSql } from "./list-projection.ts";
+import { foldArabic, foldArabicTerm } from "../../shared/arabic-search.ts";
 import {
 	MAIL_SEARCH_LIMITS,
 	SearchQueryError,
@@ -81,7 +82,8 @@ function boundedValues(
  */
 function ftsPhrase(value: string, prefix: boolean): string | null {
 	if (!/[\p{L}\p{N}]/u.test(value)) return null;
-	return `"${value.replaceAll('"', '""')}"${prefix ? " *" : ""}`;
+	const indexed = prefix ? foldArabicTerm(value) : foldArabic(value);
+	return `"${indexed.replaceAll('"', '""')}"${prefix ? " *" : ""}`;
 }
 
 function ftsAny(column: string, values: string[]): string | null {

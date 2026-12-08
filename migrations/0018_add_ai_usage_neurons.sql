@@ -1,3 +1,4 @@
+-- Neurons per logged Workers AI call, from Cloudflare's published per-model rates (G21).
 ALTER TABLE ai_usage_events ADD COLUMN neurons REAL GENERATED ALWAYS AS (
 	CASE model
 		WHEN '@cf/meta/llama-4-scout-17b-16e-instruct' THEN (prompt_tokens * 24545 + completion_tokens * 77273) / 1000000.0

@@ -10,7 +10,7 @@ import { SemanticIndexDeferredError } from "./semantic-index-runtime.ts";
 function fixture(response: unknown, reviewUsd?: number) {
 	const db = new DatabaseSync(":memory:");
 	db.exec(readFileSync(new URL("../../migrations/0004_create_ai_cost_controls.sql", import.meta.url), "utf8"));
-	db.exec(readFileSync(new URL("./ai/ledger-neurons.sql", import.meta.url), "utf8"));
+	db.exec(readFileSync(new URL("../../migrations/0018_add_ai_usage_neurons.sql", import.meta.url), "utf8"));
 	let calls = 0;
 	const env = {
 		DB: sqliteD1(db), BRAND: "whispyr", AI_COST_REVIEW_USD: reviewUsd, AI_COST_ALERT_USD: 0.000001,

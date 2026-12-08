@@ -32,7 +32,8 @@ import { LogicalSendIdentity } from "~/lib/compose-send-identity";
 import { composeSurface, INLINE_COMPOSE_HOST_ID } from "~/lib/compose-surface";
 import { planComposeEnqueueResult } from "~/lib/outbound-enqueue-outcome";
 import { recipientProblem, replyRecipientFields } from "~/lib/recipient-input";
-import { htmlToPlainText, toEmailListValue, toIsoDate } from "~/lib/utils";
+import { htmlToPlainText } from "~/lib/html-to-plain-text";
+import { toEmailListValue, toIsoDate } from "~/lib/utils";
 import { buildEmailBodyQueryOptions } from "~/queries/email-body";
 import {
 	triageTarget,

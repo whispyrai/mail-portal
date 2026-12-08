@@ -25,7 +25,7 @@ test("a blocked image leaves no glyph, box, or rewritten alt behind", () => {
 	// ...unless a sibling <picture> source the reader opted into still draws it.
 	assert.match(
 		source,
-		/img:not\(\[src\]\):not\(\[srcset\]\):not\(\[data-email-inline-cid\]\):not\(\[data-remote-image-drawn\]\) \{ display: none; \}/,
+		/img:not\(\[src\]\):not\(\[srcset\]\):not\(\[data-email-inline-cid\]\):not\(\[data-remote-image-drawn\]\) \{ display: none !important; \}/,
 	);
 	// Overwriting the author's alt was what put "Remote image blocked for
 	// privacy" text where the picture should be; the banner says it instead.

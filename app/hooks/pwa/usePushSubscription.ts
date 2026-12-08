@@ -121,7 +121,7 @@ export function useRebindExistingPushSubscription(
 	mailboxId: string | undefined,
 	onAccessRevoked?: (mailboxId: string) => void,
 ) {
-	const { data: config } = useAppConfig();
+	const { data: config } = useAppConfig(Boolean(mailboxId));
 	const actorQuery = useCurrentActor();
 	const register = useRegisterPushDevice(mailboxId, actorQuery.data?.email);
 	const registerRef = useRef(register.mutateAsync);

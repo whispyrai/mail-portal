@@ -4,7 +4,6 @@
 
 import { useRouteLoaderData } from "react-router";
 import type { loader } from "~/root";
-import { resolveBrand } from "../../workers/routes/brand";
 
 // Whispyr display bits used when the root loader data is absent — during the
 // error boundary render, and as a defensive default. Same fail-safe brand as
@@ -25,7 +24,7 @@ const FALLBACK = {
 	legacyFaviconSizes: "48x48 32x32 16x16",
 	quizEnabled: true,
 	semanticSearchEnabled: false,
-	themeColor: resolveBrand("whispyr").themeColor,
+	themeColor: "rgb(250 248 245)",
 } as const;
 
 /** The active brand's display strings, SSR'd from BRAND via the root loader. */

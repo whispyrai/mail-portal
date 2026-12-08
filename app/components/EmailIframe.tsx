@@ -379,6 +379,7 @@ export default function EmailIframe({
 	>(null);
 	const loadRemoteImages = remoteImagesForMessageId === messageId;
 	const [hasRemoteImages, setHasRemoteImages] = useState(false);
+	const [nothingToShow, setNothingToShow] = useState(false);
 
 	useEffect(() => {
 		const iframe = iframeRef.current;
@@ -413,9 +414,11 @@ export default function EmailIframe({
 			}
 		};
 
+		// The sender's <style> blocks stay: mail is laid out by them (hidden
+		// preheaders, button colors, mobile rules), and FORCE_BODY keeps the ones
+		// in <head>. They can load nothing the frame's CSP does not already allow.
 		let cleanBody = DOMPurify.sanitize(body, {
 			USE_PROFILES: { html: true },
-			FORBID_TAGS: ["style"],
 			ADD_ATTR: ["target"],
 			FORCE_BODY: true,
 		});
@@ -515,7 +518,11 @@ export default function EmailIframe({
 				}
 			}
 		}
-		const sanitizedTextLength = template.content.textContent?.trim().length ?? 0;
+		// What the reader can read: the sender's stylesheets are text nodes too.
+		const readable = template.content.cloneNode(true) as DocumentFragment;
+		for (const style of readable.querySelectorAll("style")) style.remove();
+		const sanitizedTextLength = readable.textContent?.trim().length ?? 0;
+		setNothingToShow(sanitizedTextLength === 0 && !template.content.querySelector("img"));
 		cleanBody = template.innerHTML;
 		const plannedImages = planReferencedInlineImages(
 			referencedCids,
@@ -617,7 +624,7 @@ img { max-width: 100%; height: auto; }
    bridge keep data-email-inline-cid and stay visible. The privacy banner above
    the frame is the only affordance the reader needs. */
 img[data-remote-image-blocked],
-img:not([src]):not([srcset]):not([data-email-inline-cid]):not([data-remote-image-drawn]) { display: none; }
+img:not([src]):not([srcset]):not([data-email-inline-cid]):not([data-remote-image-drawn]) { display: none !important; }
 blockquote {
 	border-inline-start: 3px solid #d1d5db;
 	padding-inline-start: 1em;
@@ -731,7 +738,7 @@ ul, ol { padding-inline-start: 20px; margin: 4px 0; }
 	const frame = (
 		<iframe
 			ref={iframeRef}
-			className="block w-full border-0"
+			className={nothingToShow ? "hidden" : "block w-full border-0"}
 			style={autoSize ? { height: `${height}px` } : { height: "100%" }}
 			sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
 			aria-label="Email content"
@@ -756,6 +763,7 @@ ul, ol { padding-inline-start: 20px; margin: 4px 0; }
 					</Button>
 				</div>
 			)}
+			{nothingToShow && <p className="py-2 text-sm text-kumo-subtle">This email has no text.</p>}
 			{frame}
 		</div>
 	);

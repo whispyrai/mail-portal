@@ -15,7 +15,7 @@ export const BRANDS = ["whispyr", "wiser", "marquista", "1997visuals"];
 
 import { sqliteD1 } from "./sqlite-d1.mjs";
 
-export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate === "g21" ? 5361 : Number(process.env.MAIL_A1_G22_PORT ?? 5362) } = {}) {
+export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate === "g21" ? Number(process.env.CLIMB_AI_PORT ?? 5361) : Number(process.env.MAIL_A1_G22_PORT ?? 5362) } = {}) {
 	const evidence = ctx.evidence(gate);
 	const runDir = mkdtempSync(join(evidence, "run-"));
 	const { startAiStandIn, readAiEnv } = await import(pathToFileURL(standin).href);
@@ -57,11 +57,7 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 					'export { createWorkersAiSemanticRichDocumentConverter } from "./workers/lib/semantic-attachment-converter.ts";',
 					...[
 						["ai-search-interpreter", "AiSearchInterpreter", "AiSearchInterpreter"],
-						["conversation-intelligence", "ConversationIntelligence", "ConversationIntelligence"],
-						["inbox-triage-suggestions", "InboxTriageSuggestions", "InboxTriageSuggestion"],
-						["conversation-answer", "ConversationAnswer", "ConversationAnswer"],
 						["relationship-brief", "RelationshipBrief", "RelationshipBrief"],
-						["reply-refinement", "ReplyRefinement", "ReplyRefinement"],
 					].map(([file, run, create]) =>
 						`export { run${run}, create${create}Runtime } from "./workers/lib/${file}-runtime.ts";`),
 				].join("\n"),

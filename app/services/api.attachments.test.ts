@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import api from "./api.ts";
+import { attachmentsApi } from "./attachments-api.ts";
 
 const validItem = {
 	id: "file/1",
@@ -32,14 +33,14 @@ test("attachment workbench list and detail use the mailbox metadata API", async 
 		}));
 	};
 	try {
-		await api.listMailboxAttachments("mailbox/1", {
+		await attachmentsApi.listMailboxAttachments("mailbox/1", {
 			limit: 25,
 			q: "board deck",
 			kind: "presentation",
 			folder: "sent/items",
 			cursor: "cursor-1",
 		});
-		await api.getMailboxAttachment("mailbox/1", "file/1");
+		await attachmentsApi.getMailboxAttachment("mailbox/1", "file/1");
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
@@ -66,11 +67,11 @@ test("metadata APIs reject malformed JSON before it reaches query caches", async
 	}));
 	try {
 		await assert.rejects(
-			api.listMailboxAttachments("box", { limit: 25 }),
+			attachmentsApi.listMailboxAttachments("box", { limit: 25 }),
 			/invalid response/i,
 		);
 		await assert.rejects(
-			api.getMailboxAttachment("box", "bad"),
+			attachmentsApi.getMailboxAttachment("box", "bad"),
 			/invalid response/i,
 		);
 	} finally {

@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
+import { processAiLabelQueue } from "../lib/ai/labels.ts";
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import {
@@ -226,14 +227,8 @@ import {
 } from "./snooze-state.ts";
 import { finalizeCommittedSnooze } from "../lib/snooze-liveness.ts";
 import { resolveUnambiguousThreadReference } from "../lib/thread-reference.ts";
-import { readConversationIntelligenceEvidenceProjection } from "../lib/conversation-intelligence-evidence.ts";
-import { projectInboxTriageCandidates } from "../lib/inbox-triage-candidates.ts";
 import { readConversationActivityProjection } from "../lib/conversation-activity.ts";
 import { readAiSearchInterpreterCatalog } from "../lib/ai-search-interpreter-catalog.ts";
-import {
-  validateNormalizedInboxTriageSuggestionRequest,
-  type NormalizedInboxTriageSuggestionRequest,
-} from "../../shared/inbox-triage-suggestions.ts";
 import {
   InlineImageMappingError,
   validateResolvedInlineImages,
@@ -1036,8 +1031,11 @@ export class MailboxDO extends DurableObject<Env> {
     ]);
   }
 
-  /** Conversations whose last message is ours, unanswered for three days, not archived, dismissed or put away for Later. */
-  async listFollowUp(limit = 100, now = Date.now()): Promise<ConversationListRow[]> {
+  /**
+   * One keyset page of the conversations whose last message is ours, unanswered for three days,
+   * not archived, dismissed or put away for Later; newest first, `ties` admits rows at `at` after `after`.
+   */
+  async listFollowUp(page: { at: string | null; ties: boolean; after: string; limit: number }, now = Date.now()): Promise<ConversationListRow[]> {
     return this.#conversationRows([
       ...this.ctx.storage.sql.exec(
         `WITH page AS MATERIALIZED (
@@ -1046,16 +1044,20 @@ export class MailboxDO extends DurableObject<Env> {
 				  AND (c.follow_up_dismissed_at IS NULL OR c.follow_up_dismissed_at < c.latest_at)
 				  AND NOT EXISTS (SELECT 1 FROM conversation_folders f WHERE f.conversation_id = c.id AND f.folder_id IN (?3, ?4, ?5))
 				  AND NOT EXISTS (SELECT 1 FROM later l WHERE l.conversation_id = c.id)
-				ORDER BY c.latest_at DESC LIMIT ?6)
+				  AND (?6 IS NULL OR c.latest_at < ?6 OR (?7 = 1 AND c.latest_at = ?6 AND c.id > ?8))
+				ORDER BY c.latest_at DESC, c.id ASC LIMIT ?9)
 			SELECT ${CONVERSATION_ROW_COLUMNS}, page.latest_at
 			FROM page JOIN emails e ON e.id = page.latest_email_id JOIN conversations c ON c.id = page.conversation_id
-			ORDER BY page.latest_at DESC`,
+			ORDER BY page.latest_at DESC, page.conversation_id ASC`,
         Folders.SENT,
         new Date(now - FOLLOW_UP_AFTER_MS).toISOString(),
         Folders.ARCHIVE,
         Folders.TRASH,
         Folders.SPAM,
-        Math.min(Math.max(limit, 1), 200),
+        page.at,
+        page.ties ? 1 : 0,
+        page.after,
+        Math.min(Math.max(page.limit, 1), 100),
       ),
     ]);
   }
@@ -2582,14 +2584,6 @@ export class MailboxDO extends DurableObject<Env> {
     });
   }
 
-  async getConversationIntelligenceEvidence(emailId: string) {
-    await this.#selfHealSnoozes();
-    return readConversationIntelligenceEvidenceProjection(
-      this.ctx.storage.sql,
-      emailId,
-    );
-  }
-
   /** Read a bounded, redacted history projection without recording another event. */
   async getConversationActivity(
     emailId: string,
@@ -2606,26 +2600,6 @@ export class MailboxDO extends DurableObject<Env> {
   /** Read folder and label identity only, without healing or changing mail. */
   async getAiSearchInterpreterCatalog() {
     return readAiSearchInterpreterCatalog(this.ctx.storage.sql);
-  }
-
-  /** Project the exact visible Inbox page and bounded evidence for manual AI review. */
-  async getInboxTriageCandidates(
-    request: NormalizedInboxTriageSuggestionRequest,
-    mailboxAddress: string,
-  ) {
-    const normalized = validateNormalizedInboxTriageSuggestionRequest(request);
-    const rows = await this.getThreadedEmails({
-      folder: Folders.INBOX,
-      page: normalized.page,
-      limit: 25,
-      label_id: normalized.labelId ?? undefined,
-    });
-    return projectInboxTriageCandidates(
-      this.ctx.storage.sql,
-      rows,
-      normalized,
-      mailboxAddress,
-    );
   }
 
   /** Advance the bounded local semantic projection and return truthful readiness. */
@@ -3484,8 +3458,8 @@ export class MailboxDO extends DurableObject<Env> {
     return { status: laterStatus(result.status), affectedCount: result.affectedCount };
   }
 
-  /** This mailbox's Later: due first, then soonest. */
-  async listLater(mailboxId: string, limit = 100): Promise<LaterItem[]> {
+  /** One keyset page of this mailbox's Later: due first, then soonest; `ties` admits rows at (`due`, `until`) after `after`. */
+  async listLater(mailboxId: string, page: { due: boolean | null; until: string; ties: boolean; after: string; limit: number }): Promise<LaterItem[]> {
     await this.#selfHealSnoozes();
     return [
       ...this.ctx.storage.sql.exec<Record<string, SqlStorageValue>>(
@@ -3495,9 +3469,15 @@ export class MailboxDO extends DurableObject<Env> {
 				 FROM later l
 				 JOIN conversations c ON c.id = l.conversation_id
 				 JOIN emails e ON e.id = c.latest_email_id
-				 ORDER BY l.state = 'due' DESC, l.until ASC
-				 LIMIT ?1`,
-        Math.min(Math.max(limit, 1), 200),
+				 WHERE ?1 IS NULL OR (l.state = 'due') < ?1 OR ((l.state = 'due') = ?1 AND (
+				   l.until > ?2 OR (?3 = 1 AND l.until = ?2 AND l.conversation_id > ?4)))
+				 ORDER BY l.state = 'due' DESC, l.until ASC, l.conversation_id ASC
+				 LIMIT ?5`,
+        page.due === null ? null : page.due ? 1 : 0,
+        page.until,
+        page.ties ? 1 : 0,
+        page.after,
+        Math.min(Math.max(page.limit, 1), 100),
       ),
     ].map((row) => ({
       mailboxId,
@@ -9885,7 +9865,7 @@ export class MailboxDO extends DurableObject<Env> {
             return object && "body" in object ? object : null;
           },
         },
-        converter: createWorkersAiSemanticRichDocumentConverter(this.env),
+        converter: createWorkersAiSemanticRichDocumentConverter(this.env, mailboxId),
         provider: createSemanticIndexProvider(this.env, mailboxId),
         namespace: await semanticMailboxNamespace(brand.id, mailboxId),
         onObservationError: (error) => {
@@ -13313,6 +13293,15 @@ export class MailboxDO extends DurableObject<Env> {
           }),
       ],
       ["later", () => this.#processLater(alarmNow)],
+      [
+        "ai_label",
+        async () => {
+          const mailboxId = this.ctx.id.name ?? this.ctx.id.toString();
+          if (await processAiLabelQueue(this.env, this.ctx.storage.sql, mailboxId)) {
+            await this.#scheduleAlarmAt(Date.now() + 5_000);
+          }
+        },
+      ],
       ["import_promotion", () => this.#processImportPromotionIntents(alarmNow)],
       [
         "r2_deletion",
