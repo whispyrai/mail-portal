@@ -100,7 +100,6 @@ export default function OpenMessageRoute() {
 						variant="secondary"
 						icon={<ArrowLeftIcon size={16} aria-hidden="true" />}
 						onClick={() => navigate(`/mailbox/${encodeURIComponent(mailboxId)}/today`, { replace: true })}
-						className="min-h-11"
 					>
 						Back to mailbox
 					</Button>
@@ -108,7 +107,6 @@ export default function OpenMessageRoute() {
 						<Button
 							icon={<ArrowCounterClockwiseIcon size={16} aria-hidden="true" />}
 							onClick={() => setAttempt((value) => value + 1)}
-							className="min-h-11"
 						>
 							Retry
 						</Button>

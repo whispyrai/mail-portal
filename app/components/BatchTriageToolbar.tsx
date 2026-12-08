@@ -44,7 +44,7 @@ export default function BatchTriageToolbar({
 			role="toolbar"
 			aria-label="Bulk message actions"
 		>
-			<label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-1.5 text-sm text-kumo-strong focus-within:ring-2 focus-within:ring-kumo-brand">
+			<label className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 text-sm text-kumo-strong focus-within:ring-2 focus-within:ring-kumo-brand">
 				<input
 					ref={selectAllRef}
 					type="checkbox"
@@ -67,7 +67,6 @@ export default function BatchTriageToolbar({
 							<Button
 								variant="ghost"
 								size="sm"
-								className="min-h-11 min-w-11"
 								icon={<EnvelopeOpenIcon size={16} />}
 								onClick={() => onAction("mark_read")}
 								disabled={disabled}
@@ -82,7 +81,6 @@ export default function BatchTriageToolbar({
 							<Button
 								variant="ghost"
 								size="sm"
-								className="min-h-11 min-w-11"
 								icon={<EnvelopeSimpleIcon size={16} />}
 								onClick={() => onAction("mark_unread")}
 								disabled={disabled}
@@ -96,7 +94,6 @@ export default function BatchTriageToolbar({
 						<Button
 							variant="ghost"
 							size="sm"
-							className="min-h-11 min-w-11"
 							icon={<ArchiveIcon size={16} />}
 							onClick={() => onAction("archive")}
 							disabled={disabled}
@@ -109,7 +106,6 @@ export default function BatchTriageToolbar({
 						<Button
 							variant="ghost"
 							size="sm"
-							className="min-h-11 min-w-11"
 							icon={<TrashIcon size={16} />}
 							onClick={() => onAction("trash")}
 							disabled={disabled}
@@ -124,7 +120,6 @@ export default function BatchTriageToolbar({
 							variant="ghost"
 							shape="square"
 							size="sm"
-							className="min-h-11 min-w-11"
 							icon={<XIcon size={16} />}
 							onClick={onClear}
 							disabled={disabled}

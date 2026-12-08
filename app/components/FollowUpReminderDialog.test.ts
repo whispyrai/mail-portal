@@ -10,7 +10,7 @@ const source = readFileSync(
 test("follow-up dialog makes privacy, local time, recovery, and exact actions clear", () => {
 	assert.match(source, /Only you can see this reminder, including in a shared mailbox/);
 	assert.match(source, /A new reply completes it automatically/);
-	assert.match(source, /type="datetime-local"/);
+	assert.match(source, /<DateTimePicker/);
 	assert.match(source, /Later today/);
 	assert.match(source, /Tomorrow morning/);
 	assert.match(source, /Next Monday/);
@@ -25,7 +25,6 @@ test("follow-up dialog makes privacy, local time, recovery, and exact actions cl
 	assert.match(source, /role="alert"/);
 	assert.match(source, /role="status"/);
 	assert.match(source, /if \(!pending\) onOpenChange\(next\)/);
-	assert.match(source, /min-h-11/);
 	assert.match(source, /max-h-\[calc\(100dvh-1rem\)\]/);
 });
 

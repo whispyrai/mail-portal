@@ -39,7 +39,7 @@ export function InstallGuidance({
 		}
 			return (
 				<Guidance title="Install to enable notifications">
-					<ol className="mt-1 list-decimal space-y-1 pl-4">
+					<ol className="mt-1 list-decimal space-y-1 ps-4">
 						<li>
 							Tap the Share button
 							<ShareNetworkIcon

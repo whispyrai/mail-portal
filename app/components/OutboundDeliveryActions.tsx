@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { useKumoToastManager } from "@cloudflare/kumo";
+import { Tooltip, useKumoToastManager } from "@cloudflare/kumo";
 import { ArrowClockwiseIcon, XCircleIcon } from "@phosphor-icons/react";
+import { useConfirm } from "~/components/ui/Confirm";
+import { failureReason } from "~/components/ui/notice";
 import { outboundDeliveryAction } from "~/lib/outbound-delivery-actions";
 import {
 	useCancelOutboundDelivery,
@@ -20,6 +22,7 @@ export default function OutboundDeliveryActions({
 	compact = false,
 }: OutboundDeliveryActionsProps) {
 	const toastManager = useKumoToastManager();
+	const ask = useConfirm();
 	const cancelMutation = useCancelOutboundDelivery();
 	const retryMutation = useRetryOutboundDelivery();
 	const [actionError, setActionError] = useState<string | null>(null);
@@ -35,24 +38,23 @@ export default function OutboundDeliveryActions({
 		setActionError(null);
 	}, [delivery.id, delivery.status]);
 
+	const onError = (error: unknown) => {
+		const message = failureReason(error);
+		setActionError(message);
+		toastManager.add({ title: message, variant: "error" });
+	};
+	const retry = () =>
+		retryMutation
+			.mutateAsync({
+				mailboxId,
+				deliveryId: delivery.id,
+				acknowledgeDuplicateRisk: Boolean(action?.requiresDuplicateRiskConfirmation),
+			})
+			.then(() => toastManager.add({ title: "Retrying send" }));
+
 	const performAction = () => {
 		if (!action || isPending) return;
 		setActionError(null);
-		if (
-			action.requiresDuplicateRiskConfirmation &&
-			!window.confirm(
-				"The provider may already have accepted this email. Retrying could send a duplicate. Retry anyway?",
-			)
-		) {
-			return;
-		}
-
-		const onError = (error: unknown) => {
-			const message =
-				error instanceof Error ? error.message : "The delivery action failed.";
-			setActionError(message);
-			toastManager.add({ title: message, variant: "error" });
-		};
 		if (action.kind === "cancel") {
 			cancelMutation.mutate(
 				{ mailboxId, deliveryId: delivery.id },
@@ -68,19 +70,16 @@ export default function OutboundDeliveryActions({
 			);
 			return;
 		}
-		retryMutation.mutate(
-			{
-				mailboxId,
-				deliveryId: delivery.id,
-				acknowledgeDuplicateRisk:
-					action.requiresDuplicateRiskConfirmation,
-			},
-			{
-				onSuccess: () =>
-					toastManager.add({ title: "Retrying send" }),
-				onError,
-			},
-		);
+		if (action.requiresDuplicateRiskConfirmation) {
+			ask({
+				title: "Retry Anyway?",
+				description: "This email may already have gone out. Retrying could send it twice.",
+				confirmLabel: "Retry anyway",
+				action: retry,
+			});
+			return;
+		}
+		retry().catch(onError);
 	};
 
 	const providerError =
@@ -106,12 +105,11 @@ export default function OutboundDeliveryActions({
 					Delivery state: {deliveryStateLabel(delivery)}
 				</span>
 				{providerError && (
-					<p
-						className={`${compact ? "sr-only sm:not-sr-only sm:block" : ""} truncate text-xs text-kumo-danger`}
-						title={providerError}
-					>
-						{providerError}
-					</p>
+					<Tooltip content={providerError} asChild>
+						<p className={`${compact ? "sr-only sm:not-sr-only sm:block" : ""} truncate text-xs text-kumo-danger`}>
+							{providerError}
+						</p>
+					</Tooltip>
 				)}
 				{actionError && (
 					<p role="alert" className="text-xs font-medium text-kumo-danger">
@@ -122,10 +120,9 @@ export default function OutboundDeliveryActions({
 			{action && (
 				<button
 					type="button"
-					aria-label={action.label}
 					onClick={performAction}
 					disabled={isPending}
-					className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-md border border-kumo-line bg-kumo-elevated px-3 text-xs font-semibold text-kumo-default shadow-sm transition-colors hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
+					className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-kumo-line bg-kumo-elevated px-3 text-xs font-semibold text-kumo-default shadow-sm transition-colors hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
 				>
 					{action.kind === "cancel" ? (
 						<XCircleIcon size={15} />

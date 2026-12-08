@@ -37,7 +37,6 @@ test("Today has accessible loading, failure, empty, and responsive states", () =
 	assert.match(workspace, /mutationFeedback\.kind === "error" \? "alert" : "status"/);
 	assert.match(workspace, /mutationsDisabled=\{isMutating\}/);
 	assert.match(workspace, /sm:grid-cols/);
-	assert.match(workspace, /min-h-11/);
 });
 
 test("Today is routed inside a mailbox and linked from the primary sidebar", () => {

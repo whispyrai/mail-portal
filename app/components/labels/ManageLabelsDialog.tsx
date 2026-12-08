@@ -9,6 +9,8 @@ import {
 } from "~/queries/labels";
 import type { Label, LabelColor } from "~/types";
 import LabelChip from "./LabelChip";
+import { useConfirm } from "~/components/ui/Confirm";
+import { Select } from "~/components/ui/Select";
 import {
   canonicalCollapsedCreateName,
   CreateOperationIdentity,
@@ -17,9 +19,7 @@ import { ApiError } from "~/services/api";
 
 const COLORS: LabelColor[] = ["gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 
-function humanizeColor(color: LabelColor) {
-	return color.charAt(0).toUpperCase() + color.slice(1);
-}
+const COLOR_OPTIONS = COLORS.map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) }));
 
 function errorMessage(error: unknown, fallback: string) {
 	return error instanceof Error && error.message ? error.message : fallback;
@@ -29,36 +29,27 @@ function LabelEditor({ mailboxId, label }: { mailboxId: string; label: Label }) 
 	const updateLabel = useUpdateLabel();
 	const deleteLabel = useDeleteLabel();
 	const toastManager = useKumoToastManager();
+	const ask = useConfirm();
 	const [name, setName] = useState(label.name);
 	const [color, setColor] = useState<LabelColor>(label.color);
 	return (
 		<div className="grid gap-2 rounded-lg border border-kumo-line p-3 sm:grid-cols-[1fr_8rem_auto_auto] sm:items-end">
-			<Input className="min-h-11" label="Name" value={name} onChange={(event) => setName(event.target.value)} />
-			<label className="text-xs font-medium text-kumo-subtle">Color
-				<select className="mt-1 h-11 w-full rounded-md border border-kumo-line bg-kumo-base px-2 text-sm" value={color} onChange={(event) => setColor(event.target.value as LabelColor)}>
-					{COLORS.map((value) => <option key={value} value={value}>{humanizeColor(value)}</option>)}
-				</select>
-			</label>
-			<Button className="min-h-11" size="sm" variant="secondary" disabled={!name.trim() || updateLabel.isPending} onClick={() => updateLabel.mutate(
+			<Input label="Name" value={name} onChange={(event) => setName(event.target.value)} />
+			<Select<LabelColor> label="Color" value={color} options={COLOR_OPTIONS} onChange={setColor} />
+			<Button size="sm" variant="secondary" disabled={!name.trim() || updateLabel.isPending} onClick={() => updateLabel.mutate(
 				{ mailboxId, labelId: label.id, name, color },
 				{
 					onSuccess: () => toastManager.add({ title: `Updated ${name.trim()}` }),
 					onError: (error) => toastManager.add({ title: errorMessage(error, "Could not update label"), variant: "error" }),
 				},
 			)}>Save</Button>
-			<Button className="min-h-11 min-w-11" shape="square" size="sm" variant="ghost" icon={<TrashIcon size={16} />} aria-label={`Delete ${label.name}`} onClick={() => window.confirm(`Delete “${label.name}”? Messages will not be deleted.`) && deleteLabel.mutate(
-				{ mailboxId, labelId: label.id },
-				{
-					onSuccess: () => toastManager.add({ title: `Deleted ${label.name}` }),
-              onError: (error) =>
-                toastManager.add({
-                  title: errorMessage(error, "Could not delete label"),
-                  variant: "error",
-                }),
-            },
-          )
-        }
-      />
+			<Button shape="square" size="sm" variant="ghost" icon={<TrashIcon size={16} />} aria-label={`Delete ${label.name}`} onClick={() => ask({
+				title: "Delete Label?",
+				description: `“${label.name}” comes off every message. The messages stay.`,
+				confirmLabel: "Delete",
+				destructive: true,
+				action: () => deleteLabel.mutateAsync({ mailboxId, labelId: label.id }).then(() => toastManager.add({ title: `Deleted ${label.name}` })),
+			})} />
     </div>
   );
 }
@@ -142,7 +133,6 @@ export default function ManageLabelsDialog({
           className="mt-5 grid gap-3 rounded-xl bg-kumo-tint p-4 sm:grid-cols-[1fr_9rem_auto] sm:items-end"
         >
           <Input
-            className="min-h-11"
             label="New label"
             placeholder="Waiting on client"
             value={name}
@@ -160,34 +150,25 @@ export default function ManageLabelsDialog({
               setName(nextName);
             }}
           />
-          <label className="text-xs font-medium text-kumo-subtle">
-            Color
-            <select
-              disabled={createLabel.isPending}
-              className="mt-1 h-11 w-full rounded-md border border-kumo-line bg-kumo-base px-2 text-sm disabled:opacity-60"
-              value={color}
-              onChange={(event) => {
-                const nextColor = event.target.value as LabelColor;
-                const intentChanged =
-                  createIdentity.current.invalidateIfIntentChanged([
-                    mailboxId.toLowerCase(),
-                    "label",
-                    canonicalCollapsedCreateName(name),
-                    nextColor,
-                  ]);
-                if (intentChanged) setCreateError("");
-                setColor(nextColor);
-              }}
-            >
-              {COLORS.map((value) => (
-                <option key={value} value={value}>
-                  {humanizeColor(value)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <Select
+            label="Color"
+            disabled={createLabel.isPending}
+            value={color}
+            options={COLOR_OPTIONS}
+            onChange={(nextColor) => {
+              const intentChanged =
+                createIdentity.current.invalidateIfIntentChanged([
+                  mailboxId.toLowerCase(),
+                  "label",
+                  canonicalCollapsedCreateName(name),
+                  nextColor,
+                ]);
+              if (intentChanged) setCreateError("");
+              setColor(nextColor);
+            }}
+          />
           <Button
-            className="min-h-11 w-full sm:w-auto"
+            className="w-full sm:w-auto"
             type="submit"
             loading={createLabel.isPending}
             disabled={!name.trim() || createLabel.isPending}

@@ -618,9 +618,9 @@ img { max-width: 100%; height: auto; }
 img[data-remote-image-blocked],
 img:not([src]):not([srcset]):not([data-email-inline-cid]):not([data-remote-image-drawn]) { display: none; }
 blockquote {
-	border-left: 3px solid #d1d5db;
-	padding-left: 1em;
-	margin-left: 0;
+	border-inline-start: 3px solid #d1d5db;
+	padding-inline-start: 1em;
+	margin-inline-start: 0;
 	color: #6b7280;
 }
 pre {
@@ -634,10 +634,10 @@ table { border-collapse: collapse; max-width: 100%; }
 td, th { padding: 4px 8px; }
 p { margin: 4px 0; }
 h1, h2, h3 { margin: 8px 0 4px; }
-ul, ol { padding-left: 20px; margin: 4px 0; }
+ul, ol { padding-inline-start: 20px; margin: 4px 0; }
 </style>
 </head>
-<body>${cleanBody}${iframeBridgeScript(nonce, plannedImages)}</body>
+<body dir="auto">${cleanBody}${iframeBridgeScript(nonce, plannedImages)}</body>
 </html>`;
 		iframe.srcdoc = srcdoc;
 
@@ -733,7 +733,7 @@ ul, ol { padding-left: 20px; margin: 4px 0; }
 			className="block w-full border-0"
 			style={autoSize ? { height: `${height}px` } : { height: "100%" }}
 			sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
-			title="Email content"
+			aria-label="Email content"
 		/>
 	);
 
@@ -743,7 +743,7 @@ ul, ol { padding-left: 20px; margin: 4px 0; }
 	return (
 		<div className={autoSize ? "w-full" : "flex h-full w-full flex-col"}>
 			{hasRemoteImages && (
-				<div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+				<div className="flex items-center justify-between gap-3 border-b border-kumo-line bg-kumo-recessed px-3 py-2 text-xs text-kumo-subtle">
 					<span>
 						{loadRemoteImages
 							? "Remote images are visible for this message."
@@ -751,7 +751,7 @@ ul, ol { padding-left: 20px; margin: 4px 0; }
 					</span>
 					<button
 						type="button"
-						className="shrink-0 rounded-md border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 shadow-sm hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+						className="shrink-0 rounded-md border border-kumo-line bg-kumo-control px-2.5 py-1 font-medium text-kumo-default shadow-sm hover:bg-kumo-tint focus:outline-none focus:ring-2 focus:ring-kumo-ring"
 						onClick={() =>
 							setRemoteImagesForMessageId((current) =>
 								current === messageId ? null : messageId,

@@ -42,7 +42,7 @@ export default function MeaningStatusPanel({
 						<WarningCircleIcon size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
 						<p>{error} No previous evidence is being shown.</p>
 					</div>
-					<Button variant="secondary" onClick={onRetry} disabled={!isOnline || isLoading} className="min-h-11">Try again</Button>
+					<Button variant="secondary" onClick={onRetry} disabled={!isOnline || isLoading}>Try again</Button>
 				</div>
 			)}
 			{response?.accessChanged && (
@@ -63,7 +63,7 @@ export default function MeaningStatusPanel({
 						<HourglassMediumIcon size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
 						<p>Your accessible Mailboxes are preparing their private meaning index. No evidence is ready yet.</p>
 					</div>
-					<Button variant="secondary" icon={<ArrowClockwiseIcon size={16} />} onClick={onRetry} disabled={!isOnline || isLoading} className="min-h-11">Check again</Button>
+					<Button variant="secondary" icon={<ArrowClockwiseIcon size={16} />} onClick={onRetry} disabled={!isOnline || isLoading}>Check again</Button>
 				</div>
 			)}
 			{response?.state === "unavailable" && (
@@ -72,12 +72,12 @@ export default function MeaningStatusPanel({
 						<WarningCircleIcon size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
 						<p>Meaning search is unavailable right now. Your ordinary Mailboxes and search remain available.</p>
 					</div>
-					<Button variant="secondary" onClick={onRetry} disabled={!isOnline || isLoading} className="min-h-11">Try again</Button>
+					<Button variant="secondary" onClick={onRetry} disabled={!isOnline || isLoading}>Try again</Button>
 				</div>
 			)}
 			{response && response.mailboxes.length > 0 && (
 				<details className="border-y border-kumo-line py-3 text-sm">
-					<summary className="min-h-11 cursor-pointer py-3 font-medium text-kumo-default">Mailbox readiness</summary>
+					<summary className="cursor-pointer py-3 font-medium text-kumo-default">Mailbox readiness</summary>
 					<ul className="border-t border-kumo-line pt-2">
 						{response.mailboxes.map((mailbox) => (
 							<li key={mailbox.mailboxId} className="flex flex-wrap items-center justify-between gap-2 py-2 text-kumo-subtle">

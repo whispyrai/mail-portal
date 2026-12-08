@@ -7,6 +7,7 @@ import {
 } from "@phosphor-icons/react";
 import { useState } from "react";
 import { NavLink } from "react-router";
+import { useConfirm } from "~/components/ui/Confirm";
 import { savedViewRoute } from "~/lib/saved-view-navigation";
 import {
   useDeleteSavedView,
@@ -25,6 +26,7 @@ export default function SavedViewsSidebarSection({
   const { data: views = [], isLoading, isError } = useSavedViews(mailboxId);
   const update = useUpdateSavedView();
   const remove = useDeleteSavedView();
+  const ask = useConfirm();
   const [managerOpen, setManagerOpen] = useState(false);
   const [editing, setEditing] = useState<SavedView | null>(null);
   const [editName, setEditName] = useState("");
@@ -61,10 +63,14 @@ export default function SavedViewsSidebarSection({
     );
   };
 
-  const deleteView = (view: SavedView) => {
-    if (!window.confirm(`Delete the saved view “${view.name}”?`)) return;
-    remove.mutate({ mailboxId, viewId: view.id });
-  };
+  const deleteView = (view: SavedView) =>
+    ask({
+      title: "Delete Saved View?",
+      description: `“${view.name}” leaves the sidebar. The mail in it stays where it is.`,
+      confirmLabel: "Delete",
+      destructive: true,
+      action: () => remove.mutateAsync({ mailboxId, viewId: view.id }),
+    });
 
   return (
     <section className="pt-5" aria-labelledby="saved-views-heading">

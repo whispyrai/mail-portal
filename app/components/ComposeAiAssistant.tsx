@@ -277,12 +277,13 @@ export default function ComposeAiAssistant({
 		<div
 			data-compose-shortcut-surface="ai-panel"
 			aria-busy={isPending}
-			className="space-y-3 rounded-lg border border-kumo-line bg-kumo-recessed p-3"
+			className="space-y-3 rounded-lg border border-ai/25 bg-ai/5 p-3"
 		>
 			<div className="flex items-start justify-between gap-3">
 				<div>
-					<div className="text-sm font-medium text-kumo-default">
-						Writing assistant
+					<div className="flex items-center gap-1.5 text-sm font-semibold text-ai">
+						<SparkleIcon size={14} weight="fill" aria-hidden="true" />
+						Writing Assistant
 					</div>
 					<label
 						htmlFor="ai-compose-prompt"
@@ -302,7 +303,7 @@ export default function ComposeAiAssistant({
 					aria-label="Close writing assistant"
 					disabled={!replyMode && aiCompose.isPending}
 					onClick={close}
-					className="flex min-h-9 min-w-9 items-center justify-center rounded text-kumo-subtle hover:bg-white hover:text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand disabled:opacity-50"
+					className="flex size-7 items-center justify-center rounded text-kumo-subtle hover:bg-kumo-fill hover:text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand disabled:opacity-50"
 				>
 					<XIcon size={15} />
 				</button>
@@ -359,14 +360,13 @@ export default function ComposeAiAssistant({
 							: assistantCopy.composePlaceholder
 				}
 				rows={2}
-				className="w-full resize-y rounded border border-kumo-line bg-white px-3 py-2 text-sm text-kumo-default placeholder:text-kumo-placeholder focus:outline-none focus:ring-2 focus:ring-kumo-focus"
+				className="w-full resize-y rounded border border-kumo-line bg-kumo-control px-3 py-2 text-sm text-kumo-default placeholder:text-kumo-subtle focus:outline-none focus:ring-2 focus:ring-ai/40"
 			/>
 			<div className="flex items-center gap-2">
 				<Button
 					type="button"
 					variant="primary"
 					size="sm"
-					className="min-h-11"
 					loading={isPending}
 					disabled={!prompt.trim() || isPending}
 					icon={<SparkleIcon size={14} weight="fill" />}
@@ -379,7 +379,6 @@ export default function ComposeAiAssistant({
 						type="button"
 						variant="ghost"
 						size="sm"
-						className="min-h-11"
 						onClick={cancelReplyRequest}
 					>
 						Cancel
@@ -389,7 +388,6 @@ export default function ComposeAiAssistant({
 					type="button"
 					variant="ghost"
 					size="sm"
-					className="min-h-11"
 					disabled={isPending}
 					onClick={() => setPrompt("")}
 				>
@@ -398,7 +396,7 @@ export default function ComposeAiAssistant({
 				{(panelError || mutationError) && (
 					<span
 						role="alert"
-						className="min-w-0 break-words text-xs text-kumo-danger sm:ml-1"
+						className="min-w-0 break-words text-xs text-kumo-danger sm:ms-1"
 					>
 						{panelError ||
 							(mutationError instanceof Error ? mutationError.message : null) ||
@@ -411,7 +409,6 @@ export default function ComposeAiAssistant({
 					type="button"
 					variant="secondary"
 					size="sm"
-					className="min-h-11"
 					onClick={retry}
 				>
 					Try again
@@ -433,7 +430,6 @@ export default function ComposeAiAssistant({
 						type="button"
 						variant="secondary"
 						size="sm"
-						className="min-h-11"
 						onClick={retry}
 					>
 						Try again

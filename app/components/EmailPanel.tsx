@@ -3,6 +3,8 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { Button, useKumoToastManager } from "@cloudflare/kumo";
+import { useConfirm } from "~/components/ui/Confirm";
+import { useNotice } from "~/components/ui/notice";
 import {
 	ArrowBendDoubleUpLeftIcon,
 	ArrowBendUpLeftIcon,
@@ -98,6 +100,8 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const isInlineComposing = isComposing &&
 		composeSurface(composeOptions, selectedEmailId) === "inline";
 	const toastManager = useKumoToastManager();
+	const ask = useConfirm();
+	const notice = useNotice();
 	const [isSending, setIsSending] = useState(false);
 	const [isDrafting, setIsDrafting] = useState(false);
 	const draftSendIdentityRef = useRef(new LogicalSendIdentity());
@@ -361,22 +365,17 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const handleMove = (folderId: string) => { if (mailboxId) { moveEmailMut.mutate({ mailboxId, id: email.id, folderId }); closePanel(); } };
 	const handleDelete = () => {
 		if (!mailboxId) return;
-		const confirmed = window.confirm("Move this conversation to Trash?");
-		if (!confirmed) return;
-		deleteEmailMut.mutate(
-			{ mailboxId, id: email.id },
-			{
-				onSuccess: () => {
+		ask({
+			title: "Move to Trash?",
+			description: "You can restore it from Trash.",
+			confirmLabel: "Move to Trash",
+			destructive: true,
+			action: () =>
+				deleteEmailMut.mutateAsync({ mailboxId, id: email.id }).then(() => {
 					toastManager.add({ title: "Conversation moved to Trash" });
 					closePanel();
-				},
-				onError: () =>
-					toastManager.add({
-						title: "Failed to move the conversation to Trash",
-						variant: "error",
-					}),
-			},
-		);
+				}),
+		});
 	};
 	const handleRestore = () => {
 		if (!mailboxId) return;
@@ -387,11 +386,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 					toastManager.add({ title: "Conversation restored" });
 					closePanel();
 				},
-				onError: () =>
-					toastManager.add({
-						title: "Failed to restore the conversation",
-						variant: "error",
-					}),
+				onError: (error) => notice.failed("Could not restore the conversation", error, handleRestore),
 			},
 		);
 	};
@@ -404,11 +399,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 					toastManager.add({ title: "Conversation returned" });
 					closePanel();
 				},
-				onError: () =>
-					toastManager.add({
-						title: "Could not return the conversation",
-						variant: "error",
-					}),
+				onError: (error) => notice.failed("Could not return the conversation", error, handleUnsnooze),
 			},
 		);
 	};
@@ -419,25 +410,22 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		else { startCompose({ mode: "new", originalEmail: undefined, draftEmail: target }); }
 	};
 
-	const handleDeleteDraft = async (draftMsg?: Email) => {
+	const handleDeleteDraft = (draftMsg?: Email) => {
 		const target = draftMsg || email;
 		if (!mailboxId) return;
-		if (!window.confirm("Discard this draft?")) return;
-		discardDraftMut.mutate(
-			{ mailboxId, id: target.id, version: target.draft_version ?? 1 },
-			{
-				onSuccess: () => {
+		ask({
+			title: "Discard Draft?",
+			description: "This cannot be undone.",
+			confirmLabel: "Discard",
+			destructive: true,
+			action: () =>
+				discardDraftMut.mutateAsync({ mailboxId, id: target.id, version: target.draft_version ?? 1 }).then(() => {
 					toastManager.add({ title: "Draft discarded" });
 					if (target.id === emailId) closePanel();
-				},
-				onError: () =>
-					toastManager.add({
-						title: "Failed to discard draft",
-						variant: "error",
-					}),
-			},
-		);
+				}),
+		});
 	};
+
 
 	const handleSendDraft = async (draftMsg?: Email) => {
 		let target = draftMsg || email;
@@ -728,7 +716,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 						<Button
 							variant="secondary"
 							icon={<ArrowBendUpLeftIcon size={16} />}
-							className="min-h-11"
 							onClick={() => replyTo(latest, false)}
 						>
 							Reply
@@ -737,7 +724,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 							<Button
 								variant="secondary"
 								icon={<ArrowBendDoubleUpLeftIcon size={16} />}
-								className="min-h-11"
 								onClick={() => replyTo(latest, true)}
 							>
 								Reply all
@@ -746,7 +732,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 						<Button
 							variant="secondary"
 							icon={<ArrowBendUpRightIcon size={16} />}
-							className="min-h-11"
 							onClick={() => forward(latest)}
 							disabled={!canForwardLatest}
 							title={canForwardLatest ? undefined : latestUnavailableReason}

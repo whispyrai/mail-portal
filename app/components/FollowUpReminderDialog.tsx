@@ -1,4 +1,4 @@
-import { Button, Dialog, Input } from "@cloudflare/kumo";
+import { Button, Dialog } from "@cloudflare/kumo";
 import {
 	BellRingingIcon,
 	CheckCircleIcon,
@@ -6,7 +6,8 @@ import {
 	TrashIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
-import { customLocalSnoozeTime, snoozePresetTime } from "~/lib/snooze-time";
+import { boundedSnoozeTime, snoozePresetTime } from "~/lib/snooze-time";
+import { DateTimePicker } from "~/components/ui/DateTimePicker";
 import {
 	useCreateFollowUpReminder,
 	useFollowUpReminderOperation,
@@ -30,11 +31,6 @@ export type FollowUpReminderControlProps = Omit<
 };
 
 type SuccessKind = "set" | "moved" | "completed" | "removed";
-
-function toLocalInput(date: Date): string {
-	const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-	return local.toISOString().slice(0, 16);
-}
 
 function formatLocalTime(value: string): string {
 	const date = new Date(value);
@@ -83,7 +79,7 @@ export function FollowUpReminderDialog({
 }: FollowUpReminderDialogProps) {
 	const createReminder = useCreateFollowUpReminder();
 	const reminderOperation = useFollowUpReminderOperation();
-	const [customValue, setCustomValue] = useState("");
+	const [customValue, setCustomValue] = useState(() => snoozePresetTime("tomorrow"));
 	const [error, setError] = useState("");
 	const [success, setSuccess] = useState<SuccessKind | null>(null);
 	const requestIds = useRef(new Map<string, string>());
@@ -98,11 +94,7 @@ export function FollowUpReminderDialog({
 		const context = `${mailboxId}:${emailId}`;
 		if (initializedContext.current === context) return;
 		initializedContext.current = context;
-		setCustomValue(
-			toLocalInput(
-				reminder ? new Date(reminder.remindAt) : snoozePresetTime("tomorrow"),
-			),
-		);
+		setCustomValue(reminder ? new Date(reminder.remindAt) : snoozePresetTime("tomorrow"));
 		setError("");
 		setSuccess(null);
 		requestIds.current.clear();
@@ -125,7 +117,7 @@ export function FollowUpReminderDialog({
 	};
 
 	const choosePreset = (preset: "later_today" | "tomorrow" | "next_week") => {
-		setCustomValue(toLocalInput(snoozePresetTime(preset)));
+		setCustomValue(snoozePresetTime(preset));
 		setError("");
 	};
 
@@ -134,7 +126,7 @@ export function FollowUpReminderDialog({
 		setError("");
 		let remindAt: string;
 		try {
-			remindAt = customLocalSnoozeTime(customValue).toISOString();
+			remindAt = boundedSnoozeTime(customValue).toISOString();
 		} catch (timeError) {
 			setError(errorMessage(timeError));
 			return;
@@ -205,7 +197,7 @@ export function FollowUpReminderDialog({
 							{SUCCESS_COPY[success].detail}
 						</Dialog.Description>
 						<div className="mt-5 flex justify-end">
-							<Button className="min-h-11 w-full sm:w-auto" onClick={() => changeOpen(false)}>Done</Button>
+							<Button className="w-full sm:w-auto" onClick={() => changeOpen(false)}>Done</Button>
 						</div>
 					</div>
 				) : (
@@ -227,8 +219,8 @@ export function FollowUpReminderDialog({
 									{formatLocalTime(reminder.remindAt)}
 								</time>
 								<div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-									<Button className="min-h-11" variant="secondary" icon={<CheckCircleIcon size={17} />} disabled={pending} loading={reminderOperation.isPending && reminderOperation.variables?.action === "complete"} onClick={() => applyTerminalAction("complete")}>Mark complete</Button>
-									<Button className="min-h-11" variant="ghost" icon={<TrashIcon size={17} />} disabled={pending} loading={reminderOperation.isPending && reminderOperation.variables?.action === "dismiss"} onClick={() => applyTerminalAction("dismiss")}>Remove reminder</Button>
+									<Button variant="secondary" icon={<CheckCircleIcon size={17} />} disabled={pending} loading={reminderOperation.isPending && reminderOperation.variables?.action === "complete"} onClick={() => applyTerminalAction("complete")}>Mark complete</Button>
+									<Button variant="ghost" icon={<TrashIcon size={17} />} disabled={pending} loading={reminderOperation.isPending && reminderOperation.variables?.action === "dismiss"} onClick={() => applyTerminalAction("dismiss")}>Remove reminder</Button>
 								</div>
 							</div>
 						)}
@@ -239,20 +231,20 @@ export function FollowUpReminderDialog({
 									{reminder ? "Reschedule reminder" : "When should this follow-up appear?"}
 								</legend>
 								<div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-									<Button className="min-h-11" type="button" variant="secondary" onClick={() => choosePreset("later_today")}>Later today</Button>
-									<Button className="min-h-11" type="button" variant="secondary" onClick={() => choosePreset("tomorrow")}>Tomorrow morning</Button>
-									<Button className="min-h-11" type="button" variant="secondary" onClick={() => choosePreset("next_week")}>Next Monday</Button>
+									<Button type="button" variant="secondary" onClick={() => choosePreset("later_today")}>Later today</Button>
+									<Button type="button" variant="secondary" onClick={() => choosePreset("tomorrow")}>Tomorrow morning</Button>
+									<Button type="button" variant="secondary" onClick={() => choosePreset("next_week")}>Next Monday</Button>
 								</div>
 								<div className="mt-4">
-									<Input label="Local date and time" type="datetime-local" value={customValue} onChange={(event) => { setCustomValue(event.target.value); setError(""); }} required />
+									<DateTimePicker label="Date and time" value={customValue} min={new Date()} onChange={(next) => { setCustomValue(next); setError(""); }} />
 								</div>
 							</fieldset>
 							{error && <p role="alert" className="mt-3 text-sm leading-5 text-kumo-danger">{error}</p>}
 							<div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-								<Button className="min-h-11 w-full sm:w-auto" type="button" variant="secondary" disabled={pending} onClick={() => changeOpen(false)}>
+								<Button className="w-full sm:w-auto" type="button" variant="secondary" disabled={pending} onClick={() => changeOpen(false)}>
 									{reminder ? "Keep current reminder" : "Not now"}
 								</Button>
-								<Button className="min-h-11 w-full sm:w-auto" type="submit" icon={reminder ? <ClockCounterClockwiseIcon size={17} /> : <BellRingingIcon size={17} />} loading={pending} disabled={pending}>
+								<Button className="w-full sm:w-auto" type="submit" icon={reminder ? <ClockCounterClockwiseIcon size={17} /> : <BellRingingIcon size={17} />} loading={pending} disabled={pending}>
 									{reminder ? "Reschedule reminder" : "Set reminder"}
 								</Button>
 							</div>
@@ -277,7 +269,7 @@ export function FollowUpReminderControl({
 			<Button
 				type="button"
 				variant="ghost"
-				className={`min-h-11 ${className ?? ""}`}
+				className={`${className ?? ""}`}
 				icon={<BellRingingIcon size={18} weight={reminder ? "fill" : "regular"} />}
 				onClick={() => setOpen(true)}
 			>

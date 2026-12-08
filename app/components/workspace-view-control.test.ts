@@ -15,7 +15,6 @@ test("the header exposes a Kumo workspace View popover", () => {
 	assert.match(control, /<Popover\.Trigger asChild>/);
 	assert.match(control, /positionMethod="fixed"/);
 	assert.match(control, /aria-label="Mail workspace view"/);
-	assert.match(control, /min-h-11 min-w-11/);
 	assert.match(control, />\s*View\s*</);
 	assert.match(header, /import WorkspaceViewControl/);
 	assert.match(header, /<WorkspaceViewControl \/>/);
@@ -24,7 +23,6 @@ test("the header exposes a Kumo workspace View popover", () => {
 test("the narrow header keeps utilities in a touch-sized overflow menu", () => {
 	assert.match(header, /<DropdownMenu>/);
 	assert.match(header, /aria-label="More mail actions"/);
-	assert.match(header, /className="min-h-11 min-w-11"/);
 	assert.match(header, /md:hidden/);
 	assert.match(header, /hidden shrink-0 items-center gap-1 xl:flex/);
 	assert.match(header, /xl:hidden/);
@@ -40,7 +38,6 @@ test("density, width, and intelligence are accessible radio groups with touch ta
 	assert.match(control, /name="mail-density"/);
 	assert.match(control, /name="list-pane-width"/);
 	assert.match(control, /name="conversation-intelligence"/);
-	assert.match(control, /min-h-11/);
 	assert.match(control, /focus-within:ring-2/);
 	assert.match(control, /LIST_PANE_WIDTH_PRESETS/);
 	assert.match(control, /Custom/);

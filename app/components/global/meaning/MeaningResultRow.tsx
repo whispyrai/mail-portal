@@ -66,14 +66,13 @@ export default function MeaningResultRow({
 						onClick={() => onExpandedChange(!expanded)}
 						aria-expanded={expanded}
 						aria-controls={excerptId}
-						className="min-h-11"
 					>
 						{expanded ? "Show less" : "Show full excerpt"}
 					</Button>}
 					<Link
 						to={evidenceHref}
 						aria-label={evidenceLabel}
-						className="inline-flex min-h-11 items-center gap-2 rounded-md border border-kumo-line bg-kumo-base px-3 text-sm font-medium text-kumo-default no-underline hover:bg-kumo-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kumo-brand"
+						className="inline-flex items-center gap-2 rounded-md border border-kumo-line bg-kumo-base px-3 text-sm font-medium text-kumo-default no-underline hover:bg-kumo-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kumo-brand"
 					>
 						{attachment ? "Open file" : "Open message"} <ArrowSquareOutIcon size={16} aria-hidden="true" />
 					</Link>

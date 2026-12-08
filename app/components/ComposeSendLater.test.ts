@@ -21,7 +21,7 @@ test("composer offers an accessible Send Later menu and local custom picker", ()
   assert.match(scheduleHelper, /Later today/);
   assert.match(scheduleHelper, /Tomorrow morning/);
   assert.match(scheduleHelper, /Next Monday morning/);
-  assert.match(composer, /type="datetime-local"/);
+  assert.match(composer, /<DateTimePicker/);
   assert.match(composer, /aria-label="Send options"/);
   assert.match(composer, /role="status"/);
   assert.match(composer, /Scheduled for/);

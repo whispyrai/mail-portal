@@ -62,7 +62,6 @@ function SourceLinks({
 					type="button"
 					variant="ghost"
 					size="sm"
-					className="min-h-11"
 					icon={<ArrowSquareOutIcon size={14} />}
 					onClick={() => onOpenSource(messageId)}
 					aria-label={`Open cited source message ${index + 1} for ${item.candidate.subject}`}
@@ -170,7 +169,6 @@ export default function TodayBriefCard({
 							type="button"
 							variant="ghost"
 							size="sm"
-							className="min-h-11"
 							icon={<ArrowClockwiseIcon size={15} />}
 							onClick={onRetry}
 						>
@@ -189,7 +187,7 @@ export default function TodayBriefCard({
 				<div role="alert" className="px-4 py-6 sm:px-5">
 					<p className="text-sm font-medium text-kumo-default">The AI brief could not be prepared.</p>
 					<p className="mt-1 text-sm leading-5 text-kumo-subtle">Reminders below remain fully available.</p>
-					<Button className="mt-3 min-h-11" variant="secondary" icon={<ArrowClockwiseIcon size={16} />} onClick={onRetry}>
+					<Button className="mt-3" variant="secondary" icon={<ArrowClockwiseIcon size={16} />} onClick={onRetry}>
 						Try again
 					</Button>
 				</div>
@@ -207,7 +205,7 @@ export default function TodayBriefCard({
 				<div role="status" className="px-4 py-6 sm:px-5">
 					<p className="text-sm font-medium text-kumo-default">Mail changed while this brief was being prepared.</p>
 					<p className="mt-1 text-sm leading-5 text-kumo-subtle">The outdated guidance was not shown. Reminders below remain fully available.</p>
-					<Button className="mt-3 min-h-11" variant="secondary" icon={<ArrowClockwiseIcon size={16} />} onClick={onRetry}>
+					<Button className="mt-3" variant="secondary" icon={<ArrowClockwiseIcon size={16} />} onClick={onRetry}>
 						Try again
 					</Button>
 				</div>

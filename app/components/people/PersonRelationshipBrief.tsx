@@ -45,7 +45,7 @@ function CitationLinks({
 				<Link
 					key={citation.messageId}
 					to={messageUrl(mailboxId, citation.folderId, citation.messageId)}
-					className="inline-flex min-h-11 items-center text-xs font-semibold text-kumo-link underline-offset-4 hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+					className="inline-flex items-center text-xs font-semibold text-kumo-link underline-offset-4 hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 					aria-label={`Open cited message ${index + 1}: ${citation.subject || "No subject"}`}
 				>
 					Source {index + 1} · {citation.subject || "(No subject)"} · {preparedLabel(citation.sentAt)}
@@ -119,7 +119,7 @@ export default function PersonRelationshipBrief({
 			<div className="flex min-h-14 items-center gap-2 bg-kumo-recessed px-4 sm:px-5">
 				<button
 					type="button"
-					className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-start focus-visible:rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+					className="flex min-w-0 flex-1 items-center gap-2 text-start focus-visible:rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 					onClick={() => setExpanded((value) => !value)}
 					aria-expanded={expanded}
 					aria-controls="relationship-brief-content"
@@ -137,7 +137,7 @@ export default function PersonRelationshipBrief({
 						type="button"
 						onClick={() => request(true)}
 						disabled={intelligence.isLoading}
-						className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring disabled:opacity-50"
+						className="inline-flex shrink-0 items-center gap-2 rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring disabled:opacity-50"
 					>
 						<ArrowsClockwiseIcon size={16} className={intelligence.isLoading ? "animate-spin motion-reduce:animate-none" : ""} aria-hidden="true" />
 						Refresh
@@ -156,31 +156,31 @@ export default function PersonRelationshipBrief({
 						<div className="px-4 py-6 sm:px-5" role="alert">
 							<p className="text-sm font-medium text-kumo-default">The relationship brief could not be prepared.</p>
 							<p className="mt-1 text-sm leading-6 text-kumo-subtle">Relationship history below remains available and unchanged.</p>
-							<button type="button" onClick={() => request(false)} className="mt-3 min-h-11 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
+							<button type="button" onClick={() => request(false)} className="mt-3 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
 						</div>
 					) : !response ? (
 						<div className="px-4 py-6 sm:px-5">
 							<p className="text-sm font-medium text-kumo-default">A brief is available only when you ask for it.</p>
 							<p className="mt-1 text-sm leading-6 text-kumo-subtle">AI will review bounded eligible mail and return cited guidance. Nothing will be drafted or sent.</p>
-							<button type="button" onClick={() => request(false)} className="mt-3 min-h-11 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Generate relationship brief</button>
+							<button type="button" onClick={() => request(false)} className="mt-3 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Generate relationship brief</button>
 						</div>
 					) : response.state === "unavailable" ? (
 						<div className="px-4 py-6 sm:px-5" role="status">
 							<p className="text-sm font-medium text-kumo-default">No relationship brief is available yet.</p>
 							<p className="mt-1 text-sm leading-6 text-kumo-subtle">Eligible cited mail may have changed or may not yet support useful guidance. The relationship history below remains authoritative.</p>
-							<button type="button" onClick={() => request(false)} className="mt-3 min-h-11 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
+							<button type="button" onClick={() => request(false)} className="mt-3 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
 						</div>
 					) : response.state === "preparing" ? (
 						<div className="px-4 py-6 sm:px-5" role="status">
 							<p className="text-sm font-medium text-kumo-default">This private brief is already being prepared.</p>
 							<p className="mt-1 text-sm leading-6 text-kumo-subtle">No background polling is running. Check again when you are ready.</p>
-							<button type="button" onClick={() => request(false)} className="mt-3 min-h-11 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Check again</button>
+							<button type="button" onClick={() => request(false)} className="mt-3 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Check again</button>
 						</div>
 					) : response.state === "stale" ? (
 						<div className="px-4 py-6 sm:px-5" role="status">
 							<p className="text-sm font-medium text-kumo-default">Mail changed while the brief was being prepared.</p>
 							<p className="mt-1 text-sm leading-6 text-kumo-subtle">Outdated guidance was discarded. Generate again to review current evidence.</p>
-							<button type="button" onClick={() => request(false)} className="mt-3 min-h-11 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Generate current brief</button>
+							<button type="button" onClick={() => request(false)} className="mt-3 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Generate current brief</button>
 						</div>
 					) : response.state === "budget_paused" ? (
 						<div className="px-4 py-6 sm:px-5" role="status">

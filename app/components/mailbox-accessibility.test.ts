@@ -53,7 +53,6 @@ test("split view and shortcut guide expose named bounded regions", () => {
 
 test("outbox and composer expose live errors, touch targets, and named editors", () => {
 	assert.match(outbox, /role="status"/);
-	assert.match(outbox, /min-h-11/);
 	assert.match(compose, /role="alert"/);
 	assert.match(compose, /aria-live="polite"/);
 	assert.match(compose, /100dvh/);

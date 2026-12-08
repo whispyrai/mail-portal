@@ -37,7 +37,6 @@ test("push health uses the shared parser and renders semantic accessible status"
 	assert.match(section, /<time dateTime=/);
 	assert.match(section, /aria-live="polite"/);
 	assert.match(section, /role="alert"/);
-	assert.match(section, /min-h-11/);
 });
 
 test("Settings hides its complete surface before revoked-Mailbox exit", () => {

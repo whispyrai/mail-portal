@@ -79,7 +79,7 @@ export default function AttachmentPreview({
 					<button
 						type="button"
 						onClick={onBack}
-						className="mb-2 inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+						className="mb-2 inline-flex items-center gap-2 rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 					>
 						<ArrowLeftIcon size={18} aria-hidden="true" />
 						Back to files
@@ -105,14 +105,14 @@ export default function AttachmentPreview({
 							type="button"
 							onClick={() => void attachmentDownload.download(attachment)}
 							disabled={attachmentDownload.downloadingId === attachment.id}
-							className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+							className="inline-flex items-center justify-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 						>
 							<DownloadSimpleIcon size={17} aria-hidden="true" />
 							{attachmentDownload.downloadingId === attachment.id ? "Downloading…" : "Download"}
 						</button>
 						<Link
 							to={messageUrl}
-							className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-kumo-brand px-3 text-sm font-medium text-kumo-inverse hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+							className="inline-flex items-center justify-center gap-2 rounded-md bg-kumo-brand px-3 text-sm font-medium text-kumo-inverse hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 						>
 							<ArrowSquareOutIcon size={17} aria-hidden="true" />
 							Open message
@@ -122,7 +122,7 @@ export default function AttachmentPreview({
 				{attachmentDownload.error && (
 					<div className="mt-3 flex items-center justify-between gap-3 rounded-md bg-kumo-danger-tint px-3 py-2 text-sm text-kumo-danger" role="alert">
 						<span>{attachmentDownload.error}</span>
-						<button type="button" onClick={attachmentDownload.clearError} className="min-h-11 shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Dismiss</button>
+						<button type="button" onClick={attachmentDownload.clearError} className="shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Dismiss</button>
 					</div>
 				)}
 				<div className="mt-3 rounded-md bg-kumo-recessed px-3 py-2 text-sm text-kumo-subtle">
@@ -148,7 +148,7 @@ export default function AttachmentPreview({
 								type="button"
 								onClick={() => void attachmentDownload.download(attachment)}
 								disabled={attachmentDownload.downloadingId === attachment.id}
-								className="mt-5 inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+								className="mt-5 inline-flex items-center justify-center gap-2 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 							>
 								<DownloadSimpleIcon size={17} aria-hidden="true" />
 								{attachmentDownload.downloadingId === attachment.id ? "Downloading…" : "Download file"}
@@ -164,10 +164,10 @@ export default function AttachmentPreview({
 								The file may be missing or could not be decoded. You can retry or download the original.
 							</p>
 							<div className="mt-5 flex flex-wrap justify-center gap-2">
-								<button type="button" onClick={retryPreview} className="min-h-11 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
+								<button type="button" onClick={retryPreview} className="rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
 									Retry preview
 								</button>
-								<button type="button" onClick={() => void attachmentDownload.download(attachment)} disabled={attachmentDownload.downloadingId === attachment.id} className="inline-flex min-h-11 items-center rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
+								<button type="button" onClick={() => void attachmentDownload.download(attachment)} disabled={attachmentDownload.downloadingId === attachment.id} className="inline-flex items-center rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
 									{attachmentDownload.downloadingId === attachment.id ? "Downloading…" : "Download"}
 								</button>
 							</div>
@@ -192,7 +192,7 @@ export default function AttachmentPreview({
 				) : (
 					<iframe
 						src={objectUrl}
-						title={`Preview of ${attachment.filename}`}
+						aria-label={`Preview of ${attachment.filename}`}
 						sandbox="allow-scripts"
 						referrerPolicy="no-referrer"
 						className="h-full min-h-[520px] w-full rounded-lg border border-kumo-line bg-kumo-base shadow-sm"

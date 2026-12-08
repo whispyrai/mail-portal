@@ -146,7 +146,7 @@ export default function AttachmentWorkbench() {
 		<div ref={canvasRef} className="flex h-full min-h-0 min-w-0 overflow-hidden">
 			<section
 				aria-label="Files collection"
-				className={`min-h-0 min-w-0 shrink-0 flex-col bg-kumo-base ${activeSelectedId && !isSplitView ? "hidden" : "flex"} ${isSplitView ? "border-r border-kumo-line" : "w-full"}`}
+				className={`min-h-0 min-w-0 shrink-0 flex-col bg-kumo-base ${activeSelectedId && !isSplitView ? "hidden" : "flex"} ${isSplitView ? "border-e border-kumo-line" : "w-full"}`}
 				style={isSplitView ? { width: `${renderedListPaneWidth}px` } : undefined}
 			>
 				<header className="shrink-0 border-b border-kumo-line px-4 py-3 sm:px-5">
@@ -165,7 +165,7 @@ export default function AttachmentWorkbench() {
 								if (!urlState.invalidKind) void attachmentQuery.refetch();
 							}}
 							disabled={attachmentQuery.isRefetching || Boolean(urlState.invalidKind)}
-							className="inline-flex min-h-11 items-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring disabled:opacity-50"
+							className="inline-flex items-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring disabled:opacity-50"
 						>
 							<ArrowsClockwiseIcon size={17} className={attachmentQuery.isRefetching ? "animate-spin motion-reduce:animate-none" : ""} aria-hidden="true" />
 							Refresh
@@ -181,13 +181,13 @@ export default function AttachmentWorkbench() {
 					>
 						<label className="relative block">
 							<span className="sr-only">Search filenames</span>
-							<MagnifyingGlassIcon size={17} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-kumo-subtle" aria-hidden="true" />
+							<MagnifyingGlassIcon size={17} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-kumo-subtle" aria-hidden="true" />
 							<input
 								type="search"
 								value={draftQuery}
 								onChange={(event) => setDraftQuery(event.target.value)}
 								placeholder="Search filenames"
-								className="min-h-11 w-full rounded-md border border-kumo-line bg-kumo-base pl-9 pr-3 text-sm text-kumo-default placeholder:text-kumo-subtle focus:outline-none focus:ring-2 focus:ring-kumo-ring"
+								className="w-full rounded-md border border-kumo-line bg-kumo-base ps-9 pe-3 text-sm text-kumo-default placeholder:text-kumo-subtle focus:outline-none focus:ring-2 focus:ring-kumo-ring"
 							/>
 						</label>
 						<label>
@@ -195,7 +195,7 @@ export default function AttachmentWorkbench() {
 							<select
 								value={urlState.invalidKind ?? urlState.kind}
 								onChange={(event) => applyFilters(draftQuery, event.target.value as AttachmentKind | "", urlState.folder)}
-								className="min-h-11 w-full rounded-md border border-kumo-line bg-kumo-base px-3 text-sm text-kumo-default focus:outline-none focus:ring-2 focus:ring-kumo-ring"
+								className="w-full rounded-md border border-kumo-line bg-kumo-base px-3 text-sm text-kumo-default focus:outline-none focus:ring-2 focus:ring-kumo-ring"
 							>
 								<option value="">All kinds</option>
 								{urlState.invalidKind && <option value={urlState.invalidKind} disabled>Unsupported: {urlState.invalidKind}</option>}
@@ -207,7 +207,7 @@ export default function AttachmentWorkbench() {
 							<select
 								value={urlState.folder}
 								onChange={(event) => applyFilters(draftQuery, urlState.kind, event.target.value)}
-								className="min-h-11 w-full rounded-md border border-kumo-line bg-kumo-base px-3 text-sm text-kumo-default focus:outline-none focus:ring-2 focus:ring-kumo-ring"
+								className="w-full rounded-md border border-kumo-line bg-kumo-base px-3 text-sm text-kumo-default focus:outline-none focus:ring-2 focus:ring-kumo-ring"
 							>
 								<option value="">All folders</option>
 								{visibleFolders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
@@ -218,7 +218,7 @@ export default function AttachmentWorkbench() {
 					{urlState.invalidKind && (
 						<div className="mt-2 flex items-center justify-between gap-3 rounded-md bg-kumo-danger-tint px-3 py-2 text-sm text-kumo-danger" role="alert">
 							<span>The file kind “{urlState.invalidKind}” is not supported. No files were loaded.</span>
-							<button type="button" onClick={() => applyFilters(draftQuery, "", urlState.folder)} className="min-h-11 shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Clear filter</button>
+							<button type="button" onClick={() => applyFilters(draftQuery, "", urlState.folder)} className="shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Clear filter</button>
 						</div>
 					)}
 				</header>
@@ -235,7 +235,7 @@ export default function AttachmentWorkbench() {
 							<div className="max-w-sm text-center">
 								<h2 className="font-semibold text-kumo-default">Files could not load</h2>
 								<p className="mt-2 text-sm text-kumo-subtle">Access may have changed, or the request could not be completed.</p>
-								<button type="button" onClick={() => void attachmentQuery.refetch()} className="mt-4 min-h-11 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
+								<button type="button" onClick={() => void attachmentQuery.refetch()} className="mt-4 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
 							</div>
 						</div>
 					) : attachmentQuery.items.length === 0 ? (
@@ -260,7 +260,7 @@ export default function AttachmentWorkbench() {
 								onClick={() => void (attachmentQuery.isFetchNextPageError
 									? attachmentQuery.fetchNextPage()
 									: attachmentQuery.refetch())}
-								className="min-h-11 shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+								className="shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 							>
 								Try again
 							</button>
@@ -268,7 +268,7 @@ export default function AttachmentWorkbench() {
 					)}
 					{attachmentQuery.hasNextPage && !attachmentQuery.isFetchNextPageError && (
 						<div className="border-t border-kumo-line p-3 text-center">
-							<button type="button" onClick={() => void attachmentQuery.fetchNextPage()} disabled={attachmentQuery.isFetchingNextPage} className="min-h-11 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring disabled:opacity-50">
+							<button type="button" onClick={() => void attachmentQuery.fetchNextPage()} disabled={attachmentQuery.isFetchingNextPage} className="rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring disabled:opacity-50">
 								{attachmentQuery.isFetchingNextPage ? "Loading more…" : "Load more files"}
 							</button>
 						</div>
@@ -286,8 +286,8 @@ export default function AttachmentWorkbench() {
 								<h2 className="font-semibold text-kumo-default">File no longer available</h2>
 								<p className="mt-2 text-sm text-kumo-subtle">The attachment may have moved, been removed, or access may have changed.</p>
 								<div className="mt-4 flex flex-wrap justify-center gap-2">
-									<button type="button" onClick={closePreview} className="min-h-11 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Back to files</button>
-									<button type="button" onClick={() => void selectedDetail.refetch()} className="min-h-11 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
+									<button type="button" onClick={closePreview} className="rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Back to files</button>
+									<button type="button" onClick={() => void selectedDetail.refetch()} className="rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
 								</div>
 							</div>
 						</div>
@@ -296,7 +296,7 @@ export default function AttachmentWorkbench() {
 							{selectedDetail.isError && selectedAttachment && (
 								<div className="flex shrink-0 items-center justify-between gap-3 border-b border-kumo-line bg-kumo-danger-tint px-4 py-2 text-sm text-kumo-danger" role="alert">
 									<span>File details could not refresh. The last accepted details are still shown.</span>
-									<button type="button" onClick={() => void selectedDetail.refetch()} className="min-h-11 shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
+									<button type="button" onClick={() => void selectedDetail.refetch()} className="shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
 								</div>
 							)}
 							<AttachmentPreview mailboxId={mailboxId} attachment={selectedAttachment} showBack={!isSplitView} focusHeading={!isSplitView} onBack={closePreview} />

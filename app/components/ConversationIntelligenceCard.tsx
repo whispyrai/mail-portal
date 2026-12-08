@@ -1,4 +1,5 @@
 import { Badge, Button, Loader } from "@cloudflare/kumo";
+import { AiSurface } from "~/components/ui/AiSurface";
 import {
   CaretDownIcon,
   CaretUpIcon,
@@ -93,21 +94,13 @@ function IntelligenceResult({
 }) {
   return (
     <div className="space-y-5 px-4 pb-5 sm:px-5">
-      <section aria-labelledby="intelligence-summary-heading">
-        <h3
-          id="intelligence-summary-heading"
-          className="text-xs font-semibold uppercase tracking-wide text-kumo-subtle"
-        >
-          Summary
-        </h3>
-        <p className="mt-1 text-sm leading-6 text-kumo-default">
-          {result.summary.text}
-        </p>
+      <AiSurface title="Summary">
+        <p className="leading-6">{result.summary.text}</p>
         <EvidenceLinks
           messageIds={result.summary.messageIds}
           onFocusMessage={onFocusMessage}
         />
-      </section>
+      </AiSurface>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <section className="rounded-lg bg-kumo-recessed p-3">
@@ -242,14 +235,14 @@ export default function ConversationIntelligenceCard({
       <div className="flex min-h-14 items-center gap-2 px-4 sm:px-5">
         <button
           type="button"
-          className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
           onClick={() => setConversationIntelligenceExpanded(!expanded)}
           aria-expanded={expanded}
           aria-controls="conversation-intelligence-content"
         >
           <SparkleIcon
             size={18}
-            className="shrink-0 text-kumo-brand"
+            className="shrink-0 text-ai"
             aria-hidden="true"
           />
           <span
@@ -276,7 +269,6 @@ export default function ConversationIntelligenceCard({
             variant="ghost"
             shape="square"
             size="sm"
-            className="min-h-11 min-w-11"
             icon={
               <ArrowsClockwiseIcon
                 size={17}

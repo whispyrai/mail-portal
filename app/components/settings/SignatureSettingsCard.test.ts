@@ -38,7 +38,7 @@ test("mailbox settings track dirty state and never lose in-progress edits", () =
 	assert.match(page, /useBlocker\(isDirty && !revokedByFeature\)/);
 	assert.match(
 		page,
-		/navigationBlocker\.state !== "blocked"[\s\S]*?window\.confirm\([\s\S]*?navigationBlocker\.proceed\(\)[\s\S]*?navigationBlocker\.reset\(\)/,
+		/navigationBlocker\.state !== "blocked"[\s\S]*?ask\(\{[\s\S]*?navigationBlocker\.proceed[\s\S]*?navigationBlocker\.reset/,
 	);
 	assert.match(page, /addEventListener\("beforeunload", warnBeforeUnload\)/);
 });

@@ -12,7 +12,7 @@ import {
 } from "@cloudflare/kumo";
 import { WarningIcon } from "@phosphor-icons/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { forwardRef, useState } from "react";
+import { forwardRef, useEffect, useState } from "react";
 import {
 	isRouteErrorResponse,
 	Links,
@@ -25,8 +25,10 @@ import {
 import { useBrand } from "~/hooks/useBrand";
 import { ServiceWorkerRegistrar } from "~/components/pwa/ServiceWorkerRegistrar";
 import PasskeySetupDialog from "~/components/PasskeySetupDialog";
+import { ConfirmProvider } from "~/components/ui/Confirm";
 import SendOutcomeWatcher from "~/components/SendOutcomeWatcher";
 import { createMailQueryClient } from "~/lib/mail-query-client";
+import { themeBootScript, watchTheme } from "~/lib/theme";
 import { resolveBrand } from "../workers/routes/brand";
 import {
 	isQuizEnabled,
@@ -37,7 +39,7 @@ import "./index.css";
 
 // BRAND selects the active brand (WISER-238). Resolved server-side so the
 // <html data-brand> below is set before first paint — no flash of the wrong
-// palette. Mirrors the static data-mode="light". resolveBrand fails safe to
+// palette. resolveBrand fails safe to
 // whispyr for an unset/unknown value. quizEnabled is SSR'd the same way so the
 // Header's Quizzes button never flashes on before a brand that omits it (WISER-239).
 export async function loader({ context }: Route.LoaderArgs) {
@@ -99,9 +101,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
 		themeColor,
 	} = useBrand();
 	return (
-		<html lang="en" data-mode="light" data-theme="kumo" data-brand={brand}>
+		<html lang="en" data-theme="kumo" data-brand={brand} suppressHydrationWarning>
 			<head>
 				<meta charSet="UTF-8" />
+				<script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
 				{/* PWA: installable + home-screen behaviour (WISER-240). */}
 				<link rel="manifest" href="/manifest.webmanifest" />
 				<meta name="theme-color" content={themeColor} />
@@ -124,7 +127,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 					href={legacyFavicon}
 					sizes={legacyFaviconSizes}
 				/>
-				<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+				<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 				<title>{appName}</title>
 				<Meta />
 				<Links />
@@ -150,18 +153,21 @@ export default function App() {
 	// Use useState to ensure each SSR request gets a fresh client while the
 	// browser reuses the same singleton across navigations.
 	const [queryClient] = useState(getQueryClient);
+	useEffect(watchTheme, []);
 	return (
 		<QueryClientProvider client={queryClient}>
 			<LinkProvider component={KumoLink}>
 				<TooltipProvider>
 					<Toasty>
-						<ServiceWorkerRegistrar />
-						{/* Above the Outlet so no in-app navigation can unmount a send
-						    watch: it needs only the toast manager, the query client and
-						    the store, all of which live here. */}
-						<SendOutcomeWatcher />
-						<PasskeySetupDialog />
-						<Outlet />
+						<ConfirmProvider>
+							<ServiceWorkerRegistrar />
+							{/* Above the Outlet so no in-app navigation can unmount a send
+							    watch: it needs only the toast manager, the query client and
+							    the store, all of which live here. */}
+							<SendOutcomeWatcher />
+							<PasskeySetupDialog />
+							<Outlet />
+						</ConfirmProvider>
 					</Toasty>
 				</TooltipProvider>
 			</LinkProvider>
@@ -170,16 +176,13 @@ export default function App() {
 }
 
 export function ErrorBoundary({ error }: { error: unknown }) {
-	let title = "Something went wrong";
-	let description = "An unexpected error occurred. Please try again.";
-	let status: number | null = null;
+	let title = "Something Went Wrong";
+	let description = "Please try again.";
 
 	if (isRouteErrorResponse(error)) {
-		status = error.status;
 		if (error.status === 404) {
-			title = "Page not found";
-			description =
-				"The page you’re looking for doesn’t exist or has been moved.";
+			title = "Page Not Found";
+			description = "This page has moved. Start again from your inbox.";
 		} else {
 			title = `Error ${error.status}`;
 			description = error.statusText || description;
@@ -192,7 +195,7 @@ export function ErrorBoundary({ error }: { error: unknown }) {
 		<div className="flex items-center justify-center min-h-screen p-8">
 			<Empty
 				icon={<WarningIcon size={48} className="text-kumo-inactive" />}
-				title={status === 404 ? "404 — Page not found" : title}
+				title={title}
 				description={description}
 				contents={
 					<Button
@@ -201,7 +204,7 @@ export function ErrorBoundary({ error }: { error: unknown }) {
 							window.location.href = "/";
 						}}
 					>
-						Go Home
+						Go to Inbox
 					</Button>
 				}
 			/>

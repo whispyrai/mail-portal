@@ -146,7 +146,6 @@ function DeviceRow({
 				ref={buttonRef}
 				variant="ghost"
 				size="sm"
-				className="min-h-11"
 				icon={<TrashIcon size={14} />}
 				onClick={onRemove}
 				loading={isRemoving}
@@ -305,7 +304,6 @@ export function PushNotificationsSection({
 					<Button
 						variant="secondary"
 						size="sm"
-						className="min-h-11"
 						onClick={handleRetry}
 						loading={configQuery.isFetching || actorQuery.isFetching || healthQuery.isFetching}
 					>
@@ -388,7 +386,6 @@ export function PushNotificationsSection({
 							<Button
 								variant="primary"
 								size="sm"
-								className="min-h-11"
 								onClick={handleEnable}
 								loading={isSubscribing}
 							>
@@ -406,7 +403,6 @@ export function PushNotificationsSection({
 						<Button
 							variant="ghost"
 							size="sm"
-							className="min-h-11"
 							icon={<ArrowClockwiseIcon size={15} />}
 							onClick={handleRefresh}
 							loading={healthQuery.isFetching}

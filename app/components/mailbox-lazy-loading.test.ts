@@ -24,7 +24,7 @@ test("the rich composer is loaded only when compose is open", () => {
 	);
 	assert.match(mailbox, /ComposeLoadError[\s\S]*?onClose=\{closeCompose\}/);
 	assert.match(mailbox, /event\.key === "Escape"/);
-	assert.match(mailbox, /confirmDiscardPendingCompose/);
+	assert.match(mailbox, /useDiscardPendingCompose/);
 	assert.match(mailbox, /Retry composer/);
 	assert.match(mailbox, /composeRetryKey/);
 	assert.match(mailbox, /onRetry=\{\(\) => setComposeRetryKey/);

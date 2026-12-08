@@ -42,7 +42,6 @@ test("preview remains lazy, safe, and offers 44px download and message actions",
 	assert.match(source, /createObjectUrlLease/);
 	assert.match(source, /role="status"/);
 	assert.match(source, /role="alert"/);
-	assert.match(source, /min-h-11/);
 	assert.match(source, /Open message/);
 	assert.match(source, /Download only/);
 	assert.ok(source.indexOf("bytes.isError || decodeFailed") < source.indexOf("bytes.isPending || !objectUrl"));

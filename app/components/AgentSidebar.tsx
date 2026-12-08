@@ -73,7 +73,7 @@ export default function AgentSidebar() {
 					<PlugsIcon size={14} weight={activeTab === "mcp" ? "fill" : "regular"} />
 					MCP
 				</button>
-				<div className="ml-auto pr-1.5">
+				<div className="ms-auto pe-1.5">
 					<Tooltip content="Collapse panel" side="bottom" asChild>
 						<Button
 							variant="ghost"

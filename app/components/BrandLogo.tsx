@@ -21,7 +21,7 @@ export default function BrandLogo() {
 				height={markHeight}
 				className="block h-[var(--mark-height,30px)] w-auto"
 			/>
-			<span className="text-[19px] font-bold leading-none tracking-[-0.01em]">
+			<span className="text-xl font-bold leading-none tracking-[-0.01em]">
 				{!markIsWordmark && `${name} `}
 				<span className="font-normal text-kumo-subtle">Mail</span>
 			</span>

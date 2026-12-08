@@ -39,7 +39,6 @@ test("Activity exposes compact accessible shared, loading, empty, recovery, and 
 	assert.match(activity, /Load earlier/);
 	assert.match(activity, /Retry earlier activity/);
 	assert.match(activity, /paginationError = activity\.isFetchNextPageError/);
-	assert.match(activity, /min-h-11/);
 	assert.match(activity, /break-words/);
 	assert.match(activity, /aria-live="polite"/);
 	assert.match(activity, /role="alert"/);

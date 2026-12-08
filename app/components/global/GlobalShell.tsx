@@ -50,8 +50,8 @@ function DestinationLinks({ mobile = false }: { mobile?: boolean }) {
 			key={to}
 			to={to}
 			className={({ isActive }) => mobile
-				? `flex min-h-11 flex-1 items-center justify-center gap-2 border-b-2 px-3 text-sm font-medium ${isActive ? "border-kumo-brand text-kumo-default" : "border-transparent text-kumo-subtle"}`
-				: `flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium ${isActive ? "bg-kumo-fill text-kumo-default" : "text-kumo-strong hover:bg-kumo-tint"}`
+				? `flex  flex-1 items-center justify-center gap-2 border-b-2 px-3 text-sm font-medium ${isActive ? "border-kumo-brand text-kumo-default" : "border-transparent text-kumo-subtle"}`
+				: `flex  items-center gap-3 rounded-md px-3 text-sm font-medium ${isActive ? "bg-kumo-fill text-kumo-default" : "text-kumo-strong hover:bg-kumo-tint"}`
 			}
 		>
 			<Icon size={18} aria-hidden="true" />
@@ -73,7 +73,7 @@ export default function GlobalShell() {
 	return (
 		<div className="flex h-screen h-dvh min-w-0 overflow-hidden bg-kumo-base">
 			<MailCommandPalette />
-			<aside className="hidden w-60 shrink-0 flex-col border-r border-kumo-line bg-kumo-recessed md:flex">
+			<aside className="hidden w-60 shrink-0 flex-col border-e border-kumo-line bg-kumo-recessed md:flex">
 				<div className="border-b border-kumo-line px-5 py-5">
 					<BrandLogo />
 					<p className="mt-3 text-lg font-semibold tracking-tight text-kumo-default">Mail command center</p>
@@ -82,11 +82,11 @@ export default function GlobalShell() {
 					<DestinationLinks />
 				</nav>
 				<div className="border-t border-kumo-line px-4 py-4">
-					<p className="truncate text-xs text-kumo-subtle" title={me?.email}>{me?.email ?? "Signed in"}</p>
+					<p dir="ltr" className="truncate text-start text-xs text-kumo-subtle">{me?.email ?? "Signed in"}</p>
 					{passkeyDevice && (
-						<Button variant="ghost" icon={<FingerprintIcon size={17} />} onClick={openPasskeySetup} className="mt-2 min-h-11 w-full justify-start">Face ID or fingerprint</Button>
+						<Button variant="ghost" icon={<FingerprintIcon size={17} />} onClick={openPasskeySetup} className="mt-2 w-full justify-start">Face ID or fingerprint</Button>
 					)}
-					<Button variant="ghost" icon={<SignOutIcon size={17} />} onClick={signOut} className={`${passkeyDevice ? "" : "mt-2 "}min-h-11 w-full justify-start`}>Sign out</Button>
+					<Button variant="ghost" icon={<SignOutIcon size={17} />} onClick={signOut} className={`${passkeyDevice ? "" : "mt-2 "}w-full justify-start`}>Sign out</Button>
 				</div>
 			</aside>
 
@@ -98,12 +98,12 @@ export default function GlobalShell() {
 					<p className="hidden text-sm text-kumo-subtle md:block">One calm view across your permitted Mailboxes</p>
 					<div className="flex items-center gap-1">
 						<Tooltip content="Commands (⌘K)" side="bottom" asChild>
-							<Button variant="ghost" shape="square" icon={<CommandIcon size={19} />} aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event(MAIL_COMMAND_PALETTE_OPEN_EVENT))} className="min-h-11 min-w-11" />
+							<Button variant="ghost" shape="square" icon={<CommandIcon size={19} />} aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event(MAIL_COMMAND_PALETTE_OPEN_EVENT))} />
 						</Tooltip>
 						{passkeyDevice && (
-							<Button variant="ghost" shape="square" icon={<FingerprintIcon size={19} />} aria-label="Sign in with Face ID or fingerprint" onClick={openPasskeySetup} className="min-h-11 min-w-11 md:hidden" />
+							<Button variant="ghost" shape="square" icon={<FingerprintIcon size={19} />} aria-label="Sign in with Face ID or fingerprint" onClick={openPasskeySetup} className="md:hidden" />
 						)}
-						<Button variant="ghost" shape="square" icon={<SignOutIcon size={19} />} aria-label="Sign out" onClick={signOut} className="min-h-11 min-w-11 md:hidden" />
+						<Button variant="ghost" shape="square" icon={<SignOutIcon size={19} />} aria-label="Sign out" onClick={signOut} className="md:hidden" />
 					</div>
 				</header>
 				<nav className="flex border-b border-kumo-line bg-kumo-base md:hidden" aria-label="Global navigation">

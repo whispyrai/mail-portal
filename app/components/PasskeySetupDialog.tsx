@@ -85,14 +85,14 @@ export default function PasskeySetupDialog() {
 				<div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
 					<Dialog.Close
 						render={(props) => (
-							<Button {...props} variant="secondary" className="min-h-11 w-full justify-center sm:w-auto">
+							<Button {...props} variant="secondary" className="w-full justify-center sm:w-auto">
 								Not now
 							</Button>
 						)}
 					/>
 					<Button
 						variant="primary"
-						className="min-h-11 w-full justify-center sm:w-auto"
+						className="w-full justify-center sm:w-auto"
 						onClick={turnOn}
 						disabled={waiting}
 					>

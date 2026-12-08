@@ -18,7 +18,6 @@ test("recipient combobox exposes the complete accessible listbox contract", () =
 		/htmlFor=\{id\}/,
 		/autoFocus=\{autoFocus\}/,
 		/aria-required=\{required \|\| undefined\}/,
-		/min-h-11/,
 	]) assert.match(source, contract);
 	assert.doesNotMatch(source, /autoComplete="off"/);
 	// Recipients live in chips, so a native `required` on the empty text input

@@ -21,7 +21,10 @@ import {
 	formatDetailDate,
 	formatShortDate,
 	stripHtml,
+	toIsoDate,
 } from "~/lib/utils";
+import { Moment } from "~/components/ui/Moment";
+import { PersonChip } from "~/components/ui/PersonChip";
 import type { Email } from "~/types";
 import EmailMessageBody, {
 	type EmailBodyLoadState,
@@ -96,7 +99,7 @@ export default function ThreadMessage({
 	const normalizedMailbox = normalizedAddress(mailboxEmail ?? "");
 	const isSelf = normalizedMailbox !== "" &&
 		normalizedAddress(email.sender) === normalizedMailbox;
-	const containerClassName = `${!isLast ? "border-b border-kumo-line" : ""} ${isDraft ? "border-l-2 border-l-kumo-warning bg-kumo-warning/[0.02]" : ""}`;
+	const containerClassName = `${!isLast ? "border-b border-kumo-line" : ""} ${isDraft ? "border-s-2 border-s-kumo-warning bg-kumo-warning/[0.02]" : ""}`;
 	const senderName = email.sender_name?.trim().replace(/^"(.*)"$/, "$1").trim();
 	const senderLabel = isDraft
 		? "Draft reply"
@@ -104,6 +107,8 @@ export default function ThreadMessage({
 			? "You"
 			: senderName || email.sender;
 	const showsSenderAddress = !isDraft && senderLabel !== email.sender;
+	const sentIso = toIsoDate(email.date);
+	const sentAt = sentIso ? new Date(sentIso) : null;
 
 	if (!isExpanded && !isSoleMessage) {
 		return (
@@ -116,19 +121,19 @@ export default function ThreadMessage({
 				<button
 					type="button"
 					onClick={onToggleExpand}
-					className="w-full flex items-center gap-3 px-4 py-3 hover:bg-kumo-tint rounded-lg text-left"
+					className="w-full flex items-center gap-3 px-4 py-3 hover:bg-kumo-tint rounded-lg text-start"
 				>
 					<Avatar isDraft={isDraft} isSelf={isSelf} sender={email.sender} />
 					<div className="flex-1 min-w-0">
 						<div className="flex items-center justify-between">
-							<span className="text-sm font-medium text-kumo-default truncate">
+							<span dir="auto" className="text-sm font-medium text-kumo-default truncate">
 								{senderLabel}
 							</span>
 							<span className="text-xs text-kumo-subtle shrink-0">
 								{formatDetailDate(email.date)}
 							</span>
 						</div>
-						<p className="text-xs text-kumo-subtle truncate">
+						<p dir="auto" className="text-start text-xs text-kumo-subtle truncate">
 							{stripHtml(email.body || "").slice(0, 80)}
 						</p>
 					</div>
@@ -164,11 +169,15 @@ export default function ThreadMessage({
 						)}
 						<div className="min-w-0">
 							<div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-								<span className="text-sm font-medium text-kumo-default truncate">
-									{senderLabel}
-								</span>
+								{showsSenderAddress && !isSelf ? (
+									<PersonChip name={senderLabel} address={email.sender} withInitials={false} className="text-sm font-medium text-kumo-default" />
+								) : (
+									<span dir="auto" className="text-sm font-medium text-kumo-default truncate">
+										{senderLabel}
+									</span>
+								)}
 								{showsSenderAddress && (
-									<span className="truncate text-xs text-kumo-subtle">
+									<span dir="ltr" className="truncate text-xs text-kumo-subtle">
 										{email.sender}
 									</span>
 								)}
@@ -177,9 +186,11 @@ export default function ThreadMessage({
 						</div>
 					</div>
 					<div className="flex items-center gap-1 shrink-0">
-						<span className="text-xs text-kumo-subtle">
-							{formatShortDate(email.date)}
-						</span>
+						{sentAt ? (
+							<Moment date={sentAt} short={formatShortDate(email.date)} className="text-xs text-kumo-subtle" />
+						) : (
+							<span className="text-xs text-kumo-subtle">{formatShortDate(email.date)}</span>
+						)}
 						{onReply && (
 							<Tooltip content="Reply to this message" side="bottom" asChild>
 								<Button
@@ -209,7 +220,6 @@ export default function ThreadMessage({
 									{onReplyAll && (
 										<DropdownMenu.Item
 											icon={ArrowBendDoubleUpLeftIcon}
-											className="min-h-11"
 											onClick={onReplyAll}
 										>
 											Reply all
@@ -218,7 +228,6 @@ export default function ThreadMessage({
 									{onForward && (
 										<DropdownMenu.Item
 											icon={ArrowBendUpRightIcon}
-											className="min-h-11"
 											disabled={Boolean(forwardUnavailableReason)}
 											onClick={onForward}
 										>
@@ -247,7 +256,7 @@ export default function ThreadMessage({
 							<button
 								type="button"
 								onClick={onToggleExpand}
-								className="ml-1"
+								className="ms-1"
 								aria-label="Collapse message"
 							>
 								<CaretUpIcon
@@ -261,7 +270,7 @@ export default function ThreadMessage({
 
 				{/* Everyone the message went to, on its own full-width rows so a long
 				    Cc list never squeezes against the actions. */}
-				<dl className="mt-1 mb-3 grid grid-cols-[auto_1fr] gap-x-1.5 text-xs text-kumo-subtle md:ml-[42px]">
+				<dl className="mt-1 mb-3 grid grid-cols-[auto_1fr] gap-x-1.5 text-xs text-kumo-subtle md:ms-[42px]">
 					{email.recipient && (
 						<>
 							<dt>To:</dt>
@@ -282,7 +291,7 @@ export default function ThreadMessage({
 					)}
 				</dl>
 
-				<div className="md:ml-[42px]">
+				<div className="md:ms-[42px]">
 					<EmailMessageBody
 						email={email}
 						mailboxId={mailboxId}
@@ -293,7 +302,7 @@ export default function ThreadMessage({
 				</div>
 
 				{isDraft && (onSendDraft || onEditDraft || onDeleteDraft) && (
-					<div className="flex gap-2 mt-3 md:ml-[42px]">
+					<div className="flex gap-2 mt-3 md:ms-[42px]">
 						{onSendDraft && (
 							<Button
 								variant="primary"
@@ -336,7 +345,7 @@ export default function ThreadMessage({
 					emailId={email.id}
 					attachments={email.attachments}
 					onPreviewImage={onPreviewImage}
-					className="mt-3 md:ml-[42px]"
+					className="mt-3 md:ms-[42px]"
 					showHeading={isSoleMessage}
 				/>
 			</div>

@@ -16,12 +16,10 @@ test("label UI exposes compact chips, an accessible picker, and mailbox-wide man
 	assert.match(picker, /aria-disabled=\{disabled/);
 	assert.match(picker, /tabIndex=\{disabled \? -1 : 0\}/);
 	assert.match(picker, /max-h-/);
-	assert.match(picker, /min-h-11/);
 	assert.match(manager, /shared by everyone with access/);
 	assert.match(manager, /never deletes mail/);
 	assert.match(manager, /useKumoToastManager/);
-	assert.match(manager, /humanizeColor/);
-	assert.match(manager, /min-h-11/);
+	assert.match(manager, /COLOR_OPTIONS/);
 	assert.match(manager, /w-full sm:w-auto/);
 	assert.match(manager, /<Dialog\.Close[\s\S]*render=[\s\S]*Done/);
 	assert.match(sidebar, /ManageLabelsDialog/);

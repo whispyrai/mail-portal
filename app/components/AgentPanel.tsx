@@ -90,10 +90,10 @@ function ToolCallBadge({
 				<CheckCircleIcon
 					size={12}
 					weight="fill"
-					className="text-kumo-success ml-auto"
+					className="text-kumo-success ms-auto"
 				/>
 			) : (
-				<Loader size="sm" className="ml-auto" />
+				<Loader size="sm" className="ms-auto" />
 			)}
 		</div>
 	);
@@ -175,8 +175,8 @@ function MessageBubble({
 								key={key}
 								className={`rounded-lg px-3 py-2 text-[13px] leading-relaxed break-words overflow-wrap-anywhere ${
 									isUser
-										? "bg-kumo-brand text-kumo-inverse rounded-br-sm"
-										: "bg-kumo-elevated text-kumo-default border border-kumo-line rounded-bl-sm overflow-hidden"
+										? "bg-kumo-brand text-kumo-inverse rounded-ee-sm"
+										: "bg-kumo-elevated text-kumo-default border border-kumo-line rounded-es-sm overflow-hidden"
 								}`}
 							>
 								{isUser ? (
@@ -209,12 +209,12 @@ function MessageBubble({
 												</strong>
 											),
 											ul: ({ children }) => (
-												<ul className="list-disc pl-4 mb-2 last:mb-0 space-y-0.5">
+												<ul className="list-disc ps-4 mb-2 last:mb-0 space-y-0.5">
 													{children}
 												</ul>
 											),
 											ol: ({ children }) => (
-												<ol className="list-decimal pl-4 mb-2 last:mb-0 space-y-0.5">
+												<ol className="list-decimal ps-4 mb-2 last:mb-0 space-y-0.5">
 													{children}
 												</ol>
 											),
@@ -254,7 +254,7 @@ function MessageBubble({
 												</thead>
 											),
 											th: ({ children }) => (
-												<th className="text-left px-2 py-1 font-semibold text-kumo-strong">
+												<th className="text-start px-2 py-1 font-semibold text-kumo-strong">
 													{children}
 												</th>
 											),
@@ -393,7 +393,7 @@ function AgentChatConnected({
 									onClick={() =>
 										sendMessage({ text: prompt })
 									}
-									className="text-left px-3 py-2 rounded-lg border border-kumo-line text-xs text-kumo-strong hover:bg-kumo-tint hover:border-kumo-fill-hover transition-colors cursor-pointer bg-transparent"
+									className="text-start px-3 py-2 rounded-lg border border-kumo-line text-xs text-kumo-strong hover:bg-kumo-tint hover:border-kumo-fill-hover transition-colors cursor-pointer bg-transparent"
 								>
 									{prompt}
 								</button>
@@ -455,7 +455,7 @@ function AgentChatConnected({
 								<div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-kumo-fill text-kumo-default">
 									<RobotIcon size={12} weight="bold" />
 								</div>
-								<div className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-kumo-elevated border border-kumo-line rounded-bl-sm">
+								<div className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-kumo-elevated border border-kumo-line rounded-es-sm">
 									<Loader size="sm" />
 									<span className="text-xs text-kumo-subtle">
 										Thinking…

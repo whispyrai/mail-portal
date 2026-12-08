@@ -5,7 +5,7 @@ import test from "node:test";
 const source = readFileSync(new URL("./SnoozeDialog.tsx", import.meta.url), "utf8");
 
 test("Snooze dialog is local-time aware, scoped, responsive, and undoable", () => {
-	assert.match(source, /datetime-local/);
+	assert.match(source, /<DateTimePicker/);
 	assert.match(source, /This message/);
 	assert.match(source, /Conversation/);
 	assert.match(source, /aria-pressed=\{!conversation\}/);

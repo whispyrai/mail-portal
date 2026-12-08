@@ -134,7 +134,6 @@ export function ReminderRow({
 					<Button
 						variant="ghost"
 						size="sm"
-						className="min-h-11"
 						icon={<ArrowSquareOutIcon size={16} />}
 						onClick={() => onOpenConversation(reminder)}
 						disabled={mutationsDisabled}
@@ -145,7 +144,6 @@ export function ReminderRow({
 					<Button
 						variant="secondary"
 						size="sm"
-						className="min-h-11"
 						icon={<CheckIcon size={16} />}
 						onClick={() => onAction({ action: "complete", reminder })}
 						disabled={mutationsDisabled}
@@ -159,7 +157,6 @@ export function ReminderRow({
 								<Button
 									variant="ghost"
 									size="sm"
-									className="min-h-11"
 									icon={<ClockIcon size={16} />}
 									disabled={mutationsDisabled}
 									aria-label={`Remind later for ${actionContext}`}
@@ -173,7 +170,6 @@ export function ReminderRow({
 								<DropdownMenu.Label>Reschedule reminder</DropdownMenu.Label>
 								<DropdownMenu.Item
 									icon={SunHorizonIcon}
-									className="min-h-11"
 									onClick={() =>
 										onAction({
 											action: "snooze",
@@ -186,7 +182,6 @@ export function ReminderRow({
 								</DropdownMenu.Item>
 								<DropdownMenu.Item
 									icon={CalendarBlankIcon}
-									className="min-h-11"
 									onClick={() =>
 										onAction({
 											action: "snooze",
@@ -203,7 +198,6 @@ export function ReminderRow({
 					<Button
 						variant="ghost"
 						size="sm"
-						className="min-h-11"
 						icon={<XIcon size={16} />}
 						onClick={() => onAction({ action: "dismiss", reminder })}
 						disabled={mutationsDisabled}
@@ -345,7 +339,7 @@ export default function TodayWorkspace({
 									variant="ghost"
 									shape="square"
 									size="sm"
-									className="min-h-11 min-w-11 shrink-0"
+									className="shrink-0"
 									icon={<XIcon size={16} />}
 									aria-label="Dismiss reminder update"
 									onClick={onDismissFeedback}

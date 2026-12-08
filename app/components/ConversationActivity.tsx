@@ -51,7 +51,7 @@ export default function ConversationActivity({
 		>
 			<button
 				type="button"
-				className="flex min-h-12 w-full items-center gap-2 rounded-none px-4 text-left text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-brand sm:px-5"
+				className="flex min-h-12 w-full items-center gap-2 rounded-none px-4 text-start text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-brand sm:px-5"
 				onClick={() => setExpanded((value) => !value)}
 				aria-expanded={expanded}
 				aria-controls={contentId}
@@ -111,7 +111,7 @@ export default function ConversationActivity({
 								No mail was changed. Try again when you’re ready.
 							</p>
 							<Button
-								className="mt-3 min-h-11"
+								className="mt-3"
 								variant="secondary"
 								onClick={() => activity.refetch()}
 								disabled={activity.isFetching}
@@ -151,7 +151,7 @@ export default function ConversationActivity({
 								<div role="alert" className="border-t border-kumo-line px-4 py-3 text-sm sm:px-5">
 									<p className="text-kumo-danger">Earlier activity could not be loaded.</p>
 									<Button
-										className="mt-2 min-h-11"
+										className="mt-2"
 										variant="secondary"
 										onClick={() => activity.fetchNextPage()}
 										disabled={activity.isFetchingNextPage}
@@ -164,7 +164,7 @@ export default function ConversationActivity({
 							{activity.hasNextPage && !paginationError && (
 								<div className="border-t border-kumo-line px-4 py-2.5 sm:px-5">
 									<Button
-										className="min-h-11 w-full sm:w-auto"
+										className="w-full sm:w-auto"
 										variant="ghost"
 										onClick={() => activity.fetchNextPage()}
 										loading={activity.isFetchingNextPage}

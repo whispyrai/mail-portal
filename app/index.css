@@ -2,33 +2,73 @@
 @import "tailwindcss";
 @source "../node_modules/@cloudflare/kumo/dist/**/*.{js,jsx,ts,tsx}";
 
-/* Whispyr brand font — Kamerik 105, self-hosted from /public/fonts. */
+/* Kamerik 105 (Whispyr), Inter (Wiser) and Manrope (1997) draw Latin; a face
+   loads only when its brand's --font-sans names it. */
 @font-face { font-family: "Kamerik 105"; src: url("/fonts/Kamerik105-Light.woff2") format("woff2"); font-weight: 300; font-display: swap; }
 @font-face { font-family: "Kamerik 105"; src: url("/fonts/Kamerik105-Book.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Kamerik 105"; src: url("/fonts/Kamerik105-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
-
-/* Wiser brand font — Inter, self-hosted from /public/fonts (WISER-238).
-   Faces are always declared but only load when --font-sans references them
-   (i.e. under data-brand="wiser"), so this is inert for Whispyr. */
 @font-face { font-family: "Inter"; src: url("/fonts/Inter-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Inter"; src: url("/fonts/Inter-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
 @font-face { font-family: "Inter"; src: url("/fonts/Inter-SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 @font-face { font-family: "Inter"; src: url("/fonts/Inter-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
-
-/* 1997 brand font — Manrope (variable), self-hosted from /public/fonts.
-   Inert unless --font-sans references it (data-brand="1997visuals"). */
 @font-face { font-family: "Manrope"; src: url("/fonts/Manrope-Variable.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+
+/* Arabic letters in every brand are IBM Plex Sans Arabic (OFL). It sits second
+   in each --font-sans, and its unicode-range means it downloads only when
+   Arabic is on screen; mixed text draws each script in its own face. */
+@font-face { font-family: "IBM Plex Sans Arabic"; src: url("/fonts/IBMPlexSansArabic-400.woff2") format("woff2"); font-weight: 300 400; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC; }
+@font-face { font-family: "IBM Plex Sans Arabic"; src: url("/fonts/IBMPlexSansArabic-500.woff2") format("woff2"); font-weight: 500; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC; }
+@font-face { font-family: "IBM Plex Sans Arabic"; src: url("/fonts/IBMPlexSansArabic-600.woff2") format("woff2"); font-weight: 600; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC; }
+@font-face { font-family: "IBM Plex Sans Arabic"; src: url("/fonts/IBMPlexSansArabic-700.woff2") format("woff2"); font-weight: 700 800; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC; }
+
+/* ============================================================
+   The house scales. One type scale (2xs to 2xl; Kumo sets xs 12,
+   sm 13, base 14, lg 16) and one control scale: control-sm is
+   Kumo's small Button (26px), control is its base Button (36px).
+   Hand-built controls take these heights, so nothing is thin next
+   to thick, and nothing has a 44px minimum (law 10.5).
+   ============================================================ */
+@theme {
+  --text-2xs: 11px;
+  --text-2xs--line-height: calc(1 / 0.6875);
+  --text-xl: 18px;
+  --text-xl--line-height: calc(1.5 / 1.125);
+  --text-2xl: 22px;
+  --text-2xl--line-height: calc(1.75 / 1.375);
+
+  --spacing-control-sm: 1.625rem;
+  --spacing-control: 2.25rem;
+
+  /* The one bottom-inset token (law 10.7): what the home indicator really
+     covers (about 16px of iOS's 34px inset; Android's whole bar), and
+     nothing while the keyboard is up. Use pb-safe, never local maths. */
+  --spacing-inset-bottom: max(calc(env(safe-area-inset-bottom, 0px) - 18px - env(keyboard-inset-height, 0px)), 0px);
+
+  /* Every AI affordance wears this one purple (law 3.6); light and dark from the mode. */
+  --color-ai: light-dark(#5b3fc4, #b9a6ff);
+
+  /* Label hues, readable as text on their own 12% wash in both modes. */
+  --color-label-gray: light-dark(#5f5a53, #c9c1b5);
+  --color-label-red: light-dark(#b42318, #f39b90);
+  --color-label-orange: light-dark(#a8430f, #f4a876);
+  --color-label-yellow: light-dark(#8a5a12, #e8c068);
+  --color-label-green: light-dark(#1e6b43, #86d3a6);
+  --color-label-teal: light-dark(#0f6b6b, #7fd1cf);
+  --color-label-blue: light-dark(#1f56b8, #9ab8ff);
+  --color-label-purple: light-dark(#5b3fc4, #b9a6ff);
+  --color-label-pink: light-dark(#a3245e, #f29cc4);
+}
 
 /* ============================================================
    Whispyr enterprise theme
    White-dominant surfaces, charcoal text + primary actions, warm-tan
    interaction tint. Re-skins @cloudflare/kumo to match the Whispyr CRM
-   dashboard (interior app, not the marketing site). Forced warm-light:
-   the OS dark scheme never wins.
+   dashboard (interior app, not the marketing site). The dark theme
+   further down is the same tokens; data-mode on <html> picks it.
    ============================================================ */
 @theme {
   /* Map Tailwind's font-sans token to the brand font so kumo inherits it. */
-  --font-sans: "Kamerik 105", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Kamerik 105", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, -apple-system, sans-serif;
 
   /* Radius — kumo runs one step tight; lift to the dashboard scale
      (sm .5 / md .625 / lg .75 / xl 1rem). */
@@ -87,8 +127,8 @@
   /* Text. */
   --text-color-kumo-default: #1a1a1a;
   --text-color-kumo-strong: #3a352f;
-  --text-color-kumo-subtle: #6b6b6b;
-  --text-color-kumo-inactive: #a39a8b;
+  --text-color-kumo-subtle: #5f5a53;
+  --text-color-kumo-inactive: #7a7166;
   --text-color-kumo-inverse: #ffffff;
   --text-color-kumo-brand: #1a1a1a;
   --text-color-kumo-link: #1a1a1a;
@@ -104,7 +144,7 @@
   --color-kumo-info-tint: #ece8e2;
   --text-color-kumo-success: #1e6b43;
   --text-color-kumo-danger: #b42318;
-  --text-color-kumo-warning: #b7791f;
+  --text-color-kumo-warning: #8a5a12;
 
   /* Tooltip surface. */
   --color-kumo-tip-shadow: rgba(26, 26, 26, 0.12);
@@ -121,7 +161,7 @@
    olive/cream in workers/routes/brand.ts.
    ============================================================ */
 :root[data-brand="wiser"] {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, -apple-system, sans-serif;
 
   /* Surfaces — warm cream canvas behind near-white panels. */
   --color-kumo-surface: hsl(40 33% 98.5%);
@@ -139,8 +179,8 @@
   --color-kumo-contrast: hsl(30 18% 12%);
 
   /* Brand → olive (primary actions). */
-  --color-kumo-brand: hsl(70 28% 38%);
-  --color-kumo-brand-hover: hsl(70 28% 31%);
+  --color-kumo-brand: hsl(70 28% 36%);
+  --color-kumo-brand-hover: hsl(70 28% 30%);
 
   /* Hairlines + focus ring (olive). */
   --color-kumo-line: hsl(30 18% 12% / 0.12);
@@ -149,8 +189,8 @@
   /* Text — warm near-black ink; links + brand text olive. */
   --text-color-kumo-default: hsl(30 18% 12%);
   --text-color-kumo-strong: hsl(30 20% 20%);
-  --text-color-kumo-subtle: hsl(35 12% 40%);
-  --text-color-kumo-inactive: hsl(40 14% 58%);
+  --text-color-kumo-subtle: hsl(35 12% 38%);
+  --text-color-kumo-inactive: hsl(40 10% 42%);
   --text-color-kumo-inverse: hsl(38 35% 97%);
   --text-color-kumo-brand: hsl(70 28% 34%);
   --text-color-kumo-link: hsl(70 28% 34%);
@@ -168,7 +208,7 @@
    Palette mirrors the Worker pages in workers/routes/brand.ts.
    ============================================================ */
 :root[data-brand="marquista"] {
-  --font-sans: "Helvetica Neue", Helvetica, Arial, ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Helvetica Neue", Helvetica, Arial, "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
 
   /* Surfaces — white panels on a near-white neutral canvas. */
   --color-kumo-surface: #ffffff;
@@ -197,7 +237,7 @@
   --text-color-kumo-default: #0a0a0a;
   --text-color-kumo-strong: #27272a;
   --text-color-kumo-subtle: #71717a;
-  --text-color-kumo-inactive: #a1a1aa;
+  --text-color-kumo-inactive: #74747d;
   --text-color-kumo-inverse: #ffffff;
   --text-color-kumo-brand: #0a0a0a;
   --text-color-kumo-link: #0a0a0a;
@@ -218,7 +258,7 @@
    workers/routes/brand.ts.
    ============================================================ */
 :root[data-brand="1997visuals"] {
-  --font-sans: "Manrope", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Manrope", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, -apple-system, sans-serif;
 
   /* The wordmark is sized to the text beside it, not to a symbol's 30px. */
   --mark-height: 18px;
@@ -250,7 +290,7 @@
   --text-color-kumo-default: #0a0a0a;
   --text-color-kumo-strong: #2b2b2b;
   --text-color-kumo-subtle: #6e6e6e;
-  --text-color-kumo-inactive: #a3a3a3;
+  --text-color-kumo-inactive: #737373;
   --text-color-kumo-inverse: #ffffff;
   --text-color-kumo-brand: #0b3db7;
   --text-color-kumo-link: #0b3db7;
@@ -262,11 +302,116 @@
   --color-kumo-tip-stroke: rgba(10, 10, 10, 0.08);
 }
 
+/* ============================================================
+   Dark theme: the same tokens, warm charcoal. <html data-mode> is
+   "light" or "dark", set before first paint from the person's
+   choice (System, Light or Dark; see app/lib/theme.ts). Layered
+   after the brand skins so it wins for every brand; each brand
+   keeps its accent below. Text is AA on every surface.
+   ============================================================ */
+:root[data-mode="dark"] {
+  color-scheme: dark;
+
+  --color-kumo-surface: #1b1916;
+  --color-kumo-base: #1b1916;
+  --color-kumo-recessed: #141311;
+  --color-kumo-elevated: #1f1d1a;
+  --color-kumo-overlay: #24211d;
+  --color-kumo-control: #1f1d1a;
+
+  --color-kumo-tint: #24211d;
+  --color-kumo-fill: #2b2824;
+  --color-kumo-fill-hover: #33302b;
+  --color-kumo-interact: #3b3732;
+  --color-kumo-contrast: #efeae2;
+
+  --color-kumo-brand: #7a5c35;
+  --color-kumo-brand-hover: #8a6a3f;
+
+  --color-kumo-line: rgba(239, 234, 226, 0.12);
+  --color-kumo-ring: rgba(239, 234, 226, 0.38);
+
+  --text-color-kumo-default: #efeae2;
+  --text-color-kumo-strong: #d8d0c4;
+  --text-color-kumo-subtle: #a9a195;
+  --text-color-kumo-inactive: #8f877b;
+  --text-color-kumo-inverse: #1b1916;
+  --text-color-kumo-brand: #e8d9bf;
+  --text-color-kumo-link: #e8d9bf;
+
+  --color-kumo-success: #2f8a5a;
+  --color-kumo-success-tint: #1d3326;
+  --color-kumo-danger: #b42318;
+  --color-kumo-danger-tint: #3a1f1b;
+  --color-kumo-warning: #c98f2e;
+  --color-kumo-warning-tint: #3a2e17;
+  --color-kumo-info: #d8d0c4;
+  --color-kumo-info-tint: #2b2824;
+  --text-color-kumo-success: #7fcf9f;
+  --text-color-kumo-danger: #f08a7e;
+  --text-color-kumo-warning: #e0b25a;
+
+  --color-kumo-tip-shadow: rgba(0, 0, 0, 0.4);
+  --color-kumo-tip-stroke: rgba(239, 234, 226, 0.12);
+}
+
+:root[data-mode="dark"][data-brand="wiser"] {
+  --color-kumo-ring: hsl(70 35% 68% / 0.45);
+  --text-color-kumo-brand: hsl(70 35% 70%);
+  --text-color-kumo-link: hsl(70 35% 70%);
+}
+
+:root[data-mode="dark"][data-brand="marquista"] {
+  --color-kumo-brand: #52525b;
+  --color-kumo-brand-hover: #63636d;
+  --text-color-kumo-brand: #e4e4e7;
+  --text-color-kumo-link: #e4e4e7;
+}
+
+:root[data-mode="dark"][data-brand="1997visuals"] {
+  --color-kumo-ring: rgba(143, 176, 255, 0.45);
+  --text-color-kumo-brand: #8fb0ff;
+  --text-color-kumo-link: #8fb0ff;
+}
+
 html,
 body {
   margin: 0;
-  color-scheme: light;
   font-family: var(--font-sans);
+}
+
+/* A surface's own padding, or the bottom inset when that is larger. */
+@utility pb-safe {
+  padding-bottom: max(var(--spacing-inset-bottom), 0.75rem);
+}
+
+/* Touch inputs are 16px so iOS never zooms (law 10.2). */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  [contenteditable="true"] {
+    font-size: max(16px, 1em);
+  }
+}
+
+/* Scrollbars are thin and blended everywhere, portals included (law 3.6). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-kumo-interact) transparent;
+}
+
+/* Ink-dark brand marks turn light on the dark theme. */
+:root[data-mode="dark"]:is([data-brand="whispyr"], [data-brand="marquista"]) img[src$="-mark.svg"] {
+  filter: invert(1);
+}
+:root[data-mode="dark"][data-brand="1997visuals"] img[src$="-mark.svg"] {
+  filter: brightness(2.2);
+}
+
+/* Mail is written for white paper, so in dark mode the body stays a white sheet with a margin of its own. */
+:root[data-mode="dark"] iframe[aria-label="Email content"] {
+  border-radius: 0.375rem;
+  box-shadow: 0 0 0 0.625rem #ffffff;
 }
 
 /* Kumo leaves dialog portals unlayered. Give the whole portal a stacking
@@ -285,16 +430,22 @@ body > [data-base-ui-portal]:has(> [role="region"][aria-label="Notifications"]) 
 /* TipTap list styles */
 .ProseMirror ul {
   list-style-type: disc;
-  padding-left: 1.5em;
+  padding-inline-start: 1.5em;
   margin-top: 0.5em;
   margin-bottom: 0.5em;
 }
 
 .ProseMirror ol {
   list-style-type: decimal;
-  padding-left: 1.5em;
+  padding-inline-start: 1.5em;
   margin-top: 0.5em;
   margin-bottom: 0.5em;
+}
+
+/* Each paragraph of a message takes the direction of what is typed in it. */
+.ProseMirror > * {
+  unicode-bidi: plaintext;
+  text-align: start;
 }
 
 .ProseMirror li {

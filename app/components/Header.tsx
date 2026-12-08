@@ -142,7 +142,7 @@ export default function Header() {
 						<button
 							type="button"
 							onClick={clearSearch}
-							className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-kumo-subtle hover:text-kumo-default hover:bg-kumo-tint transition-colors"
+							className="absolute end-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-kumo-subtle hover:text-kumo-default hover:bg-kumo-tint transition-colors"
 							aria-label="Clear search"
 						>
 							<XIcon size={14} />
@@ -165,7 +165,7 @@ export default function Header() {
 						icon={<SparkleIcon size={18} />}
 						onClick={openAiSearch}
 						aria-label="AI search"
-						className="min-h-11 shrink-0 px-2"
+						className="shrink-0 px-2"
 					>
 						<span className="hidden xl:inline">AI search</span>
 					</Button>
@@ -191,8 +191,8 @@ export default function Header() {
 					size="sm"
 					icon={<CommandIcon size={20} />}
 					onClick={() => window.dispatchEvent(new Event(MAIL_COMMAND_PALETTE_OPEN_EVENT))}
-					aria-label="Open command palette"
-					className="hidden min-h-11 shrink-0 px-2 xl:inline-flex"
+					aria-label="Commands"
+					className="hidden shrink-0 px-2 xl:inline-flex"
 				>
 					<span className="hidden lg:inline">Commands</span>
 				</Button>
@@ -201,7 +201,7 @@ export default function Header() {
 				<WorkspaceViewControl />
 			</div>
 
-			<div className="ml-auto hidden shrink-0 items-center gap-1 xl:flex">
+			<div className="ms-auto hidden shrink-0 items-center gap-1 xl:flex">
 				<Tooltip content={isAgentPanelOpen ? "Hide agent panel" : "Show agent panel"} side="bottom" asChild>
 					<Button
 						variant={isAgentPanelOpen ? "secondary" : "ghost"}
@@ -291,14 +291,13 @@ export default function Header() {
 				</Tooltip>
 			</div>
 
-			<div className={`${isSearchExpanded ? "hidden md:block" : "ml-auto shrink-0"} xl:hidden`}>
+			<div className={`${isSearchExpanded ? "hidden md:block" : "ms-auto shrink-0"} xl:hidden`}>
 				<DropdownMenu>
 					<DropdownMenu.Trigger
 						render={
 							<Button
 								variant="ghost"
 								shape="square"
-								className="min-h-11 min-w-11"
 								icon={<DotsThreeIcon size={20} weight="bold" />}
 								aria-label="More mail actions"
 							/>
@@ -310,7 +309,6 @@ export default function Header() {
 							{/* The ⌘K trigger is xl-only, so keep the palette reachable here. */}
 							<DropdownMenu.Item
 								icon={CommandIcon}
-								className="min-h-11"
 								onClick={() =>
 									window.dispatchEvent(new Event(MAIL_COMMAND_PALETTE_OPEN_EVENT))
 								}
@@ -319,14 +317,12 @@ export default function Header() {
 							</DropdownMenu.Item>
 							<DropdownMenu.Item
 								icon={RobotIcon}
-								className="min-h-11"
 								onClick={toggleAgentPanel}
 							>
 								{isAgentPanelOpen ? "Hide agent panel" : "Show agent panel"}
 							</DropdownMenu.Item>
 							<DropdownMenu.Item
 								icon={GearSixIcon}
-								className="min-h-11"
 								onClick={() =>
 									navigate(
 										isSettingsActive
@@ -340,7 +336,6 @@ export default function Header() {
 							{quizEnabled && (
 								<DropdownMenu.Item
 									icon={ExamIcon}
-									className="min-h-11"
 									onClick={() => {
 										window.location.href = me?.role === "ADMIN" ? "/admin/quizzes" : "/quizzes";
 									}}
@@ -350,7 +345,6 @@ export default function Header() {
 							)}
 							<DropdownMenu.Item
 								icon={PaperPlaneTiltIcon}
-								className="min-h-11"
 								onClick={() => {
 									window.location.href = "/bulk";
 								}}
@@ -360,7 +354,6 @@ export default function Header() {
 							{me?.role === "ADMIN" && (
 								<DropdownMenu.Item
 									icon={ShieldCheckIcon}
-									className="min-h-11"
 									onClick={() => {
 										window.location.href = "/admin/users";
 									}}
@@ -371,7 +364,6 @@ export default function Header() {
 							{passkeyDevice && (
 								<DropdownMenu.Item
 									icon={FingerprintIcon}
-									className="min-h-11"
 									onClick={openPasskeySetup}
 								>
 									Sign in with Face ID or fingerprint
@@ -381,7 +373,6 @@ export default function Header() {
 						<DropdownMenu.Separator />
 						<DropdownMenu.Item
 							icon={SignOutIcon}
-							className="min-h-11"
 							onClick={signOut}
 						>
 							Sign out

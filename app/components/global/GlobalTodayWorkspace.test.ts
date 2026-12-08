@@ -74,7 +74,6 @@ test("global Today adapts to mobile without horizontal dependence and stays keyb
 	assert.doesNotMatch(shell, /\{appName\} Mail/);
 	assert.equal(shell.match(/<BrandLogo \/>/g)?.length, 2, "the brand logo heads the desktop sidebar and the mobile bar");
 	assert.match(workspace, /sm:grid-cols/);
-	assert.match(workspace, /min-h-11/);
 	assert.doesNotMatch(workspace, /<main/);
 	assert.doesNotMatch(workspace, /overflow-x-auto|whitespace-nowrap/);
 });

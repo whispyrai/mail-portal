@@ -150,7 +150,7 @@ export default function ConversationQuestion({
 			<div className="flex flex-wrap items-center gap-2">
 				<h3
 					id="conversation-question-heading"
-					className="text-xs font-semibold uppercase tracking-wide text-kumo-subtle"
+					className="text-xs font-semibold uppercase tracking-wide text-ai"
 				>
 					Ask this conversation
 				</h3>
@@ -192,7 +192,7 @@ export default function ConversationQuestion({
 						}
 					}}
 					placeholder="For example: What did we agree to send next?"
-					className="w-full resize-y rounded border border-kumo-line bg-white px-3 py-2 text-sm text-kumo-default placeholder:text-kumo-placeholder focus:outline-none focus:ring-2 focus:ring-kumo-focus disabled:opacity-60"
+					className="w-full resize-y rounded border border-kumo-line bg-kumo-control px-3 py-2 text-sm text-kumo-default placeholder:text-kumo-subtle focus:outline-none focus:ring-2 focus:ring-ai/40 disabled:opacity-60"
 				/>
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<span
@@ -213,7 +213,6 @@ export default function ConversationQuestion({
 						type="submit"
 						variant="primary"
 						size="sm"
-						className="min-h-11"
 						disabled={!question.trim() || view.state === "loading"}
 						icon={<ArrowRightIcon size={14} />}
 					>
@@ -224,7 +223,6 @@ export default function ConversationQuestion({
 							type="button"
 							variant="ghost"
 							size="sm"
-							className="min-h-11"
 							onClick={cancel}
 						>
 							Cancel
@@ -255,7 +253,6 @@ export default function ConversationQuestion({
 							type="button"
 							variant="secondary"
 							size="sm"
-							className="min-h-11"
 							onClick={() => void ask()}
 						>
 							Try again
@@ -278,7 +275,6 @@ export default function ConversationQuestion({
 							type="button"
 							variant="secondary"
 							size="sm"
-							className="min-h-11"
 							onClick={() => void ask()}
 						>
 							Ask again
@@ -304,7 +300,7 @@ export default function ConversationQuestion({
 									key={`${claim.messageIds.join("-")}-${claimIndex}`}
 									className="text-sm leading-6 text-kumo-default"
 								>
-									<blockquote className="border-l-2 border-kumo-line pl-3">
+									<blockquote className="border-s-2 border-kumo-line ps-3">
 										{claim.text}
 									</blockquote>
 									<div className="mt-1.5 flex flex-wrap items-center gap-1.5">

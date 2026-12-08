@@ -2,6 +2,10 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { EmptyState } from "~/components/ui/EmptyState";
+import { ErrorState } from "~/components/ui/ErrorState";
+import { SkeletonRows } from "~/components/ui/SkeletonRows";
+import { useConfirm } from "~/components/ui/Confirm";
 import {
 	Button,
 	Dialog,
@@ -112,86 +116,49 @@ const FOLDER_EMPTY_STATES: Record<
 	}
 > = {
 	[Folders.INBOX]: {
-		icon: <TrayIcon size={48} weight="thin" className="text-kumo-subtle" />,
+		icon: <TrayIcon size={20} />,
 		title: "Your inbox is empty",
 		description:
 			"New emails will appear here when they arrive. Send an email to get the conversation started.",
 		showCompose: true,
 	},
 	[Folders.SENT]: {
-		icon: (
-			<PaperPlaneTiltIcon
-				size={48}
-				weight="thin"
-				className="text-kumo-subtle"
-			/>
-		),
+		icon: <PaperPlaneTiltIcon size={20} />,
 		title: "No sent emails",
 		description: "Emails you send will show up here.",
 		showCompose: true,
 	},
 	[Folders.DRAFT]: {
-		icon: <FileIcon size={48} weight="thin" className="text-kumo-subtle" />,
+		icon: <FileIcon size={20} />,
 		title: "No drafts",
 		description: "Emails you’re still working on will be saved here.",
 		showCompose: true,
 	},
 	[Folders.OUTBOX]: {
-		icon: (
-			<PaperPlaneTiltIcon
-				size={48}
-				weight="thin"
-				className="text-kumo-subtle"
-			/>
-		),
+		icon: <PaperPlaneTiltIcon size={20} />,
 		title: "Outbox is clear",
 		description:
 			"Queued, scheduled, retrying, and uncertain deliveries appear here.",
 	},
 	[Folders.ARCHIVE]: {
-		icon: <ArchiveIcon size={48} weight="thin" className="text-kumo-subtle" />,
+		icon: <ArchiveIcon size={20} />,
 		title: "Archive is empty",
 		description:
 			"Move emails here to keep your inbox clean without deleting them.",
 	},
 	[Folders.SNOOZED]: {
-		icon: <ClockIcon size={48} weight="thin" className="text-kumo-subtle" />,
+		icon: <ClockIcon size={20} />,
 		title: "Nothing is snoozed",
 		description:
 			"Mail you pause will wait here, then return automatically at the time you choose.",
 	},
 	[Folders.TRASH]: {
-		icon: <TrashIcon size={48} weight="thin" className="text-kumo-subtle" />,
+		icon: <TrashIcon size={20} />,
 		title: "Trash is empty",
 		description:
 			"Emails moved to Trash will appear here and remain restorable.",
 	},
 };
-
-function EmailListSkeleton() {
-	return (
-		<div
-			className="animate-pulse motion-reduce:animate-none space-y-1 p-2"
-			aria-label="Loading conversations"
-		>
-			{Array.from({ length: 8 }).map((_, i) => (
-				<div key={i} className="flex items-center gap-3 px-3 py-3">
-					<div className="w-4 h-4 rounded bg-kumo-fill" />
-					<div className="w-5 h-5 rounded bg-kumo-fill" />
-					<div className="flex-1 space-y-2">
-						<div className="flex items-center gap-2">
-							<div className="h-3 w-24 rounded bg-kumo-fill" />
-							<div className="h-3 w-4 rounded bg-kumo-fill" />
-							<div className="h-3 flex-1 rounded bg-kumo-fill" />
-							<div className="h-3 w-12 rounded bg-kumo-fill" />
-						</div>
-						<div className="h-2.5 w-3/4 rounded bg-kumo-fill" />
-					</div>
-				</div>
-			))}
-		</div>
-	);
-}
 
 function InboxTriageReviewLoadingFallback({ onClose }: { onClose: () => void }) {
 	return (
@@ -227,7 +194,7 @@ function InboxTriageReviewLoadingFallback({ onClose }: { onClose: () => void }) 
 				</div>
 				<footer className="flex shrink-0 border-t border-kumo-line bg-kumo-base px-4 py-3 sm:justify-end sm:px-5">
 					<Button
-						className="min-h-11 w-full sm:w-auto"
+						className="w-full sm:w-auto"
 						variant="secondary"
 						onClick={onClose}
 					>
@@ -276,14 +243,14 @@ function InboxTriageReviewLoadError({
 				</div>
 				<footer className="flex shrink-0 flex-col-reverse gap-2 border-t border-kumo-line bg-kumo-base px-4 py-3 sm:flex-row sm:justify-end sm:px-5">
 					<Button
-						className="min-h-11 w-full sm:w-auto"
+						className="w-full sm:w-auto"
 						variant="secondary"
 						onClick={onClose}
 					>
 						Close
 					</Button>
 					<Button
-						className="min-h-11 w-full sm:w-auto"
+						className="w-full sm:w-auto"
 						icon={<ArrowCounterClockwiseIcon size={16} />}
 						onClick={onRetry}
 					>
@@ -304,68 +271,23 @@ function FolderEmptyState({
 }) {
 	const config = (folder && FOLDER_EMPTY_STATES[folder]) || {
 		icon: (
-			<EnvelopeSimpleIcon
-				size={48}
-				weight="thin"
-				className="text-kumo-subtle"
-			/>
+			<EnvelopeSimpleIcon size={20} />
 		),
 		title: "No emails",
 		description: "This folder is empty.",
 	};
 
 	return (
-		<div className="flex flex-col items-center justify-center py-24 px-6 text-center">
-			<div className="mb-4">{config.icon}</div>
-			<h3 className="text-base font-semibold text-kumo-default mb-1.5">
-				{config.title}
-			</h3>
-			<p className="text-sm text-kumo-subtle max-w-xs mb-5">
-				{config.description}
-			</p>
-			{"showCompose" in config && config.showCompose && (
-				<Button
-					variant="primary"
-					size="sm"
-					icon={<PencilSimpleIcon size={16} />}
-					onClick={onCompose}
-				>
+		<EmptyState
+			icon={config.icon}
+			title={config.title}
+			description={config.description}
+			action={"showCompose" in config && config.showCompose && (
+				<Button variant="primary" icon={<PencilSimpleIcon size={16} />} onClick={onCompose}>
 					Compose
 				</Button>
 			)}
-		</div>
-	);
-}
-
-function EmailListLoadError({
-	isRetrying,
-	onRetry,
-}: {
-	isRetrying: boolean;
-	onRetry: () => void;
-}) {
-	return (
-		<div
-			className="flex min-h-64 flex-col items-center justify-center px-6 py-12 text-center"
-			role="alert"
-		>
-			<h3 className="text-base font-semibold text-kumo-default">
-				Conversations could not be loaded
-			</h3>
-			<p className="mt-1.5 max-w-sm text-sm leading-6 text-kumo-subtle">
-				Your mail may still be available. Try again to load this folder.
-			</p>
-			<Button
-				className="mt-4 min-h-11 min-w-11"
-				variant="secondary"
-				icon={<ArrowsClockwiseIcon size={16} />}
-				onClick={onRetry}
-				loading={isRetrying}
-				disabled={isRetrying}
-			>
-				Try again
-			</Button>
-		</div>
+		/>
 	);
 }
 
@@ -385,7 +307,7 @@ function EmailListRefreshError({
 				This folder could not refresh. The last loaded view is still shown.
 			</p>
 			<Button
-				className="min-h-11 min-w-11 shrink-0"
+				className="shrink-0"
 				variant="secondary"
 				icon={<ArrowsClockwiseIcon size={16} />}
 				onClick={onRetry}
@@ -474,6 +396,7 @@ export default function EmailListRoute() {
 	const [searchParams, setSearchParams] = useSearchParams();
 	const labelId = searchParams.get("label_id") ?? "";
 	const toastManager = useKumoToastManager();
+	const ask = useConfirm();
 
 	const queryClient = useQueryClient();
 	const updateEmail = useUpdateEmail();
@@ -768,22 +691,17 @@ export default function EmailListRoute() {
 		e.preventDefault();
 		e.stopPropagation();
 		if (mailboxId) {
-			const confirmed = window.confirm("Move this conversation to Trash?");
-			if (!confirmed) return;
-			deleteEmail.mutate(
-				{ mailboxId, id: emailId },
-				{
-					onSuccess: () => {
+			ask({
+				title: "Move to Trash?",
+				description: "You can restore it from Trash.",
+				confirmLabel: "Move to Trash",
+				destructive: true,
+				action: () =>
+					deleteEmail.mutateAsync({ mailboxId, id: emailId }).then(() => {
 						toastManager.add({ title: "Conversation moved to Trash" });
 						if (selectedEmailId === emailId) closePanel();
-					},
-					onError: () =>
-						toastManager.add({
-							title: "Failed to move the conversation to Trash",
-							variant: "error",
-						}),
-				},
-			);
+					}),
+			});
 		}
 	};
 
@@ -810,21 +728,18 @@ export default function EmailListRoute() {
 	const handleDiscardDraft = (e: React.MouseEvent, email: Email) => {
 		e.preventDefault();
 		e.stopPropagation();
-		if (!mailboxId || !window.confirm("Discard this draft?")) return;
-		discardDraft.mutate(
-			{ mailboxId, id: email.id, version: email.draft_version ?? 1 },
-			{
-				onSuccess: () => {
+		if (!mailboxId) return;
+		ask({
+			title: "Discard Draft?",
+			description: "This cannot be undone.",
+			confirmLabel: "Discard",
+			destructive: true,
+			action: () =>
+				discardDraft.mutateAsync({ mailboxId, id: email.id, version: email.draft_version ?? 1 }).then(() => {
 					toastManager.add({ title: "Draft discarded" });
-						if (selectedEmailId === email.id) closePanel();
-				},
-				onError: () =>
-					toastManager.add({
-						title: "Failed to discard draft",
-						variant: "error",
-					}),
-			},
-		);
+					if (selectedEmailId === email.id) closePanel();
+				}),
+		});
 	};
 
 	const handleRefresh = () => {
@@ -837,14 +752,18 @@ export default function EmailListRoute() {
 	};
 
 	const handleBatchAction = (action: BatchTriageAction) => {
+		if (action !== "trash") return runBatchAction(action);
+		ask({
+			title: "Move to Trash?",
+			description: `${selectedVisibleIds.size} selected conversation${selectedVisibleIds.size === 1 ? "" : "s"} move to Trash. You can restore them from there.`,
+			confirmLabel: "Move to Trash",
+			destructive: true,
+			action: () => runBatchAction(action),
+		});
+	};
+
+	const runBatchAction = (action: BatchTriageAction) => {
 		if (!mailboxId || !folder || batchTriage.isPending) return;
-		if (
-			action === "trash" &&
-			!window.confirm(
-				`Move ${selectedVisibleIds.size} selected conversation${selectedVisibleIds.size === 1 ? "" : "s"} to Trash?`,
-			)
-		)
-			return;
 		const targets = emails.flatMap((email) => {
 			if (!selectedVisibleIds.has(email.id)) return [];
 			const conversationId =
@@ -1049,15 +968,22 @@ export default function EmailListRoute() {
 							target,
 							folder,
 						);
-						if (!action || !window.confirm("Move this conversation to Trash?"))
-							return;
-						if (action.kind === "conversation-trash") {
-							trashConversation.mutate({ mailboxId, ...action });
-						} else if (action.kind === "email-trash") {
-							deleteEmail.mutate({ mailboxId, id: action.emailId });
-						}
-						setKeyboardTargetId(null);
-						closePanel();
+						if (!action) return;
+						ask({
+							title: "Move to Trash?",
+							description: "You can restore it from Trash.",
+							confirmLabel: "Move to Trash",
+							destructive: true,
+							action: () => {
+								if (action.kind === "conversation-trash") {
+									trashConversation.mutate({ mailboxId, ...action });
+								} else if (action.kind === "email-trash") {
+									deleteEmail.mutate({ mailboxId, id: action.emailId });
+								}
+								setKeyboardTargetId(null);
+								closePanel();
+							},
+						});
 					}
 					return;
 				case "toggle-unread":
@@ -1159,7 +1085,7 @@ export default function EmailListRoute() {
 						/>
 					)}
 					{totalCount > 0 && (
-						<span className="text-sm text-kumo-subtle mr-2 hidden sm:inline">
+						<span className="text-sm text-kumo-subtle me-2 hidden sm:inline">
 							{totalCount} conversation{totalCount !== 1 ? "s" : ""}
 						</span>
 					)}
@@ -1209,7 +1135,6 @@ export default function EmailListRoute() {
 							<Button
 								variant="ghost"
 								size="sm"
-								className="min-h-11"
 								icon={<SparkleIcon size={16} />}
 								disabled={isRefreshing}
 								onClick={() => {
@@ -1242,10 +1167,11 @@ export default function EmailListRoute() {
 					/>
 				)}
 				{emailListReadState.content === "loading" ? (
-					<EmailListSkeleton />
+					<SkeletonRows label="Loading conversations" />
 				) : emailListReadState.content === "initial-error" ? (
-					<EmailListLoadError
-						isRetrying={isRefreshing}
+					<ErrorState
+						title="Conversations Could Not Load"
+						retrying={isRefreshing}
 						onRetry={() => void refetchEmails()}
 					/>
 				) : emails.length > 0 ? (
@@ -1269,7 +1195,7 @@ export default function EmailListRoute() {
 									onOpen={() => handleRowClick(email)}
 									select={
 										allowedBatchActions.size > 0 ? (
-											<label className="flex h-7 w-7 cursor-pointer items-center justify-center rounded focus-within:ring-2 focus-within:ring-kumo-brand pointer-coarse:h-11 pointer-coarse:w-11">
+											<label className="flex h-7 w-7 cursor-pointer items-center justify-center rounded focus-within:ring-2 focus-within:ring-kumo-brand">
 												<input
 													type="checkbox"
 													className="h-4 w-4 accent-kumo-brand pointer-coarse:h-5 pointer-coarse:w-5"
@@ -1292,7 +1218,7 @@ export default function EmailListRoute() {
 										<button
 											type="button"
 											tabIndex={-1}
-											className="flex h-7 w-7 items-center justify-center rounded bg-transparent text-kumo-subtle hover:text-kumo-warning focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand pointer-coarse:h-11 pointer-coarse:w-11"
+											className="flex h-7 w-7 items-center justify-center rounded bg-transparent text-kumo-subtle hover:text-kumo-warning focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
 											onClick={(e) => toggleStar(e, email)}
 											aria-label={
 												email.starred
@@ -1317,12 +1243,11 @@ export default function EmailListRoute() {
 												</span>
 											)}
 											{delivery && (
-												<span
-													className={`max-w-24 shrink-0 truncate rounded-full px-2 py-0.5 text-[11px] font-semibold ${deliveryBadgeClass(delivery.status)}`}
-													title={delivery.lastErrorMessage}
-												>
-													{deliveryLabel(delivery)}
-												</span>
+												<Tooltip content={delivery.lastErrorMessage ?? deliveryLabel(delivery)} asChild>
+													<span className={`max-w-24 shrink-0 truncate rounded-full px-2 py-0.5 text-2xs font-semibold ${deliveryBadgeClass(delivery.status)}`}>
+														{deliveryLabel(delivery)}
+													</span>
+												</Tooltip>
 											)}
 											{email.needs_reply && !email.has_draft && (
 												<Tooltip content="Needs reply" asChild>
@@ -1365,7 +1290,6 @@ export default function EmailListRoute() {
 														shape="square"
 														size="sm"
 														tabIndex={-1}
-														className="min-h-9 min-w-9 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 														icon={
 															email.read ? (
 																<EnvelopeSimpleIcon size={14} />
@@ -1394,7 +1318,6 @@ export default function EmailListRoute() {
 															shape="square"
 															size="sm"
 															tabIndex={-1}
-															className="min-h-9 min-w-9 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 															icon={<ArrowCounterClockwiseIcon size={14} />}
 															onClick={(event) => {
 																event.stopPropagation();
@@ -1411,7 +1334,6 @@ export default function EmailListRoute() {
 															shape="square"
 															size="sm"
 															tabIndex={-1}
-															className="min-h-9 min-w-9 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 															icon={<ClockIcon size={14} />}
 															onClick={(event) => {
 																event.stopPropagation();
@@ -1437,7 +1359,6 @@ export default function EmailListRoute() {
 															shape="square"
 															size="sm"
 															tabIndex={-1}
-															className="min-h-9 min-w-9 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 															icon={
 																folder === Folders.TRASH ? (
 																	<ArrowCounterClockwiseIcon size={14} />

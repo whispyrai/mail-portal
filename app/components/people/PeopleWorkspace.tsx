@@ -177,7 +177,7 @@ export default function PeopleWorkspace() {
 		<div ref={canvasRef} className="flex h-full min-h-0 min-w-0 overflow-hidden">
 			<section
 				aria-label="People collection"
-				className={`min-h-0 min-w-0 shrink-0 flex-col bg-kumo-base ${activeSelectedId && !isSplitView ? "hidden" : "flex"} ${isSplitView ? "border-r border-kumo-line" : "w-full"}`}
+				className={`min-h-0 min-w-0 shrink-0 flex-col bg-kumo-base ${activeSelectedId && !isSplitView ? "hidden" : "flex"} ${isSplitView ? "border-e border-kumo-line" : "w-full"}`}
 				style={isSplitView ? { width: `${renderedListPaneWidth}px` } : undefined}
 			>
 				<header className="shrink-0 border-b border-kumo-line px-4 py-3 sm:px-5">
@@ -198,7 +198,7 @@ export default function PeopleWorkspace() {
 								if (!invalidUrlState) void peopleQuery.refetch();
 							}}
 							disabled={peopleQuery.isRefetching || invalidUrlState}
-							className="inline-flex min-h-11 items-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring disabled:opacity-50"
+							className="inline-flex items-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring disabled:opacity-50"
 						>
 							<ArrowsClockwiseIcon size={17} className={peopleQuery.isRefetching ? "animate-spin motion-reduce:animate-none" : ""} aria-hidden="true" />
 							Refresh
@@ -214,13 +214,13 @@ export default function PeopleWorkspace() {
 					>
 						<label className="relative block">
 							<span className="sr-only">Search people</span>
-							<MagnifyingGlassIcon size={17} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-kumo-subtle" aria-hidden="true" />
+							<MagnifyingGlassIcon size={17} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-kumo-subtle" aria-hidden="true" />
 							<input
 								type="search"
 								value={draftQuery}
 								onChange={(event) => setDraftQuery(event.target.value)}
 								placeholder="Search name or email"
-								className="min-h-11 w-full rounded-md border border-kumo-line bg-kumo-base pl-9 pr-3 text-sm text-kumo-default placeholder:text-kumo-subtle focus:outline-none focus:ring-2 focus:ring-kumo-ring"
+								className="w-full rounded-md border border-kumo-line bg-kumo-base ps-9 pe-3 text-sm text-kumo-default placeholder:text-kumo-subtle focus:outline-none focus:ring-2 focus:ring-kumo-ring"
 							/>
 						</label>
 						<label>
@@ -228,7 +228,7 @@ export default function PeopleWorkspace() {
 							<select
 								value={urlState.sort}
 								onChange={(event) => applyFilters(draftQuery, event.target.value as PeopleSort)}
-								className="min-h-11 w-full rounded-md border border-kumo-line bg-kumo-base px-3 text-sm text-kumo-default focus:outline-none focus:ring-2 focus:ring-kumo-ring"
+								className="w-full rounded-md border border-kumo-line bg-kumo-base px-3 text-sm text-kumo-default focus:outline-none focus:ring-2 focus:ring-kumo-ring"
 							>
 								{Object.entries(SORT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
 							</select>
@@ -240,7 +240,7 @@ export default function PeopleWorkspace() {
 							<span>
 								{urlState.invalidQuery ?? urlState.invalidSelection ?? `The sort “${urlState.invalidSort}” is not supported.`}
 							</span>
-							<button type="button" onClick={clearInvalidState} className="min-h-11 shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Reset view</button>
+							<button type="button" onClick={clearInvalidState} className="shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Reset view</button>
 						</div>
 					) : null}
 				</header>
@@ -262,7 +262,7 @@ export default function PeopleWorkspace() {
 							<div className="max-w-sm text-center">
 								<h2 className="font-semibold text-kumo-default">{accessRevoked ? "Mailbox access changed" : "People could not load"}</h2>
 								<p className="mt-2 text-sm leading-6 text-kumo-subtle">{accessRevoked ? "This Mailbox is no longer available to this account." : "The request could not be completed. Your mail was not changed."}</p>
-								{!accessRevoked ? <button type="button" onClick={() => void peopleQuery.refetch()} className="mt-4 min-h-11 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button> : null}
+								{!accessRevoked ? <button type="button" onClick={() => void peopleQuery.refetch()} className="mt-4 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button> : null}
 							</div>
 						</div>
 					) : peopleQuery.items.length === 0 ? (
@@ -278,12 +278,12 @@ export default function PeopleWorkspace() {
 					{showStaleList && peopleQuery.isError ? (
 						<div className="flex items-center justify-between gap-3 border-t border-kumo-line bg-kumo-danger-tint px-4 py-2 text-sm text-kumo-danger" role="alert">
 							<span>{peopleQuery.isFetchNextPageError ? "More people could not load. Existing results are unchanged." : "People could not refresh. Existing results are unchanged."}</span>
-							<button type="button" onClick={() => void (peopleQuery.isFetchNextPageError ? peopleQuery.fetchNextPage() : peopleQuery.refetch())} className="min-h-11 shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
+							<button type="button" onClick={() => void (peopleQuery.isFetchNextPageError ? peopleQuery.fetchNextPage() : peopleQuery.refetch())} className="shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
 						</div>
 					) : null}
 					{peopleQuery.hasNextPage && !peopleQuery.isFetchNextPageError ? (
 						<div className="border-t border-kumo-line p-3 text-center">
-							<button type="button" onClick={() => void peopleQuery.fetchNextPage()} disabled={peopleQuery.isFetchingNextPage} className="min-h-11 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring disabled:opacity-50">
+							<button type="button" onClick={() => void peopleQuery.fetchNextPage()} disabled={peopleQuery.isFetchingNextPage} className="rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring disabled:opacity-50">
 								{peopleQuery.isFetchingNextPage ? "Loading more…" : "Load more people"}
 							</button>
 						</div>

@@ -2,6 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { Select } from "~/components/ui/Select";
 import { Badge, Button, Loader, Pagination, Tooltip } from "@cloudflare/kumo";
 import {
 	ArrowLeftIcon,
@@ -202,29 +203,21 @@ export default function SearchResultsRoute() {
 							</span>
 						)}
 					</div>
-					{hasCommittedSearch && <label className="flex items-center gap-2 text-sm text-kumo-subtle">
-						<span className="sr-only">Filter search by label</span>
-						<select
-							className="min-h-11 rounded-md border border-kumo-line bg-kumo-base px-3 text-sm text-kumo-strong"
-							value={labelId}
-							onChange={(event) =>
-								setSearchParams((current) => {
-									const next = new URLSearchParams(current);
-									if (event.target.value)
-										next.set("label_id", event.target.value);
-									else next.delete("label_id");
-									return next;
-								})
-							}
-						>
-							<option value="">All labels</option>
-							{labels.map((label) => (
-								<option key={label.id} value={label.id}>
-									{label.name}
-								</option>
-							))}
-						</select>
-					</label>}
+					{hasCommittedSearch && <Select
+						className="w-48"
+						size="sm"
+						aria-label="Filter search by label"
+						value={labelId}
+						options={[{ value: "", label: "All labels" }, ...labels.map((label) => ({ value: label.id, label: label.name }))]}
+						onChange={(next) =>
+							setSearchParams((current) => {
+								const params = new URLSearchParams(current);
+								if (next) params.set("label_id", next);
+								else params.delete("label_id");
+								return params;
+							})
+						}
+					/>}
 					{selectedLabel && <LabelChip label={selectedLabel} />}
 					{mailboxId && (urlQuery || labelId) && (
 						<SaveCurrentViewButton

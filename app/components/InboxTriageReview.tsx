@@ -103,7 +103,7 @@ function SuggestionGroup({
 					return (
 						<li key={suggestion.candidateId} className="border-b border-kumo-line px-4 py-4 last:border-b-0 sm:px-5">
 							<div className="flex min-w-0 items-start gap-3">
-								<label className="flex min-h-11 min-w-11 shrink-0 cursor-pointer items-start justify-center rounded-md pt-2 focus-within:ring-2 focus-within:ring-kumo-brand">
+								<label className="flex shrink-0 cursor-pointer items-start justify-center rounded-md pt-2 focus-within:ring-2 focus-within:ring-kumo-brand">
 									<input
 										type="checkbox"
 										className="h-5 w-5 accent-kumo-brand"
@@ -138,7 +138,6 @@ function SuggestionGroup({
 												key={messageId}
 												variant="ghost"
 												size="sm"
-												className="min-h-11"
 												icon={<ArrowSquareOutIcon size={14} />}
 												onClick={() => onOpenEvidence(messageId)}
 												disabled={disabled}
@@ -150,7 +149,7 @@ function SuggestionGroup({
 										<Button
 											variant="ghost"
 											size="sm"
-											className="min-h-11 sm:ms-auto"
+											className="sm:ms-auto"
 											onClick={() => onDismiss(suggestion.candidateId)}
 											disabled={disabled}
 											aria-label={`Dismiss suggestion for ${subject}`}
@@ -464,7 +463,7 @@ export default function InboxTriageReview({
 						<div role="alert" className="px-4 py-8 sm:px-5">
 							<p className="font-medium text-kumo-default">Inbox suggestions could not be prepared.</p>
 							<p className="mt-1 text-sm leading-6 text-kumo-subtle">{applyError} Manual Inbox actions remain fully available.</p>
-							<Button className="mt-4 min-h-11" variant="secondary" icon={<ArrowClockwiseIcon size={16} />} onClick={refresh}>
+							<Button className="mt-4" variant="secondary" icon={<ArrowClockwiseIcon size={16} />} onClick={refresh}>
 								Try again
 							</Button>
 						</div>
@@ -478,7 +477,7 @@ export default function InboxTriageReview({
 							<div role="status" className="px-4 py-8 sm:px-5">
 								<p className="font-medium text-kumo-default">Inbox changed while you were reviewing. No suggestion was applied.</p>
 								<p className="mt-1 text-sm leading-6 text-kumo-subtle">Refresh suggestions to review the current visible page.</p>
-								<Button className="mt-4 min-h-11" variant="secondary" icon={<ArrowClockwiseIcon size={16} />} onClick={refresh}>
+								<Button className="mt-4" variant="secondary" icon={<ArrowClockwiseIcon size={16} />} onClick={refresh}>
 									Refresh suggestions
 								</Button>
 							</div>
@@ -494,7 +493,7 @@ export default function InboxTriageReview({
 									{feedback} Refresh suggestions before applying another action.
 								</p>
 								<Button
-									className="mt-4 min-h-11"
+									className="mt-4"
 									variant="secondary"
 									icon={<ArrowClockwiseIcon size={16} />}
 									onClick={refresh}
@@ -519,7 +518,7 @@ export default function InboxTriageReview({
 				</div>
 
 				<footer className="flex shrink-0 flex-col-reverse gap-2 border-t border-kumo-line bg-kumo-base px-4 py-3 sm:flex-row sm:items-center sm:justify-end sm:px-5">
-					<Button variant="secondary" className="min-h-11 w-full sm:w-auto" onClick={() => changeOpen(false)} disabled={applyingAction !== null}>
+					<Button variant="secondary" className="w-full sm:w-auto" onClick={() => changeOpen(false)} disabled={applyingAction !== null}>
 						Close
 					</Button>
 					{generationState === "ready" &&
@@ -527,7 +526,7 @@ export default function InboxTriageReview({
 						!needsRefreshAfterApply &&
 						archiveSuggestions.length > 0 && (
 						<Button
-							className="min-h-11 w-full sm:w-auto"
+							className="w-full sm:w-auto"
 							icon={<ArchiveIcon size={16} />}
 							loading={applyingAction === "archive"}
 							disabled={actionsDisabled || selectedArchiveCount === 0}
@@ -541,7 +540,7 @@ export default function InboxTriageReview({
 						!needsRefreshAfterApply &&
 						readSuggestions.length > 0 && (
 						<Button
-							className="min-h-11 w-full sm:w-auto"
+							className="w-full sm:w-auto"
 							icon={<EnvelopeOpenIcon size={16} />}
 							loading={applyingAction === "mark_read"}
 							disabled={actionsDisabled || selectedReadCount === 0}

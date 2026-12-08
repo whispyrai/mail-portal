@@ -185,8 +185,8 @@ export default function PersonDetail({
 					<h2 className="font-semibold text-kumo-default">Relationship history could not load</h2>
 					<p className="mt-2 text-sm leading-6 text-kumo-subtle">Access may have changed, or the request could not be completed.</p>
 					<div className="mt-4 flex flex-wrap justify-center gap-2">
-						{showBack ? <button type="button" onClick={onBack} className="min-h-11 rounded-md border border-kumo-line px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Back to people</button> : null}
-						<button type="button" onClick={() => void detail.refetch()} className="min-h-11 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
+						{showBack ? <button type="button" onClick={onBack} className="rounded-md border border-kumo-line px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Back to people</button> : null}
+						<button type="button" onClick={() => void detail.refetch()} className="rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
 					</div>
 				</div>
 			</div>
@@ -198,7 +198,7 @@ export default function PersonDetail({
 				<div className="max-w-sm text-center">
 					<h2 className="font-semibold text-kumo-default">Person no longer available</h2>
 					<p className="mt-2 text-sm leading-6 text-kumo-subtle">Their eligible mail may have moved, been removed, or access may have changed.</p>
-					<button type="button" onClick={onBack} className="mt-4 min-h-11 rounded-md border border-kumo-line px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Back to people</button>
+					<button type="button" onClick={onBack} className="mt-4 rounded-md border border-kumo-line px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Back to people</button>
 				</div>
 			</div>
 		);
@@ -217,7 +217,7 @@ export default function PersonDetail({
 		<div className="flex min-h-0 flex-1 flex-col bg-kumo-base">
 			<header className="shrink-0 border-b border-kumo-line px-4 py-3 sm:px-5">
 				{showBack ? (
-					<button type="button" onClick={onBack} className="mb-2 inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
+					<button type="button" onClick={onBack} className="mb-2 inline-flex items-center gap-2 rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
 						<ArrowLeftIcon size={18} aria-hidden="true" />
 						Back to people
 					</button>
@@ -234,21 +234,21 @@ export default function PersonDetail({
 						</p>
 					</div>
 					<div className="flex flex-wrap gap-2">
-						<button type="button" onClick={() => startCompose({ mode: "new", initialTo: person.address })} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-kumo-brand px-3 text-sm font-medium text-kumo-inverse hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
+						<button type="button" onClick={() => startCompose({ mode: "new", initialTo: person.address })} className="inline-flex items-center justify-center gap-2 rounded-md bg-kumo-brand px-3 text-sm font-medium text-kumo-inverse hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
 							<EnvelopeSimpleIcon size={17} aria-hidden="true" />
 							Compose
 						</button>
-						<button type="button" onClick={() => void copyAddress()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
+						<button type="button" onClick={() => void copyAddress()} className="inline-flex items-center justify-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
 							<CopyIcon size={17} aria-hidden="true" />
 							Copy address
 						</button>
 						{openRelatedMessage ? (
-							<Link to={messageUrl(mailboxId, openRelatedMessage.folder.id, openRelatedMessage.messageId)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
+							<Link to={messageUrl(mailboxId, openRelatedMessage.folder.id, openRelatedMessage.messageId)} className="inline-flex items-center justify-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
 								<ArrowSquareOutIcon size={17} aria-hidden="true" />
 								Open related mail
 							</Link>
 						) : (
-							<button type="button" disabled className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-subtle opacity-60">
+							<button type="button" disabled className="inline-flex items-center justify-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-subtle opacity-60">
 								<ArrowSquareOutIcon size={17} aria-hidden="true" />
 								Open related mail
 							</button>
@@ -299,7 +299,7 @@ export default function PersonDetail({
 						<h3 id="relationship-files-heading" className="px-4 text-sm font-semibold text-kumo-default sm:px-5">Recent files</h3>
 						<div className="mt-2 divide-y divide-kumo-line">
 							{recentFiles.map(({ key, attachment, message }) => (
-								<Link key={key} to={messageUrl(mailboxId, message.folder.id, message.messageId)} className="flex min-h-11 items-center gap-3 px-4 py-2 text-sm hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring sm:px-5">
+								<Link key={key} to={messageUrl(mailboxId, message.folder.id, message.messageId)} className="flex items-center gap-3 px-4 py-2 text-sm hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring sm:px-5">
 									<PaperclipIcon size={17} className="shrink-0 text-kumo-subtle" aria-hidden="true" />
 									<span className="min-w-0 flex-1 truncate font-medium text-kumo-default">{attachment.filename}</span>
 									<span className="shrink-0 text-xs text-kumo-subtle">{formatBytes(attachment.size)}</span>
@@ -319,7 +319,7 @@ export default function PersonDetail({
 					) : timeline.isError && timeline.items.length === 0 ? (
 						<div className="px-4 py-4 sm:px-5" role="alert">
 							<p className="text-sm text-kumo-danger">Mail history could not load.</p>
-							<button type="button" onClick={() => void timeline.refetch()} className="mt-2 min-h-11 rounded-md border border-kumo-line px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
+							<button type="button" onClick={() => void timeline.refetch()} className="mt-2 rounded-md border border-kumo-line px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
 						</div>
 					) : timeline.items.length === 0 ? (
 						<p className="px-4 py-5 text-sm text-kumo-subtle sm:px-5">No eligible messages remain.</p>
@@ -346,12 +346,12 @@ export default function PersonDetail({
 					{timeline.items.length > 0 && timeline.isError ? (
 						<div className="flex items-center justify-between gap-3 border-t border-kumo-line bg-kumo-danger-tint px-4 py-2 text-sm text-kumo-danger" role="alert">
 							<span>More history could not load. Existing evidence is unchanged.</span>
-							<button type="button" onClick={() => void (timeline.isFetchNextPageError ? timeline.fetchNextPage() : timeline.refetch())} className="min-h-11 shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
+							<button type="button" onClick={() => void (timeline.isFetchNextPageError ? timeline.fetchNextPage() : timeline.refetch())} className="shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
 						</div>
 					) : null}
 					{timeline.hasNextPage && !timeline.isFetchNextPageError ? (
 						<div className="border-t border-kumo-line p-3 text-center">
-							<button type="button" onClick={() => void timeline.fetchNextPage()} disabled={timeline.isFetchingNextPage} className="min-h-11 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring disabled:opacity-50">
+							<button type="button" onClick={() => void timeline.fetchNextPage()} disabled={timeline.isFetchingNextPage} className="rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring disabled:opacity-50">
 								{timeline.isFetchingNextPage ? "Loading more…" : "Load more history"}
 							</button>
 						</div>

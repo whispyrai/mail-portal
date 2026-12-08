@@ -2,7 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { Banner, Button, Dialog, DropdownMenu, Input } from "@cloudflare/kumo";
+import { Banner, Button, Dialog, DropdownMenu, Input, Tooltip } from "@cloudflare/kumo";
 import {
   CalendarBlankIcon,
   CaretDownIcon,
@@ -32,11 +32,9 @@ import { useUIStore } from "~/hooks/useUIStore";
 import LazyLoadBoundary from "~/components/LazyLoadBoundary";
 import {
   earliestScheduleTime,
-  formatDateTimeLocalValue,
   formatScheduledTime,
   getSendLaterPresets,
-  parseAndValidateLocalSchedule,
-  scheduleHorizonEnd,
+  validateScheduledDate,
 } from "~/lib/send-later";
 import {
   planComposeShortcut,
@@ -63,6 +61,7 @@ import {
 import RichTextEditor from "./RichTextEditor";
 import ComposeAttachments from "./ComposeAttachments";
 import RecipientCombobox from "./RecipientCombobox";
+import { DateTimePicker } from "./ui/DateTimePicker";
 
 /**
  * The frame around the compose form: a centered dialog, or a card that sits at
@@ -120,7 +119,6 @@ function ComposeChrome({
         shape="square"
         size="sm"
         icon={<XIcon size={18} />}
-        className="min-h-11 min-w-11"
         onClick={onRequestClose}
         disabled={closeDisabled}
         aria-label="Close compose"
@@ -205,7 +203,7 @@ export default function ComposeEmail() {
   );
   const [scheduledFor, setScheduledFor] = useState<string | null>(null);
   const [showCustomSchedule, setShowCustomSchedule] = useState(false);
-  const [customScheduleValue, setCustomScheduleValue] = useState("");
+  const [customScheduleValue, setCustomScheduleValue] = useState(() => new Date());
   const [customScheduleError, setCustomScheduleError] = useState<string | null>(
     null,
   );
@@ -496,24 +494,19 @@ export default function ComposeEmail() {
     const now = new Date();
     setCustomScheduleReference(now);
     setCustomScheduleValue(
-      formatDateTimeLocalValue(
-        scheduledFor ? new Date(scheduledFor) : earliestScheduleTime(now),
-      ),
+      scheduledFor ? new Date(scheduledFor) : earliestScheduleTime(now),
     );
     setCustomScheduleError(null);
     setShowCustomSchedule(true);
   };
 
   const applyCustomSchedule = () => {
-    const result = parseAndValidateLocalSchedule(
-      customScheduleValue,
-      new Date(),
-    );
+    const result = validateScheduledDate(customScheduleValue);
     if (!result.ok) {
       setCustomScheduleError(result.error);
       return;
     }
-    setScheduledFor(result.iso);
+    setScheduledFor(result.date.toISOString());
     setCustomScheduleError(null);
     setShowCustomSchedule(false);
   };
@@ -593,7 +586,7 @@ export default function ComposeEmail() {
               <div
                 role="status"
                 aria-live="polite"
-                className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-xl border-2 border-dashed border-kumo-brand/50 bg-white/90 px-6 text-center text-sm font-semibold text-kumo-brand shadow-sm"
+                className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-xl border-2 border-dashed border-kumo-brand/50 bg-kumo-base/90 px-6 text-center text-sm font-semibold text-kumo-brand shadow-sm"
               >
                 Drop files to attach
               </div>
@@ -648,7 +641,7 @@ export default function ComposeEmail() {
                   <button
                     type="button"
                     onClick={() => revealRecipientField("cc")}
-                    className="mt-[1.375rem] min-h-11 shrink-0 rounded px-2 text-sm font-medium text-kumo-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
+                    className="mt-[1.375rem] shrink-0 rounded px-2 text-sm font-medium text-kumo-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
                   >
                     Cc
                   </button>
@@ -657,7 +650,7 @@ export default function ComposeEmail() {
                   <button
                     type="button"
                     onClick={() => revealRecipientField("bcc")}
-                    className="mt-[1.375rem] min-h-11 shrink-0 rounded px-2 text-sm font-medium text-kumo-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
+                    className="mt-[1.375rem] shrink-0 rounded px-2 text-sm font-medium text-kumo-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
                   >
                     Bcc
                   </button>
@@ -691,16 +684,17 @@ export default function ComposeEmail() {
 
               {replyAllOffer && replyAllOffer.missing.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-kumo-line bg-kumo-recessed px-3 py-2 text-sm text-kumo-default">
-                  <span title={replyAllOffer.missing.join(", ")}>
-                    {replyAllOffer.missing.length === 1
-                      ? `${replyAllOffer.missing[0]} is also on this conversation and won’t get this reply.`
-                      : `${replyAllOffer.missing.length} other people on this conversation won’t get this reply.`}
-                  </span>
+                  <Tooltip content={replyAllOffer.missing.join(", ")} asChild>
+                    <span>
+                      {replyAllOffer.missing.length === 1
+                        ? `${replyAllOffer.missing[0]} is also on this conversation and won’t get this reply.`
+                        : `${replyAllOffer.missing.length} other people on this conversation won’t get this reply.`}
+                    </span>
+                  </Tooltip>
                   <Button
                     type="button"
                     variant="secondary"
                     size="sm"
-                    className="min-h-11"
                     onClick={addEveryoneOnThread}
                   >
                     Reply all instead
@@ -712,6 +706,7 @@ export default function ComposeEmail() {
                 label="Subject"
                 type="text"
                 placeholder="What’s this about?"
+                dir="auto"
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 onKeyDown={(event) => {
@@ -737,7 +732,7 @@ export default function ComposeEmail() {
                     <button
                       type="button"
                       onClick={() => setShowAiPrompt(true)}
-                      className="flex min-h-11 items-center gap-1.5 rounded px-1 text-sm text-kumo-link hover:text-kumo-link-hover font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
+                      className="flex items-center gap-1.5 rounded px-1 text-sm text-kumo-link hover:text-kumo-link-hover font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
                     >
                       <SparkleIcon size={15} weight="fill" />
                       Write with AI
@@ -760,7 +755,6 @@ export default function ComposeEmail() {
                               type="button"
                               variant="secondary"
                               size="sm"
-                              className="min-h-11"
                               onClick={() =>
                                 setAiPanelRetryKey((key) => key + 1)
                               }
@@ -771,7 +765,6 @@ export default function ComposeEmail() {
                               type="button"
                               variant="ghost"
                               size="sm"
-                              className="min-h-11"
                               onClick={() => setShowAiPrompt(false)}
                             >
                               Close
@@ -793,7 +786,6 @@ export default function ComposeEmail() {
                               type="button"
                               variant="ghost"
                               size="sm"
-                              className="min-h-11"
                               onClick={() => setShowAiPrompt(false)}
                             >
                               Close
@@ -826,7 +818,6 @@ export default function ComposeEmail() {
                     type="button"
                     variant="secondary"
                     size="sm"
-                    className="min-h-11"
                     aria-label="Insert signature"
                     onClick={insertSignature}
                   >
@@ -878,7 +869,7 @@ export default function ComposeEmail() {
                 <strong className="text-kumo-default">{scheduledLabel}</strong>
                 <button
                   type="button"
-                  className="min-h-11 rounded px-2 font-semibold text-kumo-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand sm:ms-auto"
+                  className="rounded px-2 font-semibold text-kumo-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand sm:ms-auto"
                   onClick={() => setScheduledFor(null)}
                 >
                   Send now instead
@@ -891,7 +882,6 @@ export default function ComposeEmail() {
               <Button
                 type="button"
                 variant="ghost"
-                className="min-h-11"
                 onClick={requestDiscard}
                 disabled={isSending || isResolvingClose}
               >
@@ -901,7 +891,7 @@ export default function ComposeEmail() {
                 <Button
                   type="button"
                   variant="secondary"
-                  className="min-h-11 min-w-0 w-full min-[360px]:flex-1 sm:w-auto sm:flex-none"
+                  className="min-w-0 w-full min-[360px]:flex-1 sm:w-auto sm:flex-none"
                   loading={isSavingDraft}
                   disabled={
                     isSending ||
@@ -920,7 +910,7 @@ export default function ComposeEmail() {
                   <Button
                     type="submit"
                     variant="primary"
-                    className="min-h-11 min-w-0 flex-1 rounded-r-none sm:min-w-24"
+                    className="min-w-0 flex-1 rounded-e-none sm:min-w-24"
                     loading={isSending}
                     disabled={
                       isSavingDraft ||
@@ -942,7 +932,7 @@ export default function ComposeEmail() {
                           type="button"
                           variant="primary"
                           shape="square"
-                          className="min-h-11 min-w-11 rounded-l-none border-l border-kumo-line/30"
+                          className="rounded-s-none border-s border-kumo-line/30"
                           icon={<CaretDownIcon size={16} />}
                           aria-label="Send options"
                           disabled={
@@ -962,7 +952,6 @@ export default function ComposeEmail() {
                           <DropdownMenu.Item
                             key={preset.id}
                             icon={ClockIcon}
-                            className="min-h-11"
                             onClick={() => choosePreset(preset.date)}
                           >
                             <span className="flex min-w-0 flex-col">
@@ -976,7 +965,6 @@ export default function ComposeEmail() {
                       </DropdownMenu.Group>
                       <DropdownMenu.Separator />
                       <DropdownMenu.Item
-                        className="min-h-11"
                         icon={CalendarBlankIcon}
                         onClick={openCustomSchedule}
                       >
@@ -984,7 +972,6 @@ export default function ComposeEmail() {
                       </DropdownMenu.Item>
                       {scheduledFor && (
                         <DropdownMenu.Item
-                          className="min-h-11"
                           icon={PaperPlaneTiltIcon}
                           onClick={() => setScheduledFor(null)}
                         >
@@ -1019,7 +1006,6 @@ export default function ComposeEmail() {
             <Button
               type="button"
               variant="secondary"
-              className="min-h-11"
               disabled={isSending}
               onClick={cancelMissingAttachment}
             >
@@ -1028,7 +1014,6 @@ export default function ComposeEmail() {
             <Button
               type="button"
               variant="primary"
-              className="min-h-11"
               loading={isSending}
               disabled={isSending}
               onClick={confirmMissingAttachment}
@@ -1071,7 +1056,6 @@ export default function ComposeEmail() {
             <Button
               type="button"
               variant="ghost"
-              className="min-h-11"
               disabled={isResolvingClose}
               onClick={handleKeepEditing}
             >
@@ -1081,7 +1065,6 @@ export default function ComposeEmail() {
               <Button
                 type="button"
                 variant="secondary"
-                className="min-h-11"
                 loading={isResolvingClose && isSavingDraft}
                 disabled={isResolvingClose}
                 onClick={() => void saveAndClose()}
@@ -1092,7 +1075,6 @@ export default function ComposeEmail() {
             <Button
               type="button"
               variant="destructive"
-              className="min-h-11"
               loading={isResolvingClose && !isSavingDraft}
               disabled={isResolvingClose}
               onClick={() =>
@@ -1118,40 +1100,22 @@ export default function ComposeEmail() {
         <Dialog size="sm" className="w-[calc(100vw-1rem)] p-0 sm:w-[420px]">
           <div className="border-b border-kumo-line px-4 py-4 sm:px-5">
             <Dialog.Title className="text-base font-semibold text-kumo-default">
-              Choose a local send time
+              Pick a Send Time
             </Dialog.Title>
             <Dialog.Description className="mt-1 text-sm text-kumo-subtle">
-              The timezone shown by your device will be used.
+              Any time in the next year, on Cairo time.
             </Dialog.Description>
           </div>
           <div className="space-y-3 px-4 py-4 sm:px-5">
-            <label
-              htmlFor="custom-send-time"
-              className="block text-sm font-semibold text-kumo-default"
-            >
-              Local date and time
-            </label>
-            <input
-              id="custom-send-time"
-              type="datetime-local"
+            <DateTimePicker
+              label="Send at"
               value={customScheduleValue}
-              min={formatDateTimeLocalValue(
-                earliestScheduleTime(customScheduleReference),
-              )}
-              max={formatDateTimeLocalValue(
-                scheduleHorizonEnd(customScheduleReference),
-              )}
-              onChange={(event) => {
-                setCustomScheduleValue(event.target.value);
+              min={earliestScheduleTime(customScheduleReference)}
+              onChange={(next) => {
+                setCustomScheduleValue(next);
                 setCustomScheduleError(null);
               }}
-              aria-describedby="custom-send-time-help"
-              aria-invalid={Boolean(customScheduleError)}
-              className="min-h-11 w-full rounded-md border border-kumo-line bg-kumo-control px-3 text-base text-kumo-default outline-none focus:ring-2 focus:ring-kumo-brand"
             />
-            <p id="custom-send-time-help" className="text-xs text-kumo-subtle">
-              Choose any valid future time within the next year.
-            </p>
             {customScheduleError && (
               <p role="alert" className="text-sm font-medium text-kumo-danger">
                 {customScheduleError}
@@ -1162,7 +1126,6 @@ export default function ComposeEmail() {
             <Button
               type="button"
               variant="ghost"
-              className="min-h-11"
               onClick={() => setShowCustomSchedule(false)}
             >
               Cancel
@@ -1170,7 +1133,6 @@ export default function ComposeEmail() {
             <Button
               type="button"
               variant="primary"
-              className="min-h-11"
               onClick={applyCustomSchedule}
             >
               Use this time

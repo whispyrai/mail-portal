@@ -149,7 +149,7 @@ export default function SaveCurrentViewButton({
                   {...props}
                   variant="secondary"
                   disabled={create.isPending}
-                  className="min-h-11 w-full sm:w-auto"
+                  className="w-full sm:w-auto"
                 >
                   Cancel
                 </Button>
@@ -159,7 +159,7 @@ export default function SaveCurrentViewButton({
               type="submit"
               loading={create.isPending}
               disabled={create.isPending || !name.trim()}
-              className="min-h-11 w-full sm:w-auto"
+              className="w-full sm:w-auto"
             >
               {create.isPending ? "Saving…" : "Save view"}
             </Button>

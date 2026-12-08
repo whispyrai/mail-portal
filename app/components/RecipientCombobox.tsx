@@ -1,3 +1,4 @@
+import { Tooltip } from "@cloudflare/kumo";
 import { XIcon } from "@phosphor-icons/react";
 import {
 	useEffect,
@@ -352,7 +353,7 @@ export default function RecipientCombobox({
 					event.preventDefault();
 					inputRef.current?.focus();
 				}}
-				className={`flex min-h-11 w-full cursor-text flex-wrap items-center gap-1.5 rounded-md border bg-kumo-control px-2 py-1.5 focus-within:ring-2 focus-within:ring-kumo-ring ${invalidChips.length > 0 ? "border-kumo-danger" : "border-kumo-line"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
+				className={`flex w-full cursor-text flex-wrap items-center gap-1.5 rounded-md border bg-kumo-control px-2 py-1.5 focus-within:ring-2 focus-within:ring-kumo-ring ${invalidChips.length > 0 ? "border-kumo-danger" : "border-kumo-line"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
 			>
 				<div role="list" aria-label={`${label} recipients`} className="contents">
 					{chips.map((address, index) => {
@@ -370,20 +371,19 @@ export default function RecipientCombobox({
 										: "border-kumo-line bg-kumo-fill text-kumo-default"
 								} ${selected ? "ring-2 ring-kumo-brand" : ""}`}
 							>
+<Tooltip content={invalid ? `“${address}” is not a valid email address. Click to fix it.` : "Click to edit"} asChild>
 								<button
 									type="button"
 									tabIndex={-1}
 									disabled={disabled}
 									onMouseDown={keepInputFocus}
 									onClick={() => editChip(index)}
-									title={invalid
-										? `“${address}” is not a valid email address. Click to fix it.`
-										: `${address} (click to edit)`}
 									className="min-w-0 truncate text-start"
 								>
 									{invalid && <span className="sr-only">Invalid address: </span>}
 									{address}
 								</button>
+								</Tooltip>
 								<button
 									type="button"
 									tabIndex={-1}
@@ -460,11 +460,11 @@ export default function RecipientCombobox({
 					className="absolute inset-x-0 z-50 mt-1 max-h-72 overflow-y-auto rounded-lg border border-kumo-line bg-kumo-elevated p-1 shadow-lg"
 				>
 					{query.isFetching ? (
-						<p role="status" className="flex min-h-11 items-center px-3 text-sm text-kumo-subtle">Finding recipients…</p>
+						<p role="status" className="flex items-center px-3 text-sm text-kumo-subtle">Finding recipients…</p>
 					) : query.isError ? (
-						<p role="status" className="flex min-h-11 items-center px-3 text-sm text-kumo-danger">Suggestions unavailable. Keep typing an address.</p>
+						<p role="status" className="flex items-center px-3 text-sm text-kumo-danger">Suggestions unavailable. Keep typing an address.</p>
 					) : suggestions.length === 0 ? (
-						<p role="status" className="flex min-h-11 items-center px-3 text-sm text-kumo-subtle">No matching recipients. Keep typing an address.</p>
+						<p role="status" className="flex items-center px-3 text-sm text-kumo-subtle">No matching recipients. Keep typing an address.</p>
 					) : suggestions.map((suggestion, index) => (
 						<button
 							key={suggestion.address}
@@ -476,7 +476,7 @@ export default function RecipientCombobox({
 							onMouseDown={keepInputFocus}
 							onMouseMove={() => setActiveIndex(index)}
 							onClick={() => addRecipients(suggestion.address)}
-							className={`flex min-h-11 w-full items-center rounded-md px-3 text-left text-sm font-medium text-kumo-default ${index === activeIndex ? "bg-kumo-fill" : "hover:bg-kumo-tint"}`}
+							className={`flex w-full items-center rounded-md px-3 text-start text-sm font-medium text-kumo-default ${index === activeIndex ? "bg-kumo-fill" : "hover:bg-kumo-tint"}`}
 						>
 							{suggestion.address}
 						</button>

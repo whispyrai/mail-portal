@@ -1,8 +1,9 @@
-import { Button, Dialog, Input } from "@cloudflare/kumo";
+import { Button, Dialog } from "@cloudflare/kumo";
 import { ArrowCounterClockwiseIcon, ClockIcon } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
+import { DateTimePicker } from "~/components/ui/DateTimePicker";
 import {
-	customLocalSnoozeTime,
+	boundedSnoozeTime,
 	snoozePresetTime,
 	type SnoozePreset,
 } from "~/lib/snooze-time";
@@ -27,12 +28,6 @@ function scopeFor(target: SnoozeDialogTarget, conversation: boolean): SnoozeScop
 		: { kind: "message", emailId: target.emailId };
 }
 
-function localInputDefault(now = new Date()): string {
-	const tomorrow = snoozePresetTime("tomorrow", now);
-	const local = new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60_000);
-	return local.toISOString().slice(0, 16);
-}
-
 export default function SnoozeDialog({
 	mailboxId,
 	target,
@@ -50,7 +45,7 @@ export default function SnoozeDialog({
 		target.conversationId && (target.conversationCount ?? 1) > 1,
 	);
 	const [conversation, setConversation] = useState(canUseConversation);
-	const [customValue, setCustomValue] = useState(() => localInputDefault());
+	const [customValue, setCustomValue] = useState(() => snoozePresetTime("tomorrow"));
 	const [error, setError] = useState("");
 	const [committedScope, setCommittedScope] = useState<SnoozeScope | null>(null);
 	const snooze = useSnooze();
@@ -63,7 +58,7 @@ export default function SnoozeDialog({
 	useEffect(() => {
 		if (!open) return;
 		setConversation(canUseConversation);
-		setCustomValue(localInputDefault());
+		setCustomValue(snoozePresetTime("tomorrow"));
 		setError("");
 		setCommittedScope(null);
 	}, [canUseConversation, open, target.emailId]);
@@ -88,7 +83,7 @@ export default function SnoozeDialog({
 	const applyCustom = (event: React.FormEvent) => {
 		event.preventDefault();
 		try {
-			commit(customLocalSnoozeTime(customValue));
+			commit(boundedSnoozeTime(customValue));
 		} catch (timeError) {
 			setError(timeError instanceof Error ? timeError.message : "Choose a valid future time.");
 		}
@@ -136,10 +131,10 @@ export default function SnoozeDialog({
 				) : (
 					<>
 						<Dialog.Title className="text-base font-semibold text-kumo-default">
-							Snooze mail
+							Snooze Mail
 						</Dialog.Title>
 						<Dialog.Description className="mt-1 text-sm text-kumo-subtle">
-							Hide it until a chosen local time. Snooze and Return are mailbox-wide and visible to every shared member. A new reply wakes the conversation immediately.
+							Hide it until the time you pick, on Cairo time. Snooze and Return are mailbox-wide and visible to every shared member. A new reply wakes the conversation immediately.
 						</Dialog.Description>
 						{canUseConversation && (
 							<fieldset className="mt-4">
@@ -170,7 +165,7 @@ export default function SnoozeDialog({
 							<Button type="button" variant="secondary" onClick={() => applyPreset("next_week")} disabled={snooze.isPending}>Next week</Button>
 						</div>
 						<form onSubmit={applyCustom} className="mt-5 space-y-3 border-t border-kumo-line pt-4">
-							<Input label="Custom local date and time" type="datetime-local" value={customValue} onChange={(event) => setCustomValue(event.target.value)} required />
+							<DateTimePicker label="Pick a date and time" value={customValue} min={new Date()} onChange={setCustomValue} />
 							{error && <p role="alert" className="text-sm text-kumo-danger">{error}</p>}
 							<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
 								<Dialog.Close render={(props) => <Button {...props} variant="secondary">Cancel</Button>} />

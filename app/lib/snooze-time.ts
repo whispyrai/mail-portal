@@ -47,19 +47,7 @@ export function snoozePresetTime(preset: SnoozePreset, now = new Date()): Date {
 	return assertBounded(atLocalTime(nextMonday, 8), now);
 }
 
-export function customLocalSnoozeTime(value: string, now = new Date()): Date {
-	const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
-	if (!match) throw new SnoozeTimeError();
-	const [, year, month, day, hour, minute] = match.map(Number);
-	const result = new Date(year, month - 1, day, hour, minute, 0, 0);
-	if (
-		result.getFullYear() !== year ||
-		result.getMonth() !== month - 1 ||
-		result.getDate() !== day ||
-		result.getHours() !== hour ||
-		result.getMinutes() !== minute
-	) {
-		throw new SnoozeTimeError();
-	}
-	return assertBounded(result, now);
+/** A picked snooze or reminder time, held to at least a minute ahead and at most a year. */
+export function boundedSnoozeTime(date: Date, now = new Date()): Date {
+	return assertBounded(date, now);
 }

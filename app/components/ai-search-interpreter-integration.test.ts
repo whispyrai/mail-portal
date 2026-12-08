@@ -34,7 +34,6 @@ test("inline workspace requires explicit Interpret, review, and Run search", () 
 	assert.match(workspace, /aria-live="polite"/);
 	assert.match(workspace, /tabIndex=\{-1\}/);
 	assert.match(workspace, /requestAnimationFrame\(\(\) => reviewHeadingRef\.current\?\.focus\(\)\)/);
-	assert.match(workspace, /className="min-h-11"/);
 	assert.match(workspace, /disabled=\{!canRun\}/);
 	assert.match(workspace, /labelCatalogState !== "ready"/);
 	assert.match(workspace, /state === "ready" &&\s*labelCatalogState === "ready"/);

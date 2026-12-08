@@ -1,3 +1,4 @@
+import { Tooltip } from "@cloudflare/kumo";
 import { PaperclipIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { formatSenderLabel } from "~/lib/mail-participants";
@@ -73,7 +74,7 @@ export default function EmailRow({
 		<div
 			data-email-id={email.id}
 			role="listitem"
-			className={`group relative flex w-full min-w-0 items-center gap-2 overflow-hidden border-b border-s-2 border-kumo-line px-2 text-left transition-colors sm:px-3 ${
+			className={`group relative flex w-full min-w-0 items-center gap-2 overflow-hidden border-b border-s-2 border-kumo-line px-2 text-start transition-colors sm:px-3 ${
 				compact ? "py-1" : "py-2"
 			} ${dense ? "md:px-3" : "md:px-4"} ${state} ${
 				keyboardTarget ? "ring-2 ring-inset ring-kumo-brand/50" : ""
@@ -88,21 +89,23 @@ export default function EmailRow({
 				aria-label={`Open conversation ${email.subject || "without subject"}${
 					email.has_attachments ? ", has attachments" : ""
 				}`}
-				className="flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
+				className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand"
 			>
 				<span className="flex w-full items-center gap-2">
 					{/* Width is reserved either way so read and unread senders align. */}
 					<span className="flex w-2 shrink-0 justify-center" aria-hidden="true">
 						{unread && <span className="h-2 w-2 rounded-full bg-kumo-brand" />}
 					</span>
-					<span
-						title={sender.title}
-						className={`min-w-16 flex-1 truncate text-sm ${
-							unread ? "font-semibold text-kumo-default" : "text-kumo-strong"
-						}`}
-					>
-						{highlight(sender.text)}
-					</span>
+					<Tooltip content={sender.title} asChild>
+						<span
+							dir="auto"
+							className={`min-w-16 flex-1 truncate text-start text-sm ${
+								unread ? "font-semibold text-kumo-default" : "text-kumo-strong"
+							}`}
+						>
+							{highlight(sender.text)}
+						</span>
+					</Tooltip>
 					{threadCount > 1 && (
 						<span className="shrink-0 rounded-full bg-kumo-fill px-1.5 py-0.5 text-xs font-medium text-kumo-subtle">
 							{threadCount}
@@ -110,24 +113,19 @@ export default function EmailRow({
 					)}
 					{meta}
 					{email.has_attachments && (
-						<PaperclipIcon
-							size={13}
-							className="shrink-0 text-kumo-subtle"
-							aria-hidden="true"
-						/>
+						<PaperclipIcon size={13} className="shrink-0 text-kumo-subtle" aria-hidden="true" />
 					)}
-					<time
-						dateTime={toIsoDate(email.date)}
-						title={formatDetailDate(email.date)}
-						className="shrink-0 text-xs text-kumo-subtle"
-					>
-						{formatListDate(email.date)}
-					</time>
+					<Tooltip content={formatDetailDate(email.date)} asChild>
+						<time dateTime={toIsoDate(email.date)} className="shrink-0 text-xs text-kumo-subtle">
+							{formatListDate(email.date)}
+						</time>
+					</Tooltip>
 				</span>
 
 				<span className="flex w-full min-w-0 items-center gap-2">
 					<span
-						className={`min-w-0 truncate text-sm ${
+						dir="auto"
+						className={`min-w-0 truncate text-start text-sm ${
 							unread ? "font-medium text-kumo-default" : "text-kumo-subtle"
 						}`}
 					>
@@ -137,7 +135,7 @@ export default function EmailRow({
 				</span>
 
 				{!compact && snippet && (
-					<span className="block w-full truncate text-xs text-kumo-subtle">
+					<span dir="auto" className="block w-full truncate text-start text-xs text-kumo-subtle">
 						{highlight(snippet)}
 					</span>
 				)}

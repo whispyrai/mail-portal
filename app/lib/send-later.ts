@@ -59,14 +59,6 @@ export function earliestScheduleTime(now = new Date()): Date {
   return nextMinute;
 }
 
-function pad(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
-export function formatDateTimeLocalValue(date: Date): string {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 export function formatScheduledTime(date: Date): string {
   return new Intl.DateTimeFormat(undefined, {
     weekday: "short",
@@ -78,10 +70,6 @@ export function formatScheduledTime(date: Date): string {
     timeZoneName: "short",
   }).format(date);
 }
-
-export type ScheduleValidation =
-  | { ok: true; iso: string; date: Date }
-  | { ok: false; error: string };
 
 export type ScheduledDateValidation =
   | { ok: true; date: Date }
@@ -101,38 +89,4 @@ export function validateScheduledDate(
     return { ok: false, error: "Choose a time within the next year." };
   }
   return { ok: true, date };
-}
-
-export function parseAndValidateLocalSchedule(
-  value: string,
-  now = new Date(),
-): ScheduleValidation {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
-  if (!match)
-    return { ok: false, error: "Choose a valid local date and time." };
-
-  const [, yearText, monthText, dayText, hourText, minuteText] = match;
-  const year = Number(yearText);
-  const month = Number(monthText) - 1;
-  const day = Number(dayText);
-  const hour = Number(hourText);
-  const minute = Number(minuteText);
-  const date = new Date(0);
-  date.setFullYear(year, month, day);
-  date.setHours(hour, minute, 0, 0);
-
-  // Date normalizes impossible calendar and DST values. Require every local
-  // component to survive so a nonexistent wall-clock time cannot be shifted.
-  if (
-    date.getFullYear() !== year ||
-    date.getMonth() !== month ||
-    date.getDate() !== day ||
-    date.getHours() !== hour ||
-    date.getMinutes() !== minute
-  ) {
-    return { ok: false, error: "Choose a valid local date and time." };
-  }
-  const validation = validateScheduledDate(date, now);
-  if (!validation.ok) return validation;
-  return { ok: true, iso: date.toISOString(), date };
 }

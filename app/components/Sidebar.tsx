@@ -222,7 +222,7 @@ export default function Sidebar() {
 	};
 
 	return (
-		<aside className="h-full w-64 bg-kumo-recessed flex flex-col shrink-0 border-r border-kumo-line">
+		<aside className="h-full w-64 bg-kumo-recessed flex flex-col shrink-0 border-e border-kumo-line">
 			{/* Brand, back + identity */}
 			<div className="px-4 pt-4 pb-1">
 				<div className="mb-4 px-1">
@@ -311,7 +311,7 @@ export default function Sidebar() {
 						<button
 							type="button"
 							onClick={() => void refetchFolders()}
-							className="min-h-11 rounded px-1 font-medium text-kumo-brand underline underline-offset-2"
+							className="rounded px-1 font-medium text-kumo-brand underline underline-offset-2"
 						>
 							Try again
 						</button>
@@ -415,7 +415,7 @@ export default function Sidebar() {
 							<button
 								type="button"
 								onClick={() => void refetchLabels()}
-								className="min-h-11 rounded px-1 font-medium text-kumo-brand underline underline-offset-2"
+								className="rounded px-1 font-medium text-kumo-brand underline underline-offset-2"
 							>
 								Try again
 							</button>
@@ -423,7 +423,7 @@ export default function Sidebar() {
 					) : labels.length === 0 ? (
 						<button
 							type="button"
-							className="w-full rounded-md px-3 py-2 text-left text-sm text-kumo-subtle hover:bg-kumo-tint"
+							className="w-full rounded-md px-3 py-2 text-start text-sm text-kumo-subtle hover:bg-kumo-tint"
 							onClick={() => setIsManageLabelsOpen(true)}
 						>
 							Create your first label

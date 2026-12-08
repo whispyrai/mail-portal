@@ -68,6 +68,5 @@ test("dialog exposes stale, partial failure, budget, shared, and responsive stat
 	assert.match(review, /w-\[calc\(100vw-1rem\)\]/);
 	assert.match(review, /max-w-\[700px\]/);
 	assert.match(review, /aria-live="polite"/);
-	assert.match(review, /min-h-11/);
 	assert.match(review, /if \(!next && applyingAction\) return/);
 });

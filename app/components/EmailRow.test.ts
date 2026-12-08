@@ -7,7 +7,7 @@ const row = readFileSync(new URL("./EmailRow.tsx", import.meta.url), "utf8");
 test("each line truncates on its own so the snippet is reachable", () => {
 	// Sender, subject and snippet previously shared one truncating container,
 	// which made the snippet unreachable and let the sender collapse.
-	const sender = /title=\{sender\.title\}[\s\S]{0,220}?truncate/;
+	const sender = /content=\{sender\.title\}[\s\S]{0,220}?truncate/;
 	const subject = /email\.subject \? highlight\(email\.subject\) : "\(No subject\)"/;
 	const snippet = /!compact && snippet[\s\S]{0,160}?truncate/;
 	assert.match(row, sender);
@@ -20,14 +20,14 @@ test("each line truncates on its own so the snippet is reachable", () => {
 });
 
 test("a clipped sender stays recoverable and never squeezes out the date", () => {
-	assert.match(row, /title=\{sender\.title\}/);
+	assert.match(row, /content=\{sender\.title\}/);
 	assert.match(row, /min-w-16 flex-1 truncate/);
 	assert.match(row, /<time[\s\S]*?className="shrink-0/);
 });
 
 test("the date is machine readable and carries its full value", () => {
 	assert.match(row, /dateTime=\{toIsoDate\(email\.date\)\}/);
-	assert.match(row, /title=\{formatDetailDate\(email\.date\)\}/);
+	assert.match(row, /content=\{formatDetailDate\(email\.date\)\}/);
 	assert.match(row, /\{formatListDate\(email\.date\)\}/);
 });
 

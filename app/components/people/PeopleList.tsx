@@ -29,7 +29,7 @@ export default function PeopleList({
 							type="button"
 							onClick={() => onSelect(person.id)}
 							aria-current={selected ? "true" : undefined}
-							className={`group flex min-h-20 w-full min-w-0 items-start gap-3 border-s-2 px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring sm:px-5 ${
+							className={`group flex min-h-20 w-full min-w-0 items-start gap-3 border-s-2 px-4 py-3 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring sm:px-5 ${
 								selected
 									? "border-s-kumo-brand bg-kumo-fill"
 									: "border-s-transparent hover:bg-kumo-tint"

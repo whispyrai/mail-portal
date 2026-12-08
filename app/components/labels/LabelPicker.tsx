@@ -18,7 +18,7 @@ export default function LabelPicker({
 	return (
 		<details className="relative inline-block" open={disabled ? false : undefined}>
 			<summary
-				className={`flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md border border-kumo-line bg-kumo-base px-3 text-sm font-medium text-kumo-strong hover:bg-kumo-tint ${disabled ? "pointer-events-none opacity-50" : ""}`}
+				className={`flex cursor-pointer list-none items-center gap-2 rounded-md border border-kumo-line bg-kumo-base px-3 text-sm font-medium text-kumo-strong hover:bg-kumo-tint ${disabled ? "pointer-events-none opacity-50" : ""}`}
 				aria-label={buttonLabel}
 				aria-disabled={disabled || undefined}
 				tabIndex={disabled ? -1 : 0}
@@ -30,7 +30,7 @@ export default function LabelPicker({
 				<TagIcon size={16} />
 				{buttonLabel}
 			</summary>
-			<div className="absolute right-0 z-50 mt-2 max-h-[min(22rem,calc(100vh-6rem))] w-[min(16rem,calc(100vw-1rem))] overflow-y-auto rounded-lg border border-kumo-line bg-kumo-base p-2 shadow-xl">
+			<div className="absolute end-0 z-50 mt-2 max-h-[min(22rem,calc(100vh-6rem))] w-[min(16rem,calc(100vw-1rem))] overflow-y-auto rounded-lg border border-kumo-line bg-kumo-base p-2 shadow-xl">
 				<div className="px-2 pb-2 pt-1 text-xs font-semibold uppercase tracking-wide text-kumo-subtle">
 					Mailbox labels
 				</div>
@@ -39,7 +39,7 @@ export default function LabelPicker({
 				) : labels.map((label) => {
 					const selected = selectedIds.has(label.id);
 					return (
-						<label key={label.id} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 hover:bg-kumo-tint">
+						<label key={label.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 hover:bg-kumo-tint">
 							<input
 								type="checkbox"
 								checked={selected}

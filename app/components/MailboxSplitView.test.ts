@@ -54,7 +54,7 @@ test("keyboard resizing is isolated from mail shortcuts and narrow desktop retai
 	assert.match(source, /event\.preventDefault\(\);[\s\S]*?event\.stopPropagation\(\);/);
 	assert.match(source, /listPaneWidthFromKey\(/);
 	assert.match(source, /!isSplitView && \(/);
-	assert.match(source, /hidden min-h-11[^"]*md:flex/);
+	assert.match(source, /hidden [^"]*md:flex/);
 	assert.match(source, /Back to messages/);
 	assert.match(source, /md:hidden/);
 });

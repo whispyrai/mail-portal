@@ -174,7 +174,7 @@ export default function MailCommandPalette() {
 							return (
 								<div key={command.id}>
 									{previous?.group !== command.group && (
-										<p className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-kumo-subtle">
+										<p className="px-3 pb-1 pt-3 text-2xs font-semibold uppercase tracking-wide text-kumo-subtle">
 											{command.group}
 										</p>
 									)}
@@ -185,7 +185,7 @@ export default function MailCommandPalette() {
 										aria-selected={index === activeIndex}
 										onMouseMove={() => setActiveIndex(index)}
 										onClick={() => runCommand(command)}
-										className={`flex min-h-14 w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand ${
+										className={`flex min-h-14 w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand ${
 											index === activeIndex ? "bg-kumo-fill" : "hover:bg-kumo-tint"
 										}`}
 									>
@@ -194,7 +194,7 @@ export default function MailCommandPalette() {
 											<span className="block truncate text-xs text-kumo-subtle">{command.description}</span>
 										</span>
 										{command.shortcut && (
-											<kbd className="shrink-0 rounded border border-kumo-line bg-kumo-recessed px-2 py-1 text-[11px] font-semibold text-kumo-subtle">
+											<kbd className="shrink-0 rounded border border-kumo-line bg-kumo-recessed px-2 py-1 text-2xs font-semibold text-kumo-subtle">
 												{command.shortcut}
 											</kbd>
 										)}

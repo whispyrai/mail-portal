@@ -221,7 +221,7 @@ export default function MailKeyboardController() {
 									<div key={keys} className="flex items-center justify-between gap-3">
 										<dt className="text-sm text-kumo-strong">{label}</dt>
 										<dd>
-											<kbd className="whitespace-nowrap rounded border border-kumo-line bg-kumo-recessed px-1.5 py-0.5 font-mono text-[11px] font-semibold text-kumo-default shadow-sm">
+											<kbd className="whitespace-nowrap rounded border border-kumo-line bg-kumo-recessed px-1.5 py-0.5 text-2xs font-semibold text-kumo-default shadow-sm">
 												{keys}
 											</kbd>
 										</dd>

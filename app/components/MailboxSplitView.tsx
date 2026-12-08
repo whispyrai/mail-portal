@@ -31,7 +31,7 @@ function EmailPanelLoadingFallback({ onBack }: { onBack: () => void }) {
 		<div className="animate-pulse p-5 space-y-4" role="status" aria-label="Opening conversation">
 			<button
 				type="button"
-				className="min-h-11 rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring md:hidden"
+				className="rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring md:hidden"
 				onClick={onBack}
 			>
 				Back to messages
@@ -60,14 +60,14 @@ function EmailPanelLoadError({ onBack }: { onBack: () => void }) {
 				<div className="mt-4 flex flex-wrap justify-center gap-2">
 					<button
 						type="button"
-						className="min-h-11 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default"
+						className="rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default"
 						onClick={onBack}
 					>
 						Back to messages
 					</button>
 					<button
 						type="button"
-						className="min-h-11 rounded-md bg-kumo-brand px-3 text-sm font-medium text-kumo-inverse"
+						className="rounded-md bg-kumo-brand px-3 text-sm font-medium text-kumo-inverse"
 						onClick={() => window.location.reload()}
 					>
 						Reload mail
@@ -261,11 +261,11 @@ export default function MailboxSplitView({
 						onPointerCancel={(event) => finishPointerResize(event, false)}
 						onLostPointerCapture={(event) => finishPointerResize(event, false)}
 						onKeyDown={handleSeparatorKeyDown}
-						className="group absolute inset-y-0 left-1/2 z-20 w-11 -translate-x-1/2 cursor-col-resize touch-none border-0 bg-transparent p-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring"
+						className="group absolute inset-y-0 start-1/2 z-20 w-11 -translate-x-1/2 cursor-col-resize touch-none border-0 bg-transparent p-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring"
 					>
 						<span
 							aria-hidden="true"
-							className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-kumo-line group-hover:bg-kumo-brand"
+							className="absolute inset-y-0 start-1/2 w-px -translate-x-1/2 bg-kumo-line group-hover:bg-kumo-brand"
 						/>
 					</button>
 				</div>
@@ -276,11 +276,11 @@ export default function MailboxSplitView({
 					className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
 				>
 					{!isSplitView && (
-						<div className="hidden min-h-11 shrink-0 items-center border-b border-kumo-line px-3 md:flex">
+						<div className="hidden shrink-0 items-center border-b border-kumo-line px-3 md:flex">
 							<button
 								type="button"
 								onClick={closePanel}
-								className="min-h-11 rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+								className="rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 							>
 								Back to messages
 							</button>

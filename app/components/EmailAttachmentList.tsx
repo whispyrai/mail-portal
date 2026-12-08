@@ -49,7 +49,7 @@ export default function EmailAttachmentList({
 								key={attachment.id}
 								type="button"
 								onClick={() => onPreviewImage(url, attachment.filename)}
-								className="flex items-center gap-2 rounded-md border border-kumo-line px-3 py-2 transition-colors hover:bg-kumo-tint text-sm text-left"
+								className="flex items-center gap-2 rounded-md border border-kumo-line px-3 py-2 transition-colors hover:bg-kumo-tint text-sm text-start"
 							>
 								<ImageIcon size={16} className="text-kumo-subtle shrink-0" />
 								<span className="text-kumo-default font-medium truncate max-w-[140px]">

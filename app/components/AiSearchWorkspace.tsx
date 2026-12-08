@@ -1,4 +1,5 @@
 import { Badge, Button, Input, Loader } from "@cloudflare/kumo";
+import { Select } from "~/components/ui/Select";
 import { SparkleIcon } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -256,7 +257,6 @@ export default function AiSearchWorkspace({
 					<div className="mt-3 flex flex-wrap gap-2">
 						<Button
 							type="submit"
-							className="min-h-11"
 							disabled={
 								state === "loading" ||
 								!intent.trim() ||
@@ -266,7 +266,7 @@ export default function AiSearchWorkspace({
 							{state === "loading" ? "Interpreting…" : review ? "Interpret again" : "Interpret"}
 						</Button>
 						{state === "loading" && (
-							<Button type="button" variant="secondary" className="min-h-11" onClick={cancel}>
+							<Button type="button" variant="secondary" onClick={cancel}>
 								Cancel
 							</Button>
 						)}
@@ -284,7 +284,7 @@ export default function AiSearchWorkspace({
 							<button
 								type="button"
 								onClick={onRetryLabels}
-								className="min-h-11 rounded px-2 font-medium text-kumo-brand underline underline-offset-2"
+								className="rounded px-2 font-medium text-kumo-brand underline underline-offset-2"
 							>
 								Try again
 							</button>
@@ -325,21 +325,12 @@ export default function AiSearchWorkspace({
 								maxLength={500}
 								aria-describedby="canonical-search-help canonical-search-error"
 							/>
-							<label className="text-sm font-medium text-kumo-default">
-								Mailbox label
-								<select
-									className="mt-1.5 min-h-11 w-full rounded-md border border-kumo-line bg-kumo-base px-3 text-sm text-kumo-default"
-									value={reviewLabelId ?? ""}
-									onChange={(event) => {
-										setReviewLabelId(event.target.value || null);
-									}}
-								>
-									<option value="">All labels</option>
-									{labels.map((label) => (
-										<option key={label.id} value={label.id}>{label.name}</option>
-									))}
-								</select>
-							</label>
+							<Select
+								label="Mailbox label"
+								value={reviewLabelId ?? ""}
+								options={[{ value: "", label: "All labels" }, ...labels.map((label) => ({ value: label.id, label: label.name }))]}
+								onChange={(next) => setReviewLabelId(next || null)}
+							/>
 						</div>
 						<p id="canonical-search-help" className="mt-1 text-xs leading-5 text-kumo-subtle">
 							You can edit this strict Search v2 query without calling AI again.
@@ -366,10 +357,10 @@ export default function AiSearchWorkspace({
 						)}
 
 						<div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-kumo-line pt-4">
-							<Button type="button" variant="secondary" className="min-h-11" onClick={() => canonicalInputRef.current?.focus()}>
+							<Button type="button" variant="secondary" onClick={() => canonicalInputRef.current?.focus()}>
 								Edit filters
 							</Button>
-							<Button type="button" className="min-h-11" disabled={!canRun} onClick={run}>
+							<Button type="button" disabled={!canRun} onClick={run}>
 								Run search
 							</Button>
 						</div>

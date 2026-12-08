@@ -54,7 +54,7 @@ export default function EmailMessageBody({
 						variant="secondary"
 						onClick={() => void bodyState.refetch()}
 						aria-label={`Retry loading complete message from ${senderLabel}`}
-						className="min-h-11 shrink-0 self-start sm:self-center"
+						className="shrink-0 self-start sm:self-center"
 					>
 						Retry
 					</Button>

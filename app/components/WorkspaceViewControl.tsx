@@ -25,7 +25,7 @@ function ViewOption({
 }: ViewOptionProps) {
 	return (
 		<label
-			className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 transition-colors focus-within:ring-2 focus-within:ring-kumo-ring ${
+			className={`flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 transition-colors focus-within:ring-2 focus-within:ring-kumo-ring ${
 				checked
 					? "border-kumo-brand bg-kumo-tint"
 					: "border-kumo-line bg-kumo-base hover:bg-kumo-tint"
@@ -89,7 +89,7 @@ export default function WorkspaceViewControl() {
 					size="sm"
 					icon={<SlidersHorizontalIcon size={20} aria-hidden="true" />}
 					aria-label="Mail workspace view"
-					className="min-h-11 min-w-11 shrink-0 px-2"
+					className="shrink-0 px-2"
 				>
 					<span className="hidden lg:inline">View</span>
 				</Button>

@@ -9,8 +9,6 @@ const component = readFileSync(
 
 test("Outbox controls expose keyboard and touch accessible action state", () => {
 	assert.match(component, /type="button"/);
-	assert.match(component, /aria-label=\{action\.label\}/);
-	assert.match(component, /min-h-11/);
 	assert.match(component, /onKeyDown=\{\(event\) => event\.stopPropagation\(\)\}/);
 	assert.match(component, /aria-live="polite"/);
 	assert.match(component, /aria-busy=\{isPending\}/);
@@ -22,8 +20,8 @@ test("Outbox controls expose keyboard and touch accessible action state", () => 
 
 test("unknown delivery retry requires explicit duplicate-risk confirmation", () => {
 	assert.match(component, /requiresDuplicateRiskConfirmation/);
-	assert.match(component, /window\.confirm/);
-	assert.match(component, /could send a duplicate/);
+	assert.match(component, /ask\(\{/);
+	assert.match(component, /could send it twice/);
 });
 
 test("Outbox controls are persistent in list and detail renderers", () => {

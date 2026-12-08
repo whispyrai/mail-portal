@@ -112,7 +112,6 @@ test("Meaning cannot commit evidence across a change-feed or superseded-request 
 test("Meaning remains mobile-safe and keyboard reachable without horizontal dependence", () => {
 	assert.match(form, /sm:grid-cols/);
 	assert.match(form, /min-h-12/);
-	assert.match(resultRow, /min-h-11/);
 	assert.match(workspace, /min-w-0/);
 	assert.match(workspace, /tabIndex=\{-1\}/);
 	assert.match(route, /requestAnimationFrame\(\(\) =>[\s\S]*resultsHeadingRef\.current\?\.focus\(\)/);

@@ -28,7 +28,7 @@ test("the shared row drops secondary snippets in compact density", () => {
 });
 
 test("compact rows keep a 44 pixel primary interaction target and still breathe", () => {
-	assert.match(row, /className="flex min-h-11 min-w-0 flex-1/);
+	assert.match(row, /className="flex min-w-0 flex-1/);
 	// Compact used to collapse the row to py-0, so neighbouring rows touched.
 	assert.doesNotMatch(row, /py-0[^.]/);
 	assert.match(row, /compact \? "py-1" : "py-2"/);

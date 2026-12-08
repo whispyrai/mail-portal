@@ -15,6 +15,7 @@ import { useBlocker, useNavigate, useParams } from "react-router";
 import { useMailbox, useUpdateMailbox } from "~/queries/mailboxes";
 import { PushNotificationsSection } from "~/components/settings/push-notifications/PushNotificationsSection";
 import { SignatureSettingsCard } from "~/components/settings/SignatureSettingsCard";
+import { useConfirm } from "~/components/ui/Confirm";
 import {
 	exitRevokedMailbox,
 	resolveMailboxChangeFeedStorage,
@@ -86,14 +87,11 @@ export default function SettingsRoute() {
 
 	// Leaving with unsaved edits asks first, in-app and on a full unload.
 	const navigationBlocker = useBlocker(isDirty && !revokedByFeature);
+	const ask = useConfirm();
 	useEffect(() => {
 		if (navigationBlocker.state !== "blocked") return;
-		if (window.confirm("Discard your unsaved settings changes?")) {
-			navigationBlocker.proceed();
-		} else {
-			navigationBlocker.reset();
-		}
-	}, [navigationBlocker]);
+		ask({ title: "Discard Your Changes?", description: "Your unsaved settings changes will be lost.", confirmLabel: "Discard", destructive: true, action: navigationBlocker.proceed, onCancel: navigationBlocker.reset });
+	}, [ask, navigationBlocker]);
 	useEffect(() => {
 		if (!isDirty) return;
 		const warnBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -175,7 +173,7 @@ export default function SettingsRoute() {
 							variant="secondary"
 							icon={<ArrowRightIcon size={16} aria-hidden="true" />}
 							onClick={() => navigate(`/mailbox/${mailboxId}/automations`)}
-							className="min-h-11 shrink-0"
+							className="shrink-0"
 						>
 							Open
 						</Button>
@@ -239,7 +237,7 @@ export default function SettingsRoute() {
 						onChange={(e) => setAgentPrompt(e.target.value)}
 						placeholder={PROMPT_PLACEHOLDER}
 						rows={12}
-						className="w-full resize-y rounded-lg border border-kumo-line bg-kumo-recessed px-3 py-2 text-xs text-kumo-default placeholder:text-kumo-subtle focus:outline-none focus:ring-1 focus:ring-kumo-ring font-mono leading-relaxed"
+						className="w-full resize-y rounded-lg border border-kumo-line bg-kumo-recessed px-3 py-2 text-xs text-kumo-default placeholder:text-kumo-subtle focus:outline-none focus:ring-1 focus:ring-kumo-ring leading-relaxed"
 					/>
 					<p className="text-xs text-kumo-subtle mt-2">
 						The prompt is sent as the system message to the AI model.

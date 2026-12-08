@@ -93,7 +93,7 @@ export function SignatureSettingsCard({ mailboxId }: { mailboxId: string }) {
 							This signature is managed for this shared mailbox. You can preview it, but only an administrator can change it.
 						</p>
 					)}
-					<label className="flex min-h-11 items-center gap-3 text-sm font-medium text-kumo-default">
+					<label className="flex items-center gap-3 text-sm font-medium text-kumo-default">
 						<input
 							type="checkbox"
 							aria-label="Enable email signature"
@@ -122,9 +122,9 @@ export function SignatureSettingsCard({ mailboxId }: { mailboxId: string }) {
 								text: event.target.value,
 							})}
 							className="min-h-32 w-full resize-y rounded-md border border-kumo-line bg-kumo-control px-3 py-2 text-sm leading-relaxed text-kumo-default outline-none placeholder:text-kumo-subtle focus-visible:ring-2 focus-visible:ring-kumo-ring read-only:bg-kumo-recessed"
-							placeholder="Your name\nTeam or company"
+							placeholder={"Your name\nTeam or company"}
 						/>
-						<p className="mt-1 text-right text-xs text-kumo-subtle">{scoped.text.length} / {MAILBOX_SIGNATURE_LIMITS.textCharacters}</p>
+						<p className="mt-1 text-end text-xs text-kumo-subtle">{scoped.text.length} / {MAILBOX_SIGNATURE_LIMITS.textCharacters}</p>
 					</div>
 					<div>
 						<p className="mb-1.5 text-xs font-medium text-kumo-default">Preview</p>

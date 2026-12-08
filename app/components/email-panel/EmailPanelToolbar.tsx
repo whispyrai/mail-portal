@@ -251,7 +251,7 @@ export default function EmailPanelToolbar({
 				</Tooltip>
 			) : null}
 
-			<div className="ml-auto flex items-center gap-0.5">
+			<div className="ms-auto flex items-center gap-0.5">
 				<Tooltip content="View source" side="bottom" asChild>
 					<Button
 						variant="ghost"
@@ -316,14 +316,14 @@ function MoveToFolderMenu({ folders, onMove }: { folders: Folder[]; onMove: (id:
 				/>
 			</Tooltip>
 			{open && (
-				<div className="absolute top-full left-0 z-50 mt-1 max-h-[min(22rem,calc(100vh-6rem))] min-w-[160px] overflow-y-auto rounded-lg border border-kumo-line bg-kumo-elevated shadow-lg py-1">
+				<div className="absolute top-full start-0 z-50 mt-1 max-h-[min(22rem,calc(100vh-6rem))] min-w-[160px] overflow-y-auto rounded-lg border border-kumo-line bg-kumo-elevated shadow-lg py-1">
 					<div className="px-3 py-1.5 text-xs font-medium text-kumo-subtle">Move to</div>
 					<div className="h-px bg-kumo-line my-1" />
 					{folders.map((f) => (
 						<button
 							key={f.id}
 							type="button"
-							className="w-full text-left px-3 py-1.5 text-sm text-kumo-default hover:bg-kumo-overlay transition-colors"
+							className="w-full text-start px-3 py-1.5 text-sm text-kumo-default hover:bg-kumo-overlay transition-colors"
 							onClick={() => { onMove(f.id); setOpen(false); }}
 						>
 							{f.name}

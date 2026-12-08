@@ -93,6 +93,6 @@ test("lazy triage states keep the same structured modal frame as the review", ()
 	);
 	assert.match(
 		emailListRoute,
-		/function InboxTriageReviewLoadError[\s\S]*?className="min-h-11 w-full sm:w-auto"[\s\S]*?Try again/,
+		/function InboxTriageReviewLoadError[\s\S]*?className="w-full sm:w-auto"[\s\S]*?Try again/,
 	);
 });

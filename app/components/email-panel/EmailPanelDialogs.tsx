@@ -78,7 +78,7 @@ export default function EmailPanelDialogs({
 					<Dialog.Title className="min-w-0 shrink-0 break-words">
 						Email Source Headers
 						{sourceViewEmail && (
-							<span className="block min-w-0 break-words text-sm font-normal text-kumo-subtle sm:ml-2 sm:inline">
+							<span className="block min-w-0 break-words text-sm font-normal text-kumo-subtle sm:ms-2 sm:inline">
 								{sourceViewEmail.subject}
 							</span>
 						)}
@@ -91,10 +91,10 @@ export default function EmailPanelDialogs({
 										key={`${header.key}-${idx}`}
 										className="min-w-0 rounded-lg bg-kumo-tint/50 px-3 py-2.5"
 									>
-										<dt className="break-all font-mono text-xs font-semibold text-kumo-default">
+										<dt className="break-all text-xs font-semibold text-kumo-default">
 											{header.key}
 										</dt>
-										<dd className="mt-1 break-all font-mono text-sm text-kumo-subtle">
+										<dd className="mt-1 break-all text-sm text-kumo-subtle">
 											{header.value}
 										</dd>
 									</div>
@@ -107,10 +107,10 @@ export default function EmailPanelDialogs({
 											key={`${header.key}-${idx}`}
 											className={idx % 2 === 0 ? "bg-kumo-tint/50" : ""}
 										>
-											<td className="py-1.5 px-3 font-mono font-semibold text-kumo-default whitespace-nowrap align-top w-[160px]">
+											<td className="py-1.5 px-3 font-semibold text-kumo-default whitespace-nowrap align-top w-[160px]">
 												{header.key}
 											</td>
-											<td className="py-1.5 px-3 font-mono text-kumo-subtle break-all">
+											<td className="py-1.5 px-3 text-kumo-subtle break-all">
 												{header.value}
 											</td>
 										</tr>

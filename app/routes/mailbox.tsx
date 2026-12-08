@@ -23,11 +23,14 @@ import {
 import { useMailbox } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
 import { hasComposeRecovery } from "~/lib/compose-recovery";
+import { useConfirm } from "~/components/ui/Confirm";
 
-function confirmDiscardPendingCompose(hasValuableSeed: boolean): boolean {
-	return !hasValuableSeed && !hasComposeRecovery() || window.confirm(
-		"Discard this unsaved message? This cannot be undone.",
-	);
+function useDiscardPendingCompose(hasValuableSeed: boolean) {
+	const ask = useConfirm();
+	return (discard: () => void) =>
+		!hasValuableSeed && !hasComposeRecovery()
+			? discard()
+			: ask({ title: "Discard Unsaved Message?", description: "This cannot be undone.", confirmLabel: "Discard", destructive: true, action: discard });
 }
 
 function ComposeLoadingFallback({
@@ -37,18 +40,14 @@ function ComposeLoadingFallback({
 	onCancel: () => void;
 	hasValuableSeed: boolean;
 }) {
+	const discardPendingCompose = useDiscardPendingCompose(hasValuableSeed);
 	useEffect(() => {
 		const handleEscape = (event: KeyboardEvent) => {
-			if (
-				event.key === "Escape" &&
-				confirmDiscardPendingCompose(hasValuableSeed)
-			) {
-				onCancel();
-			}
+			if (event.key === "Escape") discardPendingCompose(onCancel);
 		};
 		document.addEventListener("keydown", handleEscape);
 		return () => document.removeEventListener("keydown", handleEscape);
-	}, [hasValuableSeed, onCancel]);
+	}, [discardPendingCompose, onCancel]);
 
 	return (
 		<div
@@ -60,10 +59,7 @@ function ComposeLoadingFallback({
 				<span>Opening composer…</span>
 					<Button
 						variant="secondary"
-						onClick={() => {
-							if (confirmDiscardPendingCompose(hasValuableSeed)) onCancel();
-						}}
-						className="min-h-11"
+						onClick={() => discardPendingCompose(onCancel)}
 					>
 						Discard and close
 					</Button>
@@ -81,6 +77,7 @@ function ComposeLoadError({
 	onRetry: () => void;
 	hasValuableSeed: boolean;
 }) {
+	const discardPendingCompose = useDiscardPendingCompose(hasValuableSeed);
 	return (
 		<div className="fixed inset-0 z-50 grid place-items-center bg-kumo-contrast/20 p-4">
 			<div
@@ -94,14 +91,11 @@ function ComposeLoadError({
 				<div className="mt-4 flex flex-wrap justify-end gap-2">
 						<Button
 							variant="secondary"
-							onClick={() => {
-								if (confirmDiscardPendingCompose(hasValuableSeed)) onClose();
-							}}
-							className="min-h-11"
+							onClick={() => discardPendingCompose(onClose)}
 						>
 							Discard and close
 						</Button>
-						<Button onClick={onRetry} className="min-h-11">
+						<Button onClick={onRetry}>
 							Retry composer
 					</Button>
 				</div>
@@ -223,7 +217,7 @@ export default function MailboxRoute() {
 
 			{/* Sidebar: hidden on mobile by default, shown as overlay when open */}
 			<div
-				className={`fixed inset-y-0 left-0 z-40 w-64 transform transition-transform duration-200 ease-in-out md:relative md:translate-x-0 md:z-0 ${
+				className={`fixed inset-y-0 start-0 z-40 w-64 transform transition-transform duration-200 ease-in-out md:relative md:translate-x-0 md:z-0 ${
 					isSidebarOpen ? "translate-x-0" : "-translate-x-full"
 				}`}
 			>
@@ -251,13 +245,13 @@ export default function MailboxRoute() {
 						tabIndex={-1}
 						aria-label="Close AI assistant"
 					/>
-					<div className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] shrink-0 flex-col border-l border-kumo-line bg-kumo-base overflow-hidden lg:static lg:z-0 lg:w-[360px] lg:max-w-none">
+					<div className="fixed inset-y-0 end-0 z-40 flex w-full max-w-[420px] shrink-0 flex-col border-s border-kumo-line bg-kumo-base overflow-hidden lg:static lg:z-0 lg:w-[360px] lg:max-w-none">
 						<AgentSidebar />
 					</div>
 				</>
 			) : (
 				// Slim re-open rail so the assistant is always one click away (desktop).
-				<div className="hidden lg:flex w-11 shrink-0 border-l border-kumo-line flex-col items-center bg-kumo-base pt-3">
+				<div className="hidden lg:flex w-11 shrink-0 border-s border-kumo-line flex-col items-center bg-kumo-base pt-3">
 					<Tooltip content="Open AI assistant" side="left" asChild>
 						<Button
 							variant="ghost"

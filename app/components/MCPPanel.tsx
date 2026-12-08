@@ -97,10 +97,10 @@ export default function MCPPanel() {
 						Server URL
 					</label>
 					<div className="relative group">
-						<div className="absolute right-1.5 top-1/2 -translate-y-1/2">
+						<div className="absolute end-1.5 top-1/2 -translate-y-1/2">
 							<CopyButton text={mcpUrl} />
 						</div>
-						<div className="bg-kumo-recessed text-kumo-default font-mono text-[11px] px-3 py-2.5 pr-10 rounded-lg border border-kumo-line break-all leading-relaxed">
+						<div className="bg-kumo-recessed text-kumo-default text-2xs px-3 py-2.5 pe-10 rounded-lg border border-kumo-line break-all leading-relaxed">
 							{mcpUrl}
 						</div>
 					</div>
@@ -123,11 +123,11 @@ export default function MCPPanel() {
 									className="text-kumo-brand shrink-0"
 								/>
 								<div className="min-w-0 flex-1">
-									<span className="text-xs font-mono font-medium text-kumo-default">
+									<span className="text-xs font-medium text-kumo-default">
 										{tool.name}
 									</span>
 								</div>
-								<span className="text-[11px] text-kumo-subtle shrink-0">
+								<span className="text-2xs text-kumo-subtle shrink-0">
 									{tool.desc}
 								</span>
 							</div>

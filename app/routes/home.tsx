@@ -223,13 +223,13 @@ export default function HomeRoute() {
 						{accounts.map((account, idx) => (
 							<div
 								key={account.id}
-								className={`flex items-center gap-2 pr-3 transition-colors hover:bg-kumo-tint ${
+								className={`flex items-center gap-2 pe-3 transition-colors hover:bg-kumo-tint ${
 									idx > 0 ? "border-t border-kumo-line" : ""
 								}`}
 							>
 								<RouterLink
 									to={`/mailbox/${account.id}`}
-									className="flex min-w-0 flex-1 items-center gap-4 py-4 pl-5 no-underline"
+									className="flex min-w-0 flex-1 items-center gap-4 py-4 ps-5 no-underline"
 								>
 									<div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-kumo-fill text-sm font-bold text-kumo-default">
 										{account.name.charAt(0).toUpperCase()}

@@ -29,7 +29,6 @@ test("People adapts from list-detail to one-pane navigation with complete recove
 	assert.match(workspace, /No relationship history yet/);
 	assert.match(workspace, /People could not load/);
 	assert.match(workspace, /Try again/);
-	assert.match(workspace, /min-h-11/);
 	assert.match(workspace, /invalidUrlState/);
 	assert.match(workspace, /const \[revokedByFeature, setRevokedByFeature\] = useState\(false\)/);
 	assert.match(workspace, /exitForRevokedAccess = useCallback\(\([\s\S]*?revokedMailboxId = mailboxId,[\s\S]*?active = true,[\s\S]*?setRevokedByFeature\(true\)/);

@@ -44,7 +44,7 @@ test("the compose UI blocks both actions and gives failed attachments clear Retr
 	assert.match(attachments, /bodyReferencesInlineAttachment/);
 	assert.match(attachments, /Embedded in message/);
 	assert.match(attachments, /Unused inline part/);
-	assert.match(attachments, /window\.confirm/);
+	assert.match(attachments, /ask\(\{/);
 	assert.match(compose, /hasAttachmentIssue/);
 	assert.match(compose, /bodyHtml=\{body\}/);
 	assert.match(compose, /onRetry=\{retryAttachment\}/);

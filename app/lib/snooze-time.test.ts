@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	SnoozeTimeError,
-	customLocalSnoozeTime,
+	boundedSnoozeTime,
 	snoozePresetTime,
 } from "./snooze-time.ts";
 
@@ -26,15 +26,11 @@ test("snooze presets produce future local times with stable business-hour semant
 	assert.equal(monday.getHours(), 8);
 });
 
-test("custom datetime-local values are interpreted locally and bounded", () => {
+test("a picked time is kept only from a minute ahead to a year ahead", () => {
 	const now = new Date(2026, 6, 11, 10, 0, 0, 0);
-	const custom = customLocalSnoozeTime("2026-07-11T15:30", now);
-	assert.equal(custom.getFullYear(), 2026);
-	assert.equal(custom.getMonth(), 6);
-	assert.equal(custom.getDate(), 11);
-	assert.equal(custom.getHours(), 15);
-	assert.equal(custom.getMinutes(), 30);
-	for (const value of ["", "invalid", "2026-07-11T10:00", "2027-07-12T10:00"]) {
-		assert.throws(() => customLocalSnoozeTime(value, now), SnoozeTimeError);
+	const picked = new Date(2026, 6, 11, 15, 30, 0, 0);
+	assert.equal(boundedSnoozeTime(picked, now), picked);
+	for (const date of [new Date(Number.NaN), new Date(2026, 6, 11, 10, 0, 30), new Date(2027, 6, 12, 10, 0)]) {
+		assert.throws(() => boundedSnoozeTime(date, now), SnoozeTimeError);
 	}
 });
