@@ -59,7 +59,7 @@ async function calibrate(brand, lib, models) {
 	const args = { mailboxId, actorUserId };
 	const company = lib.COMPANY_NOTES[brand.brand];
 	const voice = await repeat("writing_voice", () => lib.learnVoice(brand.env, mailboxId, actorUserId,
-		{ total: history.sentCount, samples: history.samples.slice(0, 40) }, company, history), (x) => !!x?.card);
+		{ total: history.sentCount, samples: history.samples.slice(0, 40) }, history), (x) => !!x?.card);
 	if (ambiguous) await repeat("people_label", () => lib.classifyPeopleConversation(brand.env, { mailboxId, newest: ambiguous, category: "people", outgoing: false }), (x) => x?.citation === ambiguous.id);
 	if (brandBrief) await repeat("conversation_brief", () => lib.conversationBrief(brand.env, brandBrief.mailboxId, brandBrief.id, brandBrief.thread), (x) => !!x?.about?.citations.length);
 	if (arabic) await repeat("message_translation", () => lib.translateMessage(brand.env, mailboxId, arabic), (x) => !!x?.text);

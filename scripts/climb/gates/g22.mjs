@@ -182,7 +182,7 @@ export default {
 				else if (part !== "shared") {
 					try {
 						voice = await lib.learnVoice(brand.env, box.address, account.userId,
-							{ total: history.sentCount, samples }, company, history);
+							{ total: history.sentCount, samples }, history);
 						if (isWriter && voice.source !== "sent") unavailable = "no learned voice";
 					} catch {
 						unavailable = "voice card unavailable";
