@@ -271,7 +271,7 @@ ${footer}`;
 				&& !coverageBlocked.some((r) => r.model === model)) ?? null;
 			return {
 				status: selectedModel ? "pass" : rows.some((r) => r.judgeError) || !rows.some((r) => r.generated)
-					|| (coverageBlocked.length && counted.every((r) => r.pass)) ? "not-measured" : "fail",
+					|| (coverageBlocked.length && models.some((model) => counted.filter((r) => r.model === model).every((r) => r.pass))) ? "not-measured" : "fail",
 				value: { selectedModel, inactive, coverageBlocked: [...new Set(coverageBlocked.map((r) => r.sender))],
 					judgeSpread: spread(rows, models), rows: rows.map(({ results, votes, ...row }) => row) },
 				detail: runDir,
