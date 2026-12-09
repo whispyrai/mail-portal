@@ -13,6 +13,7 @@ export function readMessageHeaders(value: string | null | undefined): Header[] {
 
 const MACHINE_SENDER = /^(?:no[._-]?reply|do[._-]?not[._-]?reply|notifications?|notify|newsletters?|alerts?|mailer-daemon|postmaster|bounce|testflight|system|automation|receipts?|billing|grafana|upcoming[._-]invoice|failed[._-]payments)[+._-]?[^@]*@|@(?:accounts\.google\.com|facebookmail\.com|testflight\.apple\.com|workos-mail\.com|healthchecks\.io)$/i;
 const MACHINE_SUBJECT = /^(?:automatic reply\b|auto(?:matic)?[- ]?response\b|out of (?:the )?office\b|undeliver(?:able|ed)\b|delivery (?:status notification|failure)\b|mail delivery failed\b|your (?:sign[ -]?in|login|verification|security|one-time) code\b|sign in to\b|log in to\b|verify your email address\b|(?:sign[ -]?in|verification) code\b|payment receipt\b|receipt (?:for|from)\b|your\b.{0,45}\breceipt\b|testflight\b)/i;
+const ARABIC_CODE = /(?:كود|رمز) (?:تسجيل|التحقق|الدخول|التأكيد).{0,40}\d{4,8}/u;
 const APP_REMINDER = /^don['’]t forget\b/i;
 
 function metaDomain(domain: string) {
@@ -20,12 +21,13 @@ function metaDomain(domain: string) {
 }
 
 const FREE_MAIL = /^(?:gmail|googlemail|outlook|hotmail|live|yahoo|icloud|proton(?:mail)?)\.(?:com|me)$/;
-const LEGAL_NOTICE = /(?:الملكية الفكرية|حقوق (?:النشر|الطبع)|إشعار قانوني|\bcopyright\b|intellectual property|\bdmca\b|trademark infringement)/iu;
+const THROWAWAY_DOMAIN = /\.(?:site|sbs|win|xyz|top|click|online|icu|cfd|lat|shop|buzz)$|\.edu\.[a-z]{2}$/;
+const LEGAL_NOTICE = /(?:الملكية الفكرية|حقوق (?:الملكي|النشر|الطبع)|إشعار قانوني|\bviolat(?:ion|es|ed)\b.{0,40}\bpolic|\bcopyright\b|intellectual property|\bdmca\b|trademark infringement)/iu;
 const ACCOUNT_ALERT = /(?:التحقق من أمان الحساب|رفع القيود عن صفحة الإعلانات|توثيق.{0,40}صفحتك|account (?:security|suspension|restriction)|page (?:will be )?(?:deleted|unpublished|restricted))/iu;
 
 // A legal or account notice from free mail, or signed as a firm the sending domain does not belong to.
 function impersonatesNotice(mail: SignalMail, domain: string) {
-	if (FREE_MAIL.test(domain)) return LEGAL_NOTICE.test(mail.subject) || ACCOUNT_ALERT.test(mail.subject);
+	if (FREE_MAIL.test(domain) || THROWAWAY_DOMAIN.test(domain)) return LEGAL_NOTICE.test(mail.subject) || ACCOUNT_ALERT.test(mail.subject);
 	const firm = /^([a-z]{4,})\b.*\b(?:law|legal|llp|attorneys?|solicitors?)\b/i.exec(mail.senderName?.trim() ?? "")?.[1]?.toLowerCase();
 	return !!firm && LEGAL_NOTICE.test(mail.subject) && !domain.includes(firm);
 }
@@ -36,7 +38,7 @@ export function senderTrust(mail: SignalMail): "verified_meta" | "suspected_phis
 	const isMetaDomain = metaDomain;
 	const subject = mail.subject;
 	const claimsMeta = isMetaDomain(domain)
-		|| /^(?:meta|facebook|whatsapp)\b/i.test(mail.senderName?.trim() ?? "")
+		|| /^(?:meta|facebook|whatsapp)(?![a-z])/i.test(mail.senderName?.trim() ?? "")
 		|| /(?:facebook|whatsapp|^meta[-.])/i.test(domain)
 		|| /(?:ميتا|فيسبوك|فيس بوك|واتساب).{0,80}(?:صفحت|حساب|شارة|التحقق|انتهاك|الحذف)|(?:صفحت|حساب|شارة|التحقق|انتهاك|الحذف).{0,80}(?:ميتا|فيسبوك|فيس بوك|واتساب)|شارة (?:التحقق|الصفحة الموثقة)|العلامة الزرقاء/u.test(subject)
 		|| /^(?:facebook|meta|whatsapp) (?:business )?notification\s*:/i.test(subject)
@@ -65,7 +67,7 @@ export function senderTrust(mail: SignalMail): "verified_meta" | "suspected_phis
 }
 
 export function isMachineMail(mail: SignalMail): boolean {
-	if (MACHINE_SENDER.test(mail.sender) || MACHINE_SUBJECT.test(mail.subject) ||
+	if (MACHINE_SENDER.test(mail.sender) || MACHINE_SUBJECT.test(mail.subject) || ARABIC_CODE.test(mail.subject) ||
 		(APP_REMINDER.test(mail.subject) && /@(?:whispyrcrm|whispyrai)\.com$/i.test(mail.sender)) ||
 		senderTrust(mail) !== null) return true;
 	return readMessageHeaders(mail.rawHeaders).some(({ key, value }) => {
