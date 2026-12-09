@@ -311,3 +311,11 @@ test("a chip names the person once any header or sender has named them", () => {
 	assert.equal(recipientName("noha@team.example"), "نهى سامي");
 	assert.equal(recipientName("plain@x.com"), null);
 });
+
+test("replying as yourself in a teammate's mailbox answers their correspondent, not the teammate", () => {
+	const original = { sender: "claude@wiserchat.ai", recipient: "support@anthropic.com", cc: "", raw_headers: null };
+	assert.deepEqual(
+		replyRecipientFields({ original, mailboxAddress: "hesham@wiserchat.ai", threadMailboxAddress: "claude@wiserchat.ai", all: false }),
+		{ to: "support@anthropic.com", cc: "" },
+	);
+});

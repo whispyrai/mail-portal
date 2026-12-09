@@ -104,8 +104,9 @@ body {
 }
 
 
-/* Mail is written for white paper, so in dark mode the body stays a white sheet with a margin of its own. */
-:root[data-mode="dark"] iframe[aria-label="Email content"] {
+/* Mail is written for white paper: every body is a white sheet with a margin of its own, so plain text and HTML
+   sit the same distance from the sheet's edge, in both modes. */
+iframe[aria-label="Email content"] {
   border-radius: 0.375rem;
   box-shadow: 0 0 0 0.625rem #ffffff;
 }
@@ -149,10 +150,13 @@ body:has([data-compose-surface], #mail-navigation:not(.hidden), [role="dialog"][
   margin-bottom: 0.5em;
 }
 
-/* Each paragraph of a message takes the direction of what is typed in it. */
+/* Each paragraph reads in the direction of what is typed in it, and lines up with the message: an English
+   sign-off under Arabic sits on the right with the paragraphs above it. */
 .ProseMirror > * {
   unicode-bidi: plaintext;
-  text-align: start;
+  /* Chromium and Safari know only the prefixed name. */
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .ProseMirror li {

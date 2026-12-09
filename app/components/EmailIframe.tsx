@@ -26,6 +26,8 @@ interface EmailIframeProps {
 	folderId?: string | null;
 	bodyExternal?: boolean;
 	inlineAttachments?: Attachment[];
+	/** Mail this mailbox wrote: its images are ours, so they show without asking. */
+	ownMail?: boolean;
 	/** The reader clicked or typed inside this message. */
 	onActivate?: () => void;
 }
@@ -53,6 +55,8 @@ function ensureLinkTargetHook() {
 type PreparedBody = {
 	html: string;
 	textLength: number;
+	/** The message's direction, from its first letters. A line's own dir doesn't hide them, as it would from dir="auto". */
+	rtl: boolean;
 	hasImages: boolean;
 	plannedImages: PlannedInlineImage[];
 	/** cid references with no attachment behind them: they can only ever be missing. */
@@ -106,7 +110,11 @@ function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: At
 	const content = template.content;
 
 	// A frame sized to its content has the content as its viewport; a 100vh box would pin it screen-tall.
-	for (const style of content.querySelectorAll("style")) style.textContent = withoutViewportHeights(style.textContent ?? "");
+	// The body always sits on a white sheet, so a sender's dark-mode rules (pale text) never apply and light ones always do.
+	for (const style of content.querySelectorAll("style")) {
+		style.textContent = withoutViewportHeights(style.textContent ?? "").replace(/prefers-color-scheme\s*:\s*(dark|light)/gi,
+			(_, scheme: string) => (scheme.toLowerCase() === "dark" ? "max-width: -1px" : "min-width: 0px"));
+	}
 	for (const element of content.querySelectorAll("[style]")) {
 		element.setAttribute("style", withoutViewportHeights(element.getAttribute("style") ?? ""));
 	}
@@ -149,12 +157,13 @@ function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: At
 	return {
 		html: template.innerHTML,
 		textLength: readable.textContent?.trim().length ?? 0,
+		rtl: /^[^A-Za-z\u00C0-\u024F\u0590-\u08FF]*[\u0590-\u08FF]/.test(readable.textContent ?? ""),
 		hasImages,
 		plannedImages,
 	};
 }
 
-function frameDocument(html: string, imagesAllowed: boolean): string {
+function frameDocument({ html, rtl }: PreparedBody, imagesAllowed: boolean): string {
 	// No script runs in this document: the sandbox withholds allow-scripts, and the policy says so again.
 	const policy = `default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src ${imagesAllowed ? "data: blob: https:" : "'none'"}`;
 	return `<!DOCTYPE html>
@@ -182,6 +191,9 @@ body {
 /* Each paragraph takes its direction from its own first words, so an English signature under Arabic text, or an
    Arabic line in an English thread, reads the right way. A sender's explicit dir still wins. */
 :where(p, div, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, pre, dd, dt):not([dir]) { unicode-bidi: plaintext; }
+/* ...and lines up with the message around it, so a signature sits on the same side as the paragraphs above it.
+   Zero specificity: any alignment the sender styled wins. */
+:where(p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre, dd, dt):where(:not([dir]), [dir="auto"]):where(:not([align])) { text-align: -webkit-match-parent; text-align: match-parent; }
 [style*="position: fixed"], [style*="position:fixed"], [style*="position: absolute"], [style*="position:absolute"] {
 	position: relative !important;
 }
@@ -212,7 +224,7 @@ h1, h2, h3 { margin: 8px 0 4px; }
 ul, ol { padding-inline-start: 20px; margin: 4px 0; }
 </style>
 </head>
-<body dir="auto"><div id="mail-root">${html}</div></body>
+<body dir="${rtl ? "rtl" : "ltr"}"><div id="mail-root">${html}</div></body>
 </html>`;
 }
 
@@ -272,6 +284,7 @@ export default function EmailIframe({
 	folderId,
 	bodyExternal,
 	inlineAttachments,
+	ownMail = false,
 	onActivate,
 }: EmailIframeProps) {
 	const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -279,7 +292,7 @@ export default function EmailIframe({
 	const [imagesForMessageId, setImagesForMessageId] = useState<string | null>(null);
 	const [previewingId, setPreviewingId] = useState<string | null>(null);
 	const previewing = previewingId === null ? undefined : inlineAttachments?.find((attachment) => attachment.id === previewingId);
-	const imagesAllowed = imagesForMessageId === messageId;
+	const imagesAllowed = ownMail || imagesForMessageId === messageId;
 	const onActivateRef = useRef(onActivate);
 	onActivateRef.current = onActivate;
 
@@ -287,7 +300,7 @@ export default function EmailIframe({
 		() => (typeof document === "undefined" ? null : prepareBody(body, imagesAllowed, inlineAttachments)),
 		[body, imagesAllowed, inlineAttachments],
 	);
-	const srcDoc = useMemo(() => (prepared ? frameDocument(prepared.html, imagesAllowed) : undefined), [prepared, imagesAllowed]);
+	const srcDoc = useMemo(() => (prepared ? frameDocument(prepared, imagesAllowed) : undefined), [prepared, imagesAllowed]);
 	const nothingToShow = prepared !== null && prepared.textLength === 0 && !prepared.hasImages;
 
 	useEffect(() => {
@@ -443,7 +456,7 @@ export default function EmailIframe({
 
 	return (
 		<div className="w-full">
-			{prepared?.hasImages && (
+			{prepared?.hasImages && !ownMail && (
 				<div className="mb-2 flex items-center justify-between gap-3 rounded-md bg-kumo-recessed px-3 py-1.5 text-xs text-kumo-subtle">
 					<span>{imagesAllowed ? "Images are showing for this message." : "Images in this message load when you ask."}</span>
 					<Button
@@ -462,8 +475,8 @@ export default function EmailIframe({
 					key={`${messageId}:${imagesAllowed}`}
 					ref={iframeRef}
 					srcDoc={srcDoc}
-					// In dark mode the white sheet's margin is drawn outside the frame, so the frame keeps that room clear.
-						className={nothingToShow ? "hidden" : "block w-full border-0 [[data-mode=dark]_&]:my-2.5"}
+					// The white sheet's margin is drawn outside the frame, so the frame keeps that room clear.
+					className={nothingToShow ? "hidden" : "my-2.5 block w-full border-0"}
 					style={{ height: `${height}px` }}
 					sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
 					aria-label="Email content"

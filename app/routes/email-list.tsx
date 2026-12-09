@@ -60,7 +60,7 @@ export function loader({ params }: LoaderFunctionArgs) {
 const QUIET_LINES: Record<string, { icon: React.ReactNode; title: string; description: string }> = {
 	[Folders.SENT]: { icon: <PaperPlaneTiltIcon size={20} />, title: "Sent", description: "Mail you send shows up here." },
 	[Folders.DRAFT]: { icon: <FileIcon size={20} />, title: "Drafts", description: "Mail you start and keep for later waits here." },
-	[Folders.OUTBOX]: { icon: <PaperPlaneTiltIcon size={20} />, title: "Outbox", description: "Mail on its way out shows here until it is delivered." },
+	[Folders.OUTBOX]: { icon: <PaperPlaneTiltIcon size={20} />, title: "Outbox", description: "Mail on its way out shows here until it leaves." },
 	[Folders.ARCHIVE]: { icon: <ArchiveIcon size={20} />, title: "Archive", description: "Conversations you archive are kept here." },
 	[Folders.TRASH]: { icon: <TrashIcon size={20} />, title: "Trash", description: "Conversations you delete wait here, ready to restore." },
 	[Folders.SUSPICIOUS]: { icon: <ShieldWarningIcon size={20} />, title: "Suspicious", description: "Mail from senders who may be impersonating another address is kept here." },
@@ -457,10 +457,12 @@ export default function EmailListRoute() {
 					<div role="list" aria-label={`${folderName} conversations`}>
 						{emails.map((email) => {
 							const delivery = deliveryById.get(email.id);
+							const undelivered = !isOutbox && delivery && ["bounced", "failed", "unknown"].includes(delivery.status) ? delivery : null;
 							return (
 								<EmailRow
 									key={email.id}
-									email={email}
+									// A bounced send is nobody's turn: no "Waiting" beside "Couldn't deliver".
+									email={undelivered ? { ...email, ai_label: null } : email}
 									mailboxId={mailboxId}
 									folderId={folder}
 									shared={shared}
@@ -475,10 +477,10 @@ export default function EmailListRoute() {
 										icon: <UsersIcon size={16} />, run: () => setSimilar(email),
 									}] : undefined}
 									trailing={isOutbox && delivery ? <Suspense><OutboundDeliveryActions mailboxId={mailboxId} delivery={delivery} compact /></Suspense> : undefined}
-									note={!isOutbox && delivery && ["bounced", "failed", "unknown"].includes(delivery.status) ? (
+									note={undelivered ? (
 										<span className="flex min-w-0 items-center gap-1.5 text-xs">
-											<span className="shrink-0 rounded-sm bg-kumo-danger/10 px-1.5 py-px text-2xs font-semibold text-kumo-danger">Not delivered</span>
-											<span dir="auto" className="truncate text-kumo-danger">{explainFailedDelivery(delivery).reason}</span>
+											<span className="shrink-0 rounded-sm bg-kumo-danger/10 px-1.5 py-px text-2xs font-semibold text-kumo-danger">Couldn’t deliver</span>
+											<span dir="auto" className="truncate text-kumo-danger">{explainFailedDelivery(undelivered).reason}</span>
 										</span>
 									) : undefined}
 								/>

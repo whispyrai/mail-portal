@@ -60,6 +60,7 @@ import {
   composeDraftSaveKey,
   composeDraftIsDirty,
   composeDraftIsEmpty,
+  composeReplyIsUnwritten,
   composeDraftLifecycle,
   composeDraftTransition,
   planComposeClose,
@@ -179,6 +180,8 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
   const initializationFingerprintRef = useRef<string | null>(null);
   const initializationSequenceRef = useRef(0);
   const bodyUserDirtyRef = useRef(Boolean(recoveryAtMountRef.current));
+  // What a fresh reply opened with; null for a draft or a recovery, which hold the writer's own words.
+  const openedBodyRef = useRef<string | null>(null);
   const recoveryAutosaveNeededRef = useRef(Boolean(recoveryAtMountRef.current));
   const sendIdentityRef = useRef(new LogicalSendIdentity());
   const closeCompletionRef = useRef<(() => void) | null>(null);
@@ -308,6 +311,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
 			: buildInitialComposeFields({
 					composeOptions,
 					mailboxEmail: composeMailboxId,
+					threadMailboxEmail: mailboxId,
 					signature: signatureSnapshotRef.current,
 				});
 	    const initialIdentity = recovery?.identity ?? (composeOptions.draftEmail?.id
@@ -322,6 +326,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
     setBcc(initialFields.bcc);
     setSubject(initialFields.subject);
     setBodyState(initialFields.body);
+    openedBodyRef.current = recovery || composeOptions.draftEmail ? null : initialFields.body;
     bodyUserDirtyRef.current = Boolean(recovery || composeOptions.draftEmail);
     setCanInsertSignature(false);
     setPendingMissingAttachment(null);
@@ -741,9 +746,70 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
     complete?.();
   }, [closeCompose, leftOriginMailbox]);
 
+  const discardAndClose = useCallback(async (quiet = false) => {
+    if (isResolvingClose || !composeMailboxId) return;
+    setIsResolvingClose(true);
+    try {
+      const activeSave = savePromiseRef.current;
+      if (activeSave) await activeSave.catch(() => undefined);
+      const identity = draftIdentityRef.current;
+      if (identity) {
+        await discardDraftMutation
+          .mutateAsync({
+            mailboxId: composeMailboxId,
+            id: identity.id,
+            version: identity.version,
+          })
+          .catch((error: unknown) => {
+            // A draft that is already gone (sent, or discarded in another tab) is what discarding asked for.
+            if (!(error instanceof ApiError && error.status === 404)) throw error;
+            void queryClient.invalidateQueries({ queryKey: ["emails", composeMailboxId] });
+          });
+      }
+      setClosePrompt(null);
+      finishClose();
+      if (!quiet) toastManager.add({ title: identity ? "Draft discarded" : "Changes discarded" });
+    } catch (discardError) {
+      const message =
+        discardError instanceof Error
+          ? discardError.message
+          : "The draft could not be discarded.";
+      setError(message);
+      setClosePrompt({
+        reason:
+          discardError instanceof ApiError && discardError.status === 403
+            ? "access-revoked"
+            : "discard",
+        message:
+          discardError instanceof ApiError && discardError.status === 403
+            ? "Your mailbox access was removed. You can discard only these local changes and close; the server draft will remain unchanged."
+            : message,
+      });
+    } finally {
+      setIsResolvingClose(false);
+    }
+  }, [
+    composeMailboxId,
+    discardDraftMutation,
+    finishClose,
+    isResolvingClose,
+    queryClient,
+    toastManager,
+  ]);
+
+  const replyIsUnwritten = useCallback(() => {
+    const opened = openedBodyRef.current;
+    return (composeOptions.mode === "reply" || composeOptions.mode === "reply-all") && opened !== null &&
+      composeReplyIsUnwritten(snapshotRef.current, opened);
+  }, [composeOptions.mode]);
+
   const requestClose = useCallback(async (onClosed?: () => void) => {
     if (isSending || isResolvingClose) return;
     closeCompletionRef.current = onClosed ?? null;
+    if (replyIsUnwritten()) {
+      void discardAndClose(true);
+      return;
+    }
     const closePlan = planComposeClose({
       isDirty: composeDraftIsDirty(lifecycleRef.current),
       isSaving: lifecycleRef.current.phase === "saving",
@@ -780,6 +846,8 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
       setIsResolvingClose(false);
     }
   }, [
+    discardAndClose,
+    replyIsUnwritten,
     finishClose,
     hasUnpersistedInitialDraft,
     isResolvingClose,
@@ -797,8 +865,13 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
       finishClose();
       return;
     }
+    // An empty reply has nothing to lose: it goes without asking.
+    if (replyIsUnwritten()) {
+      void discardAndClose(true);
+      return;
+    }
     setClosePrompt({ reason: "discard" });
-  }, [finishClose, isResolvingClose, isSending]);
+  }, [discardAndClose, finishClose, isResolvingClose, isSending, replyIsUnwritten]);
 
   const keepEditing = useCallback(() => {
     closeCompletionRef.current = null;
@@ -827,57 +900,6 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
       setIsResolvingClose(false);
     }
   }, [finishClose, isResolvingClose, saveCurrentDraft]);
-
-  const discardAndClose = useCallback(async () => {
-    if (isResolvingClose || !composeMailboxId) return;
-    setIsResolvingClose(true);
-    try {
-      const activeSave = savePromiseRef.current;
-      if (activeSave) await activeSave.catch(() => undefined);
-      const identity = draftIdentityRef.current;
-      if (identity) {
-        await discardDraftMutation
-          .mutateAsync({
-            mailboxId: composeMailboxId,
-            id: identity.id,
-            version: identity.version,
-          })
-          .catch((error: unknown) => {
-            // A draft that is already gone (sent, or discarded in another tab) is what discarding asked for.
-            if (!(error instanceof ApiError && error.status === 404)) throw error;
-            void queryClient.invalidateQueries({ queryKey: ["emails", composeMailboxId] });
-          });
-      }
-      setClosePrompt(null);
-      finishClose();
-      toastManager.add({ title: identity ? "Draft discarded" : "Changes discarded" });
-    } catch (discardError) {
-      const message =
-        discardError instanceof Error
-          ? discardError.message
-          : "The draft could not be discarded.";
-      setError(message);
-      setClosePrompt({
-        reason:
-          discardError instanceof ApiError && discardError.status === 403
-            ? "access-revoked"
-            : "discard",
-        message:
-          discardError instanceof ApiError && discardError.status === 403
-            ? "Your mailbox access was removed. You can discard only these local changes and close; the server draft will remain unchanged."
-            : message,
-      });
-    } finally {
-      setIsResolvingClose(false);
-    }
-  }, [
-    composeMailboxId,
-    discardDraftMutation,
-    finishClose,
-    isResolvingClose,
-    queryClient,
-    toastManager,
-  ]);
 
   const discardLocalAndClose = useCallback(() => {
     setClosePrompt(null);
@@ -1118,6 +1140,8 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
     hasPersistedDraft: Boolean(draftIdentity),
     hasUnconfirmedWork,
     originMailboxId: composeMailboxId,
+    /** Where the conversation being answered lives; From may be another mailbox. */
+    threadMailboxId: mailboxId,
     changeFrom,
     attachments,
     addFiles,

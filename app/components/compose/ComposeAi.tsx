@@ -3,6 +3,7 @@ import { ArrowCounterClockwiseIcon, SparkleIcon } from "@phosphor-icons/react";
 import type { Editor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
+import { escapeHtml } from "~/lib/html-text";
 import { type AiDraft, type AiDraftRequest, type AiRefineAction, isAiHeld, useAiDraft } from "~/queries/ai";
 import { ApiError } from "../../../shared/api-request.ts";
 
@@ -21,7 +22,8 @@ type Selection = { from: number; to: number; text: string };
 /**
  * Draft with AI, inside the composer, in the AI purple. A reply drafts from the conversation in one tap; new mail asks
  * what to say first. With text selected it rewrites only the selection. Any AI change has one Undo, and a paused budget
- * or an ungrounded ask says its own words at the control.
+ * or an ungrounded ask says its own words at the control. A whole draft writes itself into the body as it arrives, with
+ * the body locked until the checked draft replaces it (or the body before it comes back, if drafting fails).
  */
 export default function ComposeAi({
 	mailboxId,
@@ -77,23 +79,32 @@ export default function ComposeAi({
 		if (undo && body !== undo.after) setUndo(null);
 	}, [body, undo]);
 
-	const run = async (input: AiDraftRequest, apply: (html: string, subject?: string) => void) => {
+	const run = async (input: AiDraftRequest, apply: (html: string, subject?: string) => void, streams = false) => {
 		const id = ++requestId.current;
 		const beforeHtml = editor?.getHTML();
+		const before = body;
+		let streamed = false;
+		const onText = (text: string) => {
+			if (id !== requestId.current || !editor || (!streamed && editor.getHTML() !== beforeHtml)) return;
+			if (!streamed) editor.setEditable(false, false);
+			streamed = true;
+			apply(text.split(/\n{2,}/).map((part) => part.trim()).filter(Boolean)
+				.map((part) => `<p>${escapeHtml(part).replace(/\n/g, "<br>")}</p>`).join(""));
+		};
 		setHeld(null);
 		try {
-			const result = await draft.mutateAsync({ mailboxId, request: input });
+			const result = await draft.mutateAsync({ mailboxId, request: input, onText: streams ? onText : undefined });
 			if (id !== requestId.current) return;
 			if (isAiHeld(result)) {
+				if (streamed) setBody(before);
 				setPaused(result.state === "budget_paused");
 				setHeld(result.message);
 				return;
 			}
-			if (editor && editor.getHTML() !== beforeHtml) {
+			if (!streamed && editor && editor.getHTML() !== beforeHtml) {
 				setHeld("Your edits are still here. Draft again to try another version.");
 				return;
 			}
-			const before = body;
 			apply(result.body, result.subject);
 			if (input.kind !== "refine") {
 				previousDraft.current = result.text;
@@ -103,7 +114,10 @@ export default function ComposeAi({
 			window.requestAnimationFrame(() => setUndo({ before, after: editor?.getHTML() ?? result.body }));
 		} catch (error) {
 			if (id !== requestId.current) return;
+			if (streamed) setBody(before);
 			setHeld(error instanceof ApiError && error.status !== 404 ? error.message : "Something went wrong. Please try again.");
+		} finally {
+			if (streamed) editor?.setEditable(true, false);
 		}
 	};
 
@@ -117,7 +131,7 @@ export default function ComposeAi({
 			applyDraft(html);
 			if (subject) setSubject?.(subject);
 			editor?.commands.scrollIntoView();
-		});
+		}, true);
 	};
 
 	const rewrite = (action: AiRefineAction) => {

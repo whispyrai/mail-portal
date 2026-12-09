@@ -142,6 +142,12 @@ export async function composeDraftSaveKey(input: {
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+/** A reply the writer added nothing to: its body still says only what it opened with, and nothing is attached. */
+export function composeReplyIsUnwritten(snapshot: ComposeDraftSnapshot, openedBody: string): boolean {
+	const visible = (html: string) => `${html.replace(/<[^>]*>/g, "").replace(/&nbsp;|&#160;|\s/gi, "")}${html.match(/<img\b/gi)?.length ?? 0}`;
+	return snapshot.attachments.length === 0 && visible(snapshot.body) === visible(openedBody);
+}
+
 export function composeDraftIsEmpty(snapshot: ComposeDraftSnapshot): boolean {
 	const hasVisibleEmbeddedContent =
 		/<(?:img|hr|table|iframe|video|audio|svg)\b/i.test(snapshot.body);

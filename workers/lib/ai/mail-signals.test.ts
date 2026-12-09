@@ -32,3 +32,15 @@ test("an off-domain Blue Badge alert is visible as Suspicious and cannot create 
 	assert.equal(listSenderTrust({ ...mail, folder_id: "suspicious" }), "suspected_phishing");
 	assert.equal(qualifiesForBrief([mail, { ...mail, subject: "Hello" }, { ...mail, subject: "Re: Hello" }]), false);
 });
+
+test("Arabic Meta lookalikes and fake legal notices are suspected phishing", () => {
+	for (const mail of [
+		{ sender: "support147@noreplyfacebook.win", senderName: "Meta for Business", subject: "إشعار من ميتا: يلزم التحقق لمنع الحذف النهائي لصفحتك العامة" },
+		{ sender: "supportmail100@noreplyfacebook.com", senderName: "Meta Business Badge", subject: "تمت إضافة صفحتك رسميًا إلى قائمة الصفحات المؤهلة للحصول على شارة الصفحة الموثقة" },
+		{ sender: "x@unrelated.example", subject: "سجل النظام عدة تقارير عن انتهاكات للمعايير على صفحتك على فيسبوك" },
+		{ sender: "nirbhay@gmail.com", senderName: "عائشة المنصوري", subject: "إشعار قانوني رسمي: استخدام غير مصرح به للملكية الفكرية" },
+		{ sender: "peter@morrisonfoersterlaw.com", senderName: "Kyriakides Georgopoulos Law Firm", subject: "إشعار بخصوص استخدام مواد محمية بحقوق الملكية الفكرية" },
+	]) assert.equal(senderTrust(mail), "suspected_phishing", mail.subject);
+	assert.equal(senderTrust({ sender: "peter@morrisonfoerster.com", senderName: "Morrison Foerster LLP", subject: "Copyright notice" }), null);
+	assert.equal(senderTrust({ sender: "client@gmail.com", senderName: "Sara", subject: "سؤال عن الأسعار" }), null);
+});

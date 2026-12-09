@@ -477,7 +477,7 @@ async function verifyAutomationDryRunReplay(page, viewportName) {
 	await page.route(routePattern, handler);
 	try {
 		await page.goto(`${origin}/settings/rules`, { waitUntil: "networkidle" });
-		await page.getByRole("tablist", { name: "Automation views" }).waitFor();
+		await page.getByRole("tablist", { name: "Rule views" }).waitFor();
 		const ruleRow = page.locator("li").filter({ hasText: ruleName }).first();
 		await ruleRow.getByRole("button", { name: "Edit" }).click();
 		const editor = page.getByLabel(`Edit ${ruleName}`);

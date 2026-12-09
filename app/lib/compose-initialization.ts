@@ -153,9 +153,11 @@ function blankBody(
 export function buildInitialComposeFields(input: {
 	composeOptions: ComposeOptions;
 	mailboxEmail?: string;
+	/** Where the conversation lives, when From is another mailbox. */
+	threadMailboxEmail?: string;
 	signature?: MailboxSignature;
 }): InitialComposeFields {
-	const { composeOptions, mailboxEmail, signature } = input;
+	const { composeOptions, mailboxEmail, threadMailboxEmail, signature } = input;
 	const { draftEmail: draft, originalEmail: original, mode } = composeOptions;
 
 	if (draft) {
@@ -182,6 +184,7 @@ export function buildInitialComposeFields(input: {
 			...replyRecipientFields({
 				original,
 				mailboxAddress: mailboxEmail ?? "",
+				threadMailboxAddress: threadMailboxEmail,
 				all: mode === "reply-all",
 			}),
 			subject: prefixedSubject(original.subject, "Re"),

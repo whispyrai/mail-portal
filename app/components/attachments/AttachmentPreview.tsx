@@ -6,11 +6,14 @@ import {
 	FileIcon,
 	FilePdfIcon,
 	ImageIcon,
+	MagnifyingGlassMinusIcon,
+	MagnifyingGlassPlusIcon,
 	WarningCircleIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { MailboxAttachmentItem } from "../../../shared/mailbox-attachments.ts";
+import { useIsPhone } from "~/components/ui/Sheet";
 import { formatBytes } from "~/lib/utils";
 import { attachmentsApi } from "~/services/attachments-api";
 import { useAttachmentDownload } from "./attachment-download.ts";
@@ -114,17 +117,7 @@ export function AttachmentView({
 	}
 
 	return previewType === "pdf" ? (
-		<iframe
-			key={`${attachment.id}:${attempt}`}
-			src={url}
-			aria-label={attachment.filename}
-			onLoad={(event) => {
-				// A missing file answers with an error page instead of the PDF.
-				const type = event.currentTarget.contentDocument?.contentType;
-				if (type && type !== "application/pdf") setFailed(true);
-			}}
-			className="size-full min-h-0 border-0 bg-kumo-recessed"
-		/>
+		<PdfView key={`${attachment.id}:${attempt}`} url={url} filename={attachment.filename} onFail={() => setFailed(true)} />
 	) : (
 		<ImagePreview key={`${attachment.id}:${attempt}`} url={url} filename={attachment.filename} onFail={() => setFailed(true)} />
 	);
@@ -159,6 +152,42 @@ export function FileDownloadCard({
 			)}
 			<DownloadButton attachment={attachment} download={download} variant={isPdf ? "secondary" : "primary"} />
 		</FileSummary>
+	);
+}
+
+/** Zoom steps a phone offers; the browser's viewer fits the page to the width until one is picked. */
+const PDF_ZOOM = [100, 150, 200, 300];
+
+function PdfView({ url, filename, onFail }: { url: string; filename: string; onFail: () => void }) {
+	const phone = useIsPhone();
+	// On a phone the viewer fits a whole page into 390 px and hides its own zoom, so the preview carries one.
+	const [zoom, setZoom] = useState<number | null>(null);
+	const step = zoom === null ? -1 : PDF_ZOOM.indexOf(zoom);
+	return (
+		<div className="relative size-full min-h-0">
+			<iframe
+				key={zoom ?? "fit"}
+				src={zoom ? `${url}#zoom=${zoom}` : url}
+				aria-label={filename}
+				onLoad={(event) => {
+					// A missing file answers with an error page instead of the PDF.
+					const type = event.currentTarget.contentDocument?.contentType;
+					if (type && type !== "application/pdf") onFail();
+				}}
+				className="size-full min-h-0 border-0 bg-kumo-recessed"
+			/>
+			{phone && (
+				<div className="absolute inset-x-0 bottom-0 flex justify-center pb-safe">
+					<div className="mb-3 flex items-center gap-1 rounded-full border border-kumo-line bg-kumo-base p-1 shadow-md">
+						<Button variant="ghost" size="sm" shape="circle" aria-label="Zoom out" icon={<MagnifyingGlassMinusIcon size={18} />}
+							disabled={zoom === null} onClick={() => setZoom(step > 0 ? PDF_ZOOM[step - 1]! : null)} />
+						<span className="min-w-12 text-center text-sm tabular-nums text-kumo-strong" aria-live="polite">{zoom ? `${zoom}%` : "Fit"}</span>
+						<Button variant="ghost" size="sm" shape="circle" aria-label="Zoom in" icon={<MagnifyingGlassPlusIcon size={18} />}
+							disabled={step === PDF_ZOOM.length - 1} onClick={() => setZoom(PDF_ZOOM[step + 1]!)} />
+					</div>
+				</div>
+			)}
+		</div>
 	);
 }
 

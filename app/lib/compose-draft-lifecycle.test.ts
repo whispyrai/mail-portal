@@ -5,6 +5,7 @@ import {
 	composeDraftLifecycle,
 	composeDraftSaveKey,
 	composeDraftIsEmpty,
+	composeReplyIsUnwritten,
 	composeDraftTransition,
 	planComposeClose,
 	shouldCaptureProgrammaticComposeChange,
@@ -303,4 +304,13 @@ test("close policy preserves dirty drafts and closes clean surfaces immediately"
 		}),
 		"save-then-close",
 	);
+});
+
+test("a reply with nothing added is unwritten, whatever it opened with", () => {
+	const reply = { to: "sara@example.com", cc: "", bcc: "", subject: "Re: Pricing", attachments: [] };
+	const opened = "<p></p><p>Rawan</p>";
+	assert.equal(composeReplyIsUnwritten({ ...reply, body: "<p><br></p><p>Rawan</p>" }, opened), true);
+	assert.equal(composeReplyIsUnwritten({ ...reply, body: "<p>Thanks</p><p>Rawan</p>" }, opened), false);
+	assert.equal(composeReplyIsUnwritten({ ...reply, body: '<p><img src="cid:a"></p><p>Rawan</p>' }, opened), false);
+	assert.equal(composeReplyIsUnwritten({ ...reply, body: opened, attachments: [{ filename: "a.pdf" }] as never }, opened), false);
 });

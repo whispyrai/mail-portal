@@ -30,6 +30,8 @@ export type PendingSend = {
 export type ThreadAction = {
 	emailId: string;
 	action: "reply" | "reply-all" | "forward";
+	/** The reply starts with an AI draft of this kind. */
+	aiDraft?: ComposeOptions["aiDraft"];
 };
 
 export interface ComposeOptions {

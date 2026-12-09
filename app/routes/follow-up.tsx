@@ -31,7 +31,7 @@ export default function FollowUp() {
 	const cache = useQueryClient();
 	const toast = useKumoToastManager();
 	const conversation = useListConversation();
-	const startCompose = useUIStore((state) => state.startCompose);
+	const requestThreadAction = useUIStore((state) => state.requestThreadAction);
 	const dismiss = useMutation({
 		mutationFn: ({ mailboxId, conversation_id }: Row) => mailApi.dismissFollowUp(mailboxId, conversation_id),
 		onSuccess: (_, row) => cache.setQueryData<InfiniteData<Page>>(key, (previous) => previous && ({
@@ -55,8 +55,9 @@ export default function FollowUp() {
 					correspondent={{ address: recipient.address, name: row.follow_up_name || recipient.name }}
 					note={company && <span dir="auto" className="truncate text-xs text-kumo-subtle">{company}</span>}
 					action={<Button variant="ghost" size="sm" className="shrink-0 text-ai" aria-label="Draft follow-up" icon={<SparkleIcon size={15} />} onClick={() => {
+						// The conversation opens and its reply starts there, under the thread, once it has loaded.
 						conversation.open(row.mailboxId, row.folder_id, row.id);
-						startCompose({ mode: "reply", originalEmail: email, aiDraft: "follow-up" });
+						requestThreadAction({ emailId: row.id, action: "reply", aiDraft: "follow-up" });
 					}}><span className="hidden sm:inline">Draft follow-up</span></Button>}
 					menuExtra={[{ key: "dismiss", label: "Dismiss", icon: <XIcon size={16} />, run: () => { if (!dismiss.isPending) dismiss.mutate(row); } }]} />;
 			})}</div>}

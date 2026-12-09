@@ -27,7 +27,7 @@ import { useConfirm } from "~/components/ui/Confirm";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { useNotice } from "~/components/ui/notice";
-import { useUIStore } from "~/hooks/useUIStore";
+import { useUIStore, type ThreadAction } from "~/hooks/useUIStore";
 import { evaluateStoredDraftAttachments } from "~/lib/compose-attachment-policy";
 import { LogicalSendIdentity } from "~/lib/compose-send-identity";
 import { composeSurface, INLINE_COMPOSE_HOST_ID } from "~/lib/compose-surface";
@@ -161,10 +161,10 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	// A draft names what it answers by id, or by Message-ID once it came back from a canceled send.
 	const answeredBy = (draft: Email) => allMessages.find((message) => message.id === draft.in_reply_to || message.message_id === draft.in_reply_to);
 	// A reply already started here is picked up again, never a second one beside it.
-	const replyTo = (message: Email, mode: "reply" | "reply-all") => {
+	const replyTo = (message: Email, mode: "reply" | "reply-all", aiDraft?: ThreadAction["aiDraft"]) => {
 		if (answersThisConversation) return;
 		const draft = [...allMessages].reverse().find((candidate) => draftMessageIds.has(candidate.id) && candidate.in_reply_to);
-		if (!draft) startCompose({ mode, originalEmail: message });
+		if (!draft) startCompose({ mode, originalEmail: message, aiDraft });
 		else startCompose({ mode, originalEmail: answeredBy(draft) ?? message, draftEmail: draft });
 	};
 
@@ -172,10 +172,10 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	useEffect(() => {
 		if (!pendingThreadAction || pendingThreadAction.emailId !== emailId) return;
 		if (!email || !latestMessage || (email.thread_id && !threadRepliesFetched)) return;
-		const { action } = pendingThreadAction;
+		const { action, aiDraft } = pendingThreadAction;
 		if (action !== "forward") {
 			clearThreadAction();
-			replyTo(latestMessage, action);
+			replyTo(latestMessage, action, aiDraft);
 			return;
 		}
 		const complete = withCompleteBody(latestMessage);

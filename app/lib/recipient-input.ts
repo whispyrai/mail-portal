@@ -131,12 +131,13 @@ export interface ReplySource {
 export function replyRecipientFields(input: {
 	original: ReplySource;
 	mailboxAddress: string;
+	/** The mailbox the conversation lives in, when the reply goes out from another one: its mail is ours too. */
+	threadMailboxAddress?: string;
 	all: boolean;
 }): { to: string; cc: string } {
 	const { original, all } = input;
-	const self = normalizedAddress(input.mailboxAddress);
-	const isSelf = (address: string) =>
-		self !== "" && normalizedAddress(address) === self;
+	const selves = [input.mailboxAddress, input.threadMailboxAddress ?? ""].map(normalizedAddress).filter(Boolean);
+	const isSelf = (address: string) => selves.includes(normalizedAddress(address));
 	const originalTo = parseRecipientText(original.recipient ?? "");
 	const originalCc = parseRecipientText(original.cc ?? "");
 	const replyTo = storedHeaderValues(original.raw_headers, "reply-to")

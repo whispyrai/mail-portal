@@ -149,6 +149,7 @@ type DraftScope = { id: string; actor: string; owner: string | null; shared: boo
 
 async function prepareDraft(
 	env: Env, scope: DraftScope, request: z.output<typeof draftSchema>, sessionVersion: number | undefined,
+	live?: { onText(body: string): void; defer(work: Promise<unknown>): void },
 ) {
 	const { id, actor, owner, shared, stub } = scope;
 	const threadId = "conversationId" in request ? request.conversationId : undefined;
@@ -163,7 +164,7 @@ async function prepareDraft(
 		env.BUCKET.get(`mailboxes/${id}.json`).then((object) => object?.json<{ signature?: unknown; fromName?: string }>()),
 	]);
 	const signature = normalizeEffectiveSignature(settings?.signature);
-	const voice = history && owner ? await learnVoice(env, id, owner, history, company) : null;
+	const voice = history && owner ? await learnVoice(env, id, owner, history, company, undefined, live?.defer) : null;
 	const sourced = history?.samples.map((sample) => ({ ...sample, body: mailWritingText(sample.body) }))
 		.filter(({ body }) => body.length >= 15) ?? [];
 	const extracted = owner && !signature.text ? extractSentSignature(sourced, id) : "";
@@ -172,7 +173,7 @@ async function prepareDraft(
 	return makeDraft(env, { request, mailboxId: id, actorUserId: actor, shared, company, senderName,
 		voice: voice?.card ?? null, voiceSource: !voice?.edited && sourced.length ? "sent" : voice?.source,
 		examples: voice?.examples.length ? voice.examples : !voice?.edited ? sourced : [],
-		signature: signature.enabled ? signature.text : extracted, thread, threadMailboxId });
+		signature: signature.enabled ? signature.text : extracted, thread, threadMailboxId, onText: live?.onText });
 }
 
 /** Cache the highest candidates on the first Follow Up visit each week. No compose or send state is created. */
@@ -203,10 +204,29 @@ export async function prewarmFollowUpDrafts(env: Env, session: SessionClaims, ro
 	}));
 }
 
+/** Newline-delimited JSON: the body as it is written ({delta} or, after a restart, {text}), then one final line, the ready draft, a held state or {error, status}. */
 mailboxRoutes.post("/draft", async (c) => {
 	const request = await jsonInput(c, draftSchema);
-	const result = await aiDeadline(mailbox(c, (scope) => prepareDraft(c.env, scope, request, c.var.session?.sessionVersion)), 15_000);
-	return c.json({ state: "ready", ...result, body: textToHtml(result.text) });
+	const encoder = new TextEncoder();
+	return new Response(new ReadableStream<Uint8Array>({
+		async start(stream) {
+			const send = (line: object) => stream.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
+			let shown = "";
+			const onText = (text: string) => {
+				send(text.startsWith(shown) ? { delta: text.slice(shown.length) } : { text });
+				shown = text;
+			};
+			try {
+				const result = await aiDeadline(mailbox(c, (scope) => prepareDraft(c.env, scope, request, c.var.session?.sessionVersion,
+					{ onText, defer: (work) => c.executionCtx.waitUntil(work) })), 15_000);
+				send({ state: "ready", ...result, body: textToHtml(result.text) });
+			} catch (error) {
+				const answer = errors(error as Error, c);
+				send({ ...await answer.json(), status: answer.status });
+			}
+			stream.close();
+		},
+	}), { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
 });
 
 mailboxRoutes.get("/voice", async (c) => {

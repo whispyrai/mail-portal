@@ -204,6 +204,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     hasPersistedDraft,
     hasUnconfirmedWork,
     originMailboxId,
+    threadMailboxId,
     changeFrom,
     attachments,
     addFiles,
@@ -250,6 +251,11 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   useEffect(() => {
     if (bcc.trim()) setOpenedBcc(true);
   }, [bcc]);
+  // Opening the recipients grows the composer upward; the message being written stays in sight above Send.
+  const editorAreaRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isInline && editingRecipients) editorAreaRef.current?.scrollIntoView({ block: "nearest" });
+  }, [editingRecipients, isInline]);
   const showCc = openedCc || Boolean(cc.trim());
   const showBcc = openedBcc || Boolean(bcc.trim());
   const showRecipientFields =
@@ -282,8 +288,8 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     if (composeOptions.mode !== "reply" || !original || !originMailboxId) {
       return null;
     }
-    const reply = replyRecipientFields({ original, mailboxAddress: originMailboxId, all: false });
-    const everyone = replyRecipientFields({ original, mailboxAddress: originMailboxId, all: true });
+    const reply = replyRecipientFields({ original, mailboxAddress: originMailboxId, threadMailboxAddress: threadMailboxId, all: false });
+    const everyone = replyRecipientFields({ original, mailboxAddress: originMailboxId, threadMailboxAddress: threadMailboxId, all: true });
     const replyAddresses = new Set(parseRecipientText(reply.to).map(normalizedAddress));
     const others = [
       ...parseRecipientText(everyone.to),
@@ -292,7 +298,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     const present = new Set(parseRecipientText(`${to}, ${cc}, ${bcc}`).map(normalizedAddress));
     const missing = others.filter((address) => !present.has(normalizedAddress(address)));
     return missing.length > 0 ? { everyone, missing } : null;
-  }, [bcc, cc, composeOptions.mode, original, originMailboxId, to]);
+  }, [bcc, cc, composeOptions.mode, original, originMailboxId, threadMailboxId, to]);
   const addEveryoneOnThread = () => {
     if (!replyAllOffer) return;
     const nextTo = mergeRecipients(parseRecipientText(to), parseRecipientText(replyAllOffer.everyone.to));
@@ -454,10 +460,11 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     }
     if ((composeOptions.mode === "reply" || composeOptions.mode === "reply-all") && conversationId) {
       const kind = composeOptions.aiDraft ?? "reply";
-      return (): AiDraftRequest => ({ kind, conversationId });
+      // Drafted as the chosen From, from the conversation where it lives.
+      return (): AiDraftRequest => ({ kind, conversationId, threadMailboxId, messageId: original?.id });
     }
     return null;
-  }, [composeOptions.aiDraft, composeOptions.mode, conversationId, to]);
+  }, [composeOptions.aiDraft, composeOptions.mode, conversationId, original?.id, threadMailboxId, to]);
 
   const recipientField = (field: "to" | "cc" | "bcc", end?: ReactNode) => (
     <RecipientCombobox
@@ -591,7 +598,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
               />
             )}
 
-            <div className={isInline ? "min-w-0" : "flex min-h-[200px] flex-1 flex-col"}>
+            <div ref={editorAreaRef} className={isInline ? "min-w-0 scroll-mb-40" : "flex min-h-[200px] flex-1 flex-col"}>
               <RichTextEditor
                 value={body}
                 autoFocus={focusesBody}
@@ -635,7 +642,11 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                     editor={editor}
                     body={body}
                     setBody={handleBodyChange}
-                    applyDraft={applyAiBody}
+                    applyDraft={(html) => {
+                      applyAiBody(html);
+                      // The draft lands in full view, above Send.
+                      window.requestAnimationFrame(() => editorAreaRef.current?.scrollIntoView({ block: "nearest" }));
+                    }}
                     setSubject={isInline ? undefined : setSubject}
                     autoStart={Boolean(composeOptions.aiDraft)}
                   />

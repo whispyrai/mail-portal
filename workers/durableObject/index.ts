@@ -1224,6 +1224,20 @@ export class MailboxDO extends DurableObject<Env> {
     return readOwnSentWriting(this.ctx.storage.sql, userId);
   }
 
+  /** What these people did in this mailbox, newest first. Only the action and when: no message metadata. */
+  async listAdminMailboxActivity(actorIds: string[], before: string | null, limit: number) {
+    if (!actorIds.length) return [];
+    return [
+      ...this.ctx.storage.sql.exec<{ id: string; actor_id: string; action: string; occurred_at: string }>(
+        `SELECT id, actor_id, action, occurred_at FROM activity_events
+         WHERE actor_kind = 'user' AND actor_id IN (${actorIds.map(() => "?").join(", ")})
+           AND (? IS NULL OR occurred_at < ?)
+         ORDER BY occurred_at DESC, id DESC LIMIT ?`,
+        ...actorIds, before, before, Math.min(Math.max(limit, 1), 200),
+      ),
+    ];
+  }
+
   async getEmail(id: string) {
     await this.#selfHealSnoozes();
     await this.#selfHealCleanupAlarm();

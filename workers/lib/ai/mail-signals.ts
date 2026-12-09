@@ -16,7 +16,18 @@ const MACHINE_SUBJECT = /^(?:automatic reply\b|auto(?:matic)?[- ]?response\b|out
 const APP_REMINDER = /^don['’]t forget\b/i;
 
 function metaDomain(domain: string) {
-	return /(?:^|\.)(?:facebookmail\.com|facebook\.com|meta\.com|whatsapp\.com|whatsapp\.net)$/.test(domain);
+	return /(?:^|\.)(?:facebookmail\.com|facebook\.com|meta\.com|metamail\.com|whatsapp\.com|whatsapp\.net)$/.test(domain);
+}
+
+const FREE_MAIL = /^(?:gmail|googlemail|outlook|hotmail|live|yahoo|icloud|proton(?:mail)?)\.(?:com|me)$/;
+const LEGAL_NOTICE = /(?:الملكية الفكرية|حقوق (?:النشر|الطبع)|إشعار قانوني|\bcopyright\b|intellectual property|\bdmca\b|trademark infringement)/iu;
+const ACCOUNT_ALERT = /(?:التحقق من أمان الحساب|رفع القيود عن صفحة الإعلانات|توثيق.{0,40}صفحتك|account (?:security|suspension|restriction)|page (?:will be )?(?:deleted|unpublished|restricted))/iu;
+
+// A legal or account notice from free mail, or signed as a firm the sending domain does not belong to.
+function impersonatesNotice(mail: SignalMail, domain: string) {
+	if (FREE_MAIL.test(domain)) return LEGAL_NOTICE.test(mail.subject) || ACCOUNT_ALERT.test(mail.subject);
+	const firm = /^([a-z]{4,})\b.*\b(?:law|legal|llp|attorneys?|solicitors?)\b/i.exec(mail.senderName?.trim() ?? "")?.[1]?.toLowerCase();
+	return !!firm && LEGAL_NOTICE.test(mail.subject) && !domain.includes(firm);
 }
 
 export function senderTrust(mail: SignalMail): "verified_meta" | "suspected_phishing" | null {
@@ -25,11 +36,13 @@ export function senderTrust(mail: SignalMail): "verified_meta" | "suspected_phis
 	const isMetaDomain = metaDomain;
 	const subject = mail.subject;
 	const claimsMeta = isMetaDomain(domain)
-		|| /^(?:meta|facebook|whatsapp)(?:\s+(?:business|support|security|team|notification)s?)*$/i.test(mail.senderName?.trim() ?? "")
+		|| /^(?:meta|facebook|whatsapp)\b/i.test(mail.senderName?.trim() ?? "")
+		|| /(?:facebook|whatsapp|^meta[-.])/i.test(domain)
+		|| /(?:ميتا|فيسبوك|فيس بوك|واتساب).{0,80}(?:صفحت|حساب|شارة|التحقق|انتهاك|الحذف)|(?:صفحت|حساب|شارة|التحقق|انتهاك|الحذف).{0,80}(?:ميتا|فيسبوك|فيس بوك|واتساب)|شارة (?:التحقق|الصفحة الموثقة)|العلامة الزرقاء/u.test(subject)
 		|| /^(?:facebook|meta|whatsapp) (?:business )?notification\s*:/i.test(subject)
 		|| /\b(?:activate|protect|claim|verify)\b.{0,90}\b(?:meta verified|blue badge|facebook (?:page|business)|whatsapp business)\b/i.test(subject)
 		|| /^(?:your (?:meta|facebook|whatsapp)\b.+(?:disabled|restricted|verification|policy)|review update for your (?:meta|facebook|whatsapp)\b|(?:meta|facebook|whatsapp)(?:['’]s)?\b.{0,60}\b(?:policy violation|blue badge|account restriction)|(?:automated confirmation|action required)\b.{0,60}\b(?:meta|facebook|whatsapp)\b)/i.test(subject);
-	if (!claimsMeta) return null;
+	if (!claimsMeta) return impersonatesNotice(mail, domain) ? "suspected_phishing" : null;
 	if (!isMetaDomain(domain)) return "suspected_phishing";
 	const headers = readMessageHeaders(mail.rawHeaders);
 	const ingress = headers.findIndex(({ key }) => key.toLowerCase() === "received");
@@ -47,7 +60,7 @@ export function senderTrust(mail: SignalMail): "verified_meta" | "suspected_phis
 	const spf = passed("spf", "smtp\\.mailfrom") || perimeter.some(({ key, value }) =>
 		key.toLowerCase() === "received-spf" && /^pass \(mx\.cloudflare\.net:/i.test(value)
 			&& aligned(/domain of [^@\s]*@([\w.-]+)/i.exec(value)?.[1]?.toLowerCase()));
-	return passed("dkim", "header\\.d") && passed("dmarc", "header\\.from", true) && spf
+	return passed("dkim", "header\\.[di]") && passed("dmarc", "header\\.from", true) && spf
 		? "verified_meta" : "suspected_phishing";
 }
 

@@ -26,6 +26,7 @@ import {
 	type User,
 } from "../lib/users.ts";
 import type { Env } from "../types.ts";
+import { getMailboxStub } from "../lib/email-helpers.ts";
 import { adminId } from "./admin-alerts.ts";
 
 export type TeamContext = { Bindings: Env; Variables: { session?: SessionClaims } };
@@ -170,16 +171,58 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 	return app;
 }
 
+/** Mailbox actions worth showing an admin, in plain words. Autosaves, retries and cleanup stay out. */
+const MAILBOX_ACTIONS: Record<string, string> = {
+	outbound_provider_accepted: "Sent mail",
+	outbound_cancelled_recovered_as_draft: "Cancelled a send",
+	draft_created: "Started a draft",
+	draft_discarded: "Discarded a draft",
+	batch_archive: "Archived mail",
+	batch_trash: "Moved mail to Trash",
+	batch_mark_read: "Marked mail read",
+	batch_mark_unread: "Marked mail unread",
+	conversation_archived: "Archived a conversation",
+	conversation_trashed: "Moved a conversation to Trash",
+	conversation_read_state_changed: "Changed read state",
+	thread_marked_read: "Marked mail read",
+	email_trashed: "Moved mail to Trash",
+	email_restored: "Restored mail from Trash",
+	email_moved: "Moved mail",
+	email_updated: "Changed mail",
+	email_snoozed: "Set mail for Later",
+	label_applied: "Labelled mail",
+	label_removed: "Removed a label",
+	folder_created: "Created a folder",
+	folder_deleted: "Deleted a folder",
+};
+
 async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
-	const { results } = await env.DB.prepare(
-		`SELECT audit.id, actor.email AS actorEmail, teammate.mailbox_address AS mailbox, audit.created_at AS timestamp
-		 FROM credential_recovery_audit audit
-		 JOIN users actor ON actor.id = audit.actor_user_id
-		 JOIN users teammate ON teammate.id = audit.user_id
-		 WHERE audit.event_type = 'account_deactivated' AND audit.actor_user_id <> audit.user_id
-		 ORDER BY audit.created_at DESC, audit.id DESC LIMIT 100`,
-	).all<Omit<TeamActivity, "action" | "at"> & { timestamp: number }>();
-	return results.map(({ timestamp, ...entry }) => ({ ...entry, action: "Deactivated teammate", at: new Date(timestamp).toISOString() }));
+	const [{ results: deactivations }, { results: admins }, { results: mailboxes }] = await Promise.all([
+		env.DB.prepare(
+			`SELECT audit.id, actor.email AS actorEmail, teammate.mailbox_address AS mailbox, audit.created_at AS timestamp
+			 FROM credential_recovery_audit audit
+			 JOIN users actor ON actor.id = audit.actor_user_id
+			 JOIN users teammate ON teammate.id = audit.user_id
+			 WHERE audit.event_type = 'account_deactivated' AND audit.actor_user_id <> audit.user_id
+			 ORDER BY audit.created_at DESC, audit.id DESC LIMIT 100`,
+		).all<Omit<TeamActivity, "action" | "at"> & { timestamp: number }>(),
+		env.DB.prepare("SELECT id, email FROM users WHERE role = 'ADMIN'").all<{ id: string; email: string }>(),
+		env.DB.prepare("SELECT id, address, owner_user_id FROM mailboxes WHERE type = 'PERSONAL'")
+			.all<{ id: string; address: string; owner_user_id: string }>(),
+	]);
+	const adminEmail = new Map(admins.map(({ id, email }) => [id, email]));
+	// An admin acting in a teammate's personal mailbox, recorded as that admin.
+	const inMailboxes = await Promise.all(mailboxes.map(async ({ id, address, owner_user_id }) => {
+		const actors = admins.map((admin) => admin.id).filter((admin) => admin !== owner_user_id);
+		const events = await getMailboxStub(env, id).listAdminMailboxActivity(actors, null, 100);
+		return events.flatMap((event) => MAILBOX_ACTIONS[event.action] ? [{
+			id: event.id, action: MAILBOX_ACTIONS[event.action]!, actorEmail: adminEmail.get(event.actor_id)!, mailbox: address, at: event.occurred_at,
+		}] : []);
+	}));
+	return [
+		...deactivations.map(({ timestamp, ...entry }) => ({ ...entry, action: "Deactivated teammate", at: new Date(timestamp).toISOString() })),
+		...inMailboxes.flat(),
+	].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)).slice(0, 100);
 }
 
 export const teamRoutes = createTeamRoutes();

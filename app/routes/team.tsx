@@ -263,7 +263,7 @@ function Activity() {
 	if (activity.isError) return <ErrorState title="Activity Could Not Load" onRetry={() => void activity.refetch()} />;
 	if (!activity.data) return <SkeletonRows count={4} />;
 	const { entries } = activity.data;
-	if (!entries.length) return <EmptyState title="Team Activity" description="Teammate deactivations appear here with the admin who made the change." icon={<ClockCounterClockwiseIcon size={20} />} />;
+	if (!entries.length) return <EmptyState title="Team Activity" description="What an admin does in a teammate's mailbox, and every deactivation, shows here with the admin who did it." icon={<ClockCounterClockwiseIcon size={20} />} />;
 	return <RecordTable label="Team activity" rows={entries} rowKey={(row) => row.id} columns={[
 		{ label: "Action", render: (row) => row.action },
 		{ label: "Admin", render: (row) => <bdi dir="ltr">{row.actorEmail}</bdi> },

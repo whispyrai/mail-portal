@@ -74,6 +74,9 @@ export default function RichTextEditor({
 	fileTransfersDisabledRef.current = fileTransfersDisabled;
 	const editorRef = useRef<Editor | null>(null);
 	const initialValueRef = useRef(value);
+	// The last body this editor reported. When it comes back as `value` it is an echo, not a change from outside:
+	// the writer may already have typed past it, and putting it back would move their cursor.
+	const emittedRef = useRef(value);
 	const imageInputRef = useRef<HTMLInputElement>(null);
 	const toolbarRef = useRef<HTMLDivElement>(null);
 	const previewRegistryRef = useRef<InlineImagePreviewRegistry | null>(null);
@@ -151,7 +154,8 @@ export default function RichTextEditor({
 			},
 		},
 		onUpdate: ({ editor }) => {
-			onChange(editor.getHTML());
+			emittedRef.current = editor.getHTML();
+			onChange(emittedRef.current);
 		},
 	});
 	editorRef.current = editor;
@@ -168,7 +172,8 @@ export default function RichTextEditor({
 	useEffect(() => {
 		if (!editor || editor.isDestroyed) return;
 		const shouldRestoreEditorFocus = value !== initialValueRef.current;
-		if (value !== editor.getHTML()) {
+		if (value !== emittedRef.current && value !== editor.getHTML()) {
+			emittedRef.current = value;
 			editor.commands.setContent(value, { emitUpdate: false });
 			if (!shouldRestoreEditorFocus) return;
 			// External updates, such as AI drafting, should return focus above quoted text.

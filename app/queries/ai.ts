@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest, mailboxPath } from "../../shared/api-request.ts";
+import { ApiError, apiRequest, mailboxPath } from "../../shared/api-request.ts";
 
 /** The AI answers a paused budget or an ungrounded ask as HTTP 200 with its own words for the control it disables. */
 export type AiHeld = { state: "budget_paused" | "unsupported"; message: string };
@@ -26,7 +26,31 @@ export const aiApi = {
 		apiRequest<{ trust: SenderTrust }>("GET", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/trust`),
 	reportPhishing: (mailboxId: string, messageId: string) =>
 		apiRequest<{ state: "reported"; previousFolderId: string | null }>("POST", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/report-phishing`),
-	draft: (mailboxId: string, input: AiDraftRequest) => apiRequest<AiDraft | AiHeld>("POST", `${aiPath(mailboxId)}/draft`, input),
+	/** The body arrives as it is written (onText gets the text so far), then the checked draft that is kept. */
+	async draft(mailboxId: string, input: AiDraftRequest, onText?: (text: string) => void): Promise<AiDraft | AiHeld> {
+		const response = await fetch(`${aiPath(mailboxId)}/draft`, {
+			method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
+		});
+		if (!response.ok || !response.body) {
+			const failure = (await response.json().catch(() => null)) as { error?: string; code?: string } | null;
+			throw new ApiError(response.status, failure?.error ?? response.statusText, failure?.code);
+		}
+		const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+		let text = "";
+		let pending = "";
+		for (let part = await reader.read(); !part.done; part = await reader.read()) {
+			const lines = (pending + part.value).split("\n");
+			pending = lines.pop() ?? "";
+			for (const line of lines) {
+				const event = JSON.parse(line) as AiDraft | AiHeld | { state?: undefined; delta?: string; text?: string; error?: string; status: number };
+				if (event.state) return event;
+				if (event.error) throw new ApiError(event.status, event.error);
+				text = event.text ?? text + event.delta;
+				onText?.(text);
+			}
+		}
+		throw new ApiError(502, "AI is temporarily unavailable");
+	},
 	brief: (mailboxId: string, conversationId: string) =>
 		apiRequest<AiBrief>("GET", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief`),
 	correctBrief: (mailboxId: string, conversationId: string, correction: string) =>
@@ -76,6 +100,7 @@ export function useTranslation(mailboxId: string | undefined, messageId: string,
 
 export function useAiDraft() {
 	return useMutation({
-		mutationFn: ({ mailboxId, request }: { mailboxId: string; request: AiDraftRequest }) => aiApi.draft(mailboxId, request),
+		mutationFn: ({ mailboxId, request, onText }: { mailboxId: string; request: AiDraftRequest; onText?: (text: string) => void }) =>
+			aiApi.draft(mailboxId, request, onText),
 	});
 }

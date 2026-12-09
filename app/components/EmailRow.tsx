@@ -176,7 +176,8 @@ export default function EmailRow({
 				)}
 				<Initials name={primaryName} className={unread ? "bg-kumo-brand/15 text-kumo-brand" : undefined} />
 				<div className="grid min-w-0 flex-1 gap-0.5">
-					<span className="flex w-full min-w-0 items-center gap-1.5">
+					{/* The name line opens the conversation too; only the name itself (its card) and other controls keep their own click. */}
+					<span className="flex w-full min-w-0 items-center gap-1.5" onClick={(event) => { if (!(event.target as Element).closest("button, a")) onOpen(); }}>
 						{email.sender_trust === "suspected_phishing" && (
 							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-danger-tint px-1.5 py-px text-2xs font-medium text-kumo-danger"><ShieldWarningIcon size={12} />Suspected phishing</span>
 						)}
@@ -184,7 +185,7 @@ export default function EmailRow({
 							<span className="shrink-0 rounded-sm bg-ai/10 px-1.5 py-px text-2xs font-semibold text-ai">{AI_LABEL[email.ai_label]}</span>
 						)}
 						{sentTo && !correspondent && <span className="shrink-0 text-sm text-kumo-subtle">To</span>}
-						{senderAddress
+						{senderAddress && folderId !== Folders.OUTBOX
 							? <PersonChip name={primaryName} displayName={nameParts} address={senderAddress} mailboxId={mailboxId} withInitials={false} className={`text-sm ${unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} />
 							: <span dir="auto" className="truncate text-sm text-kumo-strong">{highlight(sender.text)}</span>}
 						{count > 1 && <span aria-label={`${count} messages`} className="shrink-0 text-xs text-kumo-subtle">{count}</span>}

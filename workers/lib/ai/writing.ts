@@ -105,7 +105,7 @@ export async function writeBriefCorrection(env: Env, mailbox: string, correction
 
 export async function learnVoice(
 	env: Env, mailboxId: string, actorUserId: string, history: SentWritingHistory, company: CompanyNotes,
-	coverage?: VoiceCoverage,
+	coverage?: VoiceCoverage, defer?: (learning: Promise<unknown>) => void,
 ): Promise<{ card: VoiceCard; edited: boolean; source: "settings" | "sent"; examples: SentWriting[] }> {
 	const key = voiceKey(mailboxId, actorUserId);
 	const stored = await env.BUCKET.get(key);
@@ -124,6 +124,10 @@ export async function learnVoice(
 	const learned = (entry: StoredVoice | null) => entry?.qualified && !entry.edited
 		? { card: entry.card, edited: false, source: "sent" as const, examples: samples } : fromSettings;
 	if (prior?.qualified && history.total < prior.atSendCount + 25) return learned(prior);
+	if (defer) {
+		defer(learnVoice(env, mailboxId, actorUserId, history, company, coverage));
+		return prior?.qualified ? learned(prior) : { ...fromSettings, source: "sent", examples: samples };
+	}
 	const sample = samples.map(({ body }) => body.length > 460 ? `${body.slice(0, 325)}\n[…]\n${body.slice(-125)}` : body);
 	const card = await runTextModel(env, { feature: "writing_voice", mailboxId, actorUserId }, {
 		maxTokens: 330,

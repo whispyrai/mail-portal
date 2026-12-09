@@ -27,6 +27,8 @@ type DraftInput = {
 	request: DraftRequest; mailboxId: string; actorUserId: string; shared: boolean;
 	company: CompanyNotes; voice: VoiceCard | null; voiceSource?: "settings" | "sent"; examples: SentWriting[];
 	signature: string; thread: MailEvidence[]; model?: string; threadMailboxId?: string; senderName?: string;
+	/** Receives the draft body as it is written; what is finally kept is the returned text. */
+	onText?(body: string): void;
 };
 const draftOutput = z.object({
 	subject: z.string().trim().max(300).nullish(), body: z.string().trim().min(1).max(3600),
@@ -119,7 +121,6 @@ const NO_REPLY_SUBJECT = /^(?:(?:please |let['’]s )?(?:verify|confirm) (?:your
 const CODE_MAIL = /\b(?:verification|login|sign[ -]?in|security|one[ -]time) code\s*(?:is\s+|:\s*)\d{4,8}\b/i;
 const CODE_INSTRUCTIONS = /\b(?:this code expires|use this code to|if you (?:did not|didn't) request)\b/i;
 const WHISPYR_NOTICE = /^(?:you have been invited!|(?:missed )?reminder:|a quick reminder for your meeting\b|whispyr ai (?:set|moved) (?:a|your) reminder\b|new leads? (?:assigned|notification)\b|your whatsapp connection (?:failed|was disconnected)\b)|\bmentioned you$/i;
-const FREE_MAIL_ALERT = /(?:حقوق (?:الملكية الفكرية|النشر)|التحقق من أمان الحساب|رفع القيود عن صفحة الإعلانات|توثيق.{0,40}صفحتك)/u;
 const SURVEY = /(?:rate (?:our|your) (?:conversation|support|experience)|how (?:did we do|would you rate)|customer satisfaction (?:survey|rating))/i;
 
 export function isReplyableDraftMail(mail: MailEvidence) {
@@ -131,7 +132,6 @@ export function isReplyableDraftMail(mail: MailEvidence) {
 		(bulkTransport && (!replyTo || BULK_FOOTER.test(mail.body))) ||
 		NO_REPLY_SUBJECT.test(mail.subject) || SURVEY.test(`${mail.subject}\n${mail.body}`) ||
 		(CODE_MAIL.test(mail.body) && CODE_INSTRUCTIONS.test(mail.body))) return false;
-	if (/@(?:gmail\.com|outlook\.com|hotmail\.com|yahoo\.com)$/i.test(from) && FREE_MAIL_ALERT.test(mail.subject)) return false;
 	return !/@(?:whispyrcrm|whispyrai)\.com$/i.test(from) ||
 		!(WHISPYR_NOTICE.test(mail.subject) || /Questions\?\s+hello@whispyrai\.com\s+©\s+\d{4}\s+Whispyr AI/i.test(mail.body));
 }
@@ -143,7 +143,7 @@ function settingPasted(body: string, company: CompanyNotes, voice: VoiceCard | n
 		.some((value) => value && value.trim().length >= 24 && normalized.includes(value.trim().toLowerCase().replace(/\s+/g, " ")));
 }
 
-const SIMPLE_CLOSING = /^(?:thanks(?: again)?|thank you|best(?: regards)?|kind regards|warm regards|regards|cheers|sincerely|many thanks|تحياتي|مع التحية|شكرا|شكراً)[,،.!]*$/iu;
+const SIMPLE_CLOSING = /^(?:thanks(?: again)?|thank you|best(?: regards)?|kind regards|warm regards|regards|cheers|sincerely|many thanks|تحياتي|مع (?:خالص |أطيب )?(?:التحية|التحيات)|شكرا|شكراً)[,،.!]*$/iu;
 const SALUTATION = /^(?:hi|hello|dear|hey|good (?:morning|afternoon))\b|^(?:أهلا|أهلاً|مرحبا|مرحباً)/iu;
 
 function removeInventedFooter(text: string, signature: string, identities: string[]) {
@@ -155,8 +155,9 @@ function removeInventedFooter(text: string, signature: string, identities: strin
 	if (inline && SIMPLE_CLOSING.test(inline[1]!) && known.has(inline[2]!.toLowerCase())) {
 		lines[lines.length - 1] = `${inline[1]},`;
 		body = lines.join("\n");
-	} else if (known.has(lastLine.toLowerCase()) && lastLine && lines.length > 1) {
-		body = lines.slice(0, -1).join("\n").trimEnd();
+	} else {
+		const nameLine = lines.findIndex((line, i) => i > 0 && line.trim() && known.has(line.trim().toLowerCase()));
+		if (nameLine > 0) body = lines.slice(0, nameLine).join("\n").trimEnd();
 	}
 	const paragraphs = body.split(/\n{2,}/);
 	const last = paragraphs.at(-1)?.split(/\r?\n/) ?? [];
@@ -225,11 +226,20 @@ Use the writer's actual greeting, length and rhythm, in order from this thread, 
 
 Return only a JSON object with body (plain email text, no subject prefix), subject (new mail only, otherwise null), sources (message IDs for facts, or "company" for company facts), and proof. For each statement about our status, prices, dates, availability, policy, completed work or future actions, give the exact words that support it in proof as {source, quote}. The source must be our sent message ID, "company" for company facts, or "request" for new mail or rewrite. A simple invitation to a demo or a request for suitable times needs no proof. If you can't quote those words, remove the statement. Acknowledgments, questions without assumptions and invitations don't need proof. Leave proof empty if you are only acknowledging or asking a grounded question. Both arrays can be empty.`;
 
+/** The body string of a JSON reply that is still being written. */
+export function writtenBody(raw: string) {
+	const start = /"body"\s*:\s*"/.exec(raw);
+	if (!start) return "";
+	const written = /^(?:[^"\\]|\\.)*/s.exec(raw.slice(start.index + start[0].length))![0];
+	try { return JSON.parse(`"${written.replace(/\\u[\da-f]{0,3}$/i, "")}"`) as string; }
+	catch { return ""; }
+}
+
 function normalizeProof(text: string) {
 	return text.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();
 }
 
-const CLAIM_CHECK_POLICY = `You check a draft reply, written from the mailbox side, before its author sees it. Check only sentences that assert something about the mailbox side ("we" or "I"): what we did, received, decided, accepted, will do, intend or plan (attending, visiting, joining, paying, investigating, sending, reviewing), what we have or offer, and our policy, strategy, reasons, prices, dates, availability or status. Such a sentence is supported when a message from the mailbox side in the thread, the author's request, or the company notes say it. A correspondent's message supports only what they said or sent, so restating or thanking them for their own message is supported. An invitation, broadcast or automated notice doesn't show that we accepted, will attend or are acting on it. Questions, thanks, greetings, sign-offs and optional offers to check are never claims. For each unsupported sentence, return an empty rewrite if omitting it leaves a complete reply. Otherwise replace it with a grounded acknowledgment or a specific question the recipient can answer. Do not ask whether they want us to check, investigate or confirm. Never ask the recipient to confirm what their own message already says. Copy each sentence exactly as it appears in the draft. Most drafts have none. Return only JSON: {"unsupported":[{"sentence":"…","rewrite":"…"}]}.`;
+const CLAIM_CHECK_POLICY = `You check a draft reply, written from the mailbox side, before its author sees it. Check only sentences that assert something about the mailbox side ("we" or "I"): what we did, received, decided, accepted, will do, intend or plan (attending, visiting, joining, paying, investigating, sending, reviewing), what we have, lack or offer, and our policy, strategy, reasons, prices, dates, availability or status. Such a sentence is supported when a message from the mailbox side in the thread, the author's request, or the company notes say it. A correspondent's message supports only what they said or sent, so restating or thanking them for their own message is supported. An invitation, broadcast or automated notice doesn't show that we accepted, will attend or are acting on it. Denials (we did not request, we have no account) and promises to reply later are claims too, in any language. Questions, thanks, greetings, sign-offs and optional offers to check are never claims. For each unsupported sentence, return an empty rewrite if omitting it leaves a complete reply. Otherwise replace it with a grounded acknowledgment or a specific question the recipient can answer. A rewrite never says what we did, have, are doing or will do. Do not ask whether they want us to check, investigate or confirm. Never ask the recipient to confirm what their own message already says. Copy each sentence exactly as it appears in the draft. Most drafts have none. Return only JSON: {"unsupported":[{"sentence":"…","rewrite":"…"}]}.`;
 const claimCheckOutput = z.object({ unsupported: z.array(z.object({ sentence: z.string().min(1), rewrite: z.string().trim().max(400) })).max(12) });
 
 /** A cheap second read: each unsupported claim becomes a question or an offer to check, in place. */
@@ -237,7 +247,7 @@ function checkClaims(env: Env, identity: { mailboxId: string; actorUserId: strin
 	body: string; thread: ReturnType<typeof draftEvidence>; company: CompanyNotes; instruction: string;
 }) {
 	return runTextModel(env, { ...identity, feature: "draft_claim_check" }, {
-		model: SCOUT, maxTokens: 500,
+		model: DRAFT_MODEL, maxTokens: 500,
 		messages: [
 			{ role: "system", content: CLAIM_CHECK_POLICY },
 			aiContextAsUntrustedData(JSON.stringify({
@@ -256,15 +266,23 @@ function checkClaims(env: Env, identity: { mailboxId: string; actorUserId: strin
 				const words = sentence.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
 				const match = new RegExp(words.join("\\s+")).exec(body);
 				if (!match) return { ok: false as const, reason: `this statement was not supported by the thread or company facts: "${sentence.slice(0, 200)}"` };
-				body = body.slice(0, match.index) + rewrite + body.slice(match.index + match[0].length);
+				body = body.slice(0, match.index) + (body.includes(rewrite) ? "" : rewrite) + body.slice(match.index + match[0].length);
 			}
-			return { ok: true as const, body: body.replace(/\n{3,}/g, "\n\n").trim() };
+			return { ok: true as const, body: body.replace(/^[ \t]+|[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim() };
 		},
 	});
 }
 
-const GREETING_ONLY = /^(?:hi|hello|dear|hey|good (?:morning|afternoon)|أهلاً?|مرحباً?|صباح (?:الخير|النور)|مساء (?:الخير|النور)|السلام عليكم)(?:\s+[\p{L}.'’-]+){0,5}[,،!]?$/iu;
+const GREETING_ONLY = /^(?:hi|hello|dear|hey|good (?:morning|afternoon)|أهلاً?|مرحباً?|تحية طيبة|صباح (?:الخير|النور)|مساء (?:الخير|النور)|السلام عليكم)(?:\s+[\p{L}.'’-]+){0,5}[,،!]?$/iu;
 const PERMISSION_TO_CHECK = /\bwould you like (?:us|me) to (?:check|look into|review|investigate|verify)\b|(?:تحب|تحبوا)\s+(?:نراجع|أراجع|نشوف|أشوف|نتأكد|أتأكد)(?=\s|[؟?!،.,]|$)/iu;
+
+// A model that answers in single lines gets a paragraph per sentence line and after the greeting; lists keep their shape.
+function paragraphs(body: string) {
+	if (body.includes("\n\n") || /^\s*(?:[-*•]|\p{Nd}+[.)])\s/mu.test(body)) return body;
+	const [first = "", ...rest] = body.split("\n");
+	const opened = SALUTATION.test(first) && first.length <= 65 && rest.length ? `${first}\n\n${rest.join("\n")}` : body;
+	return opened.replace(/([.?!؟]["'”’)]?)\n(?=\S)/gu, "$1\n\n");
+}
 
 function fallbackReply(arabic: boolean, shared: boolean, followingUp: boolean) {
 	if (followingUp) {
@@ -310,13 +328,15 @@ ${prompt}`).map(({ body }) =>
 […]
 ${body.slice(-180)}`)
 		: [];
-	const styles = examples.map((sample) => {
+	const shape = (sample: string) => {
 		const body = withoutSignature(sample, personalFooter);
 		const paragraphs = body.split(/\n{2,}/).filter(Boolean);
 		const greeting = /^(hi|dear|hello|hey|good morning)[ ,]/i.exec(body)?.[1];
 		return { greeting, words: body.split(/\s+/).length, paragraphs: paragraphs.length,
-			closing: paragraphs.at(-1)?.split("\n")[0]?.match(/^(?:best(?: regards)?|thank you|thanks(?: again)?|kind regards)[,!.]?$/i)?.[0] };
-	});
+			closing: paragraphs.at(-1)?.split("\n")[0]?.trim().match(SIMPLE_CLOSING)?.[0] };
+	};
+	const styles = examples.map(shape);
+	const sentWithoutClosing = examples.length > 0 && input.examples.filter(({ body }) => shape(body).closing).length * 2 < input.examples.length;
 	const facts = draftEvidence(input.thread, mailboxId, target?.id, threadMailboxId);
 	const instruction = request.kind === "new" ? request.prompt : refining ? request.text : "";
 	const authority = new Map([
@@ -335,6 +355,10 @@ ${body.slice(-180)}`)
 	const model = input.model ?? (refining ? SCOUT : DRAFT_MODEL);
 	const generate = (retry: string | null) => runTextModel(env, { mailboxId, actorUserId, feature: refining ? "draft_refinement" : "writing_draft" }, {
 		model, maxTokens: model === GPT_OSS ? 1200 : 550, temperature: regeneration ? 0.55 : undefined,
+		onText: input.onText && ((raw) => {
+			const body = writtenBody(raw);
+			if (body.trim()) input.onText!(body);
+		}),
 		messages: [
 			{ role: "system", content: DRAFT_POLICY + (retry ? `\n\nRetry reason: ${retry}. ${isThread ? "Start over on this same email, keeping the writer's greeting, rhythm, spacing and closing. Acknowledge something specific they wrote. Keep their information on their side. A reply can be warm without confirming we will act. Do not state that we are reviewing, investigating or handling something, intend to do anything, or that a request is outside our remit. Ask only a useful new question if needed. Avoid committing to anything. Use empty sources and proof arrays for an acknowledgment or question." : "Keep the requested content and omit the unsupported details."}` : "") },
 			aiContextAsUntrustedData(JSON.stringify({
@@ -363,7 +387,10 @@ ${body.slice(-180)}`)
 				.filter(({ source, quote }) => quote.length >= 4 && authority.get(source)?.includes(quote));
 			const cleaned = candidate.body.replace(/^(?:(?:subject|re):[^\r\n]*(?:\r?\n|$)\s*)+/i, "").trim();
 			const identities = [input.senderName ?? "", mailboxId.split("@")[0] ?? "", ...(safeCompanyClosing(company.howWeSignOff).split("\n").slice(1))];
-			const body = refining ? cleaned : removeInventedFooter(cleaned, footer, identities);
+			const unsigned = refining ? cleaned : removeInventedFooter(cleaned, footer, identities);
+			const lastBreak = unsigned.lastIndexOf("\n");
+			const body = sentWithoutClosing && lastBreak > 0 && SIMPLE_CLOSING.test(unsigned.slice(lastBreak).trim())
+				? unsigned.slice(0, lastBreak).trim() : unsigned;
 			const text = request.kind === "new" && candidate.subject ? `${candidate.subject}\n${body}` : body;
 			if (isThread && arabic && !arabicText(body)) return invalid("the whole email body must be in Arabic, not just the greeting");
 			if (regeneration?.previous && normalizeProof(body) === normalizeProof(withoutSignature(regeneration.previous, footer))) {
@@ -394,13 +421,14 @@ ${body.slice(-180)}`)
 		if (!draft.valid || refining) return draft;
 		const check = await checkClaims(env, { mailboxId, actorUserId }, { body: draft.body, thread: facts, company, instruction });
 		if (!check.ok) return { valid: false as const, reason: check.reason };
-		if (!check.body || GREETING_ONLY.test(check.body)) {
+		const said = check.body.split("\n").map((line) => line.trim()).filter((line) => line && !SIMPLE_CLOSING.test(line));
+		if (!said.length || (said.length === 1 && GREETING_ONLY.test(said[0]!))) {
 			return { valid: false as const, reason: "the draft needs a grounded body after the greeting" };
 		}
 		if (PERMISSION_TO_CHECK.test(check.body)) {
 			return { valid: false as const, reason: "give a direct, grounded reply without asking permission to check" };
 		}
-		const newStatus = [...check.body.matchAll(UNSUPPORTED_STATUS)].some(({ 0: claim }) => !draft.body.includes(claim));
+		const newStatus = [...check.body.matchAll(OUR_CLAIM), ...check.body.matchAll(UNSUPPORTED_STATUS)].some(({ 0: claim }) => !draft.body.includes(claim));
 		if (newStatus) return { valid: false as const, reason: "do not introduce a new claim about our actions or policy" };
 		if (numberTokens(check.body).some((number) => !numbers.has(number)) ||
 			(check.body.toLowerCase().match(TIME_WORD) ?? []).some((word) => !timeWords.has(word))) {
@@ -413,14 +441,20 @@ ${body.slice(-180)}`)
 	const candidate = first.valid ? first : await checked(first.reason);
 	if (!candidate.valid && !isThread) throw new UnsupportedDraft(undefined, candidate.reason);
 	if (!candidate.valid && regeneration) throw new UnsupportedDraft(undefined, candidate.reason);
-	const text = candidate.valid ? candidate.body : fallbackReply(arabic, shared, followingUp);
+	const greeting = styles.find((style) => style.greeting)?.greeting;
+	const name = replyTo?.senderName?.trim().split(/\s+/)[0];
+	const text = candidate.valid ? (refining ? candidate.body : paragraphs(candidate.body))
+		: `${greeting && name && !arabic ? `${greeting} ${name},\n\n` : ""}${fallbackReply(arabic, shared, followingUp)}`;
+	const [closingLine, ...companyLines] = footer.split("\n");
+	const signOff = arabic && shared && !signature && !arabicText(closingLine!)
+		? ["مع أطيب التحيات،", ...companyLines].join("\n") : footer;
 	return {
-		text: !refining && footer ? `${text}
+		text: !refining && signOff ? `${text}
 
-${footer}` : text,
+${signOff}` : text,
 		subject: request.kind === "new" && candidate.valid ? candidate.subject : undefined,
 		signature: refining ? "" : signature,
-		footer: refining ? "" : footer,
+		footer: refining ? "" : signOff,
 		notes: refining ? [] : [
 			["Rules for first replies", company.rulesForFirstReplies],
 			["Never say", company.neverSay],

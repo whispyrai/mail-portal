@@ -259,15 +259,36 @@ test("Team activity shows the acting admin and affected mailbox, only to admins"
 		INSERT INTO credential_recovery_audit (id, user_id, event_type, actor_user_id, created_at)
 		VALUES ('deactivated', 'usr_agent', 'account_deactivated', 'usr_admin', 1000),
 		       ('recovery', 'usr_agent', 'credentials_recovered', 'usr_admin', 2000);
+		INSERT INTO mailboxes (id, address, type, owner_user_id, is_active, created_at, updated_at)
+		VALUES ('agent@wiserchat.ai', 'agent@wiserchat.ai', 'PERSONAL', 'usr_agent', 0, 1, 1),
+		       ('admin@wiserchat.ai', 'admin@wiserchat.ai', 'PERSONAL', 'usr_admin', 1, 1, 1);
 	`);
-	const env = { ...baseEnv, DB: d1(database) } as Env;
+	const asked: { mailbox: string; actors: string[] }[] = [];
+	const MAILBOX = {
+		idFromName: (name: string) => name,
+		get: (mailbox: string) => ({
+			async listAdminMailboxActivity(actors: string[]) {
+				asked.push({ mailbox, actors });
+				return mailbox === "agent@wiserchat.ai" ? [
+					{ id: "archived", actor_id: "usr_admin", action: "batch_archive", occurred_at: "2026-12-09T10:00:00.000Z" },
+					{ id: "autosave", actor_id: "usr_admin", action: "draft_updated", occurred_at: "2026-12-09T09:00:00.000Z" },
+				] : [];
+			},
+		}),
+	};
+	const env = { ...baseEnv, DB: d1(database), MAILBOX } as unknown as Env;
 	const endpoint = "/api/v1/admin/activity";
 	const result = await request(deps(), endpoint, {}, { env });
 	assert.equal(result.status, 200);
 	assert.deepEqual(await result.json(), { entries: [{
+		id: "archived", action: "Archived mail", actorEmail: "admin@wiserchat.ai",
+		mailbox: "agent@wiserchat.ai", at: "2026-12-09T10:00:00.000Z",
+	}, {
 		id: "deactivated", action: "Deactivated teammate", actorEmail: "admin@wiserchat.ai",
 		mailbox: "agent@wiserchat.ai", at: "1970-01-01T00:00:01.000Z",
 	}] });
+	// An admin's own mailbox is theirs: only other admins' actions there would count.
+	assert.deepEqual(asked.find(({ mailbox }) => mailbox === "admin@wiserchat.ai")?.actors, []);
 	const member = await request(deps(), endpoint, {}, { env, session: { ...adminSession, role: "AGENT" } });
 	assert.equal(member.status, 403);
 });

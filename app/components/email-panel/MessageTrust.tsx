@@ -11,7 +11,7 @@ const trustKey = (mailboxId: string, messageId: string) => ["ai", mailboxId, "tr
 export function useReportPhishing(mailboxId: string, messageId: string, onReported?: () => void) {
 	const queryKey = trustKey(mailboxId, messageId);
 	const cache = useQueryClient();
-	const confirm = useConfirm();
+	const ask = useConfirm();
 	const notice = useNotice();
 	const refresh = () => Promise.all([
 		cache.invalidateQueries({ queryKey: ["unified-search"] }),
@@ -38,7 +38,7 @@ export function useReportPhishing(mailboxId: string, messageId: string, onReport
 			onReported?.();
 		},
 	});
-	return () => confirm({
+	return () => ask({
 		title: "Report Phishing?",
 		description: "Move this message to Spam.",
 		confirmLabel: "Report phishing",

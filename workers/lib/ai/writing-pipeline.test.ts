@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Env } from "../../types.ts";
 import { sqliteD1 } from "./sqlite-d1.mjs";
 import { conversationBrief, classifyPeopleConversation, translateMessage } from "./conversation.ts";
-import { isReplyableDraftMail, makeDraft, similarSentWriting, UnsupportedDraft } from "./drafts.ts";
+import { isReplyableDraftMail, makeDraft, similarSentWriting, UnsupportedDraft, writtenBody } from "./drafts.ts";
 import { learnVoice, readOwnSentWriting, writeVoiceCard, writeBriefCorrection } from "./writing.ts";
 import { COMPANY_NOTES } from "../prompts.ts";
 import { pricedNeurons, readAiUsage, recordVectorize } from "./projection.ts";
@@ -91,6 +91,20 @@ test("an unsupported Arabic thread reply uses an Arabic acknowledgment and the s
 		thread: [{ ...thread[0]!, body: "هل تم قبول الطلب؟" }] });
 	assert.equal(result.text, "تمام، شكرًا على رسالتك.\n\nThe team");
 	assert.equal(result.signature, "The team");
+});
+
+test("an Arabic shared reply closes in Arabic above the company name", async () => {
+	const f = fixture([reply(""), reply("", ["missing"])]);
+	const result = await makeDraft(f.env, { ...draftInput, shared: true, signature: "",
+		company: { ...draftInput.company, howWeSignOff: "Best regards,\nWiserChat" },
+		thread: [{ ...thread[0]!, body: "هل تم قبول الطلب؟" }] });
+	assert.equal(result.text, "تمام، شكرًا على رسالتك.\n\nمع أطيب التحيات،\nWiserChat");
+});
+
+test("a draft written in single lines reaches the editor as paragraphs", async () => {
+	const f = fixture([reply("Hello,\nFollowing up on my last email.\nCould you update it?")]);
+	const result = await makeDraft(f.env, { ...draftInput, signature: "Hesham", thread });
+	assert.equal(result.text, "Hello,\n\nFollowing up on my last email.\n\nCould you update it?\n\nHesham");
 });
 
 test("an open status question needs no fabricated proof and is returned without retry", async () => {
@@ -322,7 +336,7 @@ test("candidate drafts settle the charge and report neurons from the recorded to
 	const f = fixture(DRAFT_CANDIDATES.map(() => reply("Would a demo help?")));
 	for (const model of DRAFT_CANDIDATES) {
 		await makeDraft(f.env, { ...draftInput, model, thread });
-		const row = f.database.prepare("SELECT actual_cost_micros, selected_tier FROM ai_usage_events WHERE model=? AND state='completed'").get(model);
+		const row = f.database.prepare("SELECT actual_cost_micros, selected_tier FROM ai_usage_events WHERE model=? AND feature='writing_draft' AND state='completed'").get(model);
 		assert.equal(row?.actual_cost_micros, neuronMicros(neuronCount(model, 300, 25)));
 		assert.equal(row?.selected_tier, "strong");
 	}
@@ -535,4 +549,31 @@ test("Brief keeps our quote and drops a payment suggestion with no cited invoice
 	assert.deepEqual(brief?.about, { text: "We quoted EGP 465,000.", citations: ["2"] });
 	assert.equal(brief?.owedByThem, null);
 	assert.equal(brief?.next, null);
+});
+
+test("the body of a reply still being written reads up to the last whole character", () => {
+	assert.equal(writtenBody('```json\n{\n  "body": "Hi Sara,\\n\\nThanks \\u00'), "Hi Sara,\n\nThanks ");
+	assert.equal(writtenBody('{"body": "Say \\"yes\\" today", "subject": null'), 'Say "yes" today');
+	assert.equal(writtenBody('{"subj'), "");
+});
+
+test("a writer whose sent mail ends without a closing word gets no closing word", async () => {
+	const examples = ["Omar", "Lina", "Huda"].map((name, i) => ({ id: `s${i}`, threadId: `t${i}`, subject: "Re: Brief", recipients: `${name.toLowerCase()}@client.example`,
+		body: `Hi ${name},\n\nThanks for the brief. Send us the launch you want to push and I'll send a first concept.` }));
+	const f = fixture([reply("Hi Sara,\n\nThanks for the update.\n\nBest,")]);
+	const result = await makeDraft(f.env, { ...draftInput, voiceSource: "sent", examples, thread });
+	assert.equal(result.text, "Hi Sara,\n\nThanks for the update.");
+});
+
+test("a claim-check rewrite that repeats a sentence already there removes the claim instead", async () => {
+	const body = "Hi Tola,\n\nWe have accepted the invite. Is there an update on code delivery?";
+	const f = fixture([reply(body)], [{ unsupported: [{ sentence: "We have accepted the invite.", rewrite: "Is there an update on code delivery?" }] }]);
+	const result = await makeDraft(f.env, { ...draftInput, thread });
+	assert.equal(result.text, "Hi Tola,\n\nIs there an update on code delivery?");
+});
+
+test("a pasted name block inside the body is cut at the writer's name", async () => {
+	const f = fixture([reply("Hi Sara,\n\nThe details are below.\n\nWriter Name\n\nProducer\n\nEmail: writer@example.com")]);
+	const result = await makeDraft(f.env, { ...draftInput, senderName: "Writer Name", thread });
+	assert.equal(result.text, "Hi Sara,\n\nThe details are below.\n\nWriter Name");
 });
