@@ -1,3 +1,5 @@
+import type { SignatureLogo } from "../../shared/mailbox-signature-settings.ts";
+
 // The blocks compose seeds and then has to find again. The attribute names are
 // exported separately because the editor schema matches on the bare attribute,
 // while the body builders write the whole `name="value"` pair inline.
@@ -74,9 +76,11 @@ function escapeHtml(value: string): string {
 		.replace(/'/g, "&#39;");
 }
 
-export function renderComposeSignature(text: string): string {
+export function renderComposeSignature(text: string, logo?: SignatureLogo): string {
 	const body = escapeHtml(normalizePlainText(text)).replace(/\n/g, "<br>");
-	return `<div ${MAIL_SIGNATURE_MARKER}>${body}</div>`;
+	if (!logo) return `<div ${MAIL_SIGNATURE_MARKER}>${body}</div>`;
+	const image = `<img data-mail-signature-logo="v1" src="${escapeHtml(logo.url)}" alt="${escapeHtml(logo.alt)}" width="48" height="48" style="display:inline-block;width:48px;height:48px;border:0">`;
+	return `<div ${MAIL_SIGNATURE_MARKER} dir="auto" style="margin-top:16px"><p>${body}<br>${image}</p></div>`;
 }
 
 export function extractComposeSignature(bodyHtml: string): string | null {
@@ -115,6 +119,7 @@ export function insertComposeSignature(
 	bodyHtml: string,
 	signatureText: string,
 	mode: ComposeSignatureMode,
+	logo?: SignatureLogo,
 ): ComposeSignatureInsertionResult {
 	if (mode === "draft") {
 		return { bodyHtml, inserted: false, reason: "draft" };
@@ -122,7 +127,7 @@ export function insertComposeSignature(
 	if (hasComposeSignature(authoredContent(bodyHtml))) {
 		return { bodyHtml, inserted: false, reason: "duplicate" };
 	}
-	const signature = renderComposeSignature(signatureText);
+	const signature = renderComposeSignature(signatureText, logo);
 	const tailIndex = quotedTailIndex(bodyHtml);
 	return {
 		bodyHtml: tailIndex >= 0
@@ -136,6 +141,7 @@ export function insertComposeSignature(
 export function planDelayedComposeSignature(input: {
 	bodyHtml: string;
 	signatureText: string;
+	logo?: SignatureLogo;
 	enabled: boolean;
 	mode: ComposeSignatureMode;
 	pristine: boolean;
@@ -158,6 +164,7 @@ export function planDelayedComposeSignature(input: {
 			input.bodyHtml,
 			input.signatureText,
 			input.mode,
+			input.logo,
 		).bodyHtml,
 	};
 }
@@ -166,14 +173,15 @@ export function insertComposeSignatureManually(
 	bodyHtml: string,
 	signatureText: string,
 	mode: ComposeSignatureMode,
+	logo?: SignatureLogo,
 ): ComposeSignatureInsertionResult {
-	return insertComposeSignature(bodyHtml, signatureText, mode);
+	return insertComposeSignature(bodyHtml, signatureText, mode, logo);
 }
 
-/** An AI draft arrives with the mailbox's signature already in it, so it replaces the written part and the signature; a forward's tail stays. */
+/** Replace authored text while keeping the mailbox signature and the quoted tail. */
 export function replaceWithAiDraft(
 	currentBodyHtml: string,
 	aiDraftHtml: string,
 ): string {
-	return `${aiDraftHtml}${quotedTail(currentBodyHtml) ?? ""}`;
+	return `${aiDraftHtml}${hasComposeSignature(aiDraftHtml) ? "" : extractComposeSignature(authoredContent(currentBodyHtml)) ?? ""}${quotedTail(currentBodyHtml) ?? ""}`;
 }

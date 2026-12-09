@@ -30,6 +30,8 @@ interface EmailIframeProps {
 	ownMail?: boolean;
 	/** The reader clicked or typed inside this message. */
 	onActivate?: () => void;
+	/** Suspected or reported phishing: the body shows without working links. */
+	linksOff?: boolean;
 }
 
 // Past the first paint and any late image, so a "settled" report states the final outcome. A reader who leaves
@@ -96,7 +98,7 @@ function linkifyTextNodes(root: DocumentFragment) {
  * The message as the frame will show it. Images are stripped outright until the reader asks for them, embedded
  * (cid) and data: images included, so "blocked" never leaks a picture or a tracking request.
  */
-function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: Attachment[] | undefined): PreparedBody {
+function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: Attachment[] | undefined, linksOff: boolean): PreparedBody {
 	ensureLinkTargetHook();
 	const source = isPlainTextBody(body) ? plainTextToHtml(body) : body;
 	// The sender's <style> blocks stay: mail is laid out by them, and FORCE_BODY keeps the ones in <head>.
@@ -118,7 +120,15 @@ function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: At
 	for (const element of content.querySelectorAll("[style]")) {
 		element.setAttribute("style", withoutViewportHeights(element.getAttribute("style") ?? ""));
 	}
-	linkifyTextNodes(content);
+	// Suspected phishing: its links go nowhere, so no click can take the reader to the sender's page.
+	if (linksOff) {
+		for (const link of content.querySelectorAll("a[href], area[href]")) {
+			link.removeAttribute("href");
+			link.setAttribute("style", `${link.getAttribute("style") ?? ""};color:inherit!important;text-decoration:none!important;cursor:text!important`);
+		}
+	} else {
+		linkifyTextNodes(content);
+	}
 
 	let hasImages = content.querySelector("[background]") !== null ||
 		[...content.querySelectorAll("style, [style]")].some((element) =>
@@ -251,18 +261,19 @@ async function downloadInlineImages(
 	return blobs;
 }
 
-function markMissing(image: HTMLImageElement) {
+/** Puts a note where a picture failed to load; true when the reader would have seen it (not a one-pixel tracker). */
+function markMissing(image: HTMLImageElement): boolean {
 	const width = Number(image.getAttribute("width"));
 	const height = Number(image.getAttribute("height"));
-	// A one-pixel tracker that failed is nothing the reader would have seen.
 	if ((width > 0 && width <= 2) || (height > 0 && height <= 2)) {
 		image.remove();
-		return;
+		return false;
 	}
 	const note = image.ownerDocument.createElement("span");
 	note.className = "mail-image-missing";
 	note.textContent = MISSING_IMAGE;
 	image.replaceWith(note);
+	return true;
 }
 
 /**
@@ -286,10 +297,13 @@ export default function EmailIframe({
 	inlineAttachments,
 	ownMail = false,
 	onActivate,
+	linksOff = false,
 }: EmailIframeProps) {
 	const iframeRef = useRef<HTMLIFrameElement>(null);
 	const [height, setHeight] = useState(0);
 	const [imagesForMessageId, setImagesForMessageId] = useState<string | null>(null);
+	// Pictures the sender's servers did not deliver once allowed: the banner says so rather than "showing".
+	const [missingImages, setMissingImages] = useState(0);
 	const [previewingId, setPreviewingId] = useState<string | null>(null);
 	const previewing = previewingId === null ? undefined : inlineAttachments?.find((attachment) => attachment.id === previewingId);
 	const imagesAllowed = ownMail || imagesForMessageId === messageId;
@@ -297,8 +311,8 @@ export default function EmailIframe({
 	onActivateRef.current = onActivate;
 
 	const prepared = useMemo(
-		() => (typeof document === "undefined" ? null : prepareBody(body, imagesAllowed, inlineAttachments)),
-		[body, imagesAllowed, inlineAttachments],
+		() => (typeof document === "undefined" ? null : prepareBody(body, imagesAllowed, inlineAttachments, linksOff)),
+		[body, imagesAllowed, inlineAttachments, linksOff],
 	);
 	const srcDoc = useMemo(() => (prepared ? frameDocument(prepared, imagesAllowed) : undefined), [prepared, imagesAllowed]);
 	const nothingToShow = prepared !== null && prepared.textLength === 0 && !prepared.hasImages;
@@ -361,14 +375,15 @@ export default function EmailIframe({
 				setPreviewingId(image.getAttribute("data-attachment-id"));
 			}, { signal });
 
+			setMissingImages(0);
 			if (imagesAllowed) {
 				doc.addEventListener("error", (event) => {
 					const target = event.target as Element;
-					if (target.tagName === "IMG") markMissing(target as HTMLImageElement);
+					if (target.tagName === "IMG" && markMissing(target as HTMLImageElement)) setMissingImages((count) => count + 1);
 				}, { capture: true, signal });
 				for (const image of doc.images) {
 					if (image.hasAttribute("data-mail-cid")) continue;
-					if (image.complete && image.naturalWidth === 0 && image.getAttribute("src")) markMissing(image);
+					if (image.complete && image.naturalWidth === 0 && image.getAttribute("src") && markMissing(image)) setMissingImages((count) => count + 1);
 				}
 				const cidImages = [...doc.querySelectorAll<HTMLImageElement>("img[data-mail-cid]")];
 				const fill = (blobs: Map<string, Blob>) => {
@@ -376,7 +391,7 @@ export default function EmailIframe({
 						const cid = image.getAttribute("data-mail-cid") ?? "";
 						const blob = blobs.get(cid);
 						if (!blob) {
-							markMissing(image);
+							if (markMissing(image)) setMissingImages((count) => count + 1);
 							continue;
 						}
 						const url = URL.createObjectURL(blob);
@@ -458,7 +473,7 @@ export default function EmailIframe({
 		<div className="w-full">
 			{prepared?.hasImages && !ownMail && (
 				<div className="mb-2 flex items-center justify-between gap-3 rounded-md bg-kumo-recessed px-3 py-1.5 text-xs text-kumo-subtle">
-					<span>{imagesAllowed ? "Images are showing for this message." : "Images in this message load when you ask."}</span>
+					<span>{!imagesAllowed ? "Images in this message load when you ask." : missingImages > 0 ? "Some images in this message could not be loaded." : "Images are showing for this message."}</span>
 					<Button
 						size="xs"
 						variant="secondary"

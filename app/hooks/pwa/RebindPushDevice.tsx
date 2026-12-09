@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useAppConfig, useCurrentActor, useRegisterPushDevice } from "~/queries/push";
 import { ApiError } from "~/services/api-request";
+import { restoreExistingMailAlerts } from "../useForegroundMailAlerts";
 import { rebindPushSubscription } from "./push-rebind";
 
 export default function RebindPushDevice({ mailboxId, subscription, onAccessRevoked }: {
@@ -15,7 +16,7 @@ export default function RebindPushDevice({ mailboxId, subscription, onAccessRevo
 	registerRef.current = register.mutateAsync;
 	const vapidKey = config?.vapidPublicKey;
 	useEffect(() => {
-		if (!actor?.email || !vapidKey) return;
+		if (!actor?.email || !vapidKey || !restoreExistingMailAlerts(actor.email)) return;
 		let cancelled = false;
 		void rebindPushSubscription(subscription, (payload) => registerRef.current(payload))
 			.catch((error) => {

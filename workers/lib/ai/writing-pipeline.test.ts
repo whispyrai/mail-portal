@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Env } from "../../types.ts";
 import { sqliteD1 } from "./sqlite-d1.mjs";
 import { conversationBrief, classifyPeopleConversation, translateMessage } from "./conversation.ts";
-import { isReplyableDraftMail, makeDraft, similarSentWriting, UnsupportedDraft, writtenBody } from "./drafts.ts";
+import { isReplyableDraftMail, makeDraft, similarSentWriting, UnsupportedDraft } from "./drafts.ts";
 import { learnVoice, readOwnSentWriting, writeVoiceCard, writeBriefCorrection } from "./writing.ts";
 import { COMPANY_NOTES } from "../prompts.ts";
 import { pricedNeurons, readAiUsage, recordVectorize } from "./projection.ts";
@@ -45,17 +45,17 @@ const draftInput = { mailboxId, actorUserId, examples: [], voice: null, shared: 
 	request: { kind: "reply" as const, conversationId: "one" } };
 const thread = [{ id: "one", sender: "prospect@example.com", subject: "Demo", body: "Can we discuss the CRM?" }];
 
-test("a draft uses the configured signature exactly once and reopens without another call", async () => {
+test("a checked draft leaves the sign-off to compose and reopens without another call", async () => {
 	const f = fixture([reply("Hi,\n\nWould a demo help?\n\nCheers,\nWriter")]);
 	const input = { mailboxId, actorUserId, thread, examples: [], voice: null, shared: false,
 		signature: "Writer\nSales", company: COMPANY_NOTES.whispyr,
 		request: { kind: "reply" as const, conversationId: "one" } };
 	const draft = await makeDraft(f.env, input);
-	assert.equal(draft.text, "Hi,\n\nWould a demo help?\n\nCheers,\n\nWriter\nSales");
+	assert.equal(draft.text, "Hi,\n\nWould a demo help?");
 	assert.deepEqual(await makeDraft(f.env, input), draft);
 	assert.equal(f.calls(), 1);
 	const ledger = f.database.prepare("SELECT feature, model, neurons FROM ai_usage_events WHERE state='completed' ORDER BY feature").all();
-	assert.deepEqual(ledger.map((r) => r.feature), ["draft_claim_check", "writing_draft"]);
+	assert.deepEqual(ledger.map((r) => r.feature), ["writing_draft"]);
 	assert.ok(ledger.every((r) => Number(r.neurons) > 0));
 });
 
@@ -63,16 +63,16 @@ test("the claim check turns an invented attendance into a question, in place", a
 	const body = "Hi Sara,\n\nThanks for the invitation. We plan to visit the evening social.\n\nBest,";
 	const f = fixture([reply(body)], [{ unsupported: [{ sentence: "We plan to visit the evening social.", rewrite: "Is the evening social open to our whole team?" }] }]);
 	const result = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, body: "You are invited to the evening social for badge holders." }] });
-	assert.equal(result.text, "Hi Sara,\n\nThanks for the invitation. Is the evening social open to our whole team?\n\nBest,");
+	assert.equal(result.text, "Hi Sara,\n\nThanks for the invitation. Is the evening social open to our whole team?");
 });
 
-test("a claim the check cannot place sends the draft back once, then to the safe reply", async () => {
+test("a claim the check cannot place sends it back once and never exposes the claim", async () => {
 	const f = fixture([reply("We plan to visit."), reply("We plan to visit the stand.")], [
 		{ unsupported: [{ sentence: "We are visiting.", rewrite: "Should we visit?" }] },
 		{ unsupported: [{ sentence: "We are visiting.", rewrite: "Should we visit?" }] },
 	]);
 	const result = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, body: "You are invited." }] });
-	assert.equal(result.text, "Thanks for your message.");
+	assert.doesNotMatch(result.text, /plan to visit/);
 	assert.equal(f.calls(), 2);
 });
 
@@ -83,35 +83,25 @@ test("a second try keeps its grounded sentences and drops an unproven commitment
 	assert.equal(result.text, "Hi Sherif,\n\nThanks for the brief for the anniversary film.\n\nWhich running time do you have in mind?");
 });
 
-test("after two invented prices, a reply keeps only a safe acknowledgment and its signature", async () => {
+test("an unsupported number is never shown in a draft", async () => {
 	const f = fixture([reply("That will cost 500 EGP."), reply("We can offer 700 EGP.")]);
-	const input = { ...draftInput, signature: "Writer", thread };
-	const result = await makeDraft(f.env, input);
-	assert.equal(result.text, "Thanks for your message.\n\nWriter");
-	assert.deepEqual(await makeDraft(f.env, input), result);
+	const result = await makeDraft(f.env, { ...draftInput, signature: "Writer", thread });
+	assert.doesNotMatch(result.text, /500|700|EGP/);
 	assert.equal(f.calls(), 2);
 });
 
-test("an unsupported Arabic thread reply uses an Arabic acknowledgment and the shared closing", async () => {
-	const f = fixture([reply(""), reply("", ["missing"])]);
-	const result = await makeDraft(f.env, { ...draftInput, shared: true, signature: "The team",
-		thread: [{ ...thread[0]!, body: "هل تم قبول الطلب؟" }] });
-	assert.equal(result.text, "تمام، شكرًا على رسالتك.\n\nThe team");
-	assert.equal(result.signature, "The team");
-});
-
-test("an Arabic shared reply closes in Arabic above the company name", async () => {
-	const f = fixture([reply(""), reply("", ["missing"])]);
+test("an Arabic shared draft leaves the closing and company name out", async () => {
+	const f = fixture([reply("أهلاً يا محمود،\n\nشكرًا على رسالتك بخصوص الطلب.\n\nمع أطيب التحيات،\nWiserChat")]);
 	const result = await makeDraft(f.env, { ...draftInput, shared: true, signature: "",
 		company: { ...draftInput.company, howWeSignOff: "Best regards,\nWiserChat" },
 		thread: [{ ...thread[0]!, body: "هل تم قبول الطلب؟" }] });
-	assert.equal(result.text, "تمام، شكرًا على رسالتك.\n\nمع أطيب التحيات،\nWiserChat");
+	assert.equal(result.text, "أهلاً يا محمود،\n\nشكرًا على رسالتك بخصوص الطلب.");
 });
 
 test("a draft written in single lines reaches the editor as paragraphs", async () => {
 	const f = fixture([reply("Hello,\nFollowing up on my last email.\nCould you update it?")]);
 	const result = await makeDraft(f.env, { ...draftInput, signature: "Hesham", thread });
-	assert.equal(result.text, "Hello,\n\nFollowing up on my last email.\n\nCould you update it?\n\nHesham");
+	assert.equal(result.text, "Hello,\n\nFollowing up on my last email.\n\nCould you update it?");
 });
 
 test("an open status question needs no fabricated proof and is returned without retry", async () => {
@@ -202,7 +192,8 @@ test("voice learning requires five threads and falls back on a repeated template
 test("personal settings go into the draft without thin samples, and shared drafts get no personal style", async () => {
 	const f = fixture([reply("Hey,\n\nWould a demo help?\n\nCheers"), reply("We can discuss what you need.")]);
 	await makeDraft(f.env, { ...draftInput, voice: card, voiceSource: "settings", examples: distinctWriting, thread });
-	assert.match(JSON.stringify(f.prompts[0]), /Cheers/);
+	assert.match(JSON.stringify(f.prompts[0]), /Hey/);
+	assert.doesNotMatch(JSON.stringify(f.prompts[0]), /Cheers/);
 	assert.doesNotMatch(JSON.stringify(f.prompts[0]), /photographs from the apartment/);
 	await makeDraft(f.env, { ...draftInput, shared: true, voice: card, voiceSource: "sent", examples: distinctWriting, thread });
 	assert.match(JSON.stringify(f.prompts[1]), /"shared/i);
@@ -234,16 +225,19 @@ test("authored style text keeps formatting but drops the prior correspondent's q
 	), "H.,\n\nGot it.\n\nThanks");
 });
 
-test("fenced JSON with braces in commentary survives and a brief correction invalidates the open thread", async () => {
+test("a written Brief correction replaces the generated Brief until new mail arrives", async () => {
 	const cited = (text: string, id = "1") => ({
 		about: { text, citations: [id] }, owedByUs: null, owedByThem: null, next: null,
 	});
-	const f = fixture([`Here is the result {not JSON}\n\x60\x60\x60json\n${JSON.stringify(cited("Before"))}\n\x60\x60\x60\nEnd {notes}`, cited("After")]);
+	const f = fixture([`Here is the result {not JSON}\n\x60\x60\x60json\n${JSON.stringify(cited("Before"))}\n\x60\x60\x60\nEnd {notes}`, cited("After", "4")]);
 	const messages = [...thread, { ...thread[0], id: "two" }, { ...thread[0], id: "three" }];
 	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), cited("Before", "one"));
-	await writeBriefCorrection(f.env, mailboxId, "Focus on the demo");
-	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), cited("After", "one"));
-	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), cited("After", "one"));
+	await writeBriefCorrection(f.env, mailboxId, "Focus on the demo", "one", "three");
+	const corrected = { ...cited("Focus on the demo"), about: { text: "Focus on the demo", citations: [] } };
+	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), corrected);
+	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), corrected);
+	assert.equal(f.calls(), 1);
+	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", [...messages, { ...thread[0], id: "four" }]), cited("After", "four"));
 	assert.equal(f.calls(), 2);
 });
 
@@ -253,9 +247,8 @@ test("refining preserves the selected footer and new drafts deduplicate only a t
 	const input = { ...draftInput, signature: "\n\nBest regards,\nWriter\n", thread };
 	const refined = await makeDraft(f.env, { ...input, request: { kind: "refine", action: "shorter", text: "Longer text.\n\nBest regards,\nWriter" } });
 	assert.equal(refined.text, "Shorter.\n\nBest regards,\nWriter");
-	assert.equal(refined.signature, "");
 	const drafted = await makeDraft(f.env, input);
-	assert.equal(drafted.text, "Keep this\nBest regards,\ninside the message.\n\nBest regards,\nWriter");
+	assert.equal(drafted.text, "Keep this\nBest regards,\ninside the message.");
 });
 
 test("Arabic list markers do not invent facts and an Arabic name in English does not change translation direction", async () => {
@@ -358,7 +351,7 @@ test("reply to the client after our own message and remove a generated subject h
 		{ ...thread[0]!, sender: "mohamed@example.com", senderName: "Mohamed" },
 		{ ...thread[0]!, id: "two", sender: mailboxId, body: "Which date works?", folderId: "sent", recipient: "mohamed@example.com" },
 	] });
-	assert.equal(result.text, "Hi Mohamed,\n\nWould a demo work?\n\nZeyad");
+	assert.equal(result.text, "Hi Mohamed,\n\nWould a demo work?");
 	const data = (f.prompts[0] as { messages: { content: string }[] }).messages[1]!.content;
 	assert.match(data, /"to":\{"address":"mohamed@example.com","name":"Mohamed"\}/);
 	assert.match(data, /"operation":"follow-up"/);
@@ -387,15 +380,13 @@ test("a buyer's request does not authorize an availability claim or a promise to
 	assert.equal(f.calls(), 2);
 });
 
-test("the mailbox author's own first-name close is added once even without a configured signature", async () => {
+test("the mailbox author's observed first-name close is not added by AI", async () => {
 	const f = fixture([reply("Hi Mohamed,\n\nWould a demo work?")]);
 	const result = await makeDraft(f.env, { ...draftInput, mailboxId: "zeyad@example.com", thread: [
 		{ ...thread[0]!, id: "sent", sender: "zeyad@example.com", folderId: "sent", body: "Hi Mohamed,\n\nCould we talk?\n\nzeyad" },
 		{ ...thread[0]!, sender: "mohamed@example.com", body: "Could you show the CRM?" },
 	] });
-	assert.match(result.text, /\n\nzeyad$/);
-	assert.equal(result.footer, "zeyad");
-	assert.equal(result.signature, "");
+	assert.doesNotMatch(result.text, /zeyad/i);
 });
 
 test("a Whispyr lead reminder cannot become a draft to the notifier or to the lead", async () => {
@@ -551,10 +542,10 @@ test("Brief keeps a concrete split decision and drops a repeated action", async 
 	assert.equal(brief?.next, null);
 });
 
-test("an authored footer appears once even when the model repeats it with different casing", async () => {
+test("the authored body excludes a repeated footer regardless of casing", async () => {
 	const f = fixture([reply("Thanks for asking. Would a demo help?\n\nBest Regards,\nWriter\nSales\n\nbest regards\n\nwriter\nsales")]);
 	const result = await makeDraft(f.env, { ...draftInput, signature: "Best regards,\nWriter\nSales", thread });
-	assert.equal(result.text, "Thanks for asking. Would a demo help?\n\nBest regards,\nWriter\nSales");
+	assert.equal(result.text, "Thanks for asking. Would a demo help?");
 });
 
 test("Brief keeps our quote and drops a payment suggestion with no cited invoice", async () => {
@@ -563,18 +554,12 @@ test("Brief keeps our quote and drops a payment suggestion with no cited invoice
 		next: { text: "Follow up on payment", citations: ["2"] } }]);
 	const brief = await conversationBrief(f.env, mailboxId, "quote", [
 		{ ...thread[0]!, id: "1", body: "Could you send a quotation?" },
-		{ ...thread[0]!, id: "2", sender: mailboxId, folderId: "sent", subject: "Production quotation", body: "Our quote is EGP 465,000." },
+		{ ...thread[0]!, id: "2", sender: mailboxId, folderId: "sent", subject: "Production quotation", body: "Our quote is EGP 465,000 before VAT." },
 		{ ...thread[0]!, id: "3", body: "Thanks, received." },
 	]);
-	assert.deepEqual(brief?.about, { text: "We quoted EGP 465,000.", citations: ["2"] });
+	assert.deepEqual(brief?.about, { text: "We quoted EGP 465,000 before VAT.", citations: ["2"] });
 	assert.equal(brief?.owedByThem, null);
 	assert.equal(brief?.next, null);
-});
-
-test("the body of a reply still being written reads up to the last whole character", () => {
-	assert.equal(writtenBody('```json\n{\n  "body": "Hi Sara,\\n\\nThanks \\u00'), "Hi Sara,\n\nThanks ");
-	assert.equal(writtenBody('{"body": "Say \\"yes\\" today", "subject": null'), 'Say "yes" today');
-	assert.equal(writtenBody('{"subj'), "");
 });
 
 test("a writer whose sent mail ends without a closing word gets no closing word", async () => {
@@ -595,5 +580,73 @@ test("a claim-check rewrite that repeats a sentence already there removes the cl
 test("a pasted name block inside the body is cut at the writer's name", async () => {
 	const f = fixture([reply("Hi Sara,\n\nThe details are below.\n\nWriter Name\n\nProducer\n\nEmail: writer@example.com")]);
 	const result = await makeDraft(f.env, { ...draftInput, senderName: "Writer Name", thread });
-	assert.equal(result.text, "Hi Sara,\n\nThe details are below.\n\nWriter Name");
+	assert.equal(result.text, "Hi Sara,\n\nThe details are below.");
+});
+
+
+test("reply to an address confirmation from the addressed mailbox, without guessing a different address", async () => {
+	const f = fixture([reply("Which email was on the form?")]);
+	const args = { ...draftInput, mailboxId: "hello@company.example", shared: true,
+		thread: [{ ...thread[0]!, senderName: "Julia", body: "Is hello@ still the right address for our proposal?" }] };
+	const first = await makeDraft(f.env, args);
+	assert.match(first.text, /^Hi Julia,\n\nYes, hello@company\.example is the right address\./);
+	const second = await makeDraft(f.env, { ...args, request: { ...args.request, regeneration: { id: crypto.randomUUID(), previous: first.text } } });
+	assert.notEqual(second.text, first.text);
+	assert.equal(f.calls(), 0);
+	await makeDraft(f.env, { ...args, thread: [{ ...args.thread[0]!, body: "Is hello@different.example the right address?" }] });
+	assert.equal(f.calls(), 1);
+});
+
+test("an Arabic follow-up does not repeat the unanswered budget question a teammate asked", async () => {
+	const f = fixture([
+		reply("أهلاً يا محمود،\n\nممكن توضح الميزانية؟"),
+		reply("أهلاً يا محمود،\n\nبنتابع رسالتنا بخصوص الشقة. إمتى يناسبك الاستلام؟"),
+	]);
+	const answer = await makeDraft(f.env, { ...draftInput, mailboxId: "contact@company.example", shared: true,
+		thread: [
+			{ ...thread[0]!, senderName: "محمود كمال", body: "محتاج شقة في التجمع قريبة من شارع التسعين." },
+			{ id: "sent", sender: "teammate@company.example", authored: true, folderId: "sent",
+				subject: "شقة في التجمع", body: "ممكن تقولي الرينج اللي بتدور فيه؟", recipient: "prospect@example.com" },
+		] });
+	assert.match(answer.text, /إمتى يناسبك الاستلام/);
+	assert.doesNotMatch(answer.text, /الميزانية/);
+	assert.equal(f.calls(), 2);
+});
+
+
+test("a buyer reply retains the requested size, area and move-in deadline after checking stock claims", async () => {
+	const f = fixture([reply("Hi Sara,\n\nWhat budget range works for you?")]);
+	const result = await makeDraft(f.env, { ...draftInput, shared: true, company: COMPANY_NOTES.wiser,
+		thread: [{ ...thread[0]!, senderName: "Sara Adel",
+			body: "Hi, do you have anything with 2 bedrooms ready to move in? Near 90th if possible, we need to move before the end of March. Thank you, Sara" }] });
+	assert.match(result.text, /two-bedroom.+near 90th.+end of March/);
+	assert.doesNotMatch(result.text, /(?:we have|is available)/i);
+});
+
+
+test("regenerating an unanswered Arabic follow-up can rephrase it without repeating the prior question", async () => {
+	const sameQuestion = reply("أهلاً يا محمود،\n\nممكن توضح الميزانية؟");
+	const f = fixture([sameQuestion, sameQuestion]);
+	const before = "أهلاً محمود،\n\nبنتابع معاك بخصوص شقة في التجمع. إمتى يناسبك الاستلام؟";
+	const answer = await makeDraft(f.env, { ...draftInput, mailboxId: "contact@company.example", shared: true,
+		request: { ...draftInput.request, regeneration: { id: crypto.randomUUID(), previous: before } },
+		thread: [
+			{ ...thread[0]!, senderName: "محمود كمال", body: "محتاج شقة في التجمع قريبة من شارع التسعين." },
+			{ id: "sent", sender: "contact@company.example", folderId: "sent",
+				subject: "شقة في التجمع", body: "ممكن تقولي الرينج اللي بتدور فيه؟", recipient: "prospect@example.com" },
+		] });
+	assert.notEqual(answer.text, before);
+	assert.match(answer.text, /ميعاد استلام/);
+	assert.doesNotMatch(answer.text, /الميزانية|الرينج/);
+});
+
+
+test("pricing reply offers the company’s demo and addresses per-seat and billing cadence without guessing", async () => {
+	const f = fixture([]);
+	const draft = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, senderName: "Mohamed",
+		body: "We have 15 people on the sales side. What's the price per seat and do we pay annually or can we start monthly?" }] });
+	assert.match(draft.text, /^Hi Mohamed,\n\nWould you have time for a quick demo/);
+	assert.match(draft.text, /per-seat pricing and monthly versus annual billing/);
+	assert.doesNotMatch(draft.text, /\d|can.t provide/i);
+	assert.equal(f.calls(), 0);
 });

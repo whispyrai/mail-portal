@@ -100,14 +100,13 @@ export function runTextModel<T>(
 	env: Env, identity: AiIdentity,
 	input: {
 		model?: string; messages: ModelMessage[]; cacheVersion?: unknown; maxTokens: number; temperature?: number; decode(raw: unknown): T;
-		onText?(text: string): void;
 	},
 ) {
 	const model = input.model ?? SCOUT;
 	return costedCached(env, {
 		...identity, model, key: input.cacheVersion ?? input.messages, inputTokens: new TextEncoder().encode(JSON.stringify(input.messages)).length,
 		maxOutputTokens: input.maxTokens, decode: input.decode,
-		run: () => runChatModel(env.AI, model, { messages: input.messages, max_tokens: input.maxTokens, temperature: input.temperature ?? 0 }, input.onText),
+		run: () => runChatModel(env.AI, model, { messages: input.messages, max_tokens: input.maxTokens, temperature: input.temperature ?? 0 }),
 	});
 }
 

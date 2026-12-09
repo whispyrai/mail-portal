@@ -28,6 +28,7 @@ import {
   recipientName,
   rememberHeaderNames,
   rememberRecipientName,
+  recipientProblem,
   replyRecipientFields,
   serializeRecipients,
 } from "~/lib/recipient-input";
@@ -499,7 +500,12 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
         <form
           ref={composeFormRef}
           data-compose-shortcut-surface="primary"
-          onSubmit={(e) => handleSend(e)}
+          // The composer says what is missing in its own words and points at the field, never the browser's pop-up.
+          noValidate
+          onSubmit={(e) => {
+            if (recipientProblem({ to, cc, bcc })) document.getElementById("compose-to")?.focus();
+            handleSend(e);
+          }}
           onKeyDown={revealByKey}
           onPaste={handleOuterPaste}
           onDragEnter={handleOuterDragEnter}
@@ -647,6 +653,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                       // The draft lands in full view, above Send.
                       window.requestAnimationFrame(() => editorAreaRef.current?.scrollIntoView({ block: "nearest" }));
                     }}
+                    subject={subject}
                     setSubject={isInline ? undefined : setSubject}
                     autoStart={Boolean(composeOptions.aiDraft)}
                   />

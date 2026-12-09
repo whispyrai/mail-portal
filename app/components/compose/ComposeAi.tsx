@@ -2,8 +2,8 @@ import { Button, DropdownMenu, Input } from "@cloudflare/kumo";
 import { ArrowCounterClockwiseIcon, SparkleIcon } from "@phosphor-icons/react";
 import type { Editor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
+import { hasAiAuthoredContent } from "~/lib/compose-signature";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
-import { escapeHtml } from "~/lib/html-text";
 import { type AiDraft, type AiDraftRequest, type AiRefineAction, isAiHeld, useAiDraft } from "~/queries/ai";
 import { ApiError } from "../../../shared/api-request.ts";
 
@@ -19,12 +19,14 @@ const purple = "text-ai hover:bg-ai/10 focus-visible:ring-2 focus-visible:ring-a
 
 type Selection = { from: number; to: number; text: string };
 
-/**
- * Draft with AI, inside the composer, in the AI purple. A reply drafts from the conversation in one tap; new mail asks
- * what to say first. With text selected it rewrites only the selection. Any AI change has one Undo, and a paused budget
- * or an ungrounded ask says its own words at the control. A whole draft writes itself into the body as it arrives, with
- * the body locked until the checked draft replaces it (or the body before it comes back, if drafting fails).
- */
+function resetEditorHistory(editor: Editor) {
+	if (editor.isDestroyed) return;
+	const state = editor.state;
+	const withoutHistory = state.plugins.filter((plugin) => !plugin.getState(state)?.done || !plugin.getState(state)?.undone);
+	if (withoutHistory.length === state.plugins.length) return;
+	editor.view.updateState(state.reconfigure({ plugins: withoutHistory }).reconfigure({ plugins: state.plugins }));
+}
+
 export default function ComposeAi({
 	mailboxId,
 	request,
@@ -32,6 +34,7 @@ export default function ComposeAi({
 	body,
 	setBody,
 	applyDraft,
+	subject,
 	setSubject,
 	autoStart,
 }: {
@@ -42,6 +45,7 @@ export default function ComposeAi({
 	body: string;
 	setBody(next: string): void;
 	applyDraft(html: string): void;
+	subject?: string;
 	setSubject?(subject: string): void;
 	autoStart: boolean;
 }) {
@@ -55,8 +59,11 @@ export default function ComposeAi({
 	const [held, setHeld] = useState<string | null>(null);
 	const [paused, setPaused] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
-	const [undo, setUndo] = useState<{ before: string; after: string } | null>(null);
-	const requestId = useRef(0);
+	const [undo, setUndo] = useState<{ before: string; beforeSubject?: string } | null>(null);
+	const pending = useRef<AbortController | null>(null);
+	const controls = useRef<HTMLDivElement>(null);
+	const started = useRef(false);
+	const [busy, setBusy] = useState(false);
 	const previousDraft = useRef<string>(undefined);
 	const [hasDrafted, setHasDrafted] = useState(false);
 	const asksPrompt = request !== null && request("").kind === "new";
@@ -74,50 +81,79 @@ export default function ComposeAi({
 		};
 	}, [editor]);
 
-	// The undo belongs to the AI change it reverses; once the writer edits past it, it goes.
 	useEffect(() => {
-		if (undo && body !== undo.after) setUndo(null);
-	}, [body, undo]);
-
-	const run = async (input: AiDraftRequest, apply: (html: string, subject?: string) => void, streams = false) => {
-		const id = ++requestId.current;
-		const beforeHtml = editor?.getHTML();
-		const before = body;
-		let streamed = false;
-		const onText = (text: string) => {
-			if (id !== requestId.current || !editor || (!streamed && editor.getHTML() !== beforeHtml)) return;
-			if (!streamed) editor.setEditable(false, false);
-			streamed = true;
-			apply(text.split(/\n{2,}/).map((part) => part.trim()).filter(Boolean)
-				.map((part) => `<p>${escapeHtml(part).replace(/\n/g, "<br>")}</p>`).join(""));
+		if (!editor) return;
+		const cancel = () => {
+			if (!pending.current) return;
+			pending.current.abort();
+			pending.current = null;
+			setBusy(false);
 		};
+		const form = controls.current?.closest("form");
+		const edited = () => {
+			cancel();
+			setUndo(null);
+		};
+		editor.on("update", edited);
+		form?.addEventListener("submit", cancel, true);
+		form?.addEventListener("input", cancel, true);
+		return () => {
+			editor.off("update", edited);
+			form?.removeEventListener("submit", cancel, true);
+			form?.removeEventListener("input", cancel, true);
+			if (pending.current) {
+				pending.current.abort();
+				pending.current = null;
+				started.current = false;
+			}
+		};
+	}, [editor]);
+
+	const run = async (input: AiDraftRequest, apply: (html: string, subject?: string) => void) => {
+		if (!editor || pending.current) return;
+		const controller = new AbortController();
+		pending.current = controller;
+		const beforeSubject = subject;
+		const live = () => pending.current === controller && !editor.isDestroyed;
+		setBusy(true);
 		setHeld(null);
 		try {
-			const result = await draft.mutateAsync({ mailboxId, request: input, onText: streams ? onText : undefined });
-			if (id !== requestId.current) return;
+			const result = await draft.mutateAsync({ mailboxId, request: input, signal: controller.signal });
+			if (!live()) return;
+			pending.current = null;
 			if (isAiHeld(result)) {
-				if (streamed) setBody(before);
 				setPaused(result.state === "budget_paused");
 				setHeld(result.message);
 				return;
 			}
-			if (!streamed && editor && editor.getHTML() !== beforeHtml) {
-				setHeld("Your edits are still here. Draft again to try another version.");
-				return;
-			}
-			apply(result.body, result.subject);
-			if (input.kind !== "refine") {
+			const before = editor.getHTML();
+			const afterApply = () => {
+				if (editor.isDestroyed || editor.getHTML() === before) return;
+				resetEditorHistory(editor);
+				setUndo({ before, beforeSubject: result.subject ? beforeSubject : undefined });
+			};
+			if (input.kind === "refine") {
+				apply(result.body, result.subject);
+				afterApply();
+			} else {
+				// Full drafts arrive in a controlled editor update, after the compose signature is applied.
+				const committed: Parameters<Editor["on"]>[1] = () => {
+					if (editor.isDestroyed || editor.getHTML() === before) return;
+					editor.off("transaction", committed);
+					afterApply();
+				};
+				editor.on("transaction", committed);
+				apply(result.body, result.subject);
 				previousDraft.current = result.text;
 				setNotes(result.notes);
+				window.setTimeout(() => editor.off("transaction", committed), 1000);
 			}
-			// The editor reports the new body on its next update; remember what it was before.
-			window.requestAnimationFrame(() => setUndo({ before, after: editor?.getHTML() ?? result.body }));
 		} catch (error) {
-			if (id !== requestId.current) return;
-			if (streamed) setBody(before);
-			setHeld(error instanceof ApiError && error.status !== 404 ? error.message : "Something went wrong. Please try again.");
+			if (!live()) return;
+			setHeld(error instanceof ApiError && error.status !== 404 ? error.message : "Couldn't write the draft.");
 		} finally {
-			if (streamed) editor?.setEditable(true, false);
+			if (pending.current === controller) pending.current = null;
+			if (!controller.signal.aborted) setBusy(false);
 		}
 	};
 
@@ -131,7 +167,7 @@ export default function ComposeAi({
 			applyDraft(html);
 			if (subject) setSubject?.(subject);
 			editor?.commands.scrollIntoView();
-		}, true);
+		});
 	};
 
 	const rewrite = (action: AiRefineAction) => {
@@ -143,29 +179,33 @@ export default function ComposeAi({
 		});
 	};
 
-	const started = useRef(false);
 	useEffect(() => {
-		if (!autoStart || started.current || !request || asksPrompt) return;
-		started.current = true;
-		draftWhole("");
-	}, [autoStart]);
+		if (!autoStart || started.current || !request || asksPrompt || !editor || hasAiAuthoredContent(body)) return;
+		// The inline editor can remount while the From identity and saved draft are restored.
+		const start = window.setTimeout(() => {
+			if (editor.isDestroyed || hasAiAuthoredContent(editor.getHTML())) return;
+			started.current = true;
+			draftWhole("");
+		}, 120);
+		return () => window.clearTimeout(start);
+	}, [autoStart, editor]);
 
 	// Nothing to draft (a forward) and nothing selected: the control waits until there is text to rewrite.
 	if (!request && !selection && !undo && !held) return null;
 
-	const busy = draft.isPending;
-	const label = busy ? "Drafting…" : selection ? "Rewrite with AI" : hasDrafted ? "Regenerate" : "Draft with AI";
+	const label = busy ? "Writing…" : selection ? "Rewrite with AI" : hasDrafted ? "Regenerate" : "Draft with AI";
 	const trigger = (
 		<Button
 			type="button"
 			variant="ghost"
 			size="sm"
-			className={purple}
-			loading={busy}
+			className={`${purple} min-w-32 justify-start`}
+			aria-busy={busy}
 			disabled={busy || paused}
 			icon={<SparkleIcon size={16} weight="fill" />}
 			onClick={() => {
 				if (selection) setMenuOpen(true);
+				else if (asksPrompt && hasDrafted && prompt.trim()) draftWhole(prompt.trim());
 				else if (asksPrompt) setAsking((open) => !open);
 				else draftWhole("");
 			}}
@@ -187,7 +227,7 @@ export default function ComposeAi({
 
 	return (
 		// Its pieces flow into the composer's foot; the notice and the prompt take their own row under it.
-		<div className="contents">
+		<div ref={controls} className="contents">
 			{selection && !phone ? (
 				<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 					<DropdownMenu.Trigger render={trigger} />
@@ -217,7 +257,12 @@ export default function ComposeAi({
 					size="sm"
 					icon={<ArrowCounterClockwiseIcon size={16} />}
 					onClick={() => {
+						if (editor && !editor.isDestroyed) {
+							editor.commands.setContent(undo.before, { emitUpdate: false });
+							resetEditorHistory(editor);
+						}
 						setBody(undo.before);
+						if (undo.beforeSubject !== undefined) setSubject?.(undo.beforeSubject);
 						setUndo(null);
 						setNotes([]);
 					}}

@@ -2,6 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { isMachineMail, senderTrust } from "../lib/ai/mail-signals.ts";
 import { foldArabicSql } from "../../shared/arabic-search.ts";
 
 const latestForTriage = (conversation: string) => `SELECT e.id FROM emails e
@@ -26,6 +27,7 @@ const reconcileTriage = (conversation: string) => `
 export interface Migration {
 	name: string;
 	sql: string;
+	after?(sql: SqlStorage): void;
 	classify?: (sql: SqlStorage) => "apply" | "satisfied" | "superseded" | "invalid";
 }
 
@@ -87,7 +89,10 @@ export function applyMigrations(
 			if (classification === "invalid") {
 				throw new Error(`Migration ${migration.name} found an unrecognized partial schema`);
 			}
-			if (classification === "apply") sql.exec(migrationSql);
+			if (classification === "apply") {
+				sql.exec(migrationSql);
+				migration.after?.(sql);
+			}
 			sql.exec(
 				`INSERT INTO d1_migrations (name) VALUES ('${escapedName}')`,
 			);
@@ -2956,6 +2961,37 @@ export const mailboxMigrations: Migration[] = [
 			CREATE INDEX idx_follow_up_sent ON conversation_folders(latest_at DESC, conversation_id) WHERE folder_id = 'sent';
 			CREATE INDEX idx_follow_up_sender_identity ON emails(sender COLLATE NOCASE, date DESC) WHERE sender_name IS NOT NULL;
 		`),
+	},
+
+	{
+		name: "50_classify_existing_inbox",
+		sql: txn(`
+			CREATE TRIGGER conversation_inbox_category AFTER INSERT ON conversation_folders
+			WHEN NEW.folder_id = 'inbox' BEGIN
+				UPDATE conversation_folders SET category = COALESCE(
+					(SELECT category FROM emails WHERE id = NEW.latest_email_id), NEW.category)
+				WHERE conversation_id = NEW.conversation_id AND folder_id = 'inbox';
+			END;
+		`),
+		after(sql) {
+			const rows = [...sql.exec<{ id: string; sender: string | null; sender_name: string | null; subject: string | null; raw_headers: string | null; category: string }>(
+				"SELECT id, sender, sender_name, subject, raw_headers, category FROM emails WHERE folder_id IN ('inbox', 'suspicious')",
+			)];
+			for (const row of rows) {
+				const mail = { sender: row.sender ?? "", senderName: row.sender_name ?? undefined, subject: row.subject ?? "", rawHeaders: row.raw_headers };
+				const trust = senderTrust(mail);
+				if (trust === "suspected_phishing") {
+					sql.exec("UPDATE emails SET folder_id = 'suspicious', category = 'updates' WHERE id = ? AND folder_id = 'inbox'", row.id);
+				} else if (row.category === "people" && isMachineMail(mail)) {
+					sql.exec("UPDATE emails SET category = 'updates' WHERE id = ?", row.id);
+				}
+			}
+			sql.exec(`UPDATE conversation_folders SET category = COALESCE(
+				(SELECT category FROM emails WHERE id = latest_email_id), category) WHERE folder_id = 'inbox'`);
+			sql.exec(`UPDATE conversations SET ai_label = NULL WHERE ai_label IS NOT NULL AND EXISTS (
+				SELECT 1 FROM emails e WHERE e.id = ai_label_email_id AND e.category = 'updates'
+			)`);
+		},
 	},
 
 ];

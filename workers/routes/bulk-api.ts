@@ -42,7 +42,7 @@ const BulkSendBody = z
 		subject: z.string().min(1).max(BULK_LIMITS.subjectChars),
 		html: z.string().max(BULK_LIMITS.bodyChars).optional(),
 		text: z.string().max(BULK_LIMITS.bodyChars).optional(),
-		recipients: z.array(BulkRecipient).min(1).max(BULK_LIMITS.maxRecipients),
+		recipients: z.array(BulkRecipient).min(1),
 		attachmentUploadIds: z
 			.array(
 				z.string().refine(isCanonicalAttachmentUploadId, {
@@ -54,51 +54,13 @@ const BulkSendBody = z
 	})
 	.strict();
 
-class BulkRequestTooLargeError extends Error {}
-
 function logBulkRoute(
 	level: "info" | "warn" | "error",
 	event: Record<string, unknown>,
 ): void {
-	console[level]("[bulk-send] route completed", event);
-}
-
-async function boundedJsonBody(request: Request): Promise<unknown> {
-	const declaredLength = request.headers.get("content-length");
-	if (declaredLength !== null) {
-		const parsedLength = Number(declaredLength);
-		if (
-			Number.isFinite(parsedLength) &&
-			parsedLength > BULK_LIMITS.requestBytes
-		) {
-			throw new BulkRequestTooLargeError();
-		}
-	}
-	if (!request.body) return null;
-	const reader = request.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let totalBytes = 0;
-	try {
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			totalBytes += value.byteLength;
-			if (totalBytes > BULK_LIMITS.requestBytes) {
-				await reader.cancel().catch(() => undefined);
-				throw new BulkRequestTooLargeError();
-			}
-			chunks.push(value);
-		}
-	} finally {
-		reader.releaseLock();
-	}
-	const body = new Uint8Array(totalBytes);
-	let offset = 0;
-	for (const chunk of chunks) {
-		body.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+	if (level === "error") console.error("[bulk-send] route completed", event);
+	else if (level === "warn") console.warn("[bulk-send] route completed", event);
+	else console.info("[bulk-send] route completed", event);
 }
 
 export async function handleReserveBulkOperation(c: AppContext) {
@@ -113,9 +75,8 @@ export async function handleReserveBulkOperation(c: AppContext) {
 
 	let payload: unknown;
 	try {
-		payload = await boundedJsonBody(c.req.raw);
-	} catch (error) {
-		const tooLarge = error instanceof BulkRequestTooLargeError;
+		payload = await c.req.json();
+	} catch {
 		logBulkRoute("warn", {
 			operation: "bulk_reservation",
 			route: "reserve",
@@ -123,18 +84,16 @@ export async function handleReserveBulkOperation(c: AppContext) {
 			actorUserId: session.sub,
 			operationId,
 			result: "validation_failure",
-			errorCode: tooLarge ? "bulk_request_too_large" : "malformed_json",
-			httpStatus: tooLarge ? 413 : 400,
+			errorCode: "malformed_json",
+			httpStatus: 400,
 			durationMs: Date.now() - startedAt,
 		});
 		return c.json(
 			{
-				error: tooLarge
-					? `Bulk request exceeds the ${BULK_LIMITS.requestBytes / 1_024} KB limit.`
-					: "Invalid bulk request: malformed JSON",
-				code: tooLarge ? "bulk_request_too_large" : "invalid_bulk_request",
+				error: "Invalid bulk request: malformed JSON",
+				code: "invalid_bulk_request",
 			},
-			tooLarge ? 413 : 400,
+			400,
 		);
 	}
 	const parsed = BulkSendBody.safeParse(payload);
@@ -371,27 +330,8 @@ export async function handleCreateBulkJob(c: AppContext) {
 
 	let payload: unknown;
 	try {
-		payload = await boundedJsonBody(c.req.raw);
-	} catch (error) {
-		if (error instanceof BulkRequestTooLargeError) {
-			logBulkRoute("warn", {
-				operation: "bulk_admission",
-				route: "create",
-				mailboxId,
-				actorUserId: session.sub,
-				result: "validation_failure",
-				errorCode: "bulk_request_too_large",
-				httpStatus: 413,
-				durationMs: Date.now() - startedAt,
-			});
-			return c.json(
-				{
-					error: `Bulk request exceeds the ${BULK_LIMITS.requestBytes / 1_024} KB limit.`,
-					code: "bulk_request_too_large",
-				},
-				413,
-			);
-		}
+		payload = await c.req.json();
+	} catch {
 		logBulkRoute("warn", {
 			operation: "bulk_admission",
 			route: "create",
@@ -693,6 +633,8 @@ export async function handleGetBulkJob(c: AppContext) {
 	if (!BULK_JOB_ID_PATTERN.test(jobId)) {
 		return c.json({ error: "Job not found" }, 404);
 	}
-	const job = await c.var.mailboxStub.getBulkJob(jobId);
+	const page = Number(c.req.query("page") ?? 1);
+	if (!Number.isSafeInteger(page) || page < 1 || page > Number.MAX_SAFE_INTEGER / 25) return c.json({ error: "Invalid page" }, 400);
+	const job = await c.var.mailboxStub.getBulkJob(jobId, page);
 	return job ? c.json(job) : c.json({ error: "Job not found" }, 404);
 }

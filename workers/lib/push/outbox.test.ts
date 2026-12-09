@@ -641,12 +641,12 @@ function preferencesHarness() {
 	return { db, sql, target, scope, quiet, reads: () => reads };
 }
 
-test("device scope: all sends everything, needs_reply only People mail, off nothing but alerts", async () => {
+test("People mail is the only mail notified, unless notifications are off", async () => {
 	const { db, sql, target, scope, reads } = preferencesHarness();
 	scope("replies", "needs_reply");
 	scope("silent", "off");
 	const shouldDeliver = pushDeliveryPreferences({ db, sql, now: () => NOW });
-	assert.equal(await shouldDeliver(target("updates-1")), true);
+	assert.equal(await shouldDeliver(target("updates-1")), false);
 	assert.equal(await shouldDeliver(target("people-1", "replies")), true);
 	assert.equal(await shouldDeliver(target("updates-1", "replies")), false);
 	assert.equal(await shouldDeliver(target("people-1", "silent")), false);

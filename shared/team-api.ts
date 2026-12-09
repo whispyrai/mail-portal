@@ -10,6 +10,8 @@ export const teamApi = {
 	deactivate: (id: string) => apiRequest<void>("POST", `/api/v1/admin/people/${encodeURIComponent(id)}/deactivate`),
 	reactivate: (id: string) => apiRequest<void>("POST", `/api/v1/admin/people/${encodeURIComponent(id)}/reactivate`),
 
+	openMailbox: (id: string) => apiRequest<void>("POST", `/api/v1/admin/people/${encodeURIComponent(id)}/open-mail`),
+
 	activity: () => apiRequest<{ entries: TeamActivity[] }>("GET", "/api/v1/admin/activity"),
 
 	mailboxes: () => apiRequest<{ mailboxes: { id: string; address: string; type: "PERSONAL" | "SHARED"; isActive: boolean; ownerUserId: string | null; memberCount: number }[] }>("GET", "/api/v1/admin/mailboxes"),

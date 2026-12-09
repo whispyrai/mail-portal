@@ -47,4 +47,5 @@ export type TeamActivity = {
 	actorEmail: string;
 	mailbox: string;
 	at: string;
+	message?: { id: string; subject: string };
 };

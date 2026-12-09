@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Hono } from "hono";
 import type { MailboxContext } from "../lib/mailbox.ts";
-import { BULK_LIMITS } from "../lib/bulk-job-admission.ts";
 import {
 	handleCancelBulkReservation,
 	handleCreateBulkJob,
@@ -406,24 +405,18 @@ test("mailbox settings uncertainty is a retryable admission failure", async () =
 	assert.equal(calls.length, 0);
 });
 
-test("bulk requests are byte-bounded before JSON parsing or storage", async () => {
+test("the route accepts more than the old recipient and byte limits", async () => {
 	const { app, calls } = appWithResult({ status: "accepted" });
+	const recipients = Array.from({ length: 10_000 }, (_, i) => ({ email: `person-${i}@example.com`, name: "Recipient" }));
+	const body = JSON.stringify({ operationId: "9a5e7bd2-52df-4f4d-b8a9-27a42c7e3147", subject: "Hello", text: "Body", recipients });
+	assert.ok(body.length > 256 * 1024);
 	const response = await app.request(
 		"http://mail.example.com/api/v1/mailboxes/team@example.com/bulk",
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: "x".repeat(BULK_LIMITS.requestBytes + 1),
-		},
-		{ BUCKET: {} } as never,
+		{ method: "POST", headers: { "content-type": "application/json" }, body },
+		{ BUCKET: { async get() { return { async json() { return {}; } }; } } } as never,
 	);
-
-	assert.equal(response.status, 413);
-	assert.equal(
-		((await response.json()) as { code: string }).code,
-		"bulk_request_too_large",
-	);
-	assert.equal(calls.length, 0);
+	assert.equal(response.status, 202);
+	assert.equal(calls.length, 1);
 });
 
 test("missing operation identity is a definitive invalid request", async () => {

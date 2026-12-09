@@ -1,5 +1,6 @@
 import {
 	MAILBOX_SIGNATURE_LIMITS,
+	displaySignatureName,
 	type MailboxSignature,
 } from "../../shared/mailbox-signature-settings.ts";
 
@@ -94,4 +95,27 @@ export function mergeStoredSignature(
 		? settings as Record<string, unknown>
 		: {};
 	return { ...current, signature: { ...signature } };
+}
+
+export function defaultMailboxSignature(input: {
+	address: string;
+	fromName?: unknown;
+	shared: boolean;
+	company: string;
+	logoUrl: string;
+}): MailboxSignature {
+	const name = typeof input.fromName === "string" ? input.fromName.trim() : "";
+	const local = input.address.split("@")[0]!.replace(/[._-]+/g, " ");
+	const displayName = displaySignatureName(name && name !== input.address ? name : local);
+	const lines = input.shared ? [input.company] : [displayName, input.company];
+	return {
+		enabled: true,
+		text: ["Best regards,", ...lines].join("\n"),
+		logo: { url: input.logoUrl, alt: `${input.company} logo` },
+	};
+}
+
+export function resolveMailboxSignature(stored: unknown, fallback: MailboxSignature): MailboxSignature {
+	const signature = normalizeEffectiveSignature(stored);
+	return signature.text.trim() ? { enabled: true, text: signature.text } : fallback;
 }

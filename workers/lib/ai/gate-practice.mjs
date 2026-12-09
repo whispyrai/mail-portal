@@ -68,7 +68,8 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 				contents: [
 					...["drafts", "writing", "conversation", "usage", "projection", "mail-signals", "model-rates", "follow-up"].map((name) =>
 						`export * from "./workers/lib/ai/${name}.ts";`),
-					'export { stripHtmlToText } from "./workers/lib/email-helpers.ts";',
+					'export { stripHtmlToText, textToHtml } from "./workers/lib/email-helpers.ts";',
+					'export { insertComposeSignature, renderComposeSignature } from "./app/lib/compose-signature.ts";',
 					'export { COMPANY_NOTES } from "./workers/lib/prompts.ts";',
 					'export { normalizeEffectiveSignature } from "./workers/lib/mailbox-signature-settings.ts";',
 					'export { createSemanticEmbeddingRunner, createSemanticIndexProvider } from "./workers/lib/semantic-provider.ts";',

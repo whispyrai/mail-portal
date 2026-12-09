@@ -1,14 +1,22 @@
 import { Pagination, Table } from "@cloudflare/kumo";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 type Column<T> = { label: string; width?: string; render(row: T): ReactNode };
 
-export function RecordTable<T>({ rows, rowKey, columns, label, pageSize = 25, renderMobile }: { rows: T[]; rowKey(row: T): string; columns: Column<T>[]; label: string; pageSize?: number; renderMobile?: (row: T) => ReactNode }) {
+export function RecordTable<T>({ rows, rowKey, columns, label, pageSize = 25, renderMobile, paginationTop = false }: { rows: T[]; rowKey(row: T): string; columns: Column<T>[]; label: string; pageSize?: number; paginationTop?: boolean; renderMobile?: (row: T) => ReactNode }) {
 	const [selectedPage, setPage] = useState(1);
 	const page = Math.min(selectedPage, Math.max(1, Math.ceil(rows.length / pageSize)));
+	const top = useRef<HTMLDivElement>(null);
+	const pager = rows.length > pageSize && <Pagination className="my-3 flex flex-wrap gap-2" page={page} setPage={(next) => {
+		setPage(next);
+		if (paginationTop) top.current?.scrollIntoView({ block: "nearest" });
+	}} perPage={pageSize} totalCount={rows.length}>
+		<Pagination.Info /><Pagination.Controls controls="simple" />
+	</Pagination>;
 	const shown = rows.slice((page - 1) * pageSize, page * pageSize);
 	if (!rows.length) return null;
 	return <>
+		{paginationTop && <div ref={top} className="sticky top-0 z-10 bg-kumo-base">{pager}</div>}
 		<div className="hidden sm:block">
 			<Table aria-label={label} layout="fixed">
 				<Table.Header><Table.Row>{columns.map(({ label, width }) => <Table.Head key={label} className={width}>{label}</Table.Head>)}</Table.Row></Table.Header>
@@ -23,8 +31,6 @@ export function RecordTable<T>({ rows, rowKey, columns, label, pageSize = 25, re
 				</div>)}</dl>}
 			</li>)}
 		</ul>
-		{rows.length > pageSize && <Pagination className="mt-4 flex flex-wrap gap-2" page={page} setPage={setPage} perPage={pageSize} totalCount={rows.length}>
-			<Pagination.Info /><Pagination.Controls controls="simple" />
-		</Pagination>}
+		{!paginationTop && pager}
 	</>;
 }

@@ -37,6 +37,21 @@ export function linkPieces(text: string): TextPiece[] {
 	return pieces;
 }
 
+// An Arabic or Hebrew run, with the punctuation and digits inside it.
+const RTL_RUN = /[\u0590-\u08FF](?:[\u0590-\u08FF\d\s.,:;!?()'"-]*[\u0590-\u08FF])?/g;
+const isClause = (run: string) => run.trim().split(/\s+/).length >= 3;
+/** The line reads left to right: its first letter is not Arabic or Hebrew. */
+export const startsLtr = (line: string) => !/^[^A-Za-z\u00C0-\u024F\u0590-\u08FF]*[\u0590-\u08FF]/.test(line);
+/** The first Arabic or Hebrew clause of three words or more in an English line, which line breaks and cuts tear apart. */
+export function rtlClause(line: string): { start: number; end: number } | null {
+	if (!startsLtr(line)) return null;
+	const match = [...line.matchAll(RTL_RUN)].find((run) => isClause(run[0]));
+	return match ? { start: match.index!, end: match.index! + match[0].length } : null;
+}
+// Inside an English line, a long clause wraps as one right-to-left box, read top to bottom, instead of its pieces
+// trading ends across the English line breaks.
+const boxed = (run: string) => isClause(run) ? `<span dir="rtl" style="display:inline-block">${run}</span>` : run;
+
 /**
  * A plain-text message as HTML: every line its own block with its own direction, so an Arabic line, an English
  * signature and a quoted line each read the right way, blank lines kept, and links live.
@@ -47,8 +62,11 @@ export function plainTextToHtml(text: string): string {
 		.split("\n")
 		.map((line) => {
 			if (!line.trim()) return "<div><br></div>";
+			const ltr = startsLtr(line);
 			const html = linkPieces(line)
-				.map((piece) => (piece.href ? `<a href="${escapeHtml(piece.href)}">${escapeHtml(piece.text)}</a>` : escapeHtml(piece.text)))
+				.map((piece) => (piece.href
+					? `<a href="${escapeHtml(piece.href)}">${escapeHtml(piece.text)}</a>`
+					: ltr ? escapeHtml(piece.text).replace(RTL_RUN, boxed) : escapeHtml(piece.text)))
 				.join("");
 			return `<div dir="auto">${html}</div>`;
 		})

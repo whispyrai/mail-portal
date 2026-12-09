@@ -1,5 +1,5 @@
 import { Button } from "@cloudflare/kumo";
-import { FileIcon, MagnifyingGlassIcon, XIcon } from "@phosphor-icons/react";
+import { FileIcon, MagnifyingGlassIcon, UsersIcon, XIcon } from "@phosphor-icons/react";
 import { lazy, Suspense, useState } from "react";
 import type { MailboxAttachmentItem } from "~/types";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -10,7 +10,10 @@ import { useNavigate, useParams } from "react-router";
 import { CrossMailboxRow } from "~/components/global/CrossMailboxRow";
 import { useListConversation } from "~/components/global/list-conversation";
 import { MailListPage, MoreRows } from "~/components/global/MailPage";
+import SelectSimilarSheet, { similarKey } from "~/components/SelectSimilarSheet";
 import { EmptyState } from "~/components/ui/EmptyState";
+import { Select } from "~/components/ui/Select";
+import type { Email } from "~/types";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { searchFilterTokens, searchMailbox, searchMailboxFiles } from "~/lib/unified-search";
@@ -24,6 +27,9 @@ const pageSize = 25;
 const bulkActions = new Set<BulkAction>(["archive", "trash", "read", "unread", "star"]);
 const hitKey = (mailboxId: string, id: string) => `${mailboxId}/${id}`;
 
+// The operators the search parser reads; "Re:" in a pasted subject is text, not a filter.
+const FILTER_TOKEN = /^(?:from|to|subject|filename|in|is|has|after|before):/i;
+
 export default function Search() {
 	const navigate = useNavigate();
 	const [params, setParams] = useSearchParams();
@@ -34,6 +40,7 @@ export default function Search() {
 	const conversation = useListConversation();
 	const opened = useParams();
 	const [preview, setPreview] = useState<{ id: string; item: MailboxAttachmentItem } | null>(null);
+	const [similar, setSimilar] = useState<{ mailboxId: string; email: Email } | null>(null);
 	const selection = new Set(params.getAll("sel"));
 	function select(keys: Set<string>) {
 		const next = new URLSearchParams(params);
@@ -44,7 +51,9 @@ export default function Search() {
 	const q = (params.get("q") ?? "").trim();
 	const tab = params.get("tab") === "files" ? "files" : "conversations";
 	const mailboxes = useMailboxes();
-	const ids = mailboxes.data?.map((box) => box.id) ?? [];
+	// One mailbox when the person scopes the search to it, else every mailbox they can read.
+	const scoped = mailboxes.data?.find((box) => box.id === params.get("mailbox"));
+	const ids = scoped ? [scoped.id] : mailboxes.data?.map((box) => box.id) ?? [];
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const conversations = useInfiniteQuery({
 		queryKey: ["unified-search", q, ids],
@@ -102,7 +111,7 @@ export default function Search() {
 			const targets = rows.map(({ email }) => triageTarget(email, email.folder_id ?? "inbox"));
 			if (action === "archive" || action === "trash") {
 				const movable = targets.filter(({ folderId }) => folderId !== "draft" && folderId !== "outbox" && folderId !== "trash" && (action !== "archive" || !["archive", "sent", "snoozed"].includes(folderId)));
-				if (movable.length) void triage({ mailboxId, targets: movable, kind: action, done: action === "archive" ? "Archived" : "Moved to Trash" });
+				if (movable.length) void triage({ mailboxId, targets: movable, kind: action, done: `${action === "archive" ? "Archived" : "Moved to Trash"}: ${movable.length} conversation${movable.length === 1 ? "" : "s"}` });
 			} else if (action === "star") {
 				for (const { email } of rows) update.mutate({ mailboxId, id: email.id, data: { starred: true } });
 			} else {
@@ -121,7 +130,7 @@ export default function Search() {
 	const otherCount = tab === "files" ? hits.length : fileRows.length;
 	const filters = conversations.data?.pages[0]?.filters;
 	const tokens = filters ? searchFilterTokens(filters) : q.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
-	const chips = tokens.filter((token) => filters || token.includes(":"));
+	const chips = tokens.filter((token) => filters || FILTER_TOKEN.test(token));
 	const changeTab = (next: string) => {
 		const nextParams = new URLSearchParams(params);
 		if (next === "files") nextParams.set("tab", "files");
@@ -129,7 +138,22 @@ export default function Search() {
 		nextParams.delete("sel");
 		setParams(nextParams);
 	};
-	const apply = (query: string) => setParams(query ? { q: query, ...(tab === "files" ? { tab } : {}) } : {});
+	const apply = (query: string) => setParams(query ? { q: query, ...(tab === "files" ? { tab } : {}), ...(scoped ? { mailbox: scoped.id } : {}) } : {});
+	const scopeTo = (mailboxId: string) => {
+		const next = new URLSearchParams(params);
+		if (mailboxId) next.set("mailbox", mailboxId);
+		else next.delete("mailbox");
+		next.delete("sel");
+		setParams(next);
+	};
+	const scope = mailboxes.data && mailboxes.data.length > 1 && <Select aria-label="Mailbox to search" size="sm" className="[&_label]:absolute" value={scoped?.id ?? ""} onChange={scopeTo}
+		options={[{ value: "", label: "All mailboxes" }, ...mailboxes.data.map((box) => ({ value: box.id, label: box.email }))]} />;
+	const selectSimilar = (mailboxId: string, email: Email, scope: Parameters<typeof similarKey>[0]) => {
+		const key = similarKey(scope);
+		const value = key(email);
+		if (!value) return;
+		select(new Set([...selection, ...hits.filter((hit) => hit.mailboxId === mailboxId && key(hit.email) === value).map((hit) => hitKey(hit.mailboxId, hit.email.id))]));
+	};
 	return <MailListPage title="Search" tabs={tabs} active={tab} onTab={changeTab}>
 		{q && chips.length > 0 && <div className="flex flex-wrap items-center gap-1.5 border-b border-kumo-line px-4 py-2 md:px-6">
 			{chips.map((chip, index) => <Button key={`${chip}:${index}`} variant="secondary" size="sm" onClick={() => apply(tokens.filter((value) => value !== chip).join(" "))} aria-label={`Remove filter ${chip}`}><span dir="auto" className="max-w-44 truncate">{chip}</span><XIcon size={12} /></Button>)}
@@ -139,17 +163,24 @@ export default function Search() {
 			mailboxes.isError ? <ErrorState title="Mailboxes Could Not Load" onRetry={() => void mailboxes.refetch()} /> :
 			active.isError && !active.data ? <ErrorState title="Search Could Not Load" onRetry={() => void active.refetch()} retrying={active.isFetching} /> :
 			active.isPending ? <SkeletonRows /> :
-			!activeCount ? <EmptyState title={`No matching ${tab}`} description={otherCount > 0 ? `Matches are in ${tab === "files" ? "Conversations" : "Files"}.` : undefined} icon={<MagnifyingGlassIcon size={20} />} onClear={chips.length ? () => apply("") : undefined} /> :
+			!activeCount ? <EmptyState title={`No matching ${tab}`} description={otherCount > 0 ? `Matches are in ${tab === "files" ? "Conversations" : "Files"}.` : scoped ? `Searched ${scoped.email} only.` : undefined} icon={<MagnifyingGlassIcon size={20} />}
+				onClear={chips.length ? () => apply("") : undefined}
+				action={scoped && <Button variant="secondary" onClick={() => scopeTo("")}>Search all mailboxes</Button>} /> :
 			<>
-				{tab === "files" && <p aria-live="polite" className="px-4 py-2 text-sm text-kumo-subtle md:px-6">{activeCount} {activeCount === 1 ? "file" : "files"}</p>}
+				{tab === "files" && <div className="flex min-h-10 items-center gap-2 border-b border-kumo-line px-4 py-1 md:px-6">
+					<p aria-live="polite" className="text-sm text-kumo-strong">{activeCount} {activeCount === 1 ? "file" : "files"}</p>
+					{scope && <div className="ms-auto min-w-0">{scope}</div>}
+				</div>}
 				{tab === "conversations" ? <>
 					<BatchTriageToolbar loadedCount={hits.length} totalCount={hits.length} selectedCount={picked.length} allowed={bulkActions}
 						onToggleAll={() => select(new Set(hits.map(({ mailboxId, email }) => hitKey(mailboxId, email.id))))} onClear={() => select(new Set())} onAction={runBulk}
-						moveTargets={[]} onMove={() => {}} onMakeRule={makeRule} />
+						moveTargets={[]} onMove={() => {}} onMakeRule={makeRule} scope={scope} />
 					<div role="list" aria-label="Matching conversations">
 					{hits.map(({ mailboxId, email, reason }) => {
 						const key = hitKey(mailboxId, email.id);
-						return <CrossMailboxRow key={key} email={email} mailboxId={mailboxId} folderId={email.folder_id ?? "inbox"} checked={selection.has(key)} onCheck={() => {
+						return <CrossMailboxRow key={key} email={email} showMailbox mailboxId={mailboxId} folderId={email.folder_id ?? "inbox"} checked={selection.has(key)}
+							menuExtra={[{ key: "similar", label: "Select similar…", icon: <UsersIcon size={16} />, run: () => setSimilar({ mailboxId, email }) }]}
+							onCheck={() => {
 							const next = new Set(selection);
 							if (next.has(key)) next.delete(key);
 							else next.add(key);
@@ -163,6 +194,7 @@ export default function Search() {
 					</button>
 					<Button variant="ghost" size="sm" className="me-2 shrink-0" onClick={() => conversation.open(id, item.message.folderId, item.emailId)}>Open mail</Button>
 				</li>)}</ul>}
+				{similar && <SelectSimilarSheet email={similar.email} onPick={(scope) => selectSimilar(similar.mailboxId, similar.email, scope)} onClose={() => setSimilar(null)} />}
 				{preview && <Suspense><AttachmentPreviewDialog mailboxId={preview.id} attachment={preview.item} onClose={() => setPreview(null)} /></Suspense>}
 			</>}
 		{active.isFetchNextPageError && <ErrorState title="More Results Could Not Load" onRetry={() => void active.fetchNextPage()} />}

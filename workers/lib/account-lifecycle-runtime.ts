@@ -38,9 +38,6 @@ export function accountLifecycle(env: Env) {
             input.userId,
           ),
           env.DB.prepare(
-            "UPDATE mailboxes SET is_active = 0, updated_at = ? WHERE owner_user_id = ?",
-          ).bind(input.at, input.userId),
-          env.DB.prepare(
             "UPDATE credential_recovery_tokens SET consumed_at = ? WHERE user_id = ? AND consumed_at IS NULL",
           ).bind(input.at, input.userId),
           env.DB.prepare(

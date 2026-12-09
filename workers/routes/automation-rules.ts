@@ -63,11 +63,11 @@ const ReorderBody = z.object({
 }).strict();
 const DryRunBody = z.object({
 	definition: AutomationRuleDefinitionSchema,
-	ruleId: identifier,
-	ruleVersion: positiveInteger,
+	ruleId: identifier.optional(),
+	ruleVersion: positiveInteger.optional(),
 	acknowledgedZero: z.boolean(),
 	operationId: z.string().uuid(),
-}).strict();
+}).strict().refine((value) => value.ruleVersion === undefined || value.ruleId !== undefined);
 const RestoreBody = z.object({
 	version: positiveInteger,
 	expectedRevision: positiveInteger,

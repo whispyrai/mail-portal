@@ -395,7 +395,8 @@ export default function RecipientCombobox({
 									{name ? (
 										<>
 											<span dir="auto" className="font-medium">{name}</span>{" "}
-											<span dir="ltr" className="text-kumo-subtle">{address}</span>
+											{/* A phone names the person only, so one chip never takes a row and pushes the fields below it. */}
+											<span dir="ltr" className="text-kumo-subtle max-sm:sr-only">{address}</span>
 										</>
 									) : (
 										<span dir="ltr">{address}</span>
@@ -453,9 +454,9 @@ export default function RecipientCombobox({
 					onKeyDown={handleKeyDown}
 					// An address being edited takes the room it needs, a row of its own if it must, so its start never scrolls away.
 					style={draft ? { minWidth: `min(100%, ${draft.length + 2}ch)` } : undefined}
-					// Narrow while idle so chips never leave an empty row behind them.
+					// Narrow until something is typed, so adding a recipient never opens a new row and moves the fields below.
 					className={`min-h-8 flex-1 bg-transparent px-1 text-base text-kumo-default sm:text-sm outline-none placeholder:text-kumo-subtle disabled:cursor-not-allowed ${
-						focused || draft || chips.length === 0 ? "min-w-[8rem]" : "min-w-8"
+						draft || chips.length === 0 ? "min-w-[8rem]" : "min-w-8"
 					}`}
 				/>
 				{end && <span className="ms-auto flex shrink-0 items-center">{end}</span>}

@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { useState } from "react";
+import { accountApi } from "../../../shared/account-api";
 import { decodeBase64Url } from "../../../shared/base64url";
 import {
 	useAppConfig,
@@ -76,10 +77,11 @@ export function usePushSubscription(
 				throw err;
 			}
 			const json = subscription.toJSON();
-			await register.mutateAsync({
+			const device = await register.mutateAsync({
 				endpoint: json.endpoint ?? "",
 				keys: { p256dh: json.keys?.p256dh ?? "", auth: json.keys?.auth ?? "" },
 			});
+			await accountApi.setNotificationScope(mailboxId!, device.id, "needs_reply");
 			return "enabled";
 		} catch (err) {
 			if (err instanceof ApiError && err.status === 403 && mailboxId) {

@@ -25,7 +25,6 @@ import {
 import { EmailMCP } from "./mcp";
 import { adminApp } from "./routes/admin";
 import { resolveBrand } from "./routes/brand";
-import { quizApp } from "./quiz/rep-routes";
 import {
   loginPage,
   handleLogin,
@@ -259,8 +258,6 @@ app.use("*", async (c, next) => {
 app.post("/api/v1/passkey/options", passkeySetupStart);
 app.post("/api/v1/passkey", handlePasskeySetup);
 
-// ── Quiz tool (any authed rep; role-gating for admin routes lives in adminApp) ──
-app.route("/quizzes", quizApp);
 
 // ── Admin console (ADMIN only; role enforced inside adminApp) ──
 app.route("/admin", adminApp);

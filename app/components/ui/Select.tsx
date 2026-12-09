@@ -46,6 +46,8 @@ function DesktopSelect<V extends string>({ value, onChange, options, label, "ari
 			label={label ?? (ariaLabel && <span className="sr-only">{ariaLabel}</span>)}
 			size={size}
 			disabled={disabled}
+			// Without a search box nothing is typed, so every option stays listed (never filtered by the chosen one's name).
+			filter={options.length > 7 ? undefined : null}
 		>
 			<Combobox.TriggerValue className="w-full min-w-0 text-start" />
 			<Combobox.Content side={side}>

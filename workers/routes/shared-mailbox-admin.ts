@@ -9,6 +9,8 @@ import {
 	type SharedMailboxManagementAccess,
 } from "../lib/mailbox-access.ts";
 import { normalizeMailAddress } from "../lib/mail-address.ts";
+import { recordTeamActivity } from "../lib/team-activity.ts";
+import { getUserById } from "../lib/users.ts";
 import type { Env } from "../types.ts";
 
 export type SharedMailboxAdminContext = {
@@ -19,6 +21,8 @@ export type SharedMailboxAdminContext = {
 export type SharedMailboxAdminDependencies = {
 	access: (env: Env) => SharedMailboxManagementAccess;
 	mailboxMetadataExists: (env: Env, address: string) => Promise<boolean>;
+	recordActivity?: typeof recordTeamActivity;
+	memberEmail?: (env: Env, id: string) => Promise<string | undefined>;
 	revokeMemberSideEffects?: (
 		env: Env,
 		mailboxId: string,
@@ -68,6 +72,8 @@ function memberMetadata(member: MailboxMember) {
 
 const productionDependencies: SharedMailboxAdminDependencies = {
 	access: mailboxAccess,
+	recordActivity: recordTeamActivity,
+	memberEmail: async (env, id) => (await getUserById(env, id))?.email,
 	async mailboxMetadataExists(env, address) {
 		return Boolean(await env.BUCKET.head(`mailboxes/${address}.json`));
 	},
@@ -137,6 +143,7 @@ export function createSharedMailboxAdminApp(
 		}
 
 		const mailbox = await access.registerSharedMailbox(session.sub, address);
+		await dependencies.recordActivity?.(c.env, session.sub, mailbox.address, "Registered shared mailbox");
 		return c.json(registeredMailboxMetadata(mailbox), 201);
 	});
 
@@ -167,6 +174,7 @@ export function createSharedMailboxAdminApp(
 				c.req.param("mailboxId")!,
 				parsed.data.userId,
 			);
+		await dependencies.recordActivity?.(c.env, session.sub, c.req.param("mailboxId")!, `Added ${member.email} to shared mailbox`);
 		return c.json(memberMetadata(member), 201);
 	});
 
@@ -183,6 +191,8 @@ export function createSharedMailboxAdminApp(
 			);
 		await dependencies
 			.revokeMemberSideEffects?.(c.env, mailboxId, userId);
+		const member = await dependencies.memberEmail?.(c.env, userId);
+		await dependencies.recordActivity?.(c.env, session.sub, mailboxId, member ? `Removed ${member} from shared mailbox` : "Removed shared mailbox member");
 		return c.body(null, 204);
 	});
 

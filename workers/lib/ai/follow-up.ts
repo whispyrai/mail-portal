@@ -1,8 +1,6 @@
 import { parseRecipientText, recipientSeparatorPositions } from "../../../shared/recipient-addresses.ts";
 import { mailWritingText } from "./writing.ts";
 
-export const FOLLOW_UP_PREWARM_PER_WEEK = 2;
-
 const companyFromDomain = (domain: string) => {
 	const host = domain.split(".")[0] ?? "";
 	if (/^(?:gmail|hotmail|outlook|yahoo|icloud|protonmail|live)$/i.test(host)) return null;
@@ -25,6 +23,28 @@ export function describeFollowUp(recipient: string, preview: string, observedNam
 	return { follow_up_name: toName, follow_up_company: team?.[1] || companyFromDomain(domain) };
 }
 
+export function prepareFollowUpText(sent: { subject: string; body: string }, name?: string) {
+	const body = mailWritingText(sent.body);
+	const firstLine = body.split("\n")[0]?.trim() ?? "";
+	const observed = /^(?:(?:hi|dear|hello|hey|good (?:morning|afternoon))\b|أهلا|أهلاً|مرحبا|مرحباً|صباح|مساء|السلام عليكم)/iu;
+	const subject = sent.subject.replace(/^(?:(?:re|fwd?|aw):\s*)+/i, "").trim().replace(/[.!?؟]+$/, "");
+	const letters = `${subject} ${body.slice(0, 900)}`.match(/\p{L}/gu) ?? [];
+	const arabic = letters.filter((letter) => /\p{Script=Arabic}/u.test(letter)).length * 2 > letters.length;
+	const greeting = observed.test(firstLine) && firstLine.length <= 60 && !/[.!?؟]/.test(firstLine)
+		? firstLine : arabic ? `أهلاً${name ? ` ${name}` : ""}،` : `Hi${name ? ` ${name}` : ""},`;
+	const demo = /\b(?:demo|walk[- ]?through)\b|(?:ديمو|عرض توضيحي)/iu.test(body.slice(0, 1200));
+	const quote = /\b(?:quotation|quote|proposal|estimate)\b|(?:عرض سعر|عرض الأسعار)/iu.test(`${subject} ${body.slice(0, 1200)}`);
+	const topic = subject && !/^(?:(?:re:|no subject|follow up|checking in|hello|hi)$|your\b)/i.test(subject) ? subject : "";
+	const message = arabic
+		? demo ? "بتابع معاك بخصوص الديمو اللي اقترحته في رسالتي السابقة. إيه الوقت اللي يناسبك؟"
+			: quote ? "بتابع معاك بخصوص العرض اللي اتكلمنا عنه في رسالتي السابقة. في أي نقطة تحب أوضحها؟"
+				: topic ? `بتابع معاك بخصوص رسالتي عن «${topic}». في أي نقطة تحب أوضحها؟` : "بتابع رسالتي السابقة. هل في أي نقطة تحب أوضحها؟"
+		: demo ? `I wanted to follow up on the demo I mentioned${topic ? ` in my email about ${topic}` : ""}. Would there be a good time to take a look together?`
+			: quote ? `I wanted to follow up on the proposal I mentioned${topic ? ` in my email about ${topic}` : ""}. Is there anything you'd like to go over?`
+				: topic ? `I'm following up on my note about ${topic}. Is there anything I can clarify?` : "I'm following up on my last note. Is there anything I can clarify?";
+	return `${greeting}\n\n${message}`;
+}
+
 // Page from Sent so a draft cannot hide the candidate. A different thread with the
 // same correspondent is not a reply to this outreach.
 export const followUpPageSql = `
@@ -40,7 +60,23 @@ export const followUpPageSql = `
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB 'fwd:*فاتورة*'
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*weekly*report*'
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*log report*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*backend*alert*'
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB 'fwd:*alert*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*log digest*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*server error*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*deployment report*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*error report*'
+		AND NOT EXISTS (
+			SELECT 1 FROM emails duplicate
+			WHERE duplicate.folder_id = 'sent'
+				AND duplicate.date >= outbound.date
+				AND duplicate.date < strftime('%Y-%m-%dT%H:%M:%fZ', outbound.date, '+1 day')
+				AND (duplicate.date > outbound.date OR duplicate.id > outbound.id)
+				AND COALESCE(duplicate.thread_id, duplicate.id) <> f.conversation_id
+				AND duplicate.recipient = outbound.recipient COLLATE NOCASE
+				AND duplicate.subject = outbound.subject COLLATE NOCASE
+				AND duplicate.body = outbound.body
+		)
 		AND NOT EXISTS (
 			SELECT 1 FROM emails newer
 			WHERE COALESCE(newer.thread_id, newer.id) = +f.conversation_id

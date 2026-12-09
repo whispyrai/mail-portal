@@ -6,12 +6,12 @@ import type { Email, MailboxAttachmentItem } from "../types/index.ts";
 import { post } from "../services/api-request.ts";
 
 type SemanticHit = SemanticSearchResult & { conversationId: string };
-type Hit = { lexical?: Email; semantic?: SemanticHit };
+type Hit = { lexical?: Email & { search_relevance?: number }; semantic?: SemanticHit };
 export type SearchHit = { mailboxId: string; email: Email; reason?: string; rank: number };
 
 export async function searchMailbox(mailboxId: string, query: string, timezone: string, page: number, limit: number, signal: AbortSignal) {
 	const answer = await post<{ results: Hit[]; totalCount: number; filters: AiSearchFilters | null }>(`${mailboxPath(mailboxId)}/ai/search`, { query, timezone, page, limit }, { signal });
-	const items = answer.results.flatMap(({ lexical, semantic }, index): SearchHit[] => {
+	const items = answer.results.flatMap(({ lexical, semantic }): SearchHit[] => {
 		const email = lexical ?? (semantic && {
 			id: semantic.messageId, conversation_id: semantic.conversationId, folder_id: semantic.folderId,
 			subject: semantic.subject, sender: semantic.counterparty, date: semantic.date, snippet: semantic.excerpt,
@@ -20,7 +20,7 @@ export async function searchMailbox(mailboxId: string, query: string, timezone: 
 		if (!email) return [];
 		const reason = semantic?.source === "attachment" ? `File · ${semantic.attachmentFilename} · ${semantic.excerpt}` :
 			semantic?.excerpt && lexical ? `Message · ${semantic.excerpt}` : undefined;
-		return [{ mailboxId, email, reason, rank: index }];
+		return [{ mailboxId, email, reason, rank: lexical?.search_relevance ?? (lexical ? 0 : 2) }];
 	});
 	return { ...answer, items };
 }

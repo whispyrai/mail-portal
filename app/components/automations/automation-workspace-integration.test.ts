@@ -36,10 +36,7 @@ test("direct 403 suppresses the complete Automation surface before exit", () => 
 test("create uses order concurrency and zero-result acknowledgment is stored by re-test", () => {
 	assert.match(source, /expectedOrderRevision: orderRevision/);
 	assert.match(source, /void runTest\(true\)/);
-	assert.match(source, /Zero-result acknowledgment stored/);
-	assert.match(source, /Save draft before testing\./);
-	assert.match(source, /definition: rule\.draftDefinition/);
-	assert.match(source, /ruleVersion: rule\.draftVersion/);
+	assert.match(source, /No recent messages matched/);
 });
 
 test("dry-run recovery preserves one operation through uncertainty and labels exact replay", () => {
@@ -67,7 +64,7 @@ test("rule lifecycle history is visible and restore remains draft-only", () => {
 	assert.match(source, /Restore as draft/);
 	assert.match(source, /Restoring creates a new draft and never changes the active rule immediately/);
 	assert.match(source, /expectedRevision: rule\.revision/);
-	assert.match(source, /Zero-result acknowledgment stored/);
+	assert.match(source, /No recent messages matched/);
 });
 
 test("supporting resource revocation exits before the workspace mounts", () => {

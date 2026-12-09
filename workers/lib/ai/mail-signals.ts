@@ -13,6 +13,10 @@ export function readMessageHeaders(value: string | null | undefined): Header[] {
 
 const MACHINE_SENDER = /^(?:no[._-]?reply|do[._-]?not[._-]?reply|notifications?|notify|newsletters?|alerts?|mailer-daemon|postmaster|bounce|testflight|system|automation|receipts?|billing|grafana|upcoming[._-]invoice|failed[._-]payments)[+._-]?[^@]*@|@(?:accounts\.google\.com|facebookmail\.com|testflight\.apple\.com|workos-mail\.com|healthchecks\.io)$/i;
 const MACHINE_SUBJECT = /^(?:automatic reply\b|auto(?:matic)?[- ]?response\b|out of (?:the )?office\b|undeliver(?:able|ed)\b|delivery (?:status notification|failure)\b|mail delivery failed\b|your (?:sign[ -]?in|login|verification|security|one-time) code\b|sign in to\b|log in to\b|verify your email address\b|(?:sign[ -]?in|verification) code\b|payment receipt\b|receipt (?:for|from)\b|your\b.{0,45}\breceipt\b|testflight\b)/i;
+const ACCESS_CODE = /\b(?:verification|confirmation|security|login|sign[ -]?in|one[ -]time) (?:code|passcode|pin)\b|\bverify (?:your )?(?:email|account)\b/i;
+const SERVICE_INVITE = /^(?:you(?:'ve| have) been invited[!. ]*|you're invited to join|invitation to join)\b/i;
+const SERVICE_VERIFICATION = /^(?:verify|confirm) (?:your )?(?:apple|posthog|email|account|sign[ -]?in)\b/i;
+const SERVICE_SENDER = /@(?:whispyrcrm\.com|whispyrai\.com|posthog\.com|apple\.com|cityscapeglobal\.com)$/i;
 const ARABIC_CODE = /(?:كود|رمز) (?:تسجيل|التحقق|الدخول|التأكيد).{0,40}\d{4,8}/u;
 const APP_REMINDER = /^don['’]t forget\b/i;
 
@@ -38,7 +42,8 @@ export function senderTrust(mail: SignalMail): "verified_meta" | "suspected_phis
 	const isMetaDomain = metaDomain;
 	const subject = mail.subject;
 	const claimsMeta = isMetaDomain(domain)
-		|| /^(?:meta|facebook|whatsapp)(?![a-z])/i.test(mail.senderName?.trim() ?? "")
+		|| /^(?:no[._-]?reply[\s._-]*)?(?:meta|facebook|whatsapp)(?![a-z]|verse)/i.test(mail.senderName?.trim() ?? "")
+		|| /^(?:no[._-]?reply[\s._-]*)(?:metaupdate|metaalerts?|facebook|whatsapp)/i.test(mail.senderName?.trim() ?? "")
 		|| /(?:facebook|whatsapp|^meta[-.])/i.test(domain)
 		|| /(?:ميتا|فيسبوك|فيس بوك|واتساب).{0,80}(?:صفحت|حساب|شارة|التحقق|انتهاك|الحذف)|(?:صفحت|حساب|شارة|التحقق|انتهاك|الحذف).{0,80}(?:ميتا|فيسبوك|فيس بوك|واتساب)|شارة (?:التحقق|الصفحة الموثقة)|العلامة الزرقاء/u.test(subject)
 		|| /^(?:facebook|meta|whatsapp) (?:business )?notification\s*:/i.test(subject)
@@ -67,7 +72,9 @@ export function senderTrust(mail: SignalMail): "verified_meta" | "suspected_phis
 }
 
 export function isMachineMail(mail: SignalMail): boolean {
-	if (MACHINE_SENDER.test(mail.sender) || MACHINE_SUBJECT.test(mail.subject) || ARABIC_CODE.test(mail.subject) ||
+	const sender = /<([^<>]+)>\s*$/.exec(mail.sender)?.[1] ?? mail.sender;
+	if (MACHINE_SENDER.test(sender) || MACHINE_SUBJECT.test(mail.subject) || ARABIC_CODE.test(mail.subject) ||
+		ACCESS_CODE.test(mail.subject) || (SERVICE_SENDER.test(sender) && (SERVICE_INVITE.test(mail.subject) || SERVICE_VERIFICATION.test(mail.subject))) ||
 		(APP_REMINDER.test(mail.subject) && /@(?:whispyrcrm|whispyrai)\.com$/i.test(mail.sender)) ||
 		senderTrust(mail) !== null) return true;
 	return readMessageHeaders(mail.rawHeaders).some(({ key, value }) => {
@@ -102,6 +109,7 @@ export function listSenderTrust(
 	row: { folder_id?: string | null; sender?: string | null; sender_name?: string | null; subject?: string | null },
 	rawHeaders?: string | null,
 ) {
+	if (row.folder_id === Folders.SPAM) return "reported";
 	if (row.folder_id === Folders.SUSPICIOUS) return "suspected_phishing";
 	if (row.folder_id === Folders.SENT || row.folder_id === Folders.DRAFT || row.folder_id === Folders.OUTBOX) return null;
 	return senderTrust({ sender: row.sender ?? "", senderName: row.sender_name ?? undefined, subject: row.subject ?? "", rawHeaders });

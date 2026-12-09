@@ -235,7 +235,7 @@ export function shouldRetainSourceDraft(
 
 export type SesObservedOutcome =
 	| { kind: "accepted"; messageId: string }
-	| { kind: "http_error"; status: number; detail?: string }
+	| { kind: "http_error"; status: number; detail?: string; retryAfterMs?: number }
 	| { kind: "not_dispatched"; detail?: string }
 	| { kind: "transport_ambiguous"; detail?: string }
 	| { kind: "invalid_success_response"; detail?: string };

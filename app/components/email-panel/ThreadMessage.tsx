@@ -21,6 +21,7 @@ import EmailAttachmentList from "~/components/EmailAttachmentList";
 import { Moment } from "~/components/ui/Moment";
 import { useNotice } from "~/components/ui/notice";
 import { Initials, PersonChip } from "~/components/ui/PersonChip";
+import { SnippetLine } from "~/components/SnippetLine";
 import { isolateLtrRuns } from "~/lib/bidi";
 import { toIsoDate } from "~/lib/utils";
 import { isAiHeld, useTranslation } from "~/queries/ai";
@@ -29,7 +30,7 @@ import { htmlToSnippet } from "../../../shared/html-text.ts";
 import { needsTranslation, readerLanguage } from "./conversation-facts";
 import DeliveryFailureNotice from "./DeliveryFailureNotice";
 import EmailMessageBody, { type EmailBodyLoadState } from "./EmailMessageBody";
-import MessageTrust, { useReportPhishing } from "./MessageTrust";
+import MessageTrust, { useMessageTrust, useReportPhishing } from "./MessageTrust";
 import PanelMenu, { type PanelMenuItem } from "./PanelMenu";
 
 export type MessageAction = "reply" | "reply-all" | "forward";
@@ -101,6 +102,8 @@ export default function ThreadMessage({
 	const notice = useNotice();
 	// Suspicious mail says so above its body; any other message can still be reported from its menu.
 	const reportPhishing = useReportPhishing(mailboxId ?? "", email.id, onReported);
+	// Phishing can't be answered or followed: no reply actions, no working links.
+	const { unsafe } = useMessageTrust(mailboxId ?? "", email.id, !isDraft && !isSelf);
 	useEffect(() => {
 		if (!translation.isError) return;
 		notice.failed("Couldn't translate this message", translation.error);
@@ -134,7 +137,7 @@ export default function ThreadMessage({
 					>
 						<Avatar isDraft={isDraft} sender={senderLabel} />
 						<span dir="auto" className="w-40 shrink-0 truncate text-sm font-medium text-kumo-default max-sm:w-auto max-sm:max-w-[45%]">{senderLabel}</span>
-						<span dir="auto" className="min-w-0 flex-1 truncate text-sm text-kumo-subtle">{isolateLtrRuns(text)}</span>
+						<SnippetLine text={text} highlight={isolateLtrRuns} className="flex flex-1 text-sm text-kumo-subtle" />
 					</button>
 					<MessageTime date={email.date} />
 				</div>
@@ -147,7 +150,7 @@ export default function ThreadMessage({
 	const shownTranslation = translated && translation.data?.state === "ready" ? translation.data.text : null;
 	const canTranslate = !isDraft && Boolean(mailboxId) && needsTranslation(`${email.subject} ${text}`, reader);
 	const actions: PanelMenuItem[] = [
-		...(onAction
+		...(onAction && !unsafe
 			? [
 					{ key: "reply", label: "Reply", icon: <ArrowBendUpLeftIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => onAction("reply") },
 					...(canReplyAll ? [{ key: "reply-all", label: "Reply all", icon: <ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => onAction("reply-all") }] : []),
@@ -224,7 +227,7 @@ export default function ThreadMessage({
 				<div className="md:ms-10.5">
 					{failure}
 					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} messageId={email.id} onReported={onReported} />}
-					<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} onActivate={onActivate} />
+					<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} onActivate={onActivate} linksOff={unsafe} />
 					{/* The translation sits under the message as written; the original never leaves the screen. */}
 					{shownTranslation !== null && (
 						<section aria-label={`${readerLanguageName} translation`} className="mt-3 rounded-lg border border-ai/25 bg-ai/5 px-3 py-2.5">
@@ -270,7 +273,7 @@ function Sender({ label, address, mailboxId, showAddress, isSelf, isDraft }: { l
 			) : (
 				<span dir="auto" className="truncate text-sm font-medium text-kumo-default">{label}</span>
 			)}
-			{showAddress && address && <span dir="ltr" className="truncate text-xs text-kumo-subtle">{address}</span>}
+			{showAddress && address && <span dir="ltr" className="min-w-0 text-xs text-kumo-subtle [overflow-wrap:anywhere]">{address}</span>}
 			{isDraft && <Badge variant="outline">Draft</Badge>}
 		</span>
 	);
@@ -282,7 +285,7 @@ function Addresses({ list }: { list: string }) {
 	const all = list.split(",").map((address) => address.trim()).filter(Boolean);
 	const shown = open ? all : all.slice(0, 3);
 	return (
-		<dd dir="ltr" className="min-w-0 break-words text-start">
+		<dd dir="ltr" className="min-w-0 text-start [overflow-wrap:anywhere]">
 			{shown.join(", ")}
 			{!open && all.length > 3 && (
 				<button type="button" onClick={() => setOpen(true)} className="ms-1 rounded-sm font-medium text-kumo-default hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">

@@ -4,7 +4,7 @@ import { ApiError, apiRequest, mailboxPath } from "../../shared/api-request.ts";
 /** The AI answers a paused budget or an ungrounded ask as HTTP 200 with its own words for the control it disables. */
 export type AiHeld = { state: "budget_paused" | "unsupported"; message: string };
 
-export type AiDraft = { state: "ready"; body: string; text: string; signature: string; subject?: string; notes: { label: string; value: string }[] };
+export type AiDraft = { state: "ready"; body: string; text: string; subject?: string; notes: { label: string; value: string }[] };
 type Regeneration = { regeneration?: { id: string; previous?: string } };
 export type AiDraftRequest =
 	| ({ kind: "reply" | "follow-up"; conversationId: string; messageId?: string; threadMailboxId?: string } & Regeneration)
@@ -26,35 +26,20 @@ export const aiApi = {
 		apiRequest<{ trust: SenderTrust }>("GET", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/trust`),
 	reportPhishing: (mailboxId: string, messageId: string) =>
 		apiRequest<{ state: "reported"; previousFolderId: string | null }>("POST", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/report-phishing`),
-	/** The body arrives as it is written (onText gets the text so far), then the checked draft that is kept. */
-	async draft(mailboxId: string, input: AiDraftRequest, onText?: (text: string) => void): Promise<AiDraft | AiHeld> {
+	async draft(mailboxId: string, input: AiDraftRequest, signal?: AbortSignal): Promise<AiDraft | AiHeld> {
 		const response = await fetch(`${aiPath(mailboxId)}/draft`, {
-			method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
+			method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(input), signal,
 		});
-		if (!response.ok || !response.body) {
+		if (!response.ok) {
 			const failure = (await response.json().catch(() => null)) as { error?: string; code?: string } | null;
 			throw new ApiError(response.status, failure?.error ?? response.statusText, failure?.code);
 		}
-		const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-		let text = "";
-		let pending = "";
-		for (let part = await reader.read(); !part.done; part = await reader.read()) {
-			const lines = (pending + part.value).split("\n");
-			pending = lines.pop() ?? "";
-			for (const line of lines) {
-				const event = JSON.parse(line) as AiDraft | AiHeld | { state?: undefined; delta?: string; text?: string; error?: string; status: number };
-				if (event.state) return event;
-				if (event.error) throw new ApiError(event.status, event.error);
-				text = event.text ?? text + event.delta;
-				onText?.(text);
-			}
-		}
-		throw new ApiError(502, "AI is temporarily unavailable");
+		return response.json() as Promise<AiDraft | AiHeld>;
 	},
 	brief: (mailboxId: string, conversationId: string) =>
 		apiRequest<AiBrief>("GET", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief`),
 	correctBrief: (mailboxId: string, conversationId: string, correction: string) =>
-		apiRequest<{ state: "saved" }>("PUT", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief/correction`, { correction }),
+		apiRequest<Extract<AiBrief, { state: "ready" }>>("PUT", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief/correction`, { correction }),
 	translate: (mailboxId: string, messageId: string, target?: "ar" | "en") =>
 		apiRequest<AiTranslation>("POST", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/translate`, target ? { target } : {}),
 };
@@ -74,6 +59,7 @@ export function useConversationBrief(mailboxId: string | undefined, conversation
 		enabled: Boolean(mailboxId && conversationId),
 		staleTime: Number.POSITIVE_INFINITY,
 		retry: false,
+		placeholderData: (previous, query) => query?.queryKey[1] === mailboxId && query?.queryKey[3] === conversationId ? previous : undefined,
 	});
 }
 
@@ -82,8 +68,11 @@ export function useCorrectBrief() {
 	return useMutation({
 		mutationFn: ({ mailboxId, conversationId, correction }: { mailboxId: string; conversationId: string; correction: string }) =>
 			aiApi.correctBrief(mailboxId, conversationId, correction),
-		onSuccess: (_result, { mailboxId, conversationId }) =>
-			queryClient.invalidateQueries({ queryKey: aiKeys.brief(mailboxId, conversationId) }),
+		onSuccess: async (result, { mailboxId, conversationId }) => {
+			const queryKey = aiKeys.brief(mailboxId, conversationId);
+			await queryClient.cancelQueries({ queryKey });
+			queryClient.setQueriesData({ queryKey }, result);
+		},
 	});
 }
 
@@ -100,7 +89,7 @@ export function useTranslation(mailboxId: string | undefined, messageId: string,
 
 export function useAiDraft() {
 	return useMutation({
-		mutationFn: ({ mailboxId, request, onText }: { mailboxId: string; request: AiDraftRequest; onText?: (text: string) => void }) =>
-			aiApi.draft(mailboxId, request, onText),
+		mutationFn: ({ mailboxId, request, signal }: { mailboxId: string; request: AiDraftRequest; signal?: AbortSignal }) =>
+			aiApi.draft(mailboxId, request, signal),
 	});
 }

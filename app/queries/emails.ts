@@ -53,8 +53,8 @@ export function useEmailList(
     () => 0,
   );
   const select = useCallback(
-    (data: EmailListData) => applyOverrides(data),
-    [version],
+    (data: EmailListData) => applyOverrides(data, mailboxId, params),
+    [version, mailboxId, params.folder, params.category, params.label_id],
   );
   return useInfiniteQuery({
     queryKey: mailboxId ? listKey(mailboxId, query) : ["emails", "_disabled"],
@@ -149,16 +149,27 @@ export function useRowOverrides() {
   };
 }
 
-function applyOverrides(data: EmailListData): EmailListData {
+function applyOverrides(data: EmailListData, mailboxId?: string, list?: { folder: string; label_id?: string; category?: string }): EmailListData {
   if (overrides.size === 0) return data;
+  const loaded = new Set(data.pages.flatMap((page) => page.emails.map((email) => email.id)));
+  let goneElsewhere = 0;
+  for (const [id, row] of leaving) {
+    if (loaded.has(id) || row.mailboxId !== mailboxId || row.folderId !== list?.folder) continue;
+    if (list.category && row.email?.category !== list.category) continue;
+    if (list.label_id && !row.email?.labels?.some((label) => label.id === list.label_id)) continue;
+    goneElsewhere++;
+  }
   return {
     ...data,
     pages: projectEmailList(data.pages, (email) => {
       const change = overrides.get(email.id);
       return change ? change(email) : email;
-    }),
+    }, goneElsewhere),
   };
 }
+
+/** Rows leaving their list through a pending triage, with where they were: a count drops for rows it never loaded. */
+const leaving = new Map<string, { mailboxId: string; folderId: string; email?: Email }>();
 
 export function overrideRows(
   ids: Iterable<string>,
@@ -592,12 +603,17 @@ export function useTriage() {
     const stays =
       request.kind === "later" &&
       request.targets.every((target) => target.folderId === Folders.SENT);
-    const rollbackRows = stays
+    if (!stays) for (const target of request.targets) leaving.set(target.emailId, { mailboxId: request.mailboxId, folderId: target.folderId, email: target.row });
+    const hideRows = stays
       ? () => {}
       : overrideRows(
           request.targets.map((target) => target.emailId),
           () => null,
         );
+    const rollbackRows = () => {
+      for (const target of request.targets) leaving.delete(target.emailId);
+      hideRows();
+    };
     const to = request.kind === "archive" ? Folders.ARCHIVE : request.kind === "trash" ? Folders.TRASH : request.kind === "move" ? request.toFolderId : undefined;
     const restoreCounts = holdFolderCounts(request.mailboxId, stays ? [] : request.targets.flatMap((target) => {
       const unread = target.unreadCount ?? 0;

@@ -451,6 +451,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
     const plan = planDelayedComposeSignature({
       bodyHtml: snapshotRef.current.body,
       signatureText: signature.text,
+      logo: signature.logo,
       enabled: signature.enabled,
       mode: signatureMode,
       pristine: !bodyUserDirtyRef.current,
@@ -473,6 +474,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
       snapshotRef.current.body,
       signature.text,
       signatureMode,
+      signature.logo,
     );
     setCanInsertSignature(false);
     if (!result.inserted) return;
@@ -480,10 +482,15 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
     setBodyState(result.bodyHtml);
   }, [composeOptions.draftEmail, composeOptions.mode]);
 
-  /** An AI draft replaces what was written and the signature (it brings its own), keeping a forward's tail. */
+  /** An AI draft replaces the body above the signature. */
   const applyAiBody = useCallback((nextAiBody: string) => {
     bodyUserDirtyRef.current = true;
-    setBodyState(replaceWithAiDraft(snapshotRef.current.body, nextAiBody));
+    const signature = signatureSnapshotRef.current;
+    const body = replaceWithAiDraft(snapshotRef.current.body, nextAiBody);
+    setBodyState(signature?.enabled
+      ? insertComposeSignature(body, signature.text, "new", signature.logo).bodyHtml
+      : body);
+    if (signature?.enabled) setCanInsertSignature(false);
   }, []);
 
   // Choosing another From moves the message to that mailbox: the draft there
@@ -511,7 +518,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
     signatureFollowsFromRef.current = false;
     signatureSnapshotRef.current = { ...signature };
     if (!signature.enabled) return;
-    setBodyState(insertComposeSignature(snapshotRef.current.body, signature.text, composeOptions.mode).bodyHtml);
+    setBodyState(insertComposeSignature(snapshotRef.current.body, signature.text, composeOptions.mode, signature.logo).bodyHtml);
   }, [composeOptions.mode, signatureSettings?.signature]);
 
 	const removeAttachment = useCallback((localId: string) => {
@@ -956,6 +963,10 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
 			): Promise<OutboundEnqueueResponse> => {
 				const finalSnapshot = snapshotRef.current;
 				const recipients = sendableRecipients(finalSnapshot);
+				const signature = signatureSnapshotRef.current ?? signatureSettings?.signature;
+				const html = signature?.enabled
+					? insertComposeSignature(finalSnapshot.body, signature.text, "new", signature.logo).bodyHtml
+					: finalSnapshot.body;
 				const sendPayload = {
 					source_draft_id: draft.identity?.id,
 					source_draft_version: draft.identity?.version,
@@ -964,7 +975,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
 					bcc: toEmailListValue(recipients.bcc),
 					from,
 					subject: finalSnapshot.subject,
-					html: finalSnapshot.body,
+					html,
 					attachments: draft.attachmentRefs,
 					...(scheduledFor ? { scheduled_for: scheduledFor } : {}),
 				};

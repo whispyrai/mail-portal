@@ -187,14 +187,12 @@ test("admin disclosure guard rejects revoked administrators before route work", 
 	assert.equal(state.mutationRuns(), 0);
 });
 
-test("the real administrator app mounts the live read guard before direct and nested pages", () => {
+test("the real administrator app mounts the live read guard before protected pages", () => {
 	const source = readFileSync(new URL("./admin.ts", import.meta.url), "utf8");
 	const guard = source.indexOf("createAdminReadDisclosureGuard({");
-	const nestedRoutes = source.indexOf('adminApp.route("/quizzes", adminQuizApp)');
 	const directRoutes = source.indexOf('adminApp.post("/mailboxes/:mailboxId/semantic-rebuild"');
 
 	assert.notEqual(guard, -1);
-	assert.ok(guard < nestedRoutes);
 	assert.ok(guard < directRoutes);
 	assert.match(
 		source,

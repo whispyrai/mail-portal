@@ -20,7 +20,7 @@ import {
 	savePasskey,
 	type PasskeySite,
 } from "./passkeys.ts";
-import { setUserPassword } from "./users.ts";
+import { revokeUserCredentials, setUserPassword } from "./users.ts";
 
 class Statement {
 	#values: unknown[] = [];
@@ -218,19 +218,19 @@ test("setup asks for this device's own fingerprint or face and skips a device al
 	);
 });
 
-test("a password reset ends the passkey along with every session", async () => {
+test("a password change keeps the passkey usable in the new session generation", async () => {
 	const { env } = portal();
 	const { phone } = await setUp(env, sara);
 
 	await setUserPassword(env, "usr_sara", "new-hash", "new-salt");
 
-	assert.equal(await signIn(env, phone), null);
+	assert.equal((await signIn(env, phone))?.sessionVersion, 2);
 });
 
-test("setting up again after a reset clears the passkeys the reset ended", async () => {
+test("setting up again after credential revocation clears old passkeys", async () => {
 	const { db, env } = portal();
 	await setUp(env, sara);
-	await setUserPassword(env, "usr_sara", "new-hash", "new-salt");
+	await revokeUserCredentials(env, "usr_sara", "new-hash", "new-salt");
 
 	const second = device("c2Vjb25kLWRldmljZS0wMDI");
 	const { saved } = await setUp(env, { ...sara, session_version: 2 }, second);

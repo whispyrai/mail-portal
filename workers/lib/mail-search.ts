@@ -119,6 +119,7 @@ interface NormalizedSearch {
 function mergeParsed(options: MailSearchOptions): NormalizedSearch {
 	let parsed: ParsedSearch | undefined;
 	if (options.query?.trim()) parsed = parseSearchQuery(options.query);
+	const phrases = new Set([...(parsed?.phrases ?? []), ...boundedValues(options.phrases, "Search phrases", MAIL_SEARCH_LIMITS.tokens)].map((value) => value.trim()));
 	const needles = [
 		...new Set(
 			[
@@ -139,6 +140,7 @@ function mergeParsed(options: MailSearchOptions): NormalizedSearch {
 				.filter(Boolean),
 		),
 	];
+	const words = needles.filter((value) => phrases.has(value) || /[\p{L}\p{N}]/u.test(value));
 	if (needles.length > MAIL_SEARCH_LIMITS.tokens) {
 		throw new SearchQueryError(
 			"QUERY_TOO_LARGE",
@@ -157,10 +159,8 @@ function mergeParsed(options: MailSearchOptions): NormalizedSearch {
 		}
 	}
 	return {
-		needles,
-		phrases: new Set(
-			[...(parsed?.phrases ?? []), ...boundedValues(options.phrases, "Search phrases", MAIL_SEARCH_LIMITS.tokens)].map((value) => value.trim()),
-		),
+		needles: words.length ? words : needles,
+		phrases,
 		from: boundedValues(options.from ?? parsed?.from, "Sender filter"),
 		to: boundedValues(options.to ?? parsed?.to, "Recipient filter"),
 		subject: boundedValues(options.subject ?? parsed?.subject, "Subject filter"),
@@ -204,6 +204,7 @@ function fragments(search: NormalizedSearch, params: Parameters) {
 	const conditions = fts ? [] : [`e.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}'`];
 	if (fts === false) conditions.push("0");
 	if (search.excludeSpam && !search.folder.length) conditions.push(`e.folder_id <> '${Folders.SPAM}'`);
+	if (search.excludeSpam && !search.folder.length) conditions.push(`e.folder_id <> '${Folders.DRAFT}'`);
 	if (search.folder.length) {
 		const folderClauses = search.folder.map((folder) => {
 			const parameter = params.add(folder);
@@ -323,10 +324,10 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 		), hits AS MATERIALIZED (
 			SELECT e.id, doc, relevance FROM (
 				SELECT m.*, ROW_NUMBER() OVER (PARTITION BY conversation ORDER BY
-					${ranked ? "m.relevance, m.doc DESC" : byRelevance ? "m.doc DESC" : order}) AS pick
+					${ranked ? "m.relevance, e.date DESC, m.doc DESC" : byRelevance ? "m.doc DESC" : order}) AS pick
 				FROM matches m JOIN emails e ON e.id = m.id
 			) JOIN emails e USING (id)
-			WHERE pick = 1 ORDER BY ${ranked ? "relevance, doc DESC" : byRelevance ? "doc DESC" : order}
+			WHERE pick = 1 ORDER BY ${ranked ? "relevance, e.date DESC, doc DESC" : byRelevance ? "e.date DESC, doc DESC" : order}
 			LIMIT ${limitParameter} OFFSET ${offsetParameter}
 		)` : ranked ? `
 		strong AS MATERIALIZED (
@@ -351,9 +352,10 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 			ORDER BY ${byRelevance ? "emails_fts.rowid DESC" : order}
 			LIMIT ${limitParameter} OFFSET ${offsetParameter}
 		)`;
+	const relevanceOrder = options.groupByConversation ? "hits.relevance, e.date DESC, hits.doc DESC" : "hits.relevance, hits.doc DESC";
 	const dataSql = `
 		WITH ${candidates}
-		SELECT e.id, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date,
+		SELECT e.id, ${ranked ? "hits.relevance" : "0"} AS search_relevance, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date,
 			e.read, e.starred, e.in_reply_to, e.email_references,
 			${hasAttachmentsSql("e")} AS has_attachments,
 			e.thread_id, e.folder_id, e.raw_headers, e.snooze_source_folder_id, e.snoozed_until,
@@ -363,7 +365,7 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 			${matchedAttachment} AS matched_attachment_filename,
 			(SELECT f.name FROM folders f WHERE f.id = e.folder_id) AS folder_name
 		FROM hits JOIN emails e ON e.id = hits.id
-		ORDER BY ${ranked ? "hits.relevance, hits.doc DESC" : byRelevance ? "hits.doc DESC" : order}`;
+		ORDER BY ${ranked ? relevanceOrder : byRelevance ? "hits.doc DESC" : order}`;
 
 	const countParams = new Parameters();
 	const count = fragments(search, countParams);

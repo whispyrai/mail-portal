@@ -35,7 +35,7 @@ test("a conversation whose subject changed is one row with every message counted
 	assert.equal(db.prepare("SELECT COUNT(*) AS n FROM conversations").get()?.n, 0);
 });
 
-test("machine mail is filed under Updates on insert, and one human message makes it People", () => {
+test("the newest incoming message determines whether an inbox conversation is People or Updates", () => {
 	const db = mailbox();
 	insert(db, { id: "n1", folder_id: "inbox", sender: "news@shop.example", thread_id: "n", date: "2026-01-01", recipient_memory_origin: "live_inbound", raw_headers: JSON.stringify([{ key: "list-unsubscribe", value: "<mailto:x@y>" }]) });
 	insert(db, { id: "m1", folder_id: "inbox", sender: "no-reply@bank.example", thread_id: "m", date: "2026-01-01", recipient_memory_origin: "live_inbound", raw_headers: "[]" });
@@ -44,7 +44,10 @@ test("machine mail is filed under Updates on insert, and one human message makes
 	assert.deepEqual(categories, { m: "updates", n: "updates", p: "people" });
 
 	insert(db, { id: "n2", folder_id: "sent", sender: "me@wiserchat.ai", thread_id: "n", date: "2026-01-02", recipient_memory_origin: "accepted_outbound" });
-	assert.equal(db.prepare("SELECT category FROM conversation_folders WHERE conversation_id = 'n' AND folder_id = 'inbox'").get()?.category, "people");
+	const inboxCategory = () => db.prepare("SELECT category FROM conversation_folders WHERE conversation_id = 'n' AND folder_id = 'inbox'").get()?.category;
+	assert.equal(inboxCategory(), "updates");
+	insert(db, { id: "n3", folder_id: "inbox", sender: "mona@shop.example", thread_id: "n", date: "2026-01-03", recipient_memory_origin: "live_inbound" });
+	assert.equal(inboxCategory(), "people");
 });
 
 test("search finds words in subject, people, body and attachment names, and forgets deleted mail", () => {

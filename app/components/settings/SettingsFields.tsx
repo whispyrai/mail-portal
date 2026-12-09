@@ -9,7 +9,7 @@ export function Section({ heading, description, children }: { heading: string; d
 	</section>;
 }
 
-export function SubmitForm({ submit, saved, label = "Save", children, cancel }: { submit(data: FormData): Promise<unknown>; saved?: string; label?: string; children: ReactNode; cancel?: () => void }) {
+export function SubmitForm({ submit, saved, label = "Save", children, cancel, stickyActions = false }: { submit(data: FormData): Promise<unknown>; saved?: string; label?: string; children: ReactNode; cancel?: () => void; stickyActions?: boolean }) {
 	const toast = useKumoToastManager();
 	const change = useMutation({ mutationFn: submit, onSuccess: () => { if (saved) toast.add({ title: saved, timeout: 3500 }); } });
 	const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -19,7 +19,7 @@ export function SubmitForm({ submit, saved, label = "Save", children, cancel }: 
 	return <form className="grid min-w-0 gap-4" onSubmit={onSubmit}>
 		<fieldset disabled={change.isPending} className="grid min-w-0 gap-3">{children}</fieldset>
 		{change.error && <p role="alert" className="text-sm text-kumo-danger">{change.error.message}</p>}
-		<div className="flex flex-col-reverse gap-2 sm:flex-row">
+		<div className={`flex flex-col-reverse gap-2 sm:flex-row ${stickyActions ? "sticky bottom-0 bg-kumo-base py-2" : ""}`}>
 			{cancel && <Button variant="secondary" className="w-full sm:w-auto" type="button" disabled={change.isPending} onClick={cancel}>Cancel</Button>}
 			<Button variant="primary" className="w-full sm:w-auto" type="submit" loading={change.isPending} disabled={change.isPending}>{label}</Button>
 		</div>

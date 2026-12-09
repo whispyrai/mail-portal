@@ -4,6 +4,13 @@ export const listPath = (pathname: string) => pathname.split("/").slice(0, 2).jo
 
 export const listScroll = new Map<string, number>();
 
+/** A list's place in `listScroll`: its path and query, without the selection (picking rows never moves the list). */
+export function listKey(pathname: string, search: string) {
+	const params = new URLSearchParams(search);
+	params.delete("sel");
+	return `${listPath(pathname)}?${params}`;
+}
+
 export function useListConversation() {
 	const location = useLocation();
 	const navigate = useNavigate();
@@ -12,7 +19,7 @@ export function useListConversation() {
 	return {
 		open(mailboxId: string, folderId: string, messageId: string) {
 			const list = document.querySelector<HTMLElement>("[data-mail-list-scroll]");
-			if (list && !conversationId) listScroll.set(path + location.search, list.scrollTop);
+			if (list && !conversationId) listScroll.set(listKey(location.pathname, location.search), list.scrollTop);
 			navigate({
 				pathname: [path, mailboxId, folderId, messageId].map((part, index) => index ? encodeURIComponent(part) : part).join("/"),
 				search: location.search,

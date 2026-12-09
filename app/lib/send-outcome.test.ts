@@ -4,6 +4,7 @@ import test from "node:test";
 import {
 	canUndoSend,
 	countDeliveriesNeedingAttention,
+	DELIVERY_GRACE_MS,
 	nextSendCheckMs,
 	resolveSendOutcome,
 	SEND_OUTCOME_WATCH_MS,
@@ -20,64 +21,69 @@ test("the watch outlives the undo window that precedes dispatch", () => {
 test("the next check lands just after the undo window closes, so Sent shows right after it", () => {
 	const now = Date.parse("2026-12-08T10:00:00.000Z");
 	const undoUntil = "2026-12-08T10:00:10.000Z";
-	assert.equal(nextSendCheckMs({ status: "queued", undoUntil, now }), 10_300);
-	assert.equal(nextSendCheckMs({ status: "queued", undoUntil, now: now + 9_900 }), 400);
-	assert.equal(nextSendCheckMs({ status: "queued", undoUntil, now: now + 11_000 }), 1_000, "a closed window checks every second");
-	assert.equal(nextSendCheckMs({ status: "sending", undoUntil, now }), 1_000);
-	assert.equal(nextSendCheckMs({ status: undefined, now }), 1_000);
+	assert.equal(nextSendCheckMs({ status: "queued", undoUntil, now, delivered: false }), 10_300);
+	assert.equal(nextSendCheckMs({ status: "queued", undoUntil, now: now + 9_900, delivered: false }), 400);
+	assert.equal(nextSendCheckMs({ status: "queued", undoUntil, now: now + 11_000, delivered: false }), 1_000, "a closed window checks every second");
+	assert.equal(nextSendCheckMs({ status: "sending", undoUntil, now, delivered: false }), 1_000);
+	assert.equal(nextSendCheckMs({ status: undefined, now, delivered: false }), 1_000);
 });
 
 test("after Sent the watch keeps listening for a bounce, and stops once the outcome is final", () => {
 	const now = Date.now();
-	assert.equal(nextSendCheckMs({ status: "sent", now }), 3_000);
+	assert.equal(nextSendCheckMs({ status: "sent", now, delivered: false }), 1_000, "every second until delivery is heard");
+	assert.equal(nextSendCheckMs({ status: "sent", now, delivered: true }), 3_000);
 	for (const status of ["failed", "bounced", "unknown", "cancelled"] as const) {
-		assert.equal(nextSendCheckMs({ status, now }), false, status);
+		assert.equal(nextSendCheckMs({ status, now, delivered: false }), false, status);
 	}
 });
 
 test("an accepted delivery stays pending until the provider answers", () => {
 	for (const status of ["queued", "sending", "retrying"] as const) {
 		assert.equal(
-			resolveSendOutcome({ status, elapsedMs: 5_000 }),
+			resolveSendOutcome({ status, elapsedMs: 5_000, delivered: false, handedOverMs: 0 }),
 			"pending",
 			status,
 		);
 	}
 	assert.equal(
-		resolveSendOutcome({ status: undefined, elapsedMs: 0 }),
+		resolveSendOutcome({ status: undefined, elapsedMs: 0, delivered: false, handedOverMs: 0 }),
 		"pending",
 	);
 });
 
-test("provider acceptance resolves the send as sent", () => {
-	assert.equal(resolveSendOutcome({ status: "sent", elapsedMs: 12_000 }), "sent");
+test("Sent waits for the provider's delivery, a bounce, or the short grace after hand-over", () => {
+	assert.equal(resolveSendOutcome({ status: "sent", elapsedMs: 12_000, delivered: false, handedOverMs: 0 }), "pending", "taken, not yet delivered");
+	assert.equal(resolveSendOutcome({ status: "sent", elapsedMs: 12_000, delivered: false, handedOverMs: DELIVERY_GRACE_MS - 1 }), "pending");
+	assert.equal(resolveSendOutcome({ status: "sent", elapsedMs: 12_000, delivered: true, handedOverMs: 1_000 }), "sent");
+	assert.equal(resolveSendOutcome({ status: "sent", elapsedMs: 30_000, delivered: false, handedOverMs: DELIVERY_GRACE_MS }), "sent", "no delivery word at all still ends in Sent");
+	assert.equal(resolveSendOutcome({ status: "bounced", elapsedMs: 14_000, delivered: false, handedOverMs: 3_000 }), "failed", "a bounce inside the grace is never preceded by Sent");
 });
 
 test("failure states resolve so the outcome is never left implied", () => {
-	assert.equal(resolveSendOutcome({ status: "failed", elapsedMs: 12_000 }), "failed");
-	assert.equal(resolveSendOutcome({ status: "bounced", elapsedMs: 12_000 }), "failed");
+	assert.equal(resolveSendOutcome({ status: "failed", elapsedMs: 12_000, delivered: false, handedOverMs: 0 }), "failed");
+	assert.equal(resolveSendOutcome({ status: "bounced", elapsedMs: 12_000, delivered: false, handedOverMs: 0 }), "failed");
 	assert.equal(
-		resolveSendOutcome({ status: "unknown", elapsedMs: 12_000 }),
+		resolveSendOutcome({ status: "unknown", elapsedMs: 12_000, delivered: false, handedOverMs: 0 }),
 		"unclear",
 		"an unknown provider outcome must not be reported as a clean failure",
 	);
 	assert.equal(
-		resolveSendOutcome({ status: "cancelled", elapsedMs: 3_000 }),
+		resolveSendOutcome({ status: "cancelled", elapsedMs: 3_000, delivered: false, handedOverMs: 0 }),
 		"cancelled",
 	);
 });
 
 test("a send with no terminal state inside the watch window times out", () => {
 	assert.equal(
-		resolveSendOutcome({ status: "queued", elapsedMs: SEND_OUTCOME_WATCH_MS - 1 }),
+		resolveSendOutcome({ status: "queued", elapsedMs: SEND_OUTCOME_WATCH_MS - 1, delivered: false, handedOverMs: 0 }),
 		"pending",
 	);
 	assert.equal(
-		resolveSendOutcome({ status: "queued", elapsedMs: SEND_OUTCOME_WATCH_MS }),
+		resolveSendOutcome({ status: "queued", elapsedMs: SEND_OUTCOME_WATCH_MS, delivered: false, handedOverMs: 0 }),
 		"timeout",
 	);
 	assert.equal(
-		resolveSendOutcome({ status: undefined, elapsedMs: SEND_OUTCOME_WATCH_MS }),
+		resolveSendOutcome({ status: undefined, elapsedMs: SEND_OUTCOME_WATCH_MS, delivered: false, handedOverMs: 0 }),
 		"timeout",
 	);
 });

@@ -17,6 +17,7 @@ import ComposeRecoveryOffer from "~/components/compose/ComposeRecoveryOffer";
 import {
 	BOUNCE_WATCH_MS,
 	canUndoSend,
+	DELIVERY_GRACE_MS,
 	nextSendCheckMs,
 	resolveSendOutcome,
 	SEND_OUTCOME_WATCH_MS,
@@ -83,11 +84,14 @@ function SendWatch({ send }: { send: PendingSend }) {
 			) ?? null,
 		enabled: !finished,
 		refetchInterval: (query) =>
-			nextSendCheckMs({ status: query.state.data?.status, undoUntil: query.state.data?.undoUntil, now: Date.now() }),
+			nextSendCheckMs({ status: query.state.data?.status, undoUntil: query.state.data?.undoUntil, now: Date.now(), delivered: Boolean(query.state.data?.deliveredAt) }),
 		refetchIntervalInBackground: true,
 	});
 	const status = delivery?.status;
 	const undoUntil = delivery?.undoUntil ?? send.undoUntil;
+	// When the provider first took the message: "Sent" waits for its delivery, a bounce, or a short grace after this.
+	const handedOverAtRef = useRef<number | null>(null);
+	if (status === "sent" && handedOverAtRef.current === null) handedOverAtRef.current = Date.now();
 	const pendingTitleRef = useRef<string | null>(null);
 
 	// Fix and resend is the answer to a failure: its toast leaves the editor clear.
@@ -183,7 +187,8 @@ function SendWatch({ send }: { send: PendingSend }) {
 	useEffect(() => {
 		if (finished) return;
 		const elapsed = Date.now() - startedAtRef.current;
-		const outcome = resolveSendOutcome({ status, elapsedMs: elapsed });
+		const handedOverMs = handedOverAtRef.current === null ? 0 : Date.now() - handedOverAtRef.current;
+		const outcome = resolveSendOutcome({ status, elapsedMs: elapsed, delivered: Boolean(delivery?.deliveredAt), handedOverMs });
 		if (outcome === "pending") {
 			if (showsUndo && status && !canUndoSend(status) && toastIdRef.current) {
 				toastManager.update(toastIdRef.current, { actions: undefined });
@@ -196,8 +201,9 @@ function SendWatch({ send }: { send: PendingSend }) {
 				toastManager.update(toastIdRef.current, { title });
 			}
 			const nextSecond = title && title !== "Sending…" ? 1000 - ((Date.parse(undoUntil!) - Date.now()) % 1000) + 5 : Number.POSITIVE_INFINITY;
-			// Wake for the next second of the countdown, or once the watch runs out in case no answer ever comes.
-			const timer = setTimeout(() => setTick((tick) => tick + 1), Math.max(0, Math.min(nextSecond, SEND_OUTCOME_WATCH_MS - elapsed)));
+			const graceLeft = handedOverAtRef.current === null ? Number.POSITIVE_INFINITY : DELIVERY_GRACE_MS - handedOverMs;
+			// Wake for the next second of the countdown, when the delivery grace ends, or once the watch runs out.
+			const timer = setTimeout(() => setTick((tick) => tick + 1), Math.max(0, Math.min(nextSecond, graceLeft, SEND_OUTCOME_WATCH_MS - elapsed)));
 			return () => clearTimeout(timer);
 		}
 		if (outcome === "sent") {

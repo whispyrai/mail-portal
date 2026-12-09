@@ -375,8 +375,8 @@ export function dryRunAutomationRule(
 	mailboxId: string,
 	input: {
 		definition: AutomationRuleDefinition;
-		ruleId: string;
-		ruleVersion: number;
+		ruleId?: string;
+		ruleVersion?: number;
 		acknowledgedZero: boolean;
 		operationId: string;
 	},

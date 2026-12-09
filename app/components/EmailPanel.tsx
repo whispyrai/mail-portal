@@ -12,6 +12,8 @@ import {
 } from "@phosphor-icons/react";
 import { useQueries } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
+import type { MailCommand } from "~/lib/mail-keyboard";
 import { useLocation, useParams } from "react-router";
 import { Folders } from "shared/folders";
 import { normalizedAddress, sendableRecipients } from "shared/recipient-addresses";
@@ -20,6 +22,7 @@ import { firstName, presenceLines } from "~/components/email-panel/conversation-
 import EmailPanelDialogs from "~/components/email-panel/EmailPanelDialogs";
 import EmailPanelHeader from "~/components/email-panel/EmailPanelHeader";
 import EmailPanelToolbar from "~/components/email-panel/EmailPanelToolbar";
+import { useMessageTrust } from "~/components/email-panel/MessageTrust";
 import ThreadMessage, { type MessageAction } from "~/components/email-panel/ThreadMessage";
 import LaterDialog from "~/components/LaterDialog";
 import OutboundDeliveryActions from "~/components/OutboundDeliveryActions";
@@ -130,6 +133,8 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	// in), else the newest one.
 	const [readingId, setReadingId] = useState<string | null>(null);
 	const latestMessage = answerable.find((message) => message.id === readingId) ?? answerable.at(-1) ?? email;
+	// Phishing is never answered: the bar and its keys stay off for it.
+	const latestTrust = useMessageTrust(mailboxId ?? "", latestMessage?.id ?? "", !!latestMessage && !isSelf(latestMessage));
 	// The Brief reads the whole conversation: it follows the newest message, never the one being read.
 	const newestAnswerableId = answerable.at(-1)?.id ?? email?.id ?? "";
 
@@ -171,7 +176,11 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	// A keyboard Reply, Reply all or Forward from the list runs here against the same newest message, once it has loaded.
 	useEffect(() => {
 		if (!pendingThreadAction || pendingThreadAction.emailId !== emailId) return;
-		if (!email || !latestMessage || (email.thread_id && !threadRepliesFetched)) return;
+		if (!email || !latestMessage || (email.thread_id && !threadRepliesFetched) || !latestTrust.checked) return;
+		if (latestTrust.unsafe) {
+			clearThreadAction();
+			return;
+		}
 		const { action, aiDraft } = pendingThreadAction;
 		if (action !== "forward") {
 			clearThreadAction();
@@ -187,6 +196,14 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 			toastManager.add({ title: "This message could not be loaded to forward", variant: "error" });
 		}
 	});
+
+	// R, A and F answer the open conversation from any list: the bar's own buttons, by key.
+	const keyAnswerRef = useRef<((command: MailCommand) => void) | null>(null);
+	useEffect(() => {
+		const onCommand = (event: Event) => keyAnswerRef.current?.((event as CustomEvent<MailCommand>).detail);
+		window.addEventListener(MAIL_COMMAND_EVENT, onCommand);
+		return () => window.removeEventListener(MAIL_COMMAND_EVENT, onCommand);
+	}, []);
 
 	const currentEmailId = email?.id;
 	const newestMessageId = allMessages.at(-1)?.id;
@@ -266,7 +283,10 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 			</PanelFrame>
 		);
 	}
-	if (!email || !mailboxId) return <EmailPanelSkeleton />;
+	if (!email || !mailboxId) {
+		keyAnswerRef.current = null;
+		return <EmailPanelSkeleton />;
+	}
 
 	const latest = latestMessage ?? email;
 	const folderId = email.folder_id ?? folder ?? Folders.INBOX;
@@ -278,7 +298,9 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		const one = replyRecipientFields({ original: message, mailboxAddress: currentMailbox?.email ?? mailboxId, all: false });
 		return all.to !== one.to || all.cc !== "";
 	};
-	const latestHasOthers = reachesOthers(latest);
+	// Reply all stays in the bar whenever anyone else is on the conversation, whichever message is being read.
+	const threadHasOthers = answerable.some(reachesOthers);
+	const replyAllTo = reachesOthers(latest) ? latest : [...answerable].reverse().find(reachesOthers) ?? latest;
 	const showsReplyActions = !isDraftFolder && !isOutboxFolder && conversationLoaded && !isInlineComposing;
 	const latestOutbound = [...allMessages].reverse().find((message) => isSelf(message) && !draftMessageIds.has(message.id) && message.folder_id !== Folders.OUTBOX);
 	const lastReplyAt = latestOutbound && toIsoDate(latestOutbound.date);
@@ -449,6 +471,12 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		}
 	};
 
+	keyAnswerRef.current = showsReplyActions && !latestTrust.unsafe ? (command) => {
+		if (command === "reply") answer(latest, "reply");
+		else if (command === "reply-all") answer(threadHasOthers ? replyAllTo : latest, threadHasOthers ? "reply-all" : "reply");
+		else if (command === "forward" && canForwardLatest) answer(latest, "forward");
+	} : null;
+
 	const hasThread = allMessages.length > 1;
 	// A long conversation shows its first message and its last three; the ones between fold into one row until asked for.
 	const folded = new Set(
@@ -490,7 +518,8 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				</div>
 			)}
 
-			<div ref={conversationScrollRef} className="min-h-0 flex-1 overflow-y-auto">
+			{/* The inline reply's foot is sticky: the scroll padding keeps the line being typed above it. */}
+			<div ref={conversationScrollRef} className={`min-h-0 flex-1 overflow-y-auto ${isInlineComposing ? "scroll-pb-40" : ""}`}>
 				<EmailPanelHeader
 					subject={email.subject}
 					labels={email.labels ?? []}
@@ -567,9 +596,13 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				<div id={INLINE_COMPOSE_HOST_ID} />
 				{showsReplyActions && (
 					<div className="flex gap-2 border-t border-kumo-line px-4 py-3 md:px-6">
-						<ReplyButton label="Reply" keyName="R" icon={<ArrowBendUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "reply")} />
-						{latestHasOthers && <ReplyButton label="Reply all" keyName="A" icon={<ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "reply-all")} />}
-						<ReplyButton label="Forward" keyName="F" icon={<ArrowBendUpRightIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "forward")} disabled={!canForwardLatest} />
+						<ReplyButton label="Reply" keyName="R" icon={<ArrowBendUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "reply")} disabled={latestTrust.unsafe} />
+						{threadHasOthers && <ReplyButton label="Reply all" keyName="A" icon={<ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(replyAllTo, "reply-all")} disabled={latestTrust.unsafe} />}
+						<ReplyButton label="Forward" keyName="F" icon={<ArrowBendUpRightIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "forward")} disabled={latestTrust.unsafe || !canForwardLatest} />
+						{/* Where the reply keys are learned: the bar the reader's eyes end on. */}
+						<Button variant="ghost" size="sm" onClick={() => window.dispatchEvent(new CustomEvent<MailCommand>(MAIL_COMMAND_EVENT, { detail: "show-shortcuts" }))} aria-keyshortcuts="?" className="ms-auto self-center text-kumo-subtle max-md:hidden">
+							Shortcuts <kbd className="ms-1 rounded-sm bg-kumo-fill px-1 text-xs">?</kbd>
+						</Button>
 					</div>
 				)}
 			</div>

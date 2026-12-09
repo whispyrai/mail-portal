@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import { isMailCategory, type ConversationListRow, type CrossMailboxRow, type MailCategory } from "../../shared/conversation.ts";
 import { signedByTeammate } from "../lib/imported-mail-handler.ts";
 import type { SessionClaims } from "../lib/auth.ts";
-import { prewarmFollowUpDrafts } from "../lib/ai/routes.ts";
 import { getMailboxStub } from "../lib/email-helpers.ts";
 import { listStableLiveMailboxes } from "../lib/live-mailbox-authorization.ts";
 import type { MailboxDO } from "../durableObject/index.ts";
@@ -176,7 +175,6 @@ mailListRoutes.get("/api/v1/follow-up", async (c) => {
 	);
 	const merged = lists.flat().sort(newestFirst);
 	const items = await withHandlerNames(c.env, merged.slice(0, limit));
-	if (!cursor && items.length) c.executionCtx.waitUntil(prewarmFollowUpDrafts(c.env, session, items.slice(0, 10)));
 	const last = items.at(-1);
 	return c.json({
 		items,

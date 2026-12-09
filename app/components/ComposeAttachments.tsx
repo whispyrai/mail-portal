@@ -105,10 +105,11 @@ export default function ComposeAttachments({
 								) : (
 									<FileIcon size={16} className="text-kumo-subtle shrink-0" />
 								)}
-<Tooltip content={a.filename} asChild>
+								<Tooltip content={a.filename} asChild>
+								{/* A name uses the room it has; only a name wider than the composer is cut. */}
 								<span
 									dir="auto"
-									className={`font-medium truncate max-w-[160px] ${
+									className={`min-w-0 truncate font-medium ${
 										hasIssue ? "text-kumo-danger" : "text-kumo-default"
 									}`}
 								>

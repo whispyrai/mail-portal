@@ -3,7 +3,6 @@ import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router"
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PencilSimpleIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { Button } from "@cloudflare/kumo";
-import { MailWelcome } from "./MailWelcome";
 import { useCaptureInstallPrompt } from "~/components/settings/push-notifications/install-prompt";
 import Header from "~/components/Header";
 import Sidebar from "~/components/Sidebar";
@@ -68,8 +67,8 @@ export default function GlobalShell() {
 	const close = useUIStore((store) => store.closeSidebar);
 	const composing = useUIStore((store) => store.isComposing);
 	const startCompose = useUIStore((store) => store.startCompose);
-	const isMailList = !conversationId && (/^\/(inbox|follow-up|later|search)$/.test(pathname) || Boolean(folder));
-	const phoneCompose = isMailList && actor && !composing;
+	const phoneCompose = actor && !open && !composing && !conversationId &&
+		(/^(?:\/inbox|\/follow-up|\/later|\/search)(?:\/|$)/.test(pathname) || Boolean(folder));
 
 	const route = pathname + search;
 	const previousRoute = useRef(route);
@@ -105,7 +104,6 @@ export default function GlobalShell() {
 			</div>
 			<div className="flex min-w-0 flex-1 flex-col">
 				<Header />
-				{actor && isMailList && <MailWelcome key={actor.email} email={actor.email} />}
 				{settled && actor?.role === "ADMIN" && <AdminBanner />}
 				<main className="min-h-0 min-w-0 flex-1 overflow-hidden">
 					<Outlet />

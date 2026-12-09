@@ -39,7 +39,7 @@ export function pushDeliveryPreferences(input: {
 			}));
 		}
 		const scope = await scopes.get(key)!;
-		if (scope !== "needs_reply") return scope === "all";
+		if (scope === "off") return false;
 		const [email] = [...input.sql.exec<{ category: string }>(
 			"SELECT category FROM emails WHERE id = ?",
 			target.emailId,

@@ -22,6 +22,7 @@ export default function BatchTriageToolbar({
 	onMove,
 	labelControl,
 	onMakeRule,
+	scope,
 }: {
 	loadedCount: number;
 	/** Every conversation in the list, loaded or not. */
@@ -38,6 +39,8 @@ export default function BatchTriageToolbar({
 	labelControl?: ReactNode;
 	/** Present when the selection is all from one sender. */
 	onMakeRule?: () => void;
+	/** A control that narrows the list (which mailbox a search covers), at the bar's end while nothing is selected. */
+	scope?: ReactNode;
 }) {
 	const allSelected = loadedCount > 0 && selectedCount >= loadedCount;
 	const some = selectedCount > 0 && !selecting;
@@ -57,6 +60,7 @@ export default function BatchTriageToolbar({
 				allowed={allowed} onClear={onClear} onAction={onAction} moveTargets={moveTargets}
 				onMove={onMove} labelControl={labelControl} onMakeRule={onMakeRule}
 			/></Suspense>}
+			{scope && !some && <div className="ms-auto min-w-0">{scope}</div>}
 		</div>
 	);
 }

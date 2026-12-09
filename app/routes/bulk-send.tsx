@@ -1,7 +1,7 @@
-import { Button, Input, Textarea } from "@cloudflare/kumo";
+import { Button, Input, Pagination, Textarea } from "@cloudflare/kumo";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { useParams } from "react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
 import { ApiError } from "../../shared/api-request";
 import { MailPage } from "~/components/global/MailPage";
 import { Section } from "~/components/settings/SettingsFields";
@@ -12,7 +12,8 @@ import { RecordTable } from "~/components/ui/RecordTable";
 import { Select } from "~/components/ui/Select";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { useAttachments } from "~/hooks/useAttachments";
-import { bulkLimits, bulkTemplate, mergePreview, parseBulkCsv, previewBulkRows } from "~/lib/bulk-csv";
+import { bulkLimits, bulkTemplate, mergePreview, parseBulkCsv, parseBulkCsvFile, previewBulkRows } from "~/lib/bulk-csv";
+import { mailboxPath } from "~/lib/mail-path";
 import { useMailbox } from "~/queries/mailboxes";
 import { bulkSend, type BulkRequest } from "~/services/bulk-send";
 
@@ -26,7 +27,10 @@ function BulkSend({ mailboxId }: { mailboxId: string }) {
 	const ask = useConfirm();
 	const storageKey = `mail-portal:bulk-operation:${encodeURIComponent(mailboxId)}`;
 	const [operation, setOperation] = useState<{ id: string; at: number } | null>(null);
-	const [job, setJob] = useState<string | null>(null);
+	const [params, setParams] = useSearchParams();
+	const job = params.get("job");
+	const page = Math.max(1, Number(params.get("page")) || 1);
+	const setJob = (id: string | null) => setParams(id ? { job: id } : {}, { replace: true });
 	const [submission, setSubmission] = useState<BulkRequest | null>(null);
 	const [csv, setCsv] = useState<ReturnType<typeof parseBulkCsv> | null>(null);
 	const [csvName, setCsvName] = useState("");
@@ -65,17 +69,22 @@ function BulkSend({ mailboxId }: { mailboxId: string }) {
 		}
 	}, [recovery.data, recovery.error, operation, storageKey]);
 	const progress = useQuery({
-		queryKey: ["bulk-progress", mailboxId, job],
-		queryFn: () => bulkSend.progress(mailboxId, job!),
+		queryKey: ["bulk-progress", mailboxId, job, page],
+		queryFn: () => bulkSend.progress(mailboxId, job!, page),
 		enabled: Boolean(job),
-		refetchInterval: (query) => ["done", "failed", "cancelled"].includes(query.state.data?.status ?? "") ? false : 2000,
+		refetchInterval: (query) => query.state.data?.queued === 0 && ["done", "failed", "cancelled"].includes(query.state.data?.status ?? "") ? false : 2000,
 	});
 	const submit = useMutation({ mutationFn: (data: BulkRequest) => bulkSend.submit(mailboxId, data), onSuccess: ({ jobId }) => setJob(jobId) });
 
-	const rows = csv && emailColumn ? previewBulkRows(csv, emailColumn) : [];
-	const goodRows = rows.filter((row) => !row.error);
+	const rows = useMemo(() => csv && emailColumn ? previewBulkRows(csv, emailColumn) : [], [csv, emailColumn]);
+	const goodRows = useMemo(() => rows.filter((row) => !row.error), [rows]);
+	const orderedRows = useMemo(() => [...rows].sort((a, b) => Number(Boolean(b.error)) - Number(Boolean(a.error))), [rows]);
 	const blockedCount = rows.length - goodRows.length;
-	const minutes = Math.max(1, Math.ceil(goodRows.length / 500 * 60));
+	const retryFailed = useMutation({ mutationFn: async (failed: { id: string }[]) => {
+		const results = await Promise.allSettled(failed.map(({ id }) => bulkSend.retry(mailboxId, id)));
+		await progress.refetch();
+		if (results.some((result) => result.status === "rejected")) throw new Error("Some messages couldn’t be queued again.");
+	} });
 	const headers = csv?.headers ?? [];
 	const ts = bulkTemplate(subject, headers, emailColumn);
 	const tb = bulkTemplate(body, headers, emailColumn);
@@ -101,10 +110,6 @@ function BulkSend({ mailboxId }: { mailboxId: string }) {
 			recipients: goodRows.map((row) => row.recipient),
 			attachmentUploadIds: files.attachments.flatMap((file) => file.uploadId ? [file.uploadId] : []),
 		};
-		if (new TextEncoder().encode(JSON.stringify(data)).byteLength > bulkLimits.bytes) {
-			setError("Shorten the message or use a smaller CSV.");
-			return;
-		}
 		ask({
 			title: `Send ${goodRows.length} ${goodRows.length === 1 ? "Email" : "Emails"}?`,
 			description: blockedCount ? `${blockedCount} ${blockedCount === 1 ? "entry will" : "entries will"} be skipped. Valid recipients each get their own email.` : "Each recipient gets their own email.",
@@ -144,8 +149,12 @@ function BulkSend({ mailboxId }: { mailboxId: string }) {
 				<p className="text-sm text-kumo-subtle">From <bdi dir="ltr" className="break-all font-medium text-kumo-default">{mailbox.data.email}</bdi></p>
 				{job ? <Section heading="Sending Progress">
 					{progress.isError ? <ErrorState title="Progress Could Not Load" onRetry={() => void progress.refetch()} /> : !status ? <SkeletonRows count={2} /> : <>
-						<progress className="w-full accent-kumo-brand" aria-label="Recipients processed" max={status.total || 1} value={(status.enqueued ?? status.sent) + status.failed} />
-						<p role="status" className="text-sm"><strong>{status.enqueued ?? status.sent} of {status.total}</strong> queued for delivery{status.failed > 0 && ` · ${status.failed} could not be queued`}</p>
+						<div role="progressbar" aria-label="Recipients processed" aria-valuenow={status.total - status.queued} aria-valuemax={status.total || 1} className="h-2 overflow-hidden rounded-full bg-kumo-fill">
+							<div className="h-full rounded-full bg-kumo-brand" style={{ width: `${100 * (status.total - status.queued) / (status.total || 1)}%` }} />
+						</div>
+						<p role="status" className="text-sm tabular-nums"><strong>{status.sent}</strong> sent · <strong>{status.queued}</strong> queued · <strong>{status.failed}</strong> failed{status.unconfirmed > 0 && ` · ${status.unconfirmed} unconfirmed`}</p>
+						{status.retryable?.length > 0 && <div><Button variant="secondary" loading={retryFailed.isPending} onClick={() => retryFailed.mutate(status.retryable)}>Retry {status.retryable.length} failed</Button></div>}
+						{retryFailed.error && <p role="alert" className="text-sm text-kumo-danger">{retryFailed.error.message}</p>}
 						{status.errors?.map((row, i) => <p key={i} className="break-words text-sm text-kumo-danger"><bdi dir="ltr">{row.email}</bdi> {row.error}</p>)}
 						{done && <div><Button variant="primary" onClick={() => { forget(); setJob(null); setCsv(null); setSubject(""); setBody(""); files.reset(); }}>Start another bulk send</Button></div>}
 					</>}
@@ -156,12 +165,21 @@ function BulkSend({ mailboxId }: { mailboxId: string }) {
 						<div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={() => submit.mutate(submission)}>Retry this batch</Button><Button variant="ghost" onClick={abandonReservation}>Edit batch</Button></div>
 					</> : <ErrorState title="Batch Is Still Being Checked" onRetry={() => void recovery.refetch()} />}
 				</Section>}
+				{status && status.recipients?.length > 0 && <Section heading="Recipients">
+					{(status.enqueued ?? 0) > 25 && <Pagination className="flex flex-wrap gap-2" page={page} perPage={25} totalCount={status.enqueued ?? 0} setPage={(next) => setParams({ job: job!, page: String(next) }, { replace: true })}>
+						<Pagination.Info /><Pagination.Controls controls="simple" />
+					</Pagination>}
+					<RecordTable label="Batch recipients" rows={status.recipients} rowKey={(row) => row.emailId} columns={[
+						{ label: "Recipient", render: (row) => <Link className="text-kumo-brand hover:underline" to={mailboxPath(mailboxId, "open", row.emailId)}><bdi dir="ltr">{row.email}</bdi></Link> },
+						{ label: "Status", render: (row) => ({ sent: "Sent", unknown: "Unconfirmed", failed: "Failed", bounced: "Bounced", cancelled: "Cancelled" })[row.status] ?? "Queued" },
+					]} />
+				</Section>}
 				{!job && <fieldset disabled={isLocked} className="min-w-0">
 					<Section heading="Recipients" description="Upload a CSV with one email address per recipient.">
 						<FilePicker label={csv ? "Replace CSV" : "Choose CSV"} accept=".csv,text/csv" onFiles={async ([file]) => {
 							try {
-								if (file.size > bulkLimits.bytes) throw new Error("Choose a CSV smaller than 256 KB.");
-								const next = parseBulkCsv(await file.text());
+								if (!file) return;
+								const next = await parseBulkCsvFile(file);
 								setCsv(next);
 								setCsvName(file.name);
 								setEmailColumn(next.headers.find((header) => /^e.?mail( address)?$/i.test(header)) ?? "");
@@ -188,11 +206,11 @@ function BulkSend({ mailboxId }: { mailboxId: string }) {
 						</Section>
 						<Section heading="Review">
 							<p className="text-sm text-kumo-subtle">{goodRows.length} ready to send{blockedCount > 0 && ` · ${blockedCount} to skip`}</p>
-							<RecordTable label="Personalized emails" rows={[...rows].sort((a, b) => Number(Boolean(b.error)) - Number(Boolean(a.error)))} rowKey={(row) => String(row.line)} pageSize={10} columns={[
+							<RecordTable label="Personalized emails" rows={orderedRows} rowKey={(row) => String(row.line)} pageSize={10} paginationTop columns={[
 								{ label: "Recipient", render: (row) => <bdi dir="ltr" className="break-all">{row.email || `CSV line ${row.line}`}</bdi> },
 								{ label: "Preview", render: (row) => row.error ? <span className="text-kumo-danger">{row.error}</span> : <div className="grid gap-1"><strong dir="auto">{mergePreview(ts, row.recipient)}</strong><p dir="auto" className="whitespace-pre-wrap">{mergePreview(tb, row.recipient)}</p></div> },
 							]} />
-							{goodRows.length > 0 && <p className="text-sm text-kumo-subtle">At 500 emails per hour, allow about {minutes} {minutes === 1 ? "minute" : "minutes"} once sending starts.</p>}
+							{goodRows.length > 0 && <p className="text-sm text-kumo-subtle">You can close this page after queuing. Mail will keep sending.</p>}
 							<Button variant="primary" className="w-full sm:w-auto sm:justify-self-start" disabled={!ready || isLocked} onClick={reviewSend}>Review and send</Button>
 						</Section>
 					</>}

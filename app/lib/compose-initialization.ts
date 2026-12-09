@@ -134,7 +134,7 @@ function withSignature(
 	signature: MailboxSignature | undefined,
 ) {
 	return signature?.enabled
-		? insertComposeSignature(bodyHtml, signature.text, mode).bodyHtml
+		? insertComposeSignature(bodyHtml, signature.text, mode, signature.logo).bodyHtml
 		: bodyHtml;
 }
 

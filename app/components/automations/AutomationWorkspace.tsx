@@ -20,6 +20,7 @@ import {
 	type AutomationRuleDefinition,
 } from "../../../shared/automation-rules.ts";
 import type { Folder, Label, Mailbox } from "~/types";
+import { useNotice } from "~/components/ui/notice";
 import { useConfirm } from "~/components/ui/Confirm";
 import { Select, type SelectOption } from "~/components/ui/Select";
 import {
@@ -249,10 +250,11 @@ function AutomationRuleEditor({
 	onAccessRevoked(mailboxId: string): void;
 }) {
 	const ask = useConfirm();
+	const senders = from?.split(",").map((sender) => sender.trim()).filter(Boolean) ?? [];
 	const seed = rule?.draftDefinition ?? rule?.activeDefinition ?? (from ? {
 		...DEFAULT_DEFINITION,
-		name: `Mail from ${from}`.slice(0, 80),
-		conditions: [{ kind: "sender_address", operator: "is_any_of", values: [from] }],
+		name: senders.length > 1 ? `Mail from ${senders.length} senders` : `Mail from ${from}`.slice(0, 80),
+		conditions: [{ kind: "sender_address", operator: "is_any_of", values: senders }],
 		actions: [firstAction],
 	} satisfies AutomationRuleDefinition : DEFAULT_DEFINITION);
 	const [saved, setSaved] = useState(false);
@@ -265,6 +267,7 @@ function AutomationRuleEditor({
 	const [restoreTestFocus, setRestoreTestFocus] = useState(false);
 	const dryRunIdentity = useRef(new CreateOperationIdentity());
 	const testControl = useRef<HTMLButtonElement>(null);
+	const testResult = useRef<HTMLDivElement>(null);
 	const create = useCreateAutomationRule(mailboxId, onAccessRevoked);
 	const update = useUpdateAutomationRule(mailboxId, onAccessRevoked);
 	const dryRun = useDryRunAutomationRule(mailboxId, onAccessRevoked);
@@ -273,6 +276,7 @@ function AutomationRuleEditor({
 	const restore = useRestoreAutomationRuleVersion(mailboxId, onAccessRevoked);
 	const enable = useSetAutomationRuleEnabled(mailboxId, onAccessRevoked);
 	const toast = useKumoToastManager();
+	const notice = useNotice();
 	const [enabling, setEnabling] = useState(false);
 	const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
 	const pending = create.isPending || update.isPending || dryRun.isPending || restore.isPending || enabling;
@@ -298,9 +302,12 @@ function AutomationRuleEditor({
 	);
 	useEffect(() => {
 		if (!restoreTestFocus || pending) return;
-		if (testReady) testControl.current?.focus();
+		if (testResult.current) {
+			testResult.current.focus({ preventScroll: true });
+			testResult.current.scrollIntoView({ block: "nearest" });
+		} else testControl.current?.focus();
 		setRestoreTestFocus(false);
-	}, [pending, restoreTestFocus, testReady]);
+	}, [pending, restoreTestFocus]);
 	const nextActionKind = (["apply_labels", "star", "move_to_folder"] as const).find(
 		(kind) => !definition.actions.some((action) => action.kind === kind),
 	);
@@ -322,13 +329,12 @@ function AutomationRuleEditor({
 		setTest(null);
 	};
 	useEffect(() => {
-		if (testReady) return;
 		dryRunIdentity.current.invalidate();
 		setTest(null);
 		setTestRecovered(false);
 		setTestError(null);
 		setAcknowledgedZero(false);
-	}, [testReady]);
+	}, [editedCanonical]);
 
 	const validate = () => {
 		try {
@@ -356,17 +362,15 @@ function AutomationRuleEditor({
 	};
 
 	const runTest = async (acknowledgement = acknowledgedZero) => {
-		if (!testReady || !rule?.draftDefinition || rule.draftVersion === null) {
-			setTestError("Save draft before testing.");
-			return;
-		}
-		const intent = automationDryRunIntent({
-			mailboxId,
-			ruleId: rule.id,
-			ruleVersion: rule.draftVersion,
-			definition: rule.draftDefinition,
+		const parsed = validate();
+		if (!parsed) return;
+		const command = {
+			ruleId: rule?.id,
+			ruleVersion: testReady ? rule?.draftVersion ?? undefined : undefined,
+			definition: parsed,
 			acknowledgedZero: acknowledgement,
-		});
+		};
+		const intent = automationDryRunIntent({ mailboxId, ...command });
 		dryRunIdentity.current.invalidateIfIntentChanged(intent);
 		const recovering = dryRunIdentity.current.hasActiveOperation();
 		const operationId = dryRunIdentity.current.operationIdFor(intent);
@@ -377,11 +381,7 @@ function AutomationRuleEditor({
 		setTestError(null);
 		try {
 			const response = await dryRun.mutateAsync({
-				definition: rule.draftDefinition,
-				ruleId: rule.id,
-				ruleVersion: rule.draftVersion,
-				acknowledgedZero: acknowledgement,
-				operationId,
+				...command, operationId,
 			});
 			setTest(response.test);
 			setTestRecovered(response.replayed);
@@ -408,8 +408,8 @@ function AutomationRuleEditor({
 	const selectionPreview = preview && definition.conditions.length === 1 &&
 		definition.conditions[0].kind === "sender_address" &&
 		definition.conditions[0].operator === "is_any_of" &&
-		definition.conditions[0].values.length === 1 &&
-		definition.conditions[0].values[0] === from;
+		definition.conditions[0].values.length === senders.length &&
+		definition.conditions[0].values.every((value) => senders.includes(value));
 
 	const enableRule = async () => {
 		const parsed = validate();
@@ -424,15 +424,21 @@ function AutomationRuleEditor({
 			if (testReady && test && !test.matchedCount && !test.acknowledgedZero) return;
 			if (!testReady || !test) {
 				const operationId = dryRunIdentity.current.operationIdFor(automationDryRunIntent({
-					mailboxId, ruleId: draft.id, ruleVersion: draft.draftVersion, definition: parsed, acknowledgedZero: false,
+					mailboxId, ruleId: draft.id, ruleVersion: draft.draftVersion, definition: parsed, acknowledgedZero,
 				}));
-				const result = await dryRun.mutateAsync({ definition: parsed, ruleId: draft.id, ruleVersion: draft.draftVersion, acknowledgedZero: false, operationId });
+				const result = await dryRun.mutateAsync({ definition: parsed, ruleId: draft.id, ruleVersion: draft.draftVersion, acknowledgedZero, operationId });
 				dryRunIdentity.current.invalidate();
 				setTest(result.test);
-				if (!result.test.matchedCount) return;
+				if (!result.test.matchedCount && !result.test.acknowledgedZero) return;
 			}
-			await enable.mutateAsync({ ruleId: draft.id, expectedRevision: draft.revision, enabled: true });
-			toast.add({ title: "Rule enabled" });
+			const { rule: activated } = await enable.mutateAsync({ ruleId: draft.id, expectedRevision: draft.revision, enabled: true });
+			if (draft.state === "enabled") toast.add({ title: "Rule updated" });
+			else notice.done("Rule enabled", () => {
+				void enable.mutateAsync({ ruleId: activated.id, expectedRevision: activated.revision, enabled: false }).then(
+					() => toast.add({ title: "Rule disabled" }),
+					() => toast.add({ title: "Couldn’t undo the rule", variant: "error" }),
+				);
+			});
 			onClose();
 		} catch (caught) {
 			setError(caught instanceof Error ? caught.message : "Rule could not be enabled.");
@@ -485,7 +491,7 @@ function AutomationRuleEditor({
 
 					{preview && selectionPreview && <section aria-label="Rule preview" className="grid gap-1 border-b border-kumo-line pb-3 text-sm">
 						<h3 className="font-medium">Preview From Your Selection</h3>
-						<p className="text-kumo-subtle">{preview.selectionCount} selected {preview.selectionCount === 1 ? "conversation has" : "conversations have"} this sender.</p>
+						<p className="text-kumo-subtle">{preview.selectionCount} selected {preview.selectionCount === 1 ? "conversation has" : "conversations have"} {senders.length > 1 ? "one of these senders" : "this sender"}.</p>
 						<ul className="grid gap-0.5">{preview.rulePreview.map((subject, index) => <li key={index} dir="auto" className="truncate">{subject}</li>)}</ul>
 					</section>}
 
@@ -523,15 +529,14 @@ function AutomationRuleEditor({
 
 					<section className="border-t border-kumo-line pt-5" aria-labelledby="dry-run-title">
 						<div className="flex items-start justify-between gap-3">
-							<div><h3 id="dry-run-title" className="text-sm font-medium text-kumo-default">Test this rule</h3><p className="mt-1 text-xs leading-5 text-kumo-subtle">Test against recent incoming mail. Nothing will change.<br />Past results do not guarantee what future mail will match.</p></div>
-							<div className="shrink-0"><Button ref={testControl} variant="secondary" icon={<FlaskIcon size={16} />} onClick={() => void runTest()} loading={dryRun.isPending} disabled={!testReady || pending}>Test</Button></div>
+							<div><h3 id="dry-run-title" className="text-sm font-medium text-kumo-default">Test this rule</h3><p className="mt-1 text-xs leading-5 text-kumo-subtle">See which recent messages match. Nothing will change.</p></div>
+							<div className="shrink-0"><Button ref={testControl} variant="secondary" icon={<FlaskIcon size={16} />} onClick={() => void runTest()} loading={dryRun.isPending} disabled={pending}>Test</Button></div>
 						</div>
 						{saved && testReady && <p className="mt-2 text-xs font-medium text-kumo-success" role="status">Rule saved.</p>}
-						{!testReady && <p className="mt-2 text-xs font-medium text-kumo-subtle">Save your changes to test against recent mail.</p>}
 						{testError && <p className="mt-3 rounded-md bg-kumo-danger-tint px-3 py-2 text-sm text-kumo-danger" role="alert">{testError}</p>}
-						{test && <div className="mt-3 rounded-md bg-kumo-tint p-3" role="status">{testRecovered && <p className="mb-2 text-xs font-medium text-kumo-default">Recovered the completed test. No duplicate history was added.</p>}<div className="flex items-center gap-2 text-sm font-medium text-kumo-default"><CheckCircleIcon size={18} /> {test.matchedCount} of {test.evaluatedCount} messages matched</div><p className="mt-2 text-xs text-kumo-subtle">{test.actionCounts.wouldChange} would change · {test.actionCounts.alreadySatisfied} already satisfied · {test.actionCounts.conflicts} conflicts</p>{test.samples.length > 0 && <ul aria-label="Example matches" className="mt-2 grid gap-1">
+						{test && <div ref={testResult} tabIndex={-1} className="mt-3 rounded-md bg-kumo-tint p-3" role="status">{testRecovered && <p className="mb-2 text-xs font-medium text-kumo-default">Recovered the completed test. No duplicate history was added.</p>}<div className="flex items-center gap-2 text-sm font-medium text-kumo-default"><CheckCircleIcon size={18} /> {test.matchedCount} of {test.evaluatedCount} messages matched</div><p className="mt-2 text-xs text-kumo-subtle">{test.actionCounts.wouldChange} would change · {test.actionCounts.alreadySatisfied} already satisfied · {test.actionCounts.conflicts} conflicts</p>{test.samples.length > 0 && <ul aria-label="Example matches" className="mt-2 grid gap-1">
 							{test.samples.slice(0, 5).map((sample) => <li key={sample.messageId} dir="auto" className="truncate text-sm">{sample.subject || sample.sender}</li>)}
-						</ul>}{(test.evaluatedCount === 0 || test.matchedCount === 0) && (test.acknowledgedZero ? <p className="mt-3 flex items-center gap-1.5 text-xs font-medium text-kumo-default"><CheckCircleIcon size={15} aria-hidden="true" /> Zero-result acknowledgment stored. This draft may now be enabled.</p> : <label className="mt-3 flex items-start gap-2 text-xs text-kumo-default"><input type="checkbox" checked={acknowledgedZero} disabled={dryRun.isPending} onChange={(event) => { const checked = event.target.checked; if (rule?.draftDefinition && rule.draftVersion !== null) dryRunIdentity.current.invalidateIfIntentChanged(automationDryRunIntent({ mailboxId, ruleId: rule.id, ruleVersion: rule.draftVersion, definition: rule.draftDefinition, acknowledgedZero: checked })); setAcknowledgedZero(checked); if (checked) void runTest(true); }} /> I understand this test had {test.evaluatedCount === 0 ? "no eligible messages" : "no matches"}. Selecting this runs a confirming test and stores my acknowledgment before activation.</label>)}</div>}
+						</ul>}{(test.evaluatedCount === 0 || test.matchedCount === 0) && (test.acknowledgedZero ? <p className="mt-3 flex items-center gap-1.5 text-xs font-medium text-kumo-default"><CheckCircleIcon size={15} aria-hidden="true" /> No recent messages matched. You can enable the rule anyway.</p> : <label className="mt-3 flex items-start gap-2 text-xs text-kumo-default"><input type="checkbox" checked={acknowledgedZero} disabled={dryRun.isPending} onChange={(event) => { const checked = event.target.checked; if (rule?.draftDefinition && rule.draftVersion !== null) dryRunIdentity.current.invalidateIfIntentChanged(automationDryRunIntent({ mailboxId, ruleId: rule.id, ruleVersion: rule.draftVersion, definition: rule.draftDefinition, acknowledgedZero: checked })); setAcknowledgedZero(checked); if (checked) void runTest(true); }} /> Enable even if no recent messages match</label>)}</div>}
 					</section>
 					{rule && <details className="rounded-md border border-kumo-line bg-kumo-tint px-3 py-3">
 						<summary className="cursor-pointer text-sm font-medium text-kumo-default">Version and test history</summary>
@@ -541,9 +546,9 @@ function AutomationRuleEditor({
 					{error && <p className="rounded-md bg-kumo-danger-tint px-3 py-2 text-sm text-kumo-danger" role="alert">{error}</p>}
 				</fieldset>
 			</div>
-			<footer className="flex justify-end gap-2 border-t border-kumo-line px-5 py-4"><Button variant="secondary" onClick={onClose} disabled={pending}>Cancel</Button>{selectionPreview || (testReady && test && (test.matchedCount > 0 || test.acknowledgedZero))
+			<footer className="flex justify-end gap-2 border-t border-kumo-line px-5 py-4"><Button variant="secondary" onClick={onClose} disabled={pending}>Cancel</Button>{selectionPreview || (test && (test.matchedCount > 0 || test.acknowledgedZero))
 				? <Button onClick={() => void enableRule()} loading={enabling} disabled={pending || Boolean(testReady && test && !test.matchedCount && !test.acknowledgedZero)}>Enable rule</Button>
-				: <Button onClick={save} loading={create.isPending || update.isPending} disabled={pending}>Save rule</Button>}</footer>
+				: <Button onClick={save} loading={create.isPending || update.isPending} disabled={pending}>Save draft</Button>}</footer>
 		</aside>
 	);
 }

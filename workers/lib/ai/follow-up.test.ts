@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { mailboxMigrations } from "../../durableObject/migrations.ts";
 import { applySqliteMigrations } from "../../testing/sqlite-migrations.test.ts";
-import { describeFollowUp, followUpPageSql } from "./follow-up.ts";
+import { describeFollowUp, followUpPageSql, prepareFollowUpText } from "./follow-up.ts";
 
 test("Follow Up uses the latest sent message and leaves out replies, bounces and machine reports", () => {
 	const db = new DatabaseSync(":memory:");
@@ -18,6 +18,8 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 	sent("responded", "prospect@example.org");
 	sent("bounced", "invalid@example.org");
 	sent("report", "engineers@example.com", "Weekly log report");
+	sent("alert", "engineers@example.com", "Backend alert: repeated failures");
+	insert.run("duplicate", "duplicate", "sent", "2026-01-01T09:00:00Z", "rep@example.com", "amanda@example.org", "Sales outreach", "Hi Amanda,\nCan we talk?");
 	insert.run("draft", "waiting", "draft", later, "rep@example.com", "amanda@example.org", "Sales outreach", "Draft follow-up");
 	insert.run("unrelated", "other", "inbox", later, "amanda@example.org", "rep@example.com", "Other project", "Different conversation.");
 	insert.run("reply", "responded", "archive", later, "prospect@example.org", "rep@example.com", "Re: Sales outreach", "Yes.");
@@ -34,4 +36,13 @@ test("Follow Up derives the correspondent from To or the greeting, not the sende
 	assert.deepEqual(describeFollowUp("sales@example.org", "Hi Rocky Real Estate team,\n\nI'm reaching out"), {
 		follow_up_name: null, follow_up_company: "Rocky Real Estate",
 	});
+});
+
+
+test("the first follow-up is ready without inference and uses the original greeting and topic", () => {
+	const draft = prepareFollowUpText({ subject: "Re: CRM for Rocky Real Estate",
+		body: "Dear Kiran,\n\nWould you like a demo of the CRM?" });
+	assert.match(draft, /^Dear Kiran,\n\n/);
+	assert.match(draft, /demo.+Rocky Real Estate/);
+	assert.doesNotMatch(draft, /Best|Warm regards/);
 });

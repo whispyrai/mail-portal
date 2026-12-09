@@ -261,6 +261,7 @@ export interface RetryableFailureDetails {
 	code: string;
 	message?: string;
 	httpStatus?: number;
+	providerThrottled?: boolean;
 }
 
 export interface DefinitiveFailureDetails {
@@ -986,7 +987,7 @@ export class TruthfulOutboxService {
 				deliveryId,
 				leaseToken,
 			);
-			const exhausted = delivery.attemptCount >= delivery.maxAttempts;
+			const exhausted = !details.providerThrottled && delivery.attemptCount >= delivery.maxAttempts;
 			const finalizedDelivery: StoredOutboundDelivery = {
 				...delivery,
 				status:

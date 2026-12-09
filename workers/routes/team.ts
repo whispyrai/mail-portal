@@ -27,6 +27,7 @@ import {
 } from "../lib/users.ts";
 import type { Env } from "../types.ts";
 import { getMailboxStub } from "../lib/email-helpers.ts";
+import { recordTeamActivity } from "../lib/team-activity.ts";
 import { adminId } from "./admin-alerts.ts";
 
 export type TeamContext = { Bindings: Env; Variables: { session?: SessionClaims } };
@@ -34,6 +35,7 @@ export type TeamContext = { Bindings: Env; Variables: { session?: SessionClaims 
 export type TeamDependencies = {
 	adminId: (c: Context<TeamContext>) => Promise<string | null>;
 	activity?: (env: Env) => Promise<TeamActivity[]>;
+	recordActivity?: typeof recordTeamActivity;
 	listUsers: (env: Env) => Promise<User[]>;
 	getUserById: (env: Env, id: string) => Promise<User | undefined>;
 	mailboxName: (env: Env, address: string) => Promise<string | null>;
@@ -74,6 +76,7 @@ const productionDependencies: TeamDependencies = {
 		return Boolean(user || mailbox);
 	},
 	provisionAccount,
+	recordActivity: recordTeamActivity,
 	lifecycle: (env) => accountLifecycle(env),
 };
 
@@ -140,6 +143,7 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 			displayName: name,
 			ownershipConfirmedAt: Date.now(),
 		});
+		await deps.recordActivity?.(c.env, c.var.session!.sub, user.mailbox_address, "Added teammate");
 		return c.json(person(user, name), 201);
 	});
 
@@ -150,6 +154,7 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 		if (!user) return fail(c, 404, "NOT_FOUND", "Person not found");
 		const { hash, salt } = await hashPassword(parsed.data.password, c.env.JWT_SECRET);
 		await setUserPassword(c.env, user.id, hash, salt);
+		await deps.recordActivity?.(c.env, c.var.session!.sub, user.mailbox_address, "Changed password");
 		return c.body(null, 204);
 	});
 
@@ -165,6 +170,14 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 		const user = await deps.getUserById(c.env, c.req.param("id"));
 		if (!user) return fail(c, 404, "NOT_FOUND", "Person not found");
 		await deps.lifecycle(c.env).activate(user.id);
+		await deps.recordActivity?.(c.env, c.var.session!.sub, user.mailbox_address, "Reactivated teammate");
+		return c.body(null, 204);
+	});
+
+	app.post("/api/v1/admin/people/:id/open-mail", async (c) => {
+		const user = await deps.getUserById(c.env, c.req.param("id"));
+		if (!user) return fail(c, 404, "NOT_FOUND", "Person not found");
+		await deps.recordActivity?.(c.env, c.var.session!.sub, user.mailbox_address, "Opened mailbox");
 		return c.body(null, 204);
 	});
 
@@ -174,6 +187,7 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 /** Mailbox actions worth showing an admin, in plain words. Autosaves, retries and cleanup stay out. */
 const MAILBOX_ACTIONS: Record<string, string> = {
 	outbound_provider_accepted: "Sent mail",
+	brief_corrected: "Corrected the Brief",
 	outbound_cancelled_recovered_as_draft: "Cancelled a send",
 	draft_created: "Started a draft",
 	draft_discarded: "Discarded a draft",
@@ -197,7 +211,7 @@ const MAILBOX_ACTIONS: Record<string, string> = {
 };
 
 async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
-	const [{ results: deactivations }, { results: admins }, { results: mailboxes }] = await Promise.all([
+	const [{ results: deactivations }, { results: adminActions }, { results: admins }, { results: mailboxes }] = await Promise.all([
 		env.DB.prepare(
 			`SELECT audit.id, actor.email AS actorEmail, teammate.mailbox_address AS mailbox, audit.created_at AS timestamp
 			 FROM credential_recovery_audit audit
@@ -206,21 +220,35 @@ async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
 			 WHERE audit.event_type = 'account_deactivated' AND audit.actor_user_id <> audit.user_id
 			 ORDER BY audit.created_at DESC, audit.id DESC LIMIT 100`,
 		).all<Omit<TeamActivity, "action" | "at"> & { timestamp: number }>(),
+		env.DB.prepare(
+			`SELECT activity.id, activity.action, actor.email AS actorEmail, activity.mailbox, activity.created_at AS timestamp
+			 FROM team_activity activity JOIN users actor ON actor.id = activity.actor_id
+			 ORDER BY activity.created_at DESC, activity.id DESC LIMIT 100`,
+		).all<Omit<TeamActivity, "at"> & { timestamp: number }>(),
 		env.DB.prepare("SELECT id, email FROM users WHERE role = 'ADMIN'").all<{ id: string; email: string }>(),
-		env.DB.prepare("SELECT id, address, owner_user_id FROM mailboxes WHERE type = 'PERSONAL'")
-			.all<{ id: string; address: string; owner_user_id: string }>(),
+		env.DB.prepare("SELECT id, address, owner_user_id FROM mailboxes")
+			.all<{ id: string; address: string; owner_user_id: string | null }>(),
 	]);
 	const adminEmail = new Map(admins.map(({ id, email }) => [id, email]));
 	// An admin acting in a teammate's personal mailbox, recorded as that admin.
 	const inMailboxes = await Promise.all(mailboxes.map(async ({ id, address, owner_user_id }) => {
 		const actors = admins.map((admin) => admin.id).filter((admin) => admin !== owner_user_id);
 		const events = await getMailboxStub(env, id).listAdminMailboxActivity(actors, null, 100);
-		return events.flatMap((event) => MAILBOX_ACTIONS[event.action] ? [{
-			id: event.id, action: MAILBOX_ACTIONS[event.action]!, actorEmail: adminEmail.get(event.actor_id)!, mailbox: address, at: event.occurred_at,
-		}] : []);
+		return events.flatMap((event) => {
+			let action = MAILBOX_ACTIONS[event.action];
+			if (event.action === "email_updated") {
+				if (event.starred !== null && event.starred !== undefined) action = event.starred ? "Starred mail" : "Unstarred mail";
+				else if (event.read !== null && event.read !== undefined) action = event.read ? "Marked mail read" : "Marked mail unread";
+			}
+			return action ? [{
+				id: event.id, action, actorEmail: adminEmail.get(event.actor_id)!, mailbox: address, at: event.occurred_at,
+				...(event.email_id ? { message: { id: event.email_id, subject: event.subject || "(No subject)" } } : {}),
+			}] : [];
+		});
 	}));
 	return [
 		...deactivations.map(({ timestamp, ...entry }) => ({ ...entry, action: "Deactivated teammate", at: new Date(timestamp).toISOString() })),
+		...adminActions.map(({ timestamp, ...entry }) => ({ ...entry, at: new Date(timestamp).toISOString() })),
 		...inMailboxes.flat(),
 	].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)).slice(0, 100);
 }

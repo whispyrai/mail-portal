@@ -388,7 +388,14 @@ export async function dispatchPreparedSesSend(
 	}
 
 	if (!res.ok) {
-		return { kind: "http_error", status: res.status };
+		const header = res.status === 429 ? res.headers.get("retry-after") : null;
+		const retryAfterMs = header && /^\d+$/.test(header)
+			? Number(header) * 1_000
+			: header ? Date.parse(header) - Date.now() : NaN;
+		return {
+			kind: "http_error", status: res.status,
+			...(Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? { retryAfterMs } : {}),
+		};
 	}
 
 	let result: unknown;

@@ -110,6 +110,8 @@ export default function MailKeyboardController() {
 				case "close-surface":
 					if (showShortcuts) setShowShortcuts(false);
 					else if (selectedEmailId) closePanel();
+					// With nothing open, Escape is the list's: it clears the selection.
+					else publish("close-surface");
 					return;
 				case "go-inbox":
 				case "go-sent":

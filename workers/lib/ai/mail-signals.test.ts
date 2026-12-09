@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isMachineMail, listSenderTrust, qualifiesForBrief, senderTrust } from "./mail-signals.ts";
+import { isMachineMail, listSenderTrust, qualifiesForBrief, rulePeopleLabel, senderTrust } from "./mail-signals.ts";
 
 test("Meta is verified only with Cloudflare perimeter authentication and a Meta domain", () => {
 	const start = { key: "received", value: "from mail.example by cloudflare-email.net with ESMTP" };
@@ -50,4 +50,16 @@ test("lookalikes from throwaway domains, underscored Meta names, cut-off subject
 	assert.equal(senderTrust({ sender: "x@do.edu.vn", senderName: "Meta_business_alert", subject: "Great news! Your profile is approved" }), "suspected_phishing");
 	assert.equal(senderTrust({ sender: "g@gmail.com", senderName: "Cleary Gottlieb Steen & Hamilton", subject: "مستند قانوني سري إشعار بخصوص استخدام مواد محمية بحقوق الملكي" }), "suspected_phishing");
 	assert.equal(isMachineMail({ sender: "contact@wiserchat.ai", subject: "كود تسجيل دخولك إلى وايزرتشات: 774829" }), true);
+});
+
+
+test("service invites and sign-in codes never get a Needs Reply label", () => {
+	for (const mail of [
+		{ sender: "identity@apple.com", subject: "Apple Account verification code" },
+		{ sender: "member@posthog.com", subject: "Your PostHog sign-in code" },
+		{ sender: "sales@whispyrai.com", subject: "You have been invited!" },
+	]) {
+		assert.equal(isMachineMail(mail), true);
+		assert.equal(rulePeopleLabel({ ...mail, body: "Could you verify your account?" }, false), null);
+	}
 });

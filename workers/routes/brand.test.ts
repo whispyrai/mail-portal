@@ -1,4 +1,4 @@
-// Brand-registry tests. No framework (matches workers/quiz/grading.test.ts):
+// Brand-registry tests. No framework:
 //   node --experimental-strip-types workers/routes/brand.test.ts
 // Exits non-zero on the first failed assertion.
 

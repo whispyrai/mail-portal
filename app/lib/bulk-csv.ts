@@ -1,39 +1,79 @@
-const maxRows = 200;
-export const bulkLimits = { bytes: 256 * 1024, recipients: maxRows, subject: 998, body: 64 * 1024 } as const;
+export const bulkLimits = { subject: 998, body: 64 * 1024 } as const;
 
-export function parseBulkCsv(source: string) {
-	const text = source.replace(/^\uFEFF/, "");
-	const rows: string[][] = [];
+function csvReader() {
+	let headers: string[] | undefined;
+	const entries: { values: string[]; line: number }[] = [];
+	let nextLine = 1;
 	let row: string[] = [];
 	let field = "";
 	let state: "plain" | "quoted" | "closed" = "plain";
+	let afterCR = false;
+	let first = true;
 	const nextField = () => { row.push(field.trim()); field = ""; state = "plain"; };
-	const nextRow = () => { nextField(); rows.push(row); row = []; };
-	for (let i = 0; i < text.length; i++) {
-		const char = text[i];
-		if (state === "quoted") {
-			if (char === '"' && text[i + 1] === '"') { field += '"'; i++; }
-			else if (char === '"') state = "closed";
-			else field += char;
-		} else if (char === ",") nextField();
-		else if (char === "\r" || char === "\n") {
-			if (char === "\r" && text[i + 1] === "\n") i++;
-			nextRow();
-		} else if (state === "closed") throw new Error("Check the text after a closing quote in your CSV.");
-		else if (char === '"') {
-			if (field) throw new Error("Start each quoted value with a quote.");
-			state = "quoted";
-		} else field += char;
+	function nextRow() {
+		nextField();
+		if (!headers) {
+			if (!row.length || row.length > 50 || row.some((name) => !name || name.length > 64)) throw new Error("Add up to 50 named columns to your CSV.");
+			if (new Set(row).size !== row.length) throw new Error("Give each CSV column a different name.");
+			headers = row;
+		} else if (row.some(Boolean)) entries.push({ values: row, line: nextLine });
+		nextLine++;
+		row = [];
 	}
-	if (state === "quoted") throw new Error("Close each quoted value in your CSV.");
-	if (field || row.length || state === "closed") nextRow();
+	return {
+		write(text: string) {
+			for (const char of text) {
+				if (first) {
+					first = false;
+					if (char === "\uFEFF") continue;
+				}
+				if (afterCR) {
+					afterCR = false;
+					if (char === "\n") continue;
+				}
+				if (state === "quoted") {
+					if (char === '"') state = "closed";
+					else field += char;
+				} else if (char === '"') {
+					if (state === "closed") field += '"';
+					else if (field) throw new Error("Start each quoted value with a quote.");
+					state = "quoted";
+				} else if (char === ",") nextField();
+				else if (char === "\r" || char === "\n") {
+					afterCR = char === "\r";
+					nextRow();
+				} else if (state === "closed") throw new Error("Check the text after a closing quote in your CSV.");
+				else field += char;
+			}
+		},
+		finish() {
+			if (state === "quoted") throw new Error("Close each quoted value in your CSV.");
+			if (field || row.length || state === "closed") nextRow();
+			if (!headers || !entries.length) throw new Error("Add at least one recipient to your CSV.");
+			return { headers, entries };
+		},
+	};
+}
 
-	const [headers, ...records] = rows;
-	if (!headers?.length || headers.length > 50 || headers.some((name) => !name || name.length > 64)) throw new Error("Add up to 50 named columns to your CSV.");
-	if (new Set(headers).size !== headers.length) throw new Error("Give each CSV column a different name.");
-	const entries = records.flatMap((values, index) => values.some(Boolean) ? [{ values, line: index + 2 }] : []);
-	if (!entries.length || entries.length > maxRows) throw new Error(`Add between 1 and ${maxRows} recipients to your CSV.`);
-	return { headers, entries };
+export function parseBulkCsv(source: string) {
+	const reader = csvReader();
+	reader.write(source);
+	return reader.finish();
+}
+
+export async function parseBulkCsvFile(file: Blob) {
+	const reader = csvReader();
+	const stream = file.stream().pipeThrough(new TextDecoderStream()).getReader();
+	try {
+		for (;;) {
+			const { value, done } = await stream.read();
+			if (done) return reader.finish();
+			reader.write(value);
+		}
+	} finally {
+		await stream.cancel();
+		stream.releaseLock();
+	}
 }
 
 export function previewBulkRows(csv: ReturnType<typeof parseBulkCsv>, emailColumn: string) {

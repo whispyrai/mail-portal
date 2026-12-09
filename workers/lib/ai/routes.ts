@@ -1,19 +1,19 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { Folders } from "../../../shared/folders.ts";
-import { FOLLOW_UP_PREWARM_PER_WEEK } from "./follow-up.ts";
+import { prepareFollowUpText } from "./follow-up.ts";
 import { listSenderTrust } from "./mail-signals.ts";
-import type { CrossMailboxRow } from "../../../shared/conversation.ts";
 import type { Env } from "../../types.ts";
 import type { SessionClaims } from "../auth.ts";
-import { getFullEmail, getFullThread, getMailboxStub, textToHtml } from "../email-helpers.ts";
+import { getFullEmail, getMailboxStub, textToHtml } from "../email-helpers.ts";
 import { resolveLiveSessionUser } from "../live-session.ts";
 import { LiveReadAuthorizationError, LiveReadAuthorizationUnavailableError, runLiveAuthorizedRead } from "../live-authorized-read.ts";
 import { runLiveMailboxAuthorizedRead } from "../live-mailbox-authorization.ts";
 import { normalizeEffectiveSignature } from "../mailbox-signature-settings.ts";
 import { searchWithAi } from "../semantic-unified-search.ts";
 import { SearchQueryError } from "../../../shared/mail-search.ts";
-import { conversationBrief, translateMessage } from "./conversation.ts";
+import { threadEvidence, writingBody, type MailEvidenceRow } from "./thread.ts";
+import { conversationBrief, correctedBrief, translateMessage } from "./conversation.ts";
 import { draftSchema, makeDraft, UnsupportedDraft } from "./drafts.ts";
 import { readAiUsage } from "./projection.ts";
 import { AiPaused, AiTimedOut, aiDeadline } from "./usage.ts";
@@ -63,7 +63,7 @@ function adminAccess(c: AiContext) {
 }
 
 const errors = (error: Error, c: AiContext) => {
-	if (error instanceof AiTimedOut) return c.json({ error: "Draft took too long. Regenerate to try again." }, 504);
+	if (error instanceof AiTimedOut) return c.json({ error: "The draft took too long." }, 504);
 	if (error instanceof AiPaused) return c.json({ state: "budget_paused", message: error.message }, 200);
 	if (error instanceof UnsupportedDraft) return c.json({ state: "unsupported", message: error.message }, 200);
 	if (error instanceof SearchQueryError) return c.json({ error: error.message, code: error.code }, 400);
@@ -120,36 +120,19 @@ async function personalHistory(env: Env, stub: MailStub, mailboxId: string, owne
 	return { total: own.total, samples: [...own.samples, ...samples].slice(0, 40) };
 }
 
-async function writingBody(env: Env, stub: MailStub, mail: { id: string; body?: string | null; body_external?: boolean }, limit = 14_000) {
-	if (mail.body_external) {
-		const source = await stub.getEmailBodySource(mail.id);
-		const part = source?.storage === "external"
-			? [...source.parts].sort((a, b) => Number(a.contentType !== "text/plain") - Number(b.contentType !== "text/plain"))[0] : undefined;
-		if (part) {
-			const object = await env.BUCKET.get(part.r2Key, { range: { offset: 0, length: Math.min(part.byteLength, limit * 4) } });
-			if (object) return mailWritingText(await object.text()).slice(0, limit);
-		}
-	}
-	return mailWritingText(mail.body ?? "").slice(0, limit);
-}
-
 export async function threadFrom(stub: MailStub, id: string, env?: Env) {
-	const { messages } = await getFullThread(stub, id);
-	const evidence = async (m: Omit<NonNullable<Awaited<ReturnType<typeof getFullEmail>>>, "body_html">) => ({
-		id: m.id, sender: m.sender ?? "", senderName: m.sender_name ?? undefined, subject: m.subject ?? "", recipient: m.recipient ?? "",
-		folderId: m.folder_id ?? undefined, rawHeaders: m.raw_headers, body: env
-			? await writingBody(env, stub, m) : mailWritingText(m.body ?? m.body_text),
-	});
-	const list = messages.length ? messages : [await getFullEmail(stub, id)].filter((mail) => mail !== null);
+	const reader = stub as unknown as { getThreadEmails(threadId: string): Promise<MailEvidenceRow[]> };
+	const mails = await reader.getThreadEmails(id);
+	const list = mails.length ? mails : [await getFullEmail(stub, id)].filter((mail) => mail !== null);
 	if (!list.length) throw new AiRequestError(404, "Conversation was not found");
-	return Promise.all(list.filter((mail) => ![Folders.DRAFT, Folders.OUTBOX].some((folder) => folder === mail.folder_id)).map(evidence));
+	return threadEvidence(stub, list, env);
 }
 
 type DraftScope = { id: string; actor: string; owner: string | null; shared: boolean; stub: MailStub };
 
 async function prepareDraft(
 	env: Env, scope: DraftScope, request: z.output<typeof draftSchema>, sessionVersion: number | undefined,
-	live?: { onText(body: string): void; defer(work: Promise<unknown>): void },
+	defer?: (work: Promise<unknown>) => void,
 ) {
 	const { id, actor, owner, shared, stub } = scope;
 	const threadId = "conversationId" in request ? request.conversationId : undefined;
@@ -164,7 +147,7 @@ async function prepareDraft(
 		env.BUCKET.get(`mailboxes/${id}.json`).then((object) => object?.json<{ signature?: unknown; fromName?: string }>()),
 	]);
 	const signature = normalizeEffectiveSignature(settings?.signature);
-	const voice = history && owner ? await learnVoice(env, id, owner, history, company, undefined, live?.defer) : null;
+	const voice = history && owner ? await learnVoice(env, id, owner, history, company, undefined, defer) : null;
 	const sourced = history?.samples.map((sample) => ({ ...sample, body: mailWritingText(sample.body) }))
 		.filter(({ body }) => body.length >= 15) ?? [];
 	const extracted = owner && !signature.text ? extractSentSignature(sourced, id) : "";
@@ -173,60 +156,24 @@ async function prepareDraft(
 	return makeDraft(env, { request, mailboxId: id, actorUserId: actor, shared, company, senderName,
 		voice: voice?.card ?? null, voiceSource: !voice?.edited && sourced.length ? "sent" : voice?.source,
 		examples: voice?.examples.length ? voice.examples : !voice?.edited ? sourced : [],
-		signature: signature.enabled ? signature.text : extracted, thread, threadMailboxId, onText: live?.onText });
+		signature: signature.enabled ? signature.text : extracted, thread, threadMailboxId });
 }
 
-/** Cache the highest candidates on the first Follow Up visit each week. No compose or send state is created. */
-export async function prewarmFollowUpDrafts(env: Env, session: SessionClaims, rows: CrossMailboxRow[]) {
-	if (!env.AI) return;
-	const byMailbox = new Map<string, CrossMailboxRow[]>();
-	for (const row of rows) {
-		const candidates = byMailbox.get(row.mailboxId) ?? [];
-		candidates.push(row);
-		byMailbox.set(row.mailboxId, candidates);
-	}
-	await Promise.allSettled([...byMailbox].map(async ([id, candidates]) => {
-		await runLiveMailboxAuthorizedRead(env, { mailboxId: id, userId: session.sub, sessionVersion: session.sessionVersion }, async () => {
-			const box = await env.DB.prepare("SELECT type, owner_user_id FROM mailboxes WHERE id = ? AND is_active = 1")
-				.bind(id).first<{ type: string; owner_user_id: string | null }>();
-			if (!box || (box.type !== "SHARED" && box.owner_user_id !== session.sub)) return;
-			const cutoff = Math.floor(Date.now() / (7 * 86_400_000));
-			const key = `ai/follow-up-warm/${id}.json`;
-			const prior = await env.BUCKET.get(key);
-			if (await prior?.json<number>() === cutoff) return;
-			const claimed = await env.BUCKET.put(key, JSON.stringify(cutoff),
-				{ onlyIf: prior ? { etagMatches: prior.etag } : { etagDoesNotMatch: "*" } });
-			if (!claimed) return;
-			const scope = { id, actor: session.sub, owner: box.owner_user_id, shared: box.type === "SHARED", stub: getMailboxStub(env, id) };
-			await Promise.allSettled(candidates.slice(0, FOLLOW_UP_PREWARM_PER_WEEK).map(({ conversation_id }) =>
-				prepareDraft(env, scope, { kind: "follow-up", conversationId: conversation_id }, session.sessionVersion)));
-		});
-	}));
-}
-
-/** Newline-delimited JSON: the body as it is written ({delta} or, after a restart, {text}), then one final line, the ready draft, a held state or {error, status}. */
 mailboxRoutes.post("/draft", async (c) => {
 	const request = await jsonInput(c, draftSchema);
-	const encoder = new TextEncoder();
-	return new Response(new ReadableStream<Uint8Array>({
-		async start(stream) {
-			const send = (line: object) => stream.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
-			let shown = "";
-			const onText = (text: string) => {
-				send(text.startsWith(shown) ? { delta: text.slice(shown.length) } : { text });
-				shown = text;
-			};
-			try {
-				const result = await aiDeadline(mailbox(c, (scope) => prepareDraft(c.env, scope, request, c.var.session?.sessionVersion,
-					{ onText, defer: (work) => c.executionCtx.waitUntil(work) })), 15_000);
-				send({ state: "ready", ...result, body: textToHtml(result.text) });
-			} catch (error) {
-				const answer = errors(error as Error, c);
-				send({ ...await answer.json(), status: answer.status });
+	const result = await aiDeadline(mailbox(c, async (scope) => {
+		if (request.kind === "follow-up" && !request.regeneration && (!request.threadMailboxId || request.threadMailboxId === scope.id)) {
+			const thread = await threadFrom(scope.stub, request.conversationId, c.env);
+			const sent = [...thread].reverse().find((mail) => mail.folderId === Folders.SENT && mail.recipient);
+			if (sent) {
+				const correspondent = [...thread].reverse().find((mail) => mail.folderId !== Folders.SENT)?.senderName;
+				return { text: prepareFollowUpText(sent, correspondent?.split(/\s+/)[0]), notes: [], subject: undefined };
 			}
-			stream.close();
-		},
-	}), { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
+		}
+		return prepareDraft(c.env, scope, request, c.var.session?.sessionVersion,
+			(work) => c.executionCtx.waitUntil(work.catch(() => undefined)));
+	}), 15_000);
+	return c.json({ state: "ready", ...result, body: textToHtml(result.text) }, 200, { "cache-control": "no-store" });
 });
 
 mailboxRoutes.get("/voice", async (c) => {
@@ -262,10 +209,10 @@ mailboxRoutes.put("/conversations/:id/brief/correction", async (c) => {
 	const id = c.req.param("id");
 	const { correction } = await jsonInput(c, z.object({ correction: z.string().trim().min(1).max(900) }));
 	await mailbox(c, async (scope) => {
-		await threadFrom(scope.stub, id, c.env);
-		await writeBriefCorrection(c.env, scope.id, correction, id);
+		const messages = await threadFrom(scope.stub, id, c.env);
+		await writeBriefCorrection(c.env, scope.id, correction, id, messages.at(-1)?.id);
 	});
-	return c.json({ state: "saved" });
+	return c.json({ state: "ready", brief: correctedBrief(correction) });
 });
 mailboxRoutes.post("/messages/:id/translate", async (c) => {
 	const id = c.req.param("id");

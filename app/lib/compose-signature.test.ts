@@ -45,13 +45,13 @@ test("plain-text signatures normalize newlines and escape hostile markup", () =>
 	);
 });
 
-test("an AI draft replaces the written part and the signature, keeping the forwarded block", () => {
+test("an AI draft replaces only the written part, keeping the sign-off and forwarded block", () => {
 	const signature = '<div data-mail-signature="v1">Hesham<br>Wiser</div>';
 	const forwarded = '<div data-mail-forwarded-message="v1"><p>Original</p></div>';
 	const current = `<p>Old authored text</p>${signature}${forwarded}`;
-	const draft = "<p>AI replacement</p><p>Hesham<br>Wiser</p>";
-	assert.equal(replaceWithAiDraft(current, draft), `${draft}${forwarded}`);
-	assert.equal(replaceWithAiDraft(`<p>Old</p>${signature}`, draft), draft);
+	const draft = "<p>AI replacement</p>";
+	assert.equal(replaceWithAiDraft(current, draft), `${draft}${signature}${forwarded}`);
+	assert.equal(replaceWithAiDraft(`<p>Old</p>${signature}`, draft), `${draft}${signature}`);
 });
 
 test("manual insertion preserves authored and forwarded content and refuses a duplicate", () => {
@@ -224,7 +224,7 @@ test("a quoted reply is treated as the same untouchable tail as a forward", () =
 	// ...and never lost when an AI draft replaces what the author did write.
 	assert.equal(
 		replaceWithAiDraft(`<p>Old text</p>${renderComposeSignature("Hesham")}${quotedReply}`, "<p>AI replacement</p>"),
-		`<p>AI replacement</p>${quotedReply}`,
+		`<p>AI replacement</p>${renderComposeSignature("Hesham")}${quotedReply}`,
 	);
 });
 

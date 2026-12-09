@@ -1,3 +1,4 @@
+import { carryPasskeysToNextSession } from "../lib/passkeys.ts";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import {
@@ -133,12 +134,13 @@ export function createAccountRoutes() {
 	app.post("/api/v1/account/sign-out-others", async (c) => {
 		const session = c.var.session!;
 		const current = session.sessionVersion ?? 1;
-		const result = await c.env.DB.prepare(
-			`UPDATE users SET session_version = session_version + 1, updated_at = ?
-			 WHERE id = ? AND session_version = ?`,
-		)
-			.bind(Date.now(), session.sub, current)
-			.run();
+		const [, result] = await c.env.DB.batch([
+			carryPasskeysToNextSession(c.env.DB, session.sub, current),
+			c.env.DB.prepare(
+				`UPDATE users SET session_version = session_version + 1, updated_at = ?
+				 WHERE id = ? AND session_version = ? AND is_active = 1`,
+			).bind(Date.now(), session.sub, current),
+		]);
 		if (result.meta.changes !== 1) return c.json({ error: "Unauthorized" }, 401);
 		await continueSession(c, current + 1);
 		return c.body(null, 204);

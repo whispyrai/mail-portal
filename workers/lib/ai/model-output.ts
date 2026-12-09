@@ -54,28 +54,8 @@ export type ModelMessage = { role: "user" | "system"; content: string };
 
 export async function runChatModel(ai: Ai, model: string, inputs: {
 	messages: ModelMessage[]; max_tokens: number; temperature: number;
-}, onText?: (text: string) => void): Promise<unknown> {
+}): Promise<unknown> {
 	const options = model === GPT_OSS ? { reasoning_effort: "low" }
 		: model === QWEN ? { chat_template_kwargs: { enable_thinking: false } } : {};
-	if (!onText) return ai.run(model as keyof AiModels, { ...inputs, ...options });
-	const stream = await ai.run(model as keyof AiModels, { ...inputs, ...options, stream: true }) as ReadableStream<Uint8Array>;
-	const reader = stream.getReader();
-	const decoder = new TextDecoder();
-	let response = "";
-	let usage: ModelResult["usage"];
-	let pending = "";
-	for (let part = await reader.read(); !part.done; part = await reader.read()) {
-		const lines = (pending + decoder.decode(part.value, { stream: true })).split("\n");
-		pending = lines.pop() ?? "";
-		for (const line of lines) {
-			if (!line.startsWith("data:") || line.includes("[DONE]")) continue;
-			const event = JSON.parse(line.slice(5)) as ModelResult & { choices?: Array<{ delta?: { content?: string } }> };
-			usage = event.usage ?? usage;
-			const piece = typeof event.response === "string" ? event.response : event.choices?.[0]?.delta?.content ?? "";
-			if (!piece) continue;
-			response += piece;
-			onText(response);
-		}
-	}
-	return { response, usage };
+	return ai.run(model as keyof AiModels, { ...inputs, ...options });
 }

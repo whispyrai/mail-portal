@@ -96,11 +96,13 @@ export async function writeVoiceCard(env: Env, mailbox: string, user: string, at
 	await env.BUCKET.put(voiceKey(mailbox, user), JSON.stringify({ atSendCount, card, edited: true }));
 	return card;
 }
-export async function readBriefCorrection(env: Env, mailbox: string, conversationId: string) {
-	return await readAiSetting<string>(env, correctionKey(mailbox, conversationId)) ?? readAiSetting<string>(env, correctionKey(mailbox));
+type BriefCorrection = { text: string; through: string | null };
+export async function readBriefCorrection(env: Env, mailbox: string, conversationId: string): Promise<BriefCorrection | null> {
+	const saved = await readAiSetting<BriefCorrection | string>(env, correctionKey(mailbox, conversationId));
+	return typeof saved === "string" ? { text: saved, through: null } : saved;
 }
-export async function writeBriefCorrection(env: Env, mailbox: string, correction: string, conversationId?: string) {
-	await env.BUCKET.put(correctionKey(mailbox, conversationId), JSON.stringify(correction));
+export async function writeBriefCorrection(env: Env, mailbox: string, correction: string, conversationId?: string, through: string | null = null) {
+	await env.BUCKET.put(correctionKey(mailbox, conversationId), JSON.stringify({ text: correction, through }));
 }
 
 export async function learnVoice(

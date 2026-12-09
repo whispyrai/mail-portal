@@ -17,6 +17,7 @@ type EmailMessageBodyProps = {
 	bodyState?: EmailBodyLoadState;
 	senderLabel: string;
 	onActivate?: () => void;
+	linksOff?: boolean;
 };
 
 export default function EmailMessageBody({
@@ -25,6 +26,7 @@ export default function EmailMessageBody({
 	bodyState,
 	senderLabel,
 	onActivate,
+	linksOff,
 }: EmailMessageBodyProps) {
 	const authoritativeBody = email.body_external ? bodyState?.data : email.body ?? "";
 
@@ -88,6 +90,7 @@ export default function EmailMessageBody({
 			ownMail={email.folder_id === Folders.SENT || email.folder_id === Folders.DRAFT || email.folder_id === Folders.OUTBOX ||
 				(!!mailboxId && email.sender?.toLowerCase() === mailboxId.toLowerCase())}
 			onActivate={onActivate}
+			linksOff={linksOff}
 		/>
 	);
 }

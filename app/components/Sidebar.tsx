@@ -1,11 +1,11 @@
 import { Button, Dialog, DropdownMenu, Input } from "@cloudflare/kumo";
 import {
-	ArchiveIcon, ClockCountdownIcon, CaretDownIcon, CaretRightIcon, ClockIcon, FileTextIcon, FolderSimpleIcon, GearSixIcon, UsersIcon,
+	ArchiveIcon, TrayArrowUpIcon, ShieldWarningIcon, BellRingingIcon, CaretDownIcon, CaretRightIcon, ClockIcon, FileTextIcon, FolderSimpleIcon, GearSixIcon, UsersIcon,
 	PaperPlaneTiltIcon, PencilSimpleIcon, PlusIcon, TagIcon, TrayIcon, TrashIcon, WarningCircleIcon, XIcon,
 } from "@phosphor-icons/react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useState, type FormEvent, type ReactNode } from "react";
-import { Link, NavLink, useLocation, useParams, useSearchParams } from "react-router";
+import { NavLink, useLocation, useParams, useSearchParams } from "react-router";
 import { Folders, getFolderDisplayName } from "shared/folders";
 import { useCurrentActor } from "~/queries/shell";
 import { useCreateFolder, useFolders } from "~/queries/folders";
@@ -23,8 +23,8 @@ const ManageLabelsDialog = lazy(() => import("./labels/ManageLabelsDialog"));
 
 const folders = [
 	[Folders.INBOX, TrayIcon], [Folders.SENT, PaperPlaneTiltIcon], [Folders.DRAFT, FileTextIcon],
-	[Folders.OUTBOX, TrayIcon], [Folders.ARCHIVE, ArchiveIcon], [Folders.TRASH, TrashIcon],
-	[Folders.SUSPICIOUS, WarningCircleIcon], [Folders.SPAM, WarningCircleIcon],
+	[Folders.OUTBOX, TrayArrowUpIcon], [Folders.ARCHIVE, ArchiveIcon], [Folders.TRASH, TrashIcon],
+	[Folders.SUSPICIOUS, ShieldWarningIcon], [Folders.SPAM, WarningCircleIcon],
 ] as const;
 
 const navClass = (active: boolean) => `flex min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-kumo-ring ${active ? "bg-kumo-fill font-semibold text-kumo-default" : "text-kumo-strong hover:bg-kumo-tint"}`;
@@ -39,7 +39,7 @@ function NavRow({ to, name, icon, unread, attentionCount, active }: { to: string
 }
 
 function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: { mailbox: Mailbox; expanded: boolean; toggle(): void; single: boolean; backgroundReady: boolean }) {
-	const { folder } = useParams();
+	const { folder, mailboxId } = useParams();
 	const [params] = useSearchParams();
 	const labelId = params.get("label_id");
 	const boxes = useFolders(mailbox.id, expanded || backgroundReady);
@@ -54,7 +54,6 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 	const unread = known.get(Folders.INBOX)?.unreadCount;
 	const custom = (boxes.data ?? []).filter(({ id }) => !Object.values(Folders).some((folderId) => folderId === id));
 	const inFolder = folder ?? Folders.INBOX;
-	const { mailboxId } = useParams();
 	const folderError = createFolder.error;
 	const folderErrorMessage = folderError instanceof ApiError && folderError.status < 500
 		? folderError.message
@@ -67,14 +66,14 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 
 	return <section className="grid gap-0.5">
 		{!single && <div className="flex min-w-0 items-center gap-0.5">
-			<NavLink to={mailboxPath(mailbox.id, Folders.INBOX)} end className={({ isActive }) => navClass(isActive) + " flex-1"}>
+			<NavLink to={mailboxPath(mailbox.id, Folders.INBOX)} end className={({ isActive }) => navClass(isActive || mailboxId === mailbox.id) + " flex-1"}>
 				<span dir="ltr" className="min-w-0 flex-1 truncate text-start">{mailbox.email}</span>
 				{!expanded && Boolean(unread) && <span className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread messages`}>{unread}</span>}
 			</NavLink>
 			<Button variant="ghost" shape="square" size="sm" icon={expanded ? <CaretDownIcon size={15} /> : <CaretRightIcon className="rtl:rotate-180" size={15} />} aria-label={`Folders for ${mailbox.email}`} aria-expanded={expanded} onClick={toggle} />
 		</div>}
 		{expanded && <div className={`grid gap-0.5 ${single ? "" : "ps-2"}`}>
-			{folders.filter(([id]) => id !== Folders.OUTBOX || Boolean(outbox?.pending || outbox?.failed || (mailboxId === mailbox.id && folder === Folders.OUTBOX))).map(([id, Icon]) => <NavRow key={id} to={mailboxPath(mailbox.id, id)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} unread={id === Folders.OUTBOX ? undefined : known.get(id)?.unreadCount} attentionCount={id === Folders.OUTBOX ? outbox?.failed : undefined} />)}
+			{folders.filter(([id]) => id !== Folders.INBOX || single).map(([id, Icon]) => <NavRow key={id} to={mailboxPath(mailbox.id, id)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} unread={id === Folders.OUTBOX ? undefined : known.get(id)?.unreadCount} attentionCount={id === Folders.OUTBOX ? outbox?.failed : undefined} />)}
 			{custom.map((row) => <NavRow key={row.id} to={mailboxPath(mailbox.id, row.id)} icon={<FolderSimpleIcon size={15} />} name={row.name} unread={row.unreadCount} />)}
 			{labels.data?.map((row) => <NavRow key={row.id} to={`${mailboxPath(mailbox.id, inFolder)}?${new URLSearchParams({ label_id: row.id })}`} icon={<TagIcon size={15} />} name={row.name} active={labelId === row.id} />)}
 			{boxes.isError && <Button variant="ghost" size="sm" onClick={() => void boxes.refetch()}>Retry folders</Button>}
@@ -109,14 +108,12 @@ function AccountMenu({ email, name }: { email: string; name?: string }) {
 		<form id="mail-sign-out" action="/logout" method="post" hidden />
 		{phone ? <>
 			{open && <div className="grid gap-1 pb-1">
-				<Link to="/settings/notifications#install-mail" className={navClass(false)}>Install app</Link>
 				<Button variant="ghost" className="w-full justify-start" onClick={signOut}>Sign out</Button>
 			</div>}
 			<Button variant="ghost" aria-expanded={open} className="w-full justify-start" onClick={() => setOpen(!open)}>{identity}</Button>
 		</> : <DropdownMenu open={open} onOpenChange={setOpen}>
 			<DropdownMenu.Trigger render={<Button variant="ghost" className="w-full justify-start">{identity}</Button>} />
 			<DropdownMenu.Content side="top" align="start">
-				<DropdownMenu.LinkItem render={<Link to="/settings/notifications#install-mail" />} onClick={() => setOpen(false)}>Install app</DropdownMenu.LinkItem>
 				<DropdownMenu.Item onClick={signOut}>Sign out</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu>}
@@ -141,17 +138,17 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 		</div>
 		<nav aria-label="Mail" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
 			<div className="mb-4 grid gap-1">
-				<Button variant="primary" icon={<PencilSimpleIcon size={16} />} className="min-w-0 flex-1 justify-start" disabled={!selected} onClick={() => { startCompose(); close(); }}>Compose</Button>
+				<Button variant="primary" icon={<PencilSimpleIcon size={16} />} className="hidden min-w-0 flex-1 justify-start md:inline-flex" disabled={!selected} onClick={() => { startCompose(); close(); }}>Compose</Button>
 				{selected && <NavRow to={mailboxPath(selected, "bulk")} name="Bulk Send" icon={<PaperPlaneTiltIcon size={16} />} />}
 			</div>
 			<div className="grid gap-0.5">
 				{ordered.length > 1 && <NavRow to="/inbox" name="All Inboxes" icon={<TrayIcon size={17} />} />}
-				<NavRow to="/follow-up" name="Follow Up" icon={<ClockCountdownIcon size={17} />} />
+				<NavRow to="/follow-up" name="Follow Up" icon={<BellRingingIcon size={17} />} />
 				<NavRow to="/later" name="Later" icon={<ClockIcon size={17} />} />
 			</div>
 			<div className="mt-4 grid gap-1 border-t border-kumo-line pt-3">
 				{ordered.length > 1 && <h2 className="px-2.5 pb-1 text-xs font-semibold text-kumo-subtle">Mailboxes</h2>}
-				{boxes.isError && <Button variant="ghost" size="sm" onClick={() => void boxes.refetch()}>Retry mailboxes</Button>}
+				{boxes.isError && <div className="px-2.5 py-1 text-sm text-kumo-subtle"><p>{boxes.isFetching ? "Trying again…" : "Couldn’t load your mailboxes."}</p>{!boxes.isFetching && <Button variant="ghost" size="sm" onClick={() => void boxes.refetch()}>Retry</Button>}</div>}
 				{ordered.map((box) => <MailboxFolders key={box.id} mailbox={box} backgroundReady={backgroundReady} expanded={ordered.length === 1 || (expansion[box.id] ?? selected === box.id)} toggle={() => setExpansion((current) => ({ ...current, [box.id]: !(current[box.id] ?? selected === box.id) }))} single={ordered.length === 1} />)}
 			</div>
 		</nav>

@@ -153,6 +153,8 @@ test("D1 deactivation stays revoked after reactivation and purges every mailbox 
 
   const lifecycle = accountLifecycle(env);
   await lifecycle.deactivate("usr_member");
+  assert.equal(db.prepare("SELECT is_active FROM users WHERE id = 'usr_member'").get()?.is_active, 0);
+  assert.equal(db.prepare("SELECT is_active FROM mailboxes WHERE owner_user_id = 'usr_member'").get()?.is_active, 1);
   await lifecycle.activate("usr_member");
 
   const user = db

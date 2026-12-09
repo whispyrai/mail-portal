@@ -57,7 +57,9 @@ test("signature settings require auth and allow read-only Shared members", async
 	const member = app({ session, access: { canRead: true, canManage: false }, settings: { signature: { enabled: true, text: "Team" }, secret: "hidden" } });
 	const get = await request(member.root, "/settings");
 	assert.equal(get.status, 200);
-	assert.deepEqual(await get.json(), { signature: { enabled: true, text: "Team" }, canManage: false });
+	const { signature, canManage } = await get.json<{ signature: unknown; canManage: boolean }>();
+	assert.deepEqual(signature, { enabled: true, text: "Team" });
+	assert.equal(canManage, false);
 	assert.equal((await request(member.root, "/settings/signature", { method: "PATCH", body: JSON.stringify({ enabled: true, text: "x" }) })).status, 403);
 });
 
@@ -93,7 +95,9 @@ test("narrow Shared admin management works without mailbox content access", asyn
 		body: JSON.stringify({ enabled: true, text: "Line 1\r\nLine 2" }),
 	});
 	assert.equal(response.status, 200);
-	assert.deepEqual(await response.json(), { signature: { enabled: true, text: "Line 1\nLine 2" }, canManage: true });
+	const { signature, canManage } = await response.json<{ signature: unknown; canManage: boolean }>();
+	assert.deepEqual(signature, { enabled: true, text: "Line 1\nLine 2" });
+	assert.equal(canManage, true);
 	assert.deepEqual(target.written(), {
 		fromName: "Support",
 		signature: { enabled: true, text: "Line 1\nLine 2" },

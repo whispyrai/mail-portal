@@ -34,7 +34,6 @@ import {
 import { getUserById, getUserByMcpTokenHash } from "../lib/users";
 import {
 	DEFAULT_MCP_SCOPES,
-	legacyMcpScopes,
 } from "../lib/mcp-authorization";
 import { escapeHtml } from "../lib/email-helpers";
 import { pageShell, brandLogo, resolveBrand, type BrandConfig } from "../routes/brand";
@@ -165,7 +164,7 @@ export async function resolveLegacyBearer(
 			userId: user.id,
 			role: user.role,
 			mailbox: user.mailbox_address,
-			scopes: legacyMcpScopes(user.role),
+			scopes: [...DEFAULT_MCP_SCOPES],
 			sessionVersion: user.session_version,
 		},
 	};
@@ -228,12 +227,6 @@ function renderConsent(
 			: "",
 		scopes.has("email.send")
 			? `<li>Create and update reviewable drafts for <strong>${mailbox}</strong> or any other mailbox you can access. Sending, moving, and deleting stay in the mail portal.</li>`
-			: "",
-		scopes.has("quiz.read")
-			? "<li>Read team quiz results and submitted answers when you are an active administrator</li>"
-			: "",
-		scopes.has("quiz.write")
-			? "<li>Grade team quiz answers when you are an active administrator</li>"
 			: "",
 	].join("");
 	return pageShell(

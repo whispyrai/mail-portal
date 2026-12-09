@@ -136,7 +136,7 @@ export function parseSearchQuery(input: string): ParsedSearch {
 		folder: [] as string[],
 	};
 
-	for (const token of lex(query)) {
+	for (const token of lex(query.replace(/^(?:(?:re|fw|fwd):\s*)+/i, ""))) {
 		const separator = token.value.indexOf(":");
 		const operator = separator > 0
 			? token.value.slice(0, separator).toLowerCase()

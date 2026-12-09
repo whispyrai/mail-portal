@@ -291,8 +291,19 @@ test("conversation search groups before paginating and excludes Spam from its de
 	db.exec(`INSERT INTO emails (id, thread_id, subject, folder_id, date, sender, recipient) VALUES
 		('in', 'one', 'Teams / WhatsApp leads', 'inbox', '2026-07-10T10:00:00Z', 'lead@example.com', 'team@example.com'),
 		('out', 'one', 'Re: Teams / WhatsApp leads', 'sent', '2026-07-11T10:00:00Z', 'team@example.com', 'lead@example.com'),
+		('draft', 'draft', 'Re: Teams / WhatsApp leads', 'draft', '2026-07-14T10:00:00Z', 'team@example.com', 'lead@example.com'),
 		('spam', 'spam', 'Teams / WhatsApp leads', 'spam', '2026-07-12T10:00:00Z', 'other@example.com', 'team@example.com');`);
-	const plan = buildMailSearchPlan({ query: "Teams / WhatsApp leads", groupByConversation: true, excludeSpam: true, limit: 1 });
-	assert.equal(db.prepare(plan.countSql).get(...plan.countParams)?.total, 1);
-	assert.equal(db.prepare(plan.dataSql).all(...plan.dataParams).length, 1);
+	for (const query of ["Teams / WhatsApp leads", "Re: Teams / WhatsApp leads"]) {
+		const result = run(db, { query, groupByConversation: true, excludeSpam: true, limit: 1 });
+		assert.equal(result.count.total, 1);
+		assert.deepEqual(result.rows.map((row) => row.id), ["out"]);
+	}
+	db.exec(`INSERT INTO emails (id, folder_id, subject, body, date) VALUES
+		('mit', 'inbox', 'Re: MIT KSC 20th anniversary film', '', '2026-07-10T10:00:00Z'),
+		('split', 'inbox', 'MIT', 'Here are the anniversary changes', '2026-07-11T10:00:00Z'),
+		('bodyonly', 'inbox', 'Latest version', 'MIT anniversary', '2026-07-12T10:00:00Z');`);
+	const result = run(db, { terms: ["MIT", "anniversary"], groupByConversation: true, excludeSpam: true });
+	assert.deepEqual(result.rows.map((row) => row.id), ["split", "mit", "bodyonly"]);
+	assert.deepEqual(result.rows.map((row) => row.search_relevance), [0, 0, 1]);
+	db.close();
 });

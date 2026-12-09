@@ -4,7 +4,9 @@
 
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
 import { describeFollowUp, followUpPageSql } from "../lib/ai/follow-up.ts";
-import { listSenderTrust } from "../lib/ai/mail-signals.ts";
+import { isMachineMail, listSenderTrust } from "../lib/ai/mail-signals.ts";
+import { conversationBrief } from "../lib/ai/conversation.ts";
+import { threadEvidence } from "../lib/ai/thread.ts";
 import { processAiLabelQueue } from "../lib/ai/labels.ts";
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
@@ -126,7 +128,6 @@ import {
   sourceDraftMatchesSnapshot,
 } from "../lib/cancelled-outbound-recovery";
 import {
-  nextBulkEnqueueAt,
   cancellationRecoveryPending,
   planCancelledOutboundRecovery,
   MAILBOX_DAILY_SEND_LIMIT,
@@ -146,7 +147,6 @@ import {
   assertOutboundCommandFingerprint,
   classifyOutboundReplay,
   OutboundIdempotencyConflictError,
-  OutboundRetryCapacityError,
   TruthfulOutboxService,
   type EnqueuedDelivery,
   type StoredOutboundDelivery,
@@ -168,7 +168,6 @@ import {
 import { planBulkEnqueueReconciliation } from "../lib/outbound-enqueue-recovery.ts";
 import { withOutboundCommandFingerprint } from "../lib/outbound-command-fingerprint.ts";
 import {
-  bulkCleanupBacklogCount,
   bulkCleanupNextAt,
   completeBulkCleanupClaim,
   planBulkCleanupClaim,
@@ -180,7 +179,6 @@ import {
   bulkAttachmentPreparationKey,
   bulkPersonalizedHtmlValidationError,
   BulkRecipientAttachmentUnavailableError,
-  bulkNextUtcDayAt,
   BULK_JOB_ID_PATTERN,
   BULK_OPERATION_ID_PATTERN,
   BULK_LIMITS,
@@ -189,8 +187,6 @@ import {
   completeBulkAdmission,
   ensureBulkQueueMembership,
   failBulkAdmission,
-  planBulkDailyAdmission,
-  planBulkDailyReservation,
   planBulkAdmissionReservation,
   planBulkAdmissionClaim,
   planBulkRecipientEnqueueDisposition,
@@ -198,8 +194,6 @@ import {
   removeBulkQueueMembership,
   type BulkAdmissionRecord,
   type BulkAdmissionReservation,
-  type BulkDailyAdmissionRecord,
-  type BulkDailyReservationRecord,
   type BulkEnqueueResult,
   type BulkReservationResult,
 } from "../lib/bulk-job-admission.ts";
@@ -359,7 +353,10 @@ const CONVERSATION_ROW_COLUMNS = `
 	e.snooze_source_folder_id, e.snoozed_until,
 	page.conversation_id, e.in_reply_to, e.email_references,
 	${snippetSourceSql("e")} AS snippet,
-	c.message_count AS thread_count, c.unread_count AS thread_unread_count,
+	c.message_count - COALESCE((SELECT d.message_count FROM conversation_folders d
+	 WHERE d.conversation_id = page.conversation_id AND d.folder_id = '${Folders.DRAFT}'), 0) AS thread_count,
+	c.unread_count - COALESCE((SELECT d.unread_count FROM conversation_folders d
+	 WHERE d.conversation_id = page.conversation_id AND d.folder_id = '${Folders.DRAFT}'), 0) AS thread_unread_count,
 	c.category, c.ai_label,
 	(SELECT GROUP_CONCAT(DISTINCT p.sender) FROM emails p
 	 WHERE COALESCE(p.thread_id, p.id) = +page.conversation_id AND p.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}') AS participants,
@@ -544,9 +541,7 @@ type AttachmentCleanupJob = {
 const BULK_QUEUE_KEY = "bulk:queue";
 const BULK_ACTIVE_KEY = "bulk:active";
 const BULK_TERMINAL_HISTORY_KEY = "bulk:terminal-history";
-const BULK_DAILY_ADMISSION_KEY = "bulk:daily-admission";
-const BULK_DAILY_RESERVATION_KEY = "bulk:daily-reservation";
-const BULK_DAILY_RESERVATION_ACTOR_PREFIX = "bulk:daily-reservation:actor:";
+const BULK_ROW_CHUNK = 16;
 const BULK_RESERVATION_PREFIX = "bulk:reservation:";
 const BULK_ATTACHMENT_CLEANUP_PREFIX = "bulk:attachment-cleanup:";
 const BULK_RECIPIENT_PREPARATION_PREFIX = "bulk:recipient-preparation:";
@@ -638,6 +633,11 @@ type BulkJobProgress = Pick<
   errors: Array<{ email: string; error: string }>;
   errorCount: number;
   errorsTruncated: boolean;
+  sent: number;
+  queued: number;
+  unconfirmed: number;
+  retryable: { id: string; email: string }[];
+  recipients: { emailId: string; email: string; status: string }[];
 };
 
 const MAX_DO_SQL_BOUND_PARAMETERS = 100;
@@ -1224,15 +1224,25 @@ export class MailboxDO extends DurableObject<Env> {
     return readOwnSentWriting(this.ctx.storage.sql, userId);
   }
 
-  /** What these people did in this mailbox, newest first. Only the action and when: no message metadata. */
+  /** What these administrators did in this mailbox, newest first. */
   async listAdminMailboxActivity(actorIds: string[], before: string | null, limit: number) {
     if (!actorIds.length) return [];
     return [
-      ...this.ctx.storage.sql.exec<{ id: string; actor_id: string; action: string; occurred_at: string }>(
-        `SELECT id, actor_id, action, occurred_at FROM activity_events
-         WHERE actor_kind = 'user' AND actor_id IN (${actorIds.map(() => "?").join(", ")})
-           AND (? IS NULL OR occurred_at < ?)
-         ORDER BY occurred_at DESC, id DESC LIMIT ?`,
+      ...this.ctx.storage.sql.exec<{ id: string; actor_id: string; action: string; occurred_at: string; email_id: string | null; subject: string | null; read: number | null; starred: number | null }>(
+        `SELECT a.id, a.actor_id, a.action, a.occurred_at, e.id AS email_id, e.subject,
+                json_extract(a.metadata_json, '$.read') AS read,
+                json_extract(a.metadata_json, '$.starred') AS starred
+         FROM activity_events a
+         LEFT JOIN conversations c ON a.entity_type = 'conversation' AND a.entity_id = c.id
+         LEFT JOIN emails e ON e.id = CASE a.entity_type
+           WHEN 'email' THEN a.entity_id
+           WHEN 'conversation' THEN c.latest_email_id
+           WHEN 'outbound_delivery' THEN json_extract(a.metadata_json, '$.emailId')
+           ELSE NULL
+         END
+         WHERE a.actor_kind = 'user' AND a.actor_id IN (${actorIds.map(() => "?").join(", ")})
+           AND (? IS NULL OR a.occurred_at < ?)
+         ORDER BY a.occurred_at DESC, a.id DESC LIMIT ?`,
         ...actorIds, before, before, Math.min(Math.max(limit, 1), 200),
       ),
     ];
@@ -1271,6 +1281,7 @@ export class MailboxDO extends DurableObject<Env> {
     const externalBodyParts = this.#externalBodyParts(id);
     return {
       ...email,
+      sender_trust: listSenderTrust(email, email.raw_headers),
       read: !!email.read,
       starred: !!email.starred,
       attachments: emailAttachments,
@@ -1366,6 +1377,7 @@ export class MailboxDO extends DurableObject<Env> {
     const labelsByEmail = this.#labelsForEmailIds(emailIds);
     return emailRows.map((email) => ({
       ...email,
+      sender_trust: listSenderTrust(email, email.raw_headers),
       read: !!email.read,
       starred: !!email.starred,
       attachments: attachmentsByEmail.get(email.id) || [],
@@ -7493,6 +7505,10 @@ export class MailboxDO extends DurableObject<Env> {
       folder_id: folder, sender: email.sender, sender_name: email.sender_name, subject: email.subject,
     }, email.raw_headers) === "suspected_phishing";
     if (suspicious) folder = Folders.SUSPICIOUS;
+    const machineMail = folder === Folders.SUSPICIOUS || (folder === Folders.INBOX && isMachineMail({
+      sender: email.sender ?? "", senderName: email.sender_name ?? undefined,
+      subject: email.subject ?? "", rawHeaders: email.raw_headers,
+    }));
     // Resolve folder name or ID to the actual folder ID.
     const folderRow = this.db
       .select({ id: schema.folders.id })
@@ -8080,6 +8096,7 @@ export class MailboxDO extends DurableObject<Env> {
           .values({
             id: email.id,
             folder_id: folderId,
+            category: machineMail ? "updates" : "people",
             subject: email.subject,
             sender: email.sender,
             sender_name: email.sender_name ?? null,
@@ -8395,9 +8412,24 @@ export class MailboxDO extends DurableObject<Env> {
       .where(inArray(schema.outboundDeliveries.email_id, uniqueIds))
       .all();
     const service = this.#outboxService();
+    // The provider's word that the mail reached the recipient's server: a send watcher says "Sent" only after it.
+    const deliveredAt = new Map(
+      rows.length === 0
+        ? []
+        : this.db
+            .select({ deliveryId: schema.outboundDeliveryAttempts.delivery_id, at: schema.outboundDeliveryAttempts.provider_event_at })
+            .from(schema.outboundDeliveryAttempts)
+            .where(and(
+              inArray(schema.outboundDeliveryAttempts.delivery_id, rows.map(({ id }) => id)),
+              inArray(schema.outboundDeliveryAttempts.provider_state, ["delivered", "complained"]),
+            ))
+            .all()
+            .map(({ deliveryId, at }) => [deliveryId, at] as const),
+    );
     const deliveries = rows.flatMap(({ id }) => {
       const delivery = service.get(id);
-      return delivery ? [delivery] : [];
+      const at = deliveredAt.get(id);
+      return delivery ? [at ? { ...delivery, deliveredAt: at } : delivery] : [];
     });
     await this.#ensureOutboundAlarm();
     return deliveries;
@@ -8953,7 +8985,6 @@ export class MailboxDO extends DurableObject<Env> {
     if (!existing)
       throw new Error(`Outbound delivery ${deliveryId} was not found`);
 	const authorizeRetry = (delivery: StoredOutboundDelivery) => {
-		this.#assertBulkRetryCapacitySync(delivery);
 		this.#recordActivity(
 			actor,
 			"outbound_retry_requested",
@@ -11131,7 +11162,7 @@ export class MailboxDO extends DurableObject<Env> {
         return;
       }
 
-      const quota = this.#dispatchQuotaPlan(new Date().toISOString());
+      const quota = preflight.delivery.source === "bulk" ? { allowed: true as const } : this.#dispatchQuotaPlan(new Date().toISOString());
       if (!quota.allowed) {
         const failedAt = new Date().toISOString();
       service.deferPreflight(preflight.delivery.id, leaseToken, {
@@ -11151,6 +11182,17 @@ export class MailboxDO extends DurableObject<Env> {
         );
         return;
       }
+
+    const pausedUntil = this.ctx.storage.kv.get<number>("ses:paused-until") ?? 0;
+    if (pausedUntil > Date.now()) {
+      service.deferPreflight(preflight.delivery.id, leaseToken, {
+        at: new Date().toISOString(),
+        retryAt: new Date(pausedUntil).toISOString(),
+        code: "ses_throttled",
+        message: "The email provider asked us to wait.",
+      });
+      return;
+    }
 
     let attachments;
     try {
@@ -11251,7 +11293,7 @@ export class MailboxDO extends DurableObject<Env> {
 		});
 		return;
 	}
-	const finalQuota = this.#dispatchQuotaPlan(new Date().toISOString());
+	const finalQuota = preflight.delivery.source === "bulk" ? { allowed: true as const } : this.#dispatchQuotaPlan(new Date().toISOString());
 	if (!finalQuota.allowed) {
 		const deferredAt = new Date().toISOString();
 		service.deferPreflight(preflight.delivery.id, leaseToken, {
@@ -11314,13 +11356,18 @@ export class MailboxDO extends DurableObject<Env> {
         30 * 60_000,
         30_000 * 2 ** Math.max(0, claimed.delivery.attemptCount - 1),
       );
+      const throttled = observed.kind === "http_error" && observed.status === 429;
+      const rateBackoffMs = Math.min(60_000, 1_000 * 2 ** Math.max(0, claimed.delivery.attemptCount - 1));
+      const retryAt = Date.now() + (throttled ? Math.max(rateBackoffMs, observed.retryAfterMs ?? 0) : backoffMs);
+      if (throttled) this.ctx.storage.kv.put("ses:paused-until", retryAt);
       service.finalizeRetryableFailure(
         claimed.delivery.id,
         claimed.attempt.leaseToken,
         {
           at: finishedAt,
-          retryAt: new Date(Date.now() + backoffMs).toISOString(),
+          retryAt: new Date(retryAt).toISOString(),
           code: classified.code,
+          ...(throttled && claimed.delivery.source === "bulk" ? { providerThrottled: true } : {}),
           ...(observed.kind === "http_error"
             ? { httpStatus: observed.status }
             : {}),
@@ -11500,47 +11547,10 @@ export class MailboxDO extends DurableObject<Env> {
     }
   }
 
-  #bulkOutstandingRecipientCountSync(): number {
-    const active =
-      this.ctx.storage.kv.get<BulkActiveEntry[]>(BULK_ACTIVE_KEY) ?? [];
-    const countedJobIds = new Set<string>();
-    let unfinishedRecipients = 0;
-    for (const entry of active) {
-      const job = this.ctx.storage.kv.get<BulkJob>(`bulk:job:${entry.jobId}`);
-      if (!job) continue;
-      countedJobIds.add(entry.jobId);
-      unfinishedRecipients += Math.max(0, job.total - job.cursor);
-    }
-    const legacyQueue = this.ctx.storage.kv.get<string[]>(BULK_QUEUE_KEY) ?? [];
-    for (const jobId of new Set(legacyQueue)) {
-      if (countedJobIds.has(jobId)) continue;
-      const job = this.ctx.storage.kv.get<BulkJob>(`bulk:job:${jobId}`);
-      if (
-        !job ||
-        job.status === "done" ||
-        job.status === "cancelled" ||
-        job.status === "failed"
-      ) {
-        continue;
-      }
-      unfinishedRecipients += Math.max(0, job.total - job.cursor);
-    }
-    const outboxRow = [
-      ...this.ctx.storage.sql.exec<{ count: number }>(
-        `SELECT COUNT(*) AS count FROM outbound_deliveries
-         WHERE source = 'bulk' AND status IN ('queued', 'sending', 'retrying')`,
-      ),
-    ][0];
-    return unfinishedRecipients + Number(outboxRow?.count ?? 0);
-  }
-
-  #assertBulkRetryCapacitySync(delivery: StoredOutboundDelivery): void {
-    if (delivery.source !== "bulk") return;
-    if (
-      this.#bulkOutstandingRecipientCountSync() >=
-      BULK_LIMITS.maxOutstandingRecipients
-    ) {
-      throw new OutboundRetryCapacityError();
+  #dropBulkRowsSync(jobId: string): void {
+    this.ctx.storage.kv.delete(`bulk:rows:${jobId}`);
+    for (const [key] of this.ctx.storage.kv.list({ prefix: `bulk:rows:${jobId}:` })) {
+      this.ctx.storage.kv.delete(key);
     }
   }
 
@@ -11567,7 +11577,7 @@ export class MailboxDO extends DurableObject<Env> {
         continue;
       }
       this.ctx.storage.kv.delete(`bulk:job:${entry.jobId}`);
-      this.ctx.storage.kv.delete(`bulk:rows:${entry.jobId}`);
+      this.#dropBulkRowsSync(entry.jobId);
       this.ctx.storage.kv.delete(entry.admissionKey);
     }
     this.ctx.storage.kv.put(BULK_TERMINAL_HISTORY_KEY, retained);
@@ -11618,7 +11628,7 @@ export class MailboxDO extends DurableObject<Env> {
         updatedAt: now,
       };
       this.ctx.storage.kv.put(`bulk:job:${entry.jobId}`, failedJob);
-      this.ctx.storage.kv.delete(`bulk:rows:${entry.jobId}`);
+      this.#dropBulkRowsSync(entry.jobId);
       this.#createBulkCleanupIntentSync({
         ownerId: `${entry.jobId}:expired-preparation`,
         keys: job.preparationAttachmentKeys ?? [],
@@ -11797,7 +11807,7 @@ export class MailboxDO extends DurableObject<Env> {
           errors: [{ email: "", error: publicError }],
           updatedAt: failedAt,
         });
-        this.ctx.storage.kv.delete(`bulk:rows:${job.id}`);
+        this.#dropBulkRowsSync(job.id);
         this.#createBulkCleanupIntentSync({
           ownerId: `${job.id}:failed-preparation`,
           keys: job.preparationAttachmentKeys ?? [],
@@ -11892,7 +11902,7 @@ export class MailboxDO extends DurableObject<Env> {
   /**
    * Enqueue a bulk-send job: validate the template against the CSV columns,
    * persist recipients + template, and kick the alarm. The alarm sends one
-   * message per tick with a randomized throttle, so even a 200-recipient job
+   * message per tick, independent of how many recipients the job has
    * stays well within per-invocation Worker limits and survives restarts.
    */
   async reserveBulkOperation(input: {
@@ -11908,8 +11918,7 @@ export class MailboxDO extends DurableObject<Env> {
       input.actorUserId.length > BULK_LIMITS.actorIdChars ||
       !/^[0-9a-f]{64}$/.test(input.fingerprint) ||
       !Number.isInteger(input.total) ||
-      input.total < 1 ||
-      input.total > BULK_LIMITS.maxRecipients
+      input.total < 1
     ) {
       return { status: "forbidden" };
     }
@@ -11932,29 +11941,6 @@ export class MailboxDO extends DurableObject<Env> {
         now,
       });
       if (planned.status !== "reserved" || planned.replayed) return planned;
-      const mailboxDailyPlan = planBulkDailyReservation(
-        this.ctx.storage.kv.get<BulkDailyReservationRecord>(
-          BULK_DAILY_RESERVATION_KEY,
-        ) ?? null,
-        now,
-      );
-      const actorDailyKey = `${BULK_DAILY_RESERVATION_ACTOR_PREFIX}${encodeURIComponent(input.actorUserId)}`;
-      const actorDailyPlan = planBulkDailyReservation(
-        this.ctx.storage.kv.get<BulkDailyReservationRecord>(actorDailyKey) ??
-          null,
-        now,
-        BULK_LIMITS.maxReservationsPerActorPerUtcDay,
-      );
-      if (
-        mailboxDailyPlan.status === "capacity" ||
-        actorDailyPlan.status === "capacity"
-      ) {
-        return {
-          status: "capacity" as const,
-          retryAt: bulkNextUtcDayAt(now),
-        };
-      }
-
       const reservations = this.#bulkReservationEntriesSync();
       const activeReservations = reservations.filter(
         ([, reservation]) => reservation.expiresAt > now,
@@ -11995,11 +11981,6 @@ export class MailboxDO extends DurableObject<Env> {
         };
       }
       this.ctx.storage.kv.put(reservationKey, planned.record);
-      this.ctx.storage.kv.put(
-        BULK_DAILY_RESERVATION_KEY,
-        mailboxDailyPlan.record,
-      );
-      this.ctx.storage.kv.put(actorDailyKey, actorDailyPlan.record);
       return planned;
     });
     await this.#ensureBulkMaintenanceAlarm();
@@ -12107,13 +12088,6 @@ export class MailboxDO extends DurableObject<Env> {
         error: "No recipients provided.",
       };
     }
-    if (recipients.length > BULK_LIMITS.maxRecipients) {
-      return {
-        status: "rejected",
-        code: "invalid_bulk_request",
-        error: `Too many recipients: max ${BULK_LIMITS.maxRecipients} per job.`,
-      };
-    }
     if (
       !input.subject.trim() ||
       input.subject.length > BULK_LIMITS.subjectChars
@@ -12205,24 +12179,6 @@ export class MailboxDO extends DurableObject<Env> {
         };
       }
     }
-    const canonicalPayload = JSON.stringify({
-      subject: input.subject,
-      html: input.html,
-      text: input.text,
-      recipients,
-      attachmentUploadIds: input.attachmentUploadIds ?? [],
-    });
-    if (
-      new TextEncoder().encode(canonicalPayload).byteLength >
-      BULK_LIMITS.requestBytes
-    ) {
-      return {
-        status: "rejected",
-        code: "invalid_bulk_request",
-        error: `Bulk request exceeds the ${BULK_LIMITS.requestBytes / 1_024} KB limit.`,
-      };
-    }
-
     // Every {{var}} in the template must exist as a column in the CSV.
     const vars = new Set<string>([
       ...this.#extractVars(input.subject),
@@ -12258,7 +12214,6 @@ export class MailboxDO extends DurableObject<Env> {
         this.ctx.storage.kv.get<BulkActiveEntry[]>(BULK_ACTIVE_KEY) ?? [];
       const existingAdmission =
         this.ctx.storage.kv.get<BulkAdmissionRecord>(admissionKey) ?? null;
-      let dailyPlan: ReturnType<typeof planBulkDailyAdmission> | null = null;
       if (!existingAdmission) {
         const reservation = this.ctx.storage.kv.get<BulkAdmissionReservation>(
           `${BULK_RESERVATION_PREFIX}${input.operationId}`,
@@ -12272,66 +12227,7 @@ export class MailboxDO extends DurableObject<Env> {
         ) {
           return { status: "reservation_invalid" as const };
         }
-        const rejectCapacity = (
-          reason: "active_backlog" | "cleanup_backlog" | "daily_limit",
-          retryAt: number,
-        ) => {
-          this.ctx.storage.kv.delete(
-            `${BULK_RESERVATION_PREFIX}${input.operationId}`,
-          );
-          return { status: "capacity" as const, reason, retryAt };
-        };
-        const activeJobIds = new Set(active.map((entry) => entry.jobId));
-        let outstandingJobs = 0;
-        for (const entry of active) {
-          const job = this.ctx.storage.kv.get<BulkJob>(
-            `bulk:job:${entry.jobId}`,
-          );
-          if (!job) continue;
-          outstandingJobs += 1;
-        }
-        const legacyQueue =
-          this.ctx.storage.kv.get<string[]>(BULK_QUEUE_KEY) ?? [];
-        for (const queuedJobId of new Set(legacyQueue)) {
-          if (activeJobIds.has(queuedJobId)) continue;
-          const queuedJob = this.ctx.storage.kv.get<BulkJob>(
-            `bulk:job:${queuedJobId}`,
-          );
-          if (
-            !queuedJob ||
-            queuedJob.status === "done" ||
-            queuedJob.status === "cancelled" ||
-            queuedJob.status === "failed"
-          )
-            continue;
-          outstandingJobs += 1;
-        }
-        const outstandingRecipients = this.#bulkOutstandingRecipientCountSync();
-        const cleanupBacklog = bulkCleanupBacklogCount(
-          this.#bulkCleanupEntriesSync().map(([, intent]) => intent),
-          now,
-          60_000,
-        );
-        dailyPlan = planBulkDailyAdmission(
-          this.ctx.storage.kv.get<BulkDailyAdmissionRecord>(
-            BULK_DAILY_ADMISSION_KEY,
-          ) ?? null,
-          now,
-          recipients.length,
-        );
-        if (dailyPlan.status === "capacity") {
-          return rejectCapacity("daily_limit", bulkNextUtcDayAt(now));
-        }
-        if (cleanupBacklog >= BULK_LIMITS.maxCleanupJobs) {
-          return rejectCapacity("cleanup_backlog", now + 60_000);
-        }
-        if (
-          outstandingJobs >= BULK_LIMITS.maxActiveJobs ||
-          outstandingRecipients + recipients.length >
-            BULK_LIMITS.maxOutstandingRecipients
-        ) {
-          return rejectCapacity("active_backlog", now + 60_000);
-        }
+
       }
 
       const planned = planBulkAdmissionClaim({
@@ -12350,9 +12246,6 @@ export class MailboxDO extends DurableObject<Env> {
         this.ctx.storage.kv.delete(
           `${BULK_RESERVATION_PREFIX}${input.operationId}`,
         );
-        if (!existingAdmission && dailyPlan?.status === "accepted") {
-          this.ctx.storage.kv.put(BULK_DAILY_ADMISSION_KEY, dailyPlan.record);
-        }
         const existingJob = this.ctx.storage.kv.get<BulkJob>(
           `bulk:job:${planned.record.jobId}`,
         );
@@ -12405,10 +12298,12 @@ export class MailboxDO extends DurableObject<Env> {
             preparationGeneration: planned.record.generation,
           });
         }
-        this.ctx.storage.kv.put(
-          `bulk:rows:${planned.record.jobId}`,
-          recipients,
-        );
+        for (let offset = 0; offset < recipients.length; offset += BULK_ROW_CHUNK) {
+          this.ctx.storage.kv.put(
+            `bulk:rows:${planned.record.jobId}:${offset / BULK_ROW_CHUNK}`,
+            recipients.slice(offset, offset + BULK_ROW_CHUNK),
+          );
+        }
         if (!active.some((entry) => entry.jobId === planned.record.jobId)) {
           active.push({
             jobId: planned.record.jobId,
@@ -12431,23 +12326,6 @@ export class MailboxDO extends DurableObject<Env> {
         code: "bulk_reservation_expired",
         error:
           "This bulk operation reservation is unavailable or expired. Start a new submission.",
-      };
-    }
-    if (claimResult.status === "capacity") {
-      const messages = {
-        active_backlog:
-          "This Mailbox has the maximum safe bulk backlog. Wait for current jobs to progress.",
-        cleanup_backlog:
-          "This Mailbox is finishing attachment cleanup. Retry shortly.",
-        daily_limit:
-          "This Mailbox reached today's safe bulk sending limit. Retry after the next UTC day begins.",
-      } as const;
-      return {
-        status: "capacity",
-        code: "bulk_capacity_reached",
-        error: messages[claimResult.reason],
-        reason: claimResult.reason,
-        retryAt: claimResult.retryAt,
       };
     }
     const claim = claimResult.claim;
@@ -12506,23 +12384,51 @@ export class MailboxDO extends DurableObject<Env> {
     };
   }
 
-  async getBulkJob(jobId: string): Promise<BulkJobProgress | null> {
+  async getBulkJob(jobId: string, page = 1): Promise<BulkJobProgress | null> {
     if (!BULK_JOB_ID_PATTERN.test(jobId)) return null;
     const job = await this.ctx.storage.get<BulkJob>(`bulk:job:${jobId}`);
     if (!job) return null;
+    const prefix = `bulk:${jobId}:`;
+    const statuses = new Map([...this.ctx.storage.sql.exec<{ status: string; count: number }>(
+      `SELECT status, COUNT(*) AS count FROM outbound_deliveries
+       WHERE idempotency_key GLOB ? GROUP BY status`,
+      prefix + "*",
+    )].map(({ status, count }) => [status, count]));
+    const count = (status: string) => statuses.get(status) ?? 0;
+    const failed = job.failed + count("failed") + count("bounced") + count("cancelled");
+    const sent = count("sent");
+    const unconfirmed = count("unknown");
+    const terminal = job.status === "cancelled" || job.status === "failed";
+    const queued = terminal ? count("queued") + count("sending") + count("retrying") : Math.max(0, job.total - sent - failed - unconfirmed);
+    const retryable = [...this.ctx.storage.sql.exec<{ id: string; email: string }>(
+      `SELECT d.id, e.recipient AS email FROM outbound_deliveries d
+       JOIN emails e ON e.id = d.email_id
+       WHERE d.idempotency_key GLOB ? AND d.status = 'failed'
+       ORDER BY d.id LIMIT 50`,
+      prefix + "*",
+    )];
+    const recipients = [...this.ctx.storage.sql.exec<{ emailId: string; email: string; status: string }>(
+      `SELECT d.email_id AS emailId, e.recipient AS email, d.status
+       FROM outbound_deliveries d JOIN emails e ON e.id = d.email_id
+       WHERE d.idempotency_key GLOB ?
+       ORDER BY d.idempotency_key LIMIT 25 OFFSET ?`,
+      prefix + "*", (page - 1) * 25,
+    )];
     return {
       id: job.id,
-      status: job.status,
+      recipients,
+      status: job.status === "done" && queued > 0 ? "running" : job.status,
+      sent, queued, unconfirmed, retryable,
       total: job.total,
       enqueued: job.enqueued,
-      failed: job.failed,
+      failed,
       cursor: job.cursor,
       createdAt: job.createdAt,
       updatedAt: job.updatedAt,
       errorCount: job.errors.length,
-      errorsTruncated: job.errors.length > BULK_LIMITS.maxRecipients + 1,
+      errorsTruncated: job.failed > job.errors.length,
       errors: job.errors
-        .slice(0, BULK_LIMITS.maxRecipients + 1)
+        .slice(0, 100)
         .map((error) => ({
           email: error.email.slice(0, BULK_LIMITS.emailChars),
           error: SAFE_BULK_ERRORS.has(error.error)
@@ -12909,7 +12815,7 @@ export class MailboxDO extends DurableObject<Env> {
           completedAt,
         );
       }
-      this.ctx.storage.kv.delete(`bulk:rows:${jobId}`);
+      this.#dropBulkRowsSync(jobId);
       const queue = this.ctx.storage.kv.get<string[]>(BULK_QUEUE_KEY) ?? [];
       const remaining = removeBulkQueueMembership(queue, jobId);
       this.ctx.storage.kv.put(BULK_QUEUE_KEY, remaining);
@@ -13338,7 +13244,15 @@ export class MailboxDO extends DurableObject<Env> {
         "ai_label",
         async () => {
           const mailboxId = this.ctx.id.name ?? this.ctx.id.toString();
-          if (await processAiLabelQueue(this.env, this.ctx.storage.sql, mailboxId)) {
+          const warmBrief = (id: string) => {
+            this.ctx.waitUntil((async () => {
+              const rows = await this.getThreadEmails(id);
+              if (rows.length >= 3 || rows.some((row) => row.body_external || (row.body?.length ?? 0) >= 1300)) {
+                await conversationBrief(this.env, mailboxId, id, await threadEvidence(this, rows, this.env));
+              }
+            })().catch(() => undefined));
+          };
+          if (await processAiLabelQueue(this.env, this.ctx.storage.sql, mailboxId, warmBrief)) {
             await this.#scheduleAlarmAt(Date.now() + 5_000);
           }
         },
@@ -13540,24 +13454,13 @@ export class MailboxDO extends DurableObject<Env> {
       });
       throw error;
     }
-    let rows: BulkRecipient[];
-    try {
-      rows =
-        (await this.ctx.storage.get<BulkRecipient[]>(`bulk:rows:${jobId}`)) ??
-        [];
-    } catch (error) {
-      console.error("[bulk-send] alarm pass failed", {
-        operation: "bulk_alarm_pass",
-        stage: "rows_read",
-        mailboxId: job?.fromEmail,
-        operationId: job?.operationId,
-        jobId,
-        result: "failure",
-        errorName: error instanceof Error ? error.name : "UnknownError",
-        retryDecision: "retry_alarm",
-        durationMs: Date.now() - alarmNow,
-      });
-      throw error;
+    let row: BulkRecipient | undefined;
+    if (job && job.cursor < job.total) {
+      const chunk = await this.ctx.storage.get<BulkRecipient[]>(
+        `bulk:rows:${jobId}:${Math.floor(job.cursor / BULK_ROW_CHUNK)}`,
+      );
+      row = chunk?.[job.cursor % BULK_ROW_CHUNK] ??
+        (await this.ctx.storage.get<BulkRecipient[]>(`bulk:rows:${jobId}`))?.[job.cursor];
     }
     if (job) job.enqueued ??= job.sent ?? 0;
 
@@ -13566,9 +13469,9 @@ export class MailboxDO extends DurableObject<Env> {
       !job ||
       job.status === "done" ||
       job.status === "cancelled" ||
-      job.cursor >= rows.length
+      job.cursor >= job.total
     ) {
-      if (job && job.cursor >= rows.length) {
+      if (job && job.cursor >= job.total) {
         job.status = "done";
         job.updatedAt = Date.now();
       }
@@ -13586,7 +13489,7 @@ export class MailboxDO extends DurableObject<Env> {
           status: job.status,
           result: "reconciled_terminal",
           terminalReason:
-            job.cursor >= rows.length ? "cursor_exhausted" : "already_terminal",
+            job.cursor >= job.total ? "cursor_exhausted" : "already_terminal",
           total: job.total,
           cursor: job.cursor,
           enqueued: job.enqueued,
@@ -13690,7 +13593,7 @@ export class MailboxDO extends DurableObject<Env> {
     }
 
     const currentTime = Date.now();
-    const nextEnqueueAt = job.nextEnqueueAt ?? job.createdAt;
+    const nextEnqueueAt = Math.max(job.nextEnqueueAt ?? job.createdAt, this.ctx.storage.kv.get<number>("ses:paused-until") ?? 0);
     if (nextEnqueueAt > currentTime) {
       await this.#scheduleBulkAlarmAt(nextEnqueueAt, {
         stage: "throttle_schedule",
@@ -13703,7 +13606,7 @@ export class MailboxDO extends DurableObject<Env> {
 
     if (job.status === "queued") job.status = "running";
 
-    const row = rows[job.cursor];
+    if (!row) throw new Error("Missing queued bulk recipient");
     const to = row.email;
     const subject = renderBulkTemplate(job.subject, row, false)
       .replace(/[\r\n]+/g, " ")
@@ -13958,7 +13861,7 @@ export class MailboxDO extends DurableObject<Env> {
         await this.#ensureOutboundAlarm();
       } else {
         job.failed += 1;
-        job.errors.push({ email: to, error: "Recipient could not be queued." });
+        if (job.errors.length < 100) job.errors.push({ email: to, error: "Recipient could not be queued." });
         console.error("[bulk-send] recipient enqueue completed", {
           operation: "bulk_recipient_enqueue",
           mailboxId: job.fromEmail,
@@ -13976,8 +13879,8 @@ export class MailboxDO extends DurableObject<Env> {
 
     job.cursor += 1;
     job.updatedAt = Date.now();
-    job.nextEnqueueAt = nextBulkEnqueueAt(job.updatedAt, Math.random());
-    if (job.cursor >= rows.length) {
+    job.nextEnqueueAt = job.updatedAt;
+    if (job.cursor >= job.total) {
       job.status = "done";
       const remainingJobs = this.#commitBulkTerminalSync(jobId, job);
       console.info("[bulk-send] job reached terminal state", {
@@ -14296,8 +14199,8 @@ export class MailboxDO extends DurableObject<Env> {
     testId: string;
     definition: unknown;
     actorId: string;
-    ruleId: string;
-    ruleVersion: number;
+    ruleId?: string;
+    ruleVersion?: number;
     acknowledgedZero: boolean;
   }) {
     const automation = this.#automationRules();
@@ -14309,14 +14212,14 @@ export class MailboxDO extends DurableObject<Env> {
     if (replay) return this.#automationTestView(replay);
     const currentRules = automation.listRules(false);
     const requestedRule = currentRules.find((rule) => rule.id === input.ruleId);
-    if (!requestedRule) {
+    if (input.ruleId && !requestedRule) {
       throw new AutomationRuleError(
         "NOT_FOUND",
         "Automation Rule was not found",
       );
     }
     if (
-      requestedRule &&
+      requestedRule && input.ruleVersion !== undefined &&
       (input.ruleVersion !== requestedRule.draftVersion ||
         requestedRule.draftVersion === null)
     ) {
@@ -14349,7 +14252,7 @@ export class MailboxDO extends DurableObject<Env> {
     });
     const proposedOrdinal = enabled.filter(
       (rule) =>
-        rule.id !== requestedRule.id && rule.position < requestedRule.position,
+        !requestedRule || (rule.id !== requestedRule.id && rule.position < requestedRule.position),
     ).length;
     return this.#automationTestView(
       automation.dryRunPrepared({

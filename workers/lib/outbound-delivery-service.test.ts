@@ -1159,6 +1159,21 @@ test("proven throttling rejections exhaust exactly at the fourth provider attemp
 	);
 });
 
+test("provider throttling keeps a bulk message queued beyond the ordinary retry budget", () => {
+	const { service } = createService(new MemoryOutboundDeliveryStorage(), 1);
+	const input = command();
+	service.enqueue({ ...input, source: "bulk", snapshot: { ...input.snapshot, kind: "bulk" } });
+	const claimed = claimProvider(service, "2026-07-11T10:00:10.000Z", 30_000);
+	assert.ok(claimed);
+	const retryAt = "2026-07-11T10:00:41.000Z";
+	const result = service.finalizeRetryableFailure(claimed.delivery.id, claimed.attempt.leaseToken, {
+		at: "2026-07-11T10:00:11.000Z", retryAt, code: "ses_http_429", providerThrottled: true, httpStatus: 429,
+	});
+	assert.equal(result.delivery.status, "retrying");
+	assert.equal(result.delivery.nextAttemptAt, retryAt);
+	assert.ok(claimProvider(service, retryAt, 30_000));
+});
+
 test("only a matching lease plus SES MessageId confirms sent and consumes the source draft", () => {
 	const { service } = createService();
 	service.enqueue(command());

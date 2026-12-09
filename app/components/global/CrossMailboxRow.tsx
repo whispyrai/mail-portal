@@ -19,6 +19,13 @@ export function asEmail(row: ConversationListRow): Email {
 	};
 }
 
+/** Where a hit lives, said when it is not plain inbox mail: a search finds drafts, sent and archived mail too. */
+const PLACE: Partial<Record<string, string>> = { draft: "Draft", sent: "Sent", archive: "Archived", snoozed: "Later", spam: "Spam", suspicious: "Suspicious", trash: "Trash", outbox: "Outbox" };
+
+/**
+ * A row in a list that spans mailboxes. `showMailbox` names the mailbox (and the folder, when not the inbox) on a quiet
+ * line that keeps the caller's own note (why a search hit matched) beside it.
+ */
 export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, ...props }: Omit<ComponentProps<typeof EmailRow>, "onOpen" | "shared"> & { showMailbox?: boolean }) {
 	const conversation = useListConversation();
 	const opened = useParams();
@@ -36,5 +43,11 @@ export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, ...pr
 			else update.mutate({ mailboxId, id: email.id, data: { read: true } });
 		}
 	}
-	return <EmailRow {...props} email={email} mailboxId={mailboxId} folderId={folderId} shared={shared} current={opened.mailboxId === mailboxId && opened.conversationId === email.id} note={showMailbox ? <span dir="ltr" className="truncate text-xs text-kumo-subtle">{data?.find((box) => box.id === mailboxId)?.email ?? mailboxId}</span> : props.note} onOpen={open} />;
+	const place = PLACE[folderId];
+	const note = showMailbox ? <span className="flex w-full min-w-0 items-baseline gap-1.5 text-xs text-kumo-subtle">
+		<bdi dir="ltr" className="min-w-0 shrink-[3] truncate">{data?.find((box) => box.id === mailboxId)?.email ?? mailboxId}</bdi>
+		{place && <span className={`shrink-0 ${folderId === "draft" ? "font-medium text-kumo-danger" : "font-medium text-kumo-strong"}`}>· {place}</span>}
+		{props.note && <span className="flex min-w-0 flex-1 items-baseline gap-1.5"><span aria-hidden="true">·</span>{props.note}</span>}
+	</span> : props.note;
+	return <EmailRow {...props} email={email} mailboxId={mailboxId} folderId={folderId} shared={shared} current={opened.mailboxId === mailboxId && opened.conversationId === email.id} note={note} onOpen={open} />;
 }

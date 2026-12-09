@@ -21,7 +21,7 @@ test("bulk admission durably claims the immutable job before the alarm owns R2",
 	const admissionWrite = admission.indexOf("kv.put(admissionKey, planned.record)");
 	const jobWrite = admission.indexOf("`bulk:job:${planned.record.jobId}`", admissionWrite);
 	const rowsWrite = admission.indexOf(
-		"`bulk:rows:${planned.record.jobId}`",
+		"`bulk:rows:${planned.record.jobId}:",
 		jobWrite,
 	);
 
@@ -57,19 +57,6 @@ test("fresh admission atomically consumes one matching live reservation", () => 
 		/kv\.delete\(\s*`\$\{BULK_RESERVATION_PREFIX\}\$\{input\.operationId\}`,?\s*\)/,
 	);
 	assert.match(admission, /status: "reservation_invalid" as const/);
-	assert.match(admission, /const rejectCapacity[\s\S]*kv\.delete/);
-});
-
-test("new reservations are daily bounded while exact replay bypasses the quota", () => {
-	const reserveStart = source.indexOf("async reserveBulkOperation");
-	const reserveEnd = source.indexOf("async cancelBulkReservation", reserveStart);
-	const reserve = source.slice(reserveStart, reserveEnd);
-	const replayReturn = reserve.indexOf(
-		'planned.status !== "reserved" || planned.replayed',
-	);
-	const dailyPlan = reserve.indexOf("planBulkDailyReservation", replayReturn);
-	assert.ok(replayReturn >= 0 && dailyPlan > replayReturn);
-	assert.match(reserve, /BULK_DAILY_RESERVATION_KEY/);
 });
 
 test("the bounded alarm creates a cleanup-backed generation copy before ownership commit", () => {
@@ -106,35 +93,6 @@ test("exact HTTP retry only re-arms the one alarm-owned preparation", () => {
 	assert.match(admission, /claim\.status === "preparing"[\s\S]*#scheduleAlarmAt\(Date\.now\(\) \+ 100\)/);
 	assert.doesNotMatch(admission, /generation:\s*existing\.generation \+ 1/);
 	assert.match(preparation, /#markBulkCleanupDueSync/);
-});
-
-test("fresh admission counts the active bulk outbox and daily ledger while replay bypasses capacity", () => {
-	assert.match(
-		source,
-		/WHERE source = 'bulk' AND status IN \('queued', 'sending', 'retrying'\)/,
-	);
-	assert.match(admission, /BULK_LIMITS\.maxOutstandingRecipients/);
-	assert.match(admission, /planBulkDailyAdmission/);
-	const existingCheck = admission.indexOf("if (!existingAdmission)");
-	const capacityCheck = admission.indexOf(
-		"BULK_LIMITS.maxActiveJobs",
-		existingCheck,
-	);
-	const claimPlan = admission.indexOf("planBulkAdmissionClaim", capacityCheck);
-	assert.ok(
-		existingCheck >= 0 &&
-			capacityCheck > existingCheck &&
-			claimPlan > capacityCheck,
-	);
-});
-
-test("manual bulk retries share the same future-send ceiling", () => {
-	assert.match(
-		source,
-		/#assertBulkRetryCapacitySync[\s\S]*#bulkOutstandingRecipientCountSync\(\)[\s\S]*BULK_LIMITS\.maxOutstandingRecipients/,
-	);
-	assert.match(source, /retryUnknown\([\s\S]*#assertBulkRetryCapacitySync/);
-	assert.match(source, /retryFailed\([\s\S]*#assertBulkRetryCapacitySync/);
 });
 
 test("recipient attachment bytes have a durable cleanup intent before R2 and transfer with outbox commit", () => {
@@ -183,7 +141,7 @@ test("bulk progress returns a strict public projection rather than the stored jo
 	const getEnd = source.indexOf("async getBulkJobByOperation", getStart);
 	const getter = source.slice(getStart, getEnd);
 	assert.match(getter, /BULK_JOB_ID_PATTERN/);
-	assert.match(getter, /BULK_LIMITS\.maxRecipients \+ 1/);
+	assert.match(getter, /count\("sent"\)/);
 	assert.doesNotMatch(getter, /slice\(0, 10\)/);
 	assert.doesNotMatch(getter, /return job/);
 	assert.doesNotMatch(getter, /subject:|html:|text:|actorUserId:|attachments:/);

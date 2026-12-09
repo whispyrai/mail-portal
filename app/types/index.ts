@@ -168,6 +168,8 @@ export interface OutboundDelivery {
 	lastErrorCode?: string;
 	lastErrorMessage?: string;
 	sentAt?: string;
+	/** When the provider said the mail reached the recipient's server; present on lookups by email id. */
+	deliveredAt?: string;
 	failedAt?: string;
 	unknownAt?: string;
 	cancelledAt?: string;

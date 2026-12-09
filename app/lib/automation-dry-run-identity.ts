@@ -5,8 +5,8 @@ import {
 
 export function automationDryRunIntent(input: {
 	mailboxId: string;
-	ruleId: string;
-	ruleVersion: number;
+	ruleId?: string;
+	ruleVersion?: number;
 	definition: AutomationRuleDefinition;
 	acknowledgedZero: boolean;
 }): unknown[] {

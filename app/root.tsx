@@ -31,7 +31,6 @@ import { createMailQueryClient } from "~/lib/mail-query-client";
 import { themeBootScript, watchTheme } from "~/lib/theme";
 import { resolveBrand } from "../workers/routes/brand";
 import {
-	isQuizEnabled,
 	isSemanticSearchEnabled,
 } from "../workers/lib/features";
 import type { Route } from "./+types/root";
@@ -40,8 +39,7 @@ import "./index.css";
 // BRAND selects the active brand (WISER-238). Resolved server-side so the
 // <html data-brand> below is set before first paint — no flash of the wrong
 // palette. resolveBrand fails safe to
-// whispyr for an unset/unknown value. quizEnabled is SSR'd the same way so the
-// Header's Quizzes button never flashes on before a brand that omits it (WISER-239).
+// whispyr for an unset/unknown value.
 export async function loader({ context }: Route.LoaderArgs) {
 	const env = context.cloudflare.env;
 	const b = resolveBrand(env.BRAND);
@@ -58,7 +56,6 @@ export async function loader({ context }: Route.LoaderArgs) {
 		legacyFavicon: b.legacyFavicon,
 		legacyFaviconType: b.legacyFaviconType,
 		legacyFaviconSizes: b.legacyFaviconSizes,
-		quizEnabled: isQuizEnabled(env.FEATURES, b.id),
 		semanticSearchEnabled: isSemanticSearchEnabled(env.FEATURES, b.id),
 		themeColor: b.themeColor,
 	};

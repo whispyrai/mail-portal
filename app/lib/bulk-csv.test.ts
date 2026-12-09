@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bulkTemplate, mergePreview, parseBulkCsv, previewBulkRows } from "./bulk-csv.ts";
+import { bulkTemplate, mergePreview, parseBulkCsv, parseBulkCsvFile, previewBulkRows } from "./bulk-csv.ts";
 
 test("maps an Arabic CSV and previews different personalized messages", () => {
 	const headers = "البريد,الاسم,التفاصيل";
@@ -20,4 +20,12 @@ test("rejects malformed, duplicate and invalid recipients without hiding their l
 	]);
 	assert.throws(() => parseBulkCsv('name,address\n"unclosed'), /quoted value/);
 	assert.throws(() => parseBulkCsv("name,name\none,two"), /different name/);
+});
+
+test("streams a 25,000-row file without a row or file-size cap", async () => {
+	const rows = Array.from({ length: 25_000 }, (_, i) => `user${i}@example.invalid,"سارة ""أحمد"""`);
+	const file = new Blob(["email,name\r\n", rows.join("\r\n")]);
+	const csv = await parseBulkCsvFile(file);
+	assert.equal(csv.entries.length, 25_000);
+	assert.deepEqual(csv.entries.at(-1), { values: ["user24999@example.invalid", 'سارة "أحمد"'], line: 25001 });
 });

@@ -124,15 +124,58 @@ body > [data-base-ui-portal]:has(> [role="region"][aria-label="Notifications"]) 
   z-index: 70;
 }
 
-/* Keep the compose and dialog footers and mail menu clear of toasts. */
-body:has([data-compose-surface], #mail-navigation:not(.hidden), [role="dialog"][data-open]) > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
-  inset-block-end: max(7rem, var(--spacing-inset-bottom));
+/* Toasts have one place on every screen: the top of the window, over the app bar's free end, where no control the
+   next step needs ever sits (Reply, Forward, Compose, a row's action, a dialog's footer). They stack downward, and a
+   toast is one compact line (its words, then its action) so it stays inside the bar. */
+body > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
+  inset-block: 0.25rem auto;
+  inset-inline: auto 0.5rem;
+  width: min(23rem, calc(100% - 1rem));
 }
 
-@media (width < 48rem) {
-  body:has([data-mail-compose-entry], [data-thread-toolbar]):not(:has([role="dialog"][data-open])) > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
-    inset-block-end: calc(3rem + max(var(--spacing-inset-bottom), 0.75rem));
-  }
+[role="region"][aria-label="Notifications"] > * {
+  inset-block: 0 auto;
+  transform-origin: top;
+  padding: 0.25rem 2.25rem 0.25rem 0.875rem;
+  transform: translateX(var(--toast-swipe-movement-x)) translateY(calc(var(--toast-swipe-movement-y) + (var(--toast-index) * var(--peek)) + (var(--shrink) * var(--height)))) scale(var(--scale));
+}
+
+[role="region"][aria-label="Notifications"] > [data-expanded] {
+  transform: translateX(var(--toast-swipe-movement-x)) translateY(calc(var(--toast-offset-y) + (var(--toast-index) * var(--gap)) + var(--toast-swipe-movement-y)));
+}
+
+[role="region"][aria-label="Notifications"] > [data-starting-style],
+[role="region"][aria-label="Notifications"] > [data-ending-style]:not([data-limited]) {
+  transform: translateY(-150%);
+}
+
+[role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.75rem;
+  row-gap: 0;
+}
+
+[role="region"][aria-label="Notifications"] [data-toast-title] {
+  flex: 1 1 8rem;
+  padding-block: 0.375rem;
+}
+
+[role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) > div {
+  margin-top: 0;
+}
+
+[role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) > p {
+  order: 3;
+  flex-basis: 100%;
+  padding-block-end: 0.25rem;
+}
+
+[role="region"][aria-label="Notifications"] [data-toast-icon] {
+  margin-block-start: 0.375rem;
 }
 
 /* TipTap list styles */

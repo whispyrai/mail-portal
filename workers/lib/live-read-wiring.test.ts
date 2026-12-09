@@ -41,16 +41,4 @@ test("MCP wraps every mail-content read with post-read authorization", () => {
 			call,
 		);
 	}
-	for (const call of [
-		"listQuizzes",
-		"listResults",
-		"getAttemptById",
-		"getQuestion",
-	]) {
-		assert.match(
-			mcpSource,
-			new RegExp(`runQuizRead\\([\\s\\S]{0,800}${call}`),
-			call,
-		);
-	}
 });

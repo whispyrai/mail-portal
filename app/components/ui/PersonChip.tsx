@@ -1,6 +1,6 @@
 import { Popover } from "@cloudflare/kumo";
 import { EnvelopeSimpleIcon } from "@phosphor-icons/react";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { SkeletonRows } from "./SkeletonRows";
 
 const PersonCardDetails = lazy(() => import("~/components/people/PersonCardDetails"));
@@ -22,12 +22,24 @@ export function Initials({ name, className }: { name: string; className?: string
 	);
 }
 
-/** A person, named: initials and name, opening their card with the address and whatever the caller adds (law 4.4). */
-export function PersonChip({ name, address, withInitials = true, className, mailboxId, children, displayName }: { name: string; address: string; withInitials?: boolean; className?: string; mailboxId?: string; children?: ReactNode; displayName?: ReactNode }) {
+/**
+ * A person, named: initials and name, opening their card with the address and whatever the caller adds (law 4.4).
+ * `passive` is a name inside something that opens on click (a list row): the card shows on hover and a click is the row's.
+ */
+export function PersonChip({ name, address, withInitials = true, className, mailboxId, children, displayName, passive = false }: { name: string; address: string; withInitials?: boolean; className?: string; mailboxId?: string; children?: ReactNode; displayName?: ReactNode; passive?: boolean }) {
+	const [open, setOpen] = useState(false);
 	return (
-		<Popover>
-			<Popover.Trigger asChild>
-				<button type="button" className={`inline-flex min-w-0 items-center gap-2 rounded-sm text-start hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring ${className ?? ""}`}>
+		<Popover open={open} onOpenChange={setOpen}>
+			<Popover.Trigger
+				asChild
+				openOnHover={passive}
+				delay={500}
+				onClick={passive ? (event) => {
+					event.preventBaseUIHandler();
+					setOpen(false);
+				} : undefined}
+			>
+				<button type="button" tabIndex={passive ? -1 : undefined} data-row-passive={passive ? "" : undefined} className={`inline-flex min-w-0 items-center gap-2 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring ${passive ? "" : "hover:underline"} ${className ?? ""}`}>
 					{withInitials && <Initials name={name} />}
 					<span dir={displayName ? "ltr" : "auto"} className="truncate">{displayName ?? name}</span>
 				</button>
@@ -35,9 +47,9 @@ export function PersonChip({ name, address, withInitials = true, className, mail
 			<Popover.Content align="start" className="grid w-72 gap-3 p-3">
 				<div className="flex items-center gap-2.5">
 					<Initials name={name} className="size-9 text-sm" />
-					<div className="min-w-0">
-						<p dir="auto" className="truncate text-sm font-semibold text-kumo-default">{name}</p>
-						<a href={`mailto:${address}`} dir="ltr" className="flex items-center gap-1 truncate text-xs text-kumo-link hover:underline">
+					<div className="grid min-w-0 gap-0.5">
+						<p dir="auto" className="truncate text-start text-sm leading-normal font-semibold text-kumo-default">{name}</p>
+						<a href={`mailto:${address}`} dir="ltr" className="flex min-w-0 items-center justify-self-start gap-1 truncate text-xs leading-normal text-kumo-link hover:underline">
 							<EnvelopeSimpleIcon size={12} aria-hidden="true" />
 							{address}
 						</a>

@@ -8,7 +8,8 @@ import { mailboxAccess } from "../lib/mailbox-access.ts";
 import { normalizeMailAddress } from "../lib/mail-address.ts";
 import {
 	InvalidMailboxSignatureError,
-	normalizeEffectiveSignature,
+	defaultMailboxSignature,
+	resolveMailboxSignature,
 	parseSignatureUpdate,
 } from "../lib/mailbox-signature-settings.ts";
 import {
@@ -17,6 +18,7 @@ import {
 	mergeSignatureMailboxSettings,
 	updateMailboxSettings,
 } from "../lib/mailbox-settings-store.ts";
+import { resolveBrand } from "./brand.ts";
 import type { Env } from "../types.ts";
 
 export type MailboxSignatureSettingsRouteContext = {
@@ -50,17 +52,23 @@ const productionOperations: MailboxSignatureSettingsOperations = {
 		return { canRead, canManage };
 	},
 	async read(env, mailboxAddress) {
-		const object = await env.BUCKET.get(`mailboxes/${mailboxAddress}.json`);
+		const [object, box] = await Promise.all([
+			env.BUCKET.get(`mailboxes/${mailboxAddress}.json`),
+			env.DB.prepare("SELECT type FROM mailboxes WHERE id = ?").bind(mailboxAddress).first<{ type: string }>(),
+		]);
 		if (!object) return null;
 		const value = await object.json();
-		return value && typeof value === "object" && !Array.isArray(value)
-			? value as Record<string, unknown>
-			: {};
+		return {
+			...(value && typeof value === "object" && !Array.isArray(value) ? value : {}),
+			type: box?.type,
+		};
 	},
 	async updateSignature(env, mailboxAddress, signature) {
-		return updateMailboxSettings(env.BUCKET, mailboxAddress, (current) =>
-			mergeSignatureMailboxSettings(current, signature),
-		);
+		const [settings, box] = await Promise.all([
+			updateMailboxSettings(env.BUCKET, mailboxAddress, (current) => mergeSignatureMailboxSettings(current, signature)),
+			env.DB.prepare("SELECT type FROM mailboxes WHERE id = ?").bind(mailboxAddress).first<{ type: string }>(),
+		]);
+		return { ...settings, type: box?.type };
 	},
 };
 
@@ -126,6 +134,26 @@ function mailboxAddress(authorizedMailboxId: string): string {
 	return address;
 }
 
+function signatureResponse(
+	c: { env: Env; req: { url: string } },
+	address: string,
+	settings: Record<string, unknown>,
+	canManage: boolean,
+): MailboxSignatureSettingsResponse {
+	const brand = resolveBrand(c.env.BRAND);
+	const fromName = settings.fromName;
+	const company = ({ whispyr: "Whispyr AI CRM", wiser: "WiserChat", marquista: "Marquista", "1997visuals": "1997 Visuals" })[brand.id];
+	const host = c.env.DOMAINS?.split(",")[0]?.trim();
+	const requestUrl = new URL(c.req.url);
+	const loopback = requestUrl.hostname === "localhost" || requestUrl.hostname === "127.0.0.1";
+	const origin = !loopback && host ? `https://mail.${host}` : requestUrl.origin;
+	const defaultSignature = defaultMailboxSignature({
+		address, fromName, shared: String(settings.type).toUpperCase() === "SHARED", company,
+		logoUrl: new URL(brand.appleTouchIcon, origin).href,
+	});
+	return { signature: resolveMailboxSignature(settings.signature, defaultSignature), canManage, defaultSignature };
+}
+
 export function createMailboxSignatureSettingsRoutes(
 	dependencies: MailboxSignatureSettingsDependencies = { operations: productionOperations },
 ) {
@@ -175,11 +203,7 @@ export function createMailboxSignatureSettingsRoutes(
 		if (read.status === "failed") throw read.error;
 		const settings = read.settings;
 		if (!settings) throw new SignatureRouteError("NOT_FOUND", "Mailbox settings were not found", 404);
-		const response: MailboxSignatureSettingsResponse = {
-			signature: normalizeEffectiveSignature(settings.signature),
-			canManage: currentAccess.canManage,
-		};
-		return c.json(response);
+		return c.json(signatureResponse(c, mailbox, settings, currentAccess.canManage));
 	});
 
 	app.patch("/api/v1/mailboxes/:mailboxId/settings/signature", async (c) => {
@@ -189,9 +213,8 @@ export function createMailboxSignatureSettingsRoutes(
 			throw new SignatureRouteError("FORBIDDEN", "Signature settings cannot be changed", 403);
 		}
 		const signature = parseSignatureUpdate(await boundedJsonBody(c.req.raw));
-		await dependencies.operations.updateSignature(c.env, mailbox, signature);
-		const response: MailboxSignatureSettingsResponse = { signature, canManage: true };
-		return c.json(response);
+		const settings = await dependencies.operations.updateSignature(c.env, mailbox, signature);
+		return c.json(signatureResponse(c, mailbox, settings, true));
 	});
 	return app;
 }

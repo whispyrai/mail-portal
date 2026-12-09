@@ -156,7 +156,7 @@ export function FileDownloadCard({
 }
 
 /** Zoom steps a phone offers; the browser's viewer fits the page to the width until one is picked. */
-const PDF_ZOOM = [100, 150, 200, 300];
+const PDF_ZOOM = [75, 100, 150, 200, 300];
 
 function PdfView({ url, filename, onFail }: { url: string; filename: string; onFail: () => void }) {
 	const phone = useIsPhone();

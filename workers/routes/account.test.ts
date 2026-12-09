@@ -152,6 +152,8 @@ test("changing the password ends other sessions and keeps this one on the new ge
 		password_salt: string;
 	};
 	assert.equal((await hashPassword("new-password", SECRET, user.password_salt)).hash, user.password_hash);
+	const account = await (await call("GET", "/api/v1/account")).json() as { passkeys: unknown[] };
+	assert.deepEqual(account.passkeys, [{ id: "pk_live", createdAt: 20 }]);
 });
 
 test("signing out other devices moves to the next generation and keeps this browser in", async () => {
@@ -162,7 +164,7 @@ test("signing out other devices moves to the next generation and keeps this brow
 	assert.equal(await cookieVersion(response), 3);
 	assert.equal(session.sessionVersion, 3);
 	const account = (await (await call("GET", "/api/v1/account")).json()) as { passkeys: unknown[] };
-	assert.deepEqual(account.passkeys, []);
+	assert.deepEqual(account.passkeys, [{ id: "pk_live", createdAt: 20 }]);
 });
 
 test("a person removes only their own passkeys", async () => {

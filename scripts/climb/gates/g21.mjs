@@ -86,7 +86,7 @@ async function calibrate(brand, lib, models) {
 			const calls = rows().slice(before).filter((row) => row.state === "completed" && ["writing_draft", "draft_claim_check"].includes(row.feature));
 			if (calls.length) draftCosts.push({ model: calls[0].model, neurons: calls.reduce((sum, row) => sum + row.neurons, 0) });
 		}
-	}, (x) => x?.text.endsWith(draftParams.signature));
+	}, (x) => Boolean(x?.text) && (!draftParams.signature || !x.text.includes(draftParams.signature)));
 	const newRequest = { kind: "new", prompt: "Write a quick introduction and ask if they'd like to discuss their needs." };
 	for (const model of models) {
 		await draft(`writing_draft:${model}`, { model, thread: sample?.thread ?? [],
@@ -96,7 +96,7 @@ async function calibrate(brand, lib, models) {
 	}
 	await repeat("draft_refinement", () => lib.makeDraft(brand.env, { ...draftParams, thread: [],
 		request: { kind: "refine", action: "shorter", text: "Thanks for getting in touch. Would you have time for a short conversation to talk through what you need?" },
-	}), (x) => !!x?.text && !x.signature);
+	}), (x) => !!x?.text);
 	return { brand: brand.brand, ledger: rows().slice(started), draftCosts, repeats, misses, rejected, activity: brand.activity(),
 		activeMailboxCount: brand.activeMailboxCount, people: accounts.length, learnedWriters: datasets.filter((d) => lib.qualifiesForLearnedVoice(d.history)).length, counts: brand.month(), storedVectors: Object.values(brand.manifest.counts).reduce((a, b) => a + b, 0) + brand.attachmentCount(),
 		attachments: brand.attachmentCount(), usage: await lib.readAiUsage(brand.env) };
@@ -105,7 +105,7 @@ async function calibrate(brand, lib, models) {
 const assumptions = {
 	window: "Busiest rolling 30-day window per brand by human sends plus People arrivals. Active human-owned mailboxes and shared mailboxes with an active member; real mail only. Windows are aligned for a conservative shared daily credit.",
 	headroom: 3,
-	drafts: "One draft, one claim check and one rewrite per human sent message, before headroom, plus the enforced cap of two warmed Follow Up drafts per active mailbox per week.",
+	drafts: "One paid draft (including its checks and retries) and one rewrite per human sent message, before headroom. The first Follow Up draft is prepared without a model call.",
 	labels: "Paid only for messages the runtime rules cannot classify.",
 	briefs: "One first open for every qualifying incoming People message, even if nobody opens it.",
 	translations: "One translation per predominantly Arabic People message.",
@@ -140,7 +140,7 @@ function replay(brands, model, lib) {
 				people_label: ambiguous, semantic_message_index: inbound + sent,
 				semantic_attachment_index: files, semantic_document_markdown: files,
 				writing_voice: Number(brand.learnedWriters > 0) * (sent / 25 + (day === 0 ? brand.learnedWriters : 0)),
-				writing_draft: sent + (day % 7 === 0 ? brand.activeMailboxCount * lib.FOLLOW_UP_PREWARM_PER_WEEK / assumptions.headroom : 0), draft_refinement: sent, conversation_brief: briefs, message_translation: translations,
+				writing_draft: sent, draft_refinement: sent, conversation_brief: briefs, message_translation: translations,
 				search_interpreter: searchCount * boxes, semantic_query_embedding: searchCount,
 			};
 		});

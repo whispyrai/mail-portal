@@ -3,6 +3,8 @@ import test from "node:test";
 import {
 	mergeStoredSignature,
 	normalizeEffectiveSignature,
+	defaultMailboxSignature,
+	resolveMailboxSignature,
 	parseSignatureUpdate,
 } from "./mailbox-signature-settings.ts";
 
@@ -38,4 +40,13 @@ test("new signature updates are exact, bounded, normalized, and remove legacy HT
 		),
 		{ fromName: "Team", signature: { enabled: true, text: "new" }, untouched: { yes: true } },
 	);
+});
+
+test("personal defaults use a proper name while shared defaults use the company", () => {
+	const input = { address: "hesham@wiserchat.ai", fromName: "hesham mohamed", company: "WiserChat", logoUrl: "https://mail.wiserchat.ai/wiser-apple-touch-icon.png" };
+	const fallback = defaultMailboxSignature({ ...input, shared: false });
+	assert.deepEqual(fallback, { enabled: true, text: "Best regards,\nHesham Mohamed\nWiserChat", logo: { url: input.logoUrl, alt: "WiserChat logo" } });
+	assert.equal(defaultMailboxSignature({ ...input, shared: true }).text, "Best regards,\nWiserChat");
+	assert.equal(resolveMailboxSignature({ enabled: false, text: "" }, fallback), fallback);
+	assert.deepEqual(resolveMailboxSignature({ enabled: false, text: "Thanks, Hesham" }, fallback), { enabled: true, text: "Thanks, Hesham" });
 });

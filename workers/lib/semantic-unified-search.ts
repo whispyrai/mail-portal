@@ -21,7 +21,14 @@ export async function searchWithAi(env: Env, input: {
 	query: string; timezone: string; page: number; limit: number; files?: boolean;
 	waitUntil(work: Promise<unknown>): void;
 }) {
-	const { stub, mailboxId, actorUserId, query, timezone, page, limit } = input;
+	const { stub, mailboxId, actorUserId, timezone, page, limit } = input;
+	const personalInbox = /(?:^|\s)in my inbox\s*$/i.test(input.query);
+	const query = personalInbox ? input.query.replace(/(?:^|\s)in my inbox\s*$/i, "").trim() : input.query;
+	if (personalInbox) {
+		const ownsMailbox = await env.DB.prepare("SELECT 1 FROM mailboxes WHERE id = ? AND owner_user_id = ?")
+			.bind(mailboxId, actorUserId).first();
+		if (!ownsMailbox) return { results: [], totalCount: 0, filters: null, interpretationState: "lexical" };
+	}
 	const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 	const parsed = interpretDatedFileQuery(query, localDate);
 	const interpreted = parsed ? { state: "parsed" as const, query: serializeAiSearchFilters(parsed), filters: parsed, labelId: null }
@@ -37,6 +44,7 @@ export async function searchWithAi(env: Env, input: {
 	url.searchParams.set("limit", String(limit));
 	if (ready?.labelId) url.searchParams.set("label_id", ready.labelId);
 	const options = searchOptionsFromUrl(url);
+	if (personalInbox) options.folder = ["inbox"];
 	if (input.files) options.has_attachment = true;
 	else options.groupByConversation = true;
 	options.excludeSpam = true;
@@ -74,15 +82,17 @@ export async function rankMailboxSearchPage<S extends { mailboxId: string; messa
 			const verified = results.filter((r) => r.mailboxId === mailboxId && (!isConstrained || lexicalIds.has(r.messageId)));
 			return (await Promise.all(verified.map(async (result) => {
 				const row = await search.getEmail(result.messageId);
-				return row && (!options.excludeSpam || options.folder?.length || row.folder_id !== "spam") ? { ...result, conversationId: row.thread_id ?? row.id } : null;
+				return row && (!options.excludeSpam || options.folder?.length || (row.folder_id !== "spam" && row.folder_id !== "draft")) ? { ...result, conversationId: row.thread_id ?? row.id } : null;
 			}))).filter((r) => r !== null);
 		} catch {
 			return [];
 		}
 	})();
-	const ranked = mergeSearchRanks(rows, totalCount > 0 && options.groupByConversation ? semantic.filter((r) => rows.some((row) => (row.thread_id ?? row.id) === r.conversationId)) : semantic, {
-		lexical: (row) => row.thread_id ?? row.id, semantic: (row) => row.conversationId,
-	});
+	const ranked = rows.length > 0
+		? rows.map((lexical) => ({
+			lexical, semantic: semantic.find((candidate) => candidate.conversationId === (lexical.thread_id ?? lexical.id)),
+		}))
+		: mergeSearchRanks(rows, semantic, { lexical: (row) => row.thread_id ?? row.id, semantic: (row) => row.conversationId });
 	const offset = totalCount === 0 ? (page - 1) * limit : 0;
 	return { results: ranked.slice(offset, offset + limit), totalCount: totalCount || ranked.length };
 }

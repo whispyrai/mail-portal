@@ -3,18 +3,17 @@ import { resolveBrand } from "./brand";
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 //
-// Administrator-only quiz and operator recovery routes.
+// Administrator-only operator recovery routes.
 
 import { Hono } from "hono";
 import type { SessionClaims } from "../lib/auth";
 import { normalizeMailAddress } from "../lib/mail-address";
-import { adminQuizApp } from "../quiz/admin-routes";
 import type { Env } from "../types";
 import {
   MailboxAccessError,
   mailboxAccess,
 } from "../lib/mailbox-access";
-import { isQuizEnabled, isSemanticSearchEnabled } from "../lib/features.ts";
+import { isSemanticSearchEnabled } from "../lib/features.ts";
 import { createAdminReadDisclosureGuard } from "./admin-read-disclosure-guard.ts";
 import { adminInboundRecoveryApp } from "./admin-inbound-recovery.ts";
 import { adminOutboundRecoveryApp } from "./admin-outbound-recovery.ts";
@@ -48,9 +47,6 @@ adminApp.use(
   }),
 );
 
-// Quiz admin console (open/close, edit questions, grade, results, seed). Mounted
-// inside adminApp so it inherits the ADMIN-only guard above.
-adminApp.route("/quizzes", adminQuizApp);
 adminApp.route("/", adminInboundRecoveryApp);
 adminApp.route("/", adminOutboundRecoveryApp);
 

@@ -7,14 +7,18 @@ import {
 	EnvelopeOpenIcon,
 	EnvelopeSimpleIcon,
 	PaperclipIcon,
+	ShieldCheckIcon,
 	ShieldWarningIcon,
 	StarIcon,
 	TrashIcon,
+	WarningOctagonIcon,
 } from "@phosphor-icons/react";
 import { lazy, memo, Suspense, Fragment, type PointerEvent, type ReactNode, useRef, useState } from "react";
 import { Folders } from "shared/folders";
+import { useReportPhishing } from "~/components/email-panel/MessageTrust";
 import { Moment } from "~/components/ui/Moment";
 import { Initials, PersonChip } from "~/components/ui/PersonChip";
+import { SnippetLine } from "~/components/SnippetLine";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import { formatSenderLabel, recipientOf } from "~/lib/mail-participants";
 import { formatListDate, getSnippetText } from "~/lib/utils";
@@ -30,6 +34,8 @@ const AI_LABEL: Record<AiLabel, string> = { needs_reply: "Needs Reply", waiting:
 const SWIPE_COMMIT = 0.3;
 /** Short text in a row aligns with the column whatever its own direction; long text still truncates at its own end. */
 const OWN_DIRECTION = "[text-align:match-parent]";
+/** A click on one of these is its own; anywhere else on the row opens the conversation. */
+const OWN_CLICK = "button:not([data-row-open]):not([data-row-passive]), a, input, label, [role=checkbox], [role=menuitem]";
 
 export const isUnread = (email: Email) => (email.thread_unread_count !== undefined ? email.thread_unread_count > 0 : !email.read);
 
@@ -43,6 +49,7 @@ function rowActions(folderId: string) {
 		star: folderId !== Folders.OUTBOX,
 		trash: plain && folderId !== Folders.TRASH,
 		restore: folderId === Folders.TRASH,
+		phishing: plain && ![Folders.SENT, Folders.TRASH, Folders.SPAM].includes(folderId as never),
 	};
 }
 
@@ -118,6 +125,7 @@ export default function EmailRow({
 	const snippet = excerpt.trim() === email.subject.trim() ? "" : excerpt;
 	const count = email.thread_count ?? 1;
 	const target = triageTarget(email, folderId);
+	const reportPhishing = useReportPhishing(mailboxId, email.id, onLeave);
 
 	const archive = () => {
 		void triage({ mailboxId, targets: [target], kind: "archive", done: "Archived" });
@@ -147,14 +155,24 @@ export default function EmailRow({
 		folderId === Folders.ARCHIVE && { key: "inbox", label: "Move to Inbox", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => { void triage({ mailboxId, targets: [target], kind: "move", toFolderId: Folders.INBOX, done: "Moved to Inbox" }); onLeave?.(); } },
 		actions.restore && { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => restore.mutate({ mailboxId, id: email.id }) },
 	].filter(Boolean) as RowAction[];
-	const menu = [...quick, ...(menuExtra ?? [])];
+	const menu = [
+		...quick,
+		...(menuExtra ?? []),
+		...(actions.phishing && !sentTo ? [{ key: "phishing", label: "Report phishing", icon: <WarningOctagonIcon size={16} />, run: reportPhishing }] : []),
+	];
 	const hoverActions = trailing || phone ? [] : quick.filter(({ key }) => ["archive", "later", "read", "star"].includes(key));
 
 	return (
 		<div
 			data-email-id={email.id}
 			role="listitem"
-			className={`group relative isolate overflow-hidden border-b border-kumo-line ${current ? "bg-kumo-tint" : checked ? "bg-kumo-brand/10" : "bg-kumo-base"}`}
+			onClick={(event) => {
+				// Menus, sheets and cards render in portals: their clicks bubble here but are never the row's.
+				const target = event.target as Element;
+				if (swipe.swiped() || !event.currentTarget.contains(target) || target.closest(OWN_CLICK) || !window.getSelection()?.isCollapsed) return;
+				onOpen();
+			}}
+			className={`group relative isolate cursor-pointer overflow-hidden border-b border-kumo-line ${current ? "bg-kumo-tint" : checked ? "bg-kumo-brand/10" : "bg-kumo-base hover:bg-kumo-tint/60"}`}
 		>
 			{swipe.offset !== 0 && <SwipeReveal offset={swipe.offset} />}
 			<div
@@ -176,17 +194,19 @@ export default function EmailRow({
 				)}
 				<Initials name={primaryName} className={unread ? "bg-kumo-brand/15 text-kumo-brand" : undefined} />
 				<div className="grid min-w-0 flex-1 gap-0.5">
-					{/* The name line opens the conversation too; only the name itself (its card) and other controls keep their own click. */}
-					<span className="flex w-full min-w-0 items-center gap-1.5" onClick={(event) => { if (!(event.target as Element).closest("button, a")) onOpen(); }}>
+					<span className="flex w-full min-w-0 items-center gap-1.5">
 						{email.sender_trust === "suspected_phishing" && (
 							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-danger-tint px-1.5 py-px text-2xs font-medium text-kumo-danger"><ShieldWarningIcon size={12} />Suspected phishing</span>
+						)}
+						{email.sender_trust === "verified_meta" && (
+							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-success/10 px-1.5 py-px text-2xs font-medium text-kumo-success"><ShieldCheckIcon size={12} />Verified</span>
 						)}
 						{email.sender_trust !== "suspected_phishing" && email.ai_label && (
 							<span className="shrink-0 rounded-sm bg-ai/10 px-1.5 py-px text-2xs font-semibold text-ai">{AI_LABEL[email.ai_label]}</span>
 						)}
 						{sentTo && !correspondent && <span className="shrink-0 text-sm text-kumo-subtle">To</span>}
 						{senderAddress && folderId !== Folders.OUTBOX
-							? <PersonChip name={primaryName} displayName={nameParts} address={senderAddress} mailboxId={mailboxId} withInitials={false} className={`text-sm ${unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} />
+							? <PersonChip passive name={primaryName} displayName={nameParts} address={senderAddress} mailboxId={mailboxId} withInitials={false} className={`text-sm ${unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} />
 							: <span dir="auto" className="truncate text-sm text-kumo-strong">{highlight(sender.text)}</span>}
 						{count > 1 && <span aria-label={`${count} messages`} className="shrink-0 text-xs text-kumo-subtle">{count}</span>}
 						{handled && <span className="hidden min-w-0 shrink-[2] truncate text-xs text-kumo-subtle sm:inline">· {handled}</span>}
@@ -194,24 +214,15 @@ export default function EmailRow({
 				<button
 					type="button"
 					data-row-open
-					onClick={onOpen}
 					className="flex min-w-0 w-full flex-col gap-0.5 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 				>
 					<span className="flex w-full min-w-0 items-baseline gap-1.5 text-sm">
 						<span dir="auto" className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "sm:max-w-[60%]" : ""}`}>
 							{email.subject ? highlight(email.subject) : "No subject"}
 						</span>
-						{snippet && (
-							<span dir="auto" className={`hidden min-w-0 flex-1 truncate text-kumo-subtle sm:block ${OWN_DIRECTION}`}>
-								{highlight(snippet)}
-							</span>
-						)}
+						{snippet && <SnippetLine text={snippet} highlight={highlight} className="hidden flex-1 text-kumo-subtle sm:flex" />}
 					</span>
-					{snippet && (
-						<span dir="auto" className={`truncate text-xs text-kumo-subtle sm:hidden ${OWN_DIRECTION}`}>
-							{highlight(snippet)}
-						</span>
-					)}
+					{snippet && <SnippetLine text={snippet} highlight={highlight} className="flex text-xs text-kumo-subtle sm:hidden" />}
 					{handled && <span dir="auto" className="truncate text-xs text-kumo-subtle sm:hidden">{handled}</span>}
 					{note}
 				</button>
@@ -221,7 +232,7 @@ export default function EmailRow({
 					<span className={`flex items-center gap-1.5 text-xs text-kumo-subtle ${hoverActions.length ? "lg:pointer-fine:group-hover:invisible" : ""}`}>
 						{email.has_attachments && <PaperclipIcon size={14} role="img" aria-label="Has attachments" />}
 						{email.starred && <StarIcon size={14} weight="fill" className="text-kumo-warning" aria-label="Starred" />}
-						{trailing ?? <Moment date={new Date(email.date)} short={formatListDate(email.date)} className={unread ? "font-semibold text-kumo-default" : ""} />}
+						{trailing ?? <Moment passive date={new Date(email.date)} short={formatListDate(email.date)} className={unread ? "font-semibold text-kumo-default" : ""} />}
 					</span>
 					{hoverActions.length > 0 && (
 						<div className="absolute end-0 hidden items-center gap-0.5 lg:pointer-fine:group-hover:flex">
@@ -312,10 +323,17 @@ function SwipeReveal({ offset }: { offset: number }) {
 function useSwipe({ enabled, onStartToEnd, onEndToStart }: { enabled: boolean; onStartToEnd?: () => void; onEndToStart?: () => void }) {
 	const [offset, setOffset] = useState(0);
 	const start = useRef<{ x: number; y: number; width: number; horizontal: boolean | null } | null>(null);
-	if (!enabled) return { offset: 0, handlers: {} };
+	const swipedRef = useRef(false);
+	const swiped = () => {
+		const was = swipedRef.current;
+		swipedRef.current = false;
+		return was;
+	};
+	if (!enabled) return { offset: 0, handlers: {}, swiped };
 	const sign = () => (document.dir === "rtl" ? -1 : 1);
 	return {
 		offset,
+		swiped,
 		handlers: {
 			onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
 				if (event.pointerType !== "touch") return;
@@ -334,6 +352,7 @@ function useSwipe({ enabled, onStartToEnd, onEndToStart }: { enabled: boolean; o
 			onPointerUp: () => {
 				const from = start.current;
 				start.current = null;
+				swipedRef.current = Boolean(from?.horizontal);
 				if (from && Math.abs(offset) > from.width * SWIPE_COMMIT) {
 					if (offset * sign() > 0) onStartToEnd?.();
 					else onEndToStart?.();

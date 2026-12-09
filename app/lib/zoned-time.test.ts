@@ -22,3 +22,12 @@ test("relative time says how long ago or how soon", () => {
 	assert.equal(formatRelative(new Date("2026-12-08T07:00:00Z"), now), "3 hours ago");
 	assert.equal(formatRelative(new Date("2026-12-10T10:00:00Z"), now), "in 2 days");
 });
+
+test("past a day, relative time follows the Cairo calendar and never drifts within a day", () => {
+	// Sent Dec 7 at 7 AM Cairo; read through Dec 8 it stays "yesterday", whatever the hour.
+	const sent = new Date("2026-12-07T05:00:00Z");
+	assert.equal(formatRelative(sent, new Date("2026-12-08T06:00:00Z")), "yesterday");
+	assert.equal(formatRelative(sent, new Date("2026-12-08T21:30:00Z")), "yesterday");
+	assert.equal(formatRelative(sent, new Date("2026-12-08T22:30:00Z")), "2 days ago");
+	assert.equal(formatRelative(new Date("2026-11-20T10:00:00Z"), new Date("2026-12-08T10:00:00Z")), "3 weeks ago");
+});

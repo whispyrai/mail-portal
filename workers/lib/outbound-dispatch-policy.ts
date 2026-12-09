@@ -70,11 +70,6 @@ export function planDispatchQuota(
 	return { allowed: true };
 }
 
-export function nextBulkEnqueueAt(nowMs: number, randomFraction: number): number {
-	const boundedFraction = Math.max(0, Math.min(0.999_999, randomFraction));
-	return nowMs + 1_500 + Math.floor(boundedFraction * 1_000);
-}
-
 export const CANCELLED_OUTBOUND_FOLDER_ID = InternalFolders.RETIRED_OUTBOUND;
 
 export function cancellationRecoveryPending(

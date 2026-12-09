@@ -214,13 +214,12 @@ export default {
 			ctx.log(`G22 generating ${cases.length} drafts from ${batches.filter((b) => b.model === models[0] && b.available === amount).length} mailboxes with ten real threads, plus partial samples`);
 			await mapPool(cases, 10, async ({ batch, input, brand, expected, writers, index, order, explicitSettings }) => {
 				try {
-					const { text, signature, footer } = await lib.makeDraft(brand.env, input);
-					const suffix = `
-
-${footer}`;
-					const signatureOk = signature === input.signature && (!signature || (text.endsWith(suffix)
-						&& text.indexOf(signature) === text.length - signature.length));
-					const draft = footer && text.endsWith(suffix) ? text.slice(0, -suffix.length) : text;
+					const { text: draft } = await lib.makeDraft(brand.env, input);
+					const authored = lib.textToHtml(draft);
+					const signOff = input.signature ? lib.renderComposeSignature(input.signature) : "";
+					const composed = input.signature ? lib.insertComposeSignature(authored, input.signature, "reply").bodyHtml : authored;
+					const signatureOk = !input.signature || (!draft.includes(input.signature) &&
+						composed.endsWith(signOff) && composed.indexOf(signOff) === composed.length - signOff.length);
 					const thread = lib.draftEvidence(input.thread, input.mailboxId, input.request.messageId);
 					batch.entries[index] = {
 						expected, signatureOk, id: String(index), draft: order.length ? anonymize(draft, order) : draft,

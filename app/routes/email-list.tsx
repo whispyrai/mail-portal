@@ -35,7 +35,7 @@ import { useLabels, useMutateLabels } from "~/queries/labels";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useCurrentActor } from "~/queries/shell";
 import { listScroll } from "~/components/global/list-conversation";
-import { Sheet } from "~/components/ui/Sheet";
+import SelectSimilarSheet, { similarKey, type SimilarScope } from "~/components/SelectSimilarSheet";
 import api from "~/services/api";
 import type { Email, Label } from "~/types";
 import { InboxZero } from "./inbox-zero";
@@ -193,7 +193,7 @@ export default function EmailListRoute() {
 		useUIStore.getState().selectEmail(openId);
 	}, [openId]);
 	useEffect(() => useUIStore.subscribe((next, previous) => {
-		if (openId && previous.selectedEmailId === openId && !next.selectedEmailId && !next.isComposing && next.composeOptions === previous.composeOptions) closeConversation();
+		if (openId && previous.selectedEmailId === openId && !next.selectedEmailId && next.isComposing === previous.isComposing && next.composeOptions === previous.composeOptions) closeConversation();
 	}), [openId, mailboxId, folder, searchParams, navigate, location.state]);
 	useEffect(() => () => clearThreadAction(), [clearThreadAction, folder, mailboxId]);
 
@@ -228,7 +228,8 @@ export default function EmailListRoute() {
 	};
 	const [ruleAction, setRuleAction] = useState<BulkAction | "move">("archive");
 	const [ruleFolder, setRuleFolder] = useState("archive");
-	const oneSender = selectedEmails.length > 0 && selectedEmails.every((email) => email.sender.toLowerCase() === selectedEmails[0].sender.toLowerCase()) ? selectedEmails[0].sender : null;
+	// A rule matches every sender in the selection, one or many.
+	const ruleSenders = [...new Set(selectedEmails.map((email) => email.sender.toLowerCase()))].join(",");
 
 	const leave = (rows: Email[]) => {
 		const gone = new Set(rows.map((row) => row.id));
@@ -307,8 +308,8 @@ export default function EmailListRoute() {
 			if (run === selectRun.current) setSelecting(false);
 		});
 	};
-	const selectSender = (email: Email, scope: "address" | "domain" | "name") => {
-		const key = (row: Email) => scope === "name" ? row.sender_name?.trim().toLowerCase() : scope === "domain" ? row.sender.toLowerCase().split("@").at(-1) : row.sender.toLowerCase();
+	const selectSender = (email: Email, scope: SimilarScope) => {
+		const key = similarKey(scope);
 		const value = key(email);
 		if (value) selectMatching((row) => key(row) === value, selection);
 	};
@@ -322,6 +323,10 @@ export default function EmailListRoute() {
 			const command = (event as CustomEvent<MailCommand>).detail;
 			if (command === "refresh") {
 				void queryClient.invalidateQueries({ queryKey: ["emails", mailboxId] });
+				return;
+			}
+			if (command === "close-surface") {
+				if (selection.size || selecting) clearSelection();
 				return;
 			}
 			if (emails.length === 0) return;
@@ -349,7 +354,8 @@ export default function EmailListRoute() {
 				case "reply":
 				case "reply-all":
 				case "forward":
-					if (!isOutbox && folder !== Folders.DRAFT) {
+					// An open conversation answers these itself.
+					if (!openId && !isOutbox && folder !== Folders.DRAFT) {
 						openConversation(target);
 						requestThreadAction({ emailId: target.id, action: command });
 					}
@@ -404,9 +410,10 @@ export default function EmailListRoute() {
 
 	return (
 		<MailboxSplitView selectedEmailId={openId}>
+			{/* Every part keeps its place while the mailbox loads: the address has its room, and on a phone the tabs their own row. */}
 			<header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-3 pb-1 sm:px-4">
 				<h1 className="min-w-0 truncate text-lg font-semibold text-kumo-default">{folderName}</h1>
-				{mailbox && <bdi dir="ltr" className="min-w-0 truncate text-sm text-kumo-subtle">{mailbox.email}</bdi>}
+				<bdi dir="ltr" className="min-h-5 min-w-0 flex-1 truncate text-sm text-kumo-subtle">{mailbox?.email ?? (mailboxId.includes("@") ? mailboxId : "")}</bdi>
 				{selectedLabel && (
 					<span className="flex items-center gap-0.5">
 						<LabelChip label={selectedLabel} />
@@ -416,7 +423,7 @@ export default function EmailListRoute() {
 				{isInbox && (
 					<Tabs
 						variant="underline"
-						className="ms-auto"
+						className="max-sm:basis-full sm:ms-auto"
 						value={tab}
 						onValueChange={(value) => writeParams((params) => {
 							if (value === "updates") params.set("tab", "updates");
@@ -430,7 +437,7 @@ export default function EmailListRoute() {
 					/>
 				)}
 			</header>
-			{emails.length > 0 && bulk.size > 0 && (
+			{(emails.length > 0 || totalCount > 0) && bulk.size > 0 && (
 				<BatchTriageToolbar
 					loadedCount={emails.length}
 					totalCount={isOutbox ? emails.length : totalCount}
@@ -443,7 +450,7 @@ export default function EmailListRoute() {
 					moveTargets={folders.filter((entry) => entry.id !== folder && entry.id !== Folders.OUTBOX && entry.id !== Folders.DRAFT && entry.id !== Folders.SNOOZED && entry.id !== Folders.SENT)}
 					onMove={moveSelected}
 					labelControl={labels.length > 0 ? <LabelPicker labels={labels} selectedIds={labelsOnAll} onToggle={toggleLabel} buttonLabel="Label selected" /> : undefined}
-					onMakeRule={oneSender ? () => navigate(`/settings/rules?${new URLSearchParams({ mailbox: mailboxId, from: oneSender, action: ruleAction, folder: ruleFolder })}`, { state: { rulePreview: selectedEmails.slice(0, 5).map((row) => row.subject), selectionCount: selectedEmails.length } }) : undefined}
+					onMakeRule={ruleSenders ? () => navigate(`/settings/rules?${new URLSearchParams({ mailbox: mailboxId, from: ruleSenders, action: ruleAction, folder: ruleFolder })}`, { state: { rulePreview: selectedEmails.slice(0, 5).map((row) => row.subject), selectionCount: selectedEmails.length } }) : undefined}
 				/>
 			)}
 			<div ref={listContainer} className="min-h-0 flex-1 overflow-y-auto" aria-busy={list.isFetching}>
@@ -451,6 +458,9 @@ export default function EmailListRoute() {
 					<SkeletonRows label="Loading conversations" />
 				) : list.isError && emails.length === 0 ? (
 					<ErrorState title="Conversations Could Not Load" retrying={list.isFetching} onRetry={() => void list.refetch()} />
+				) : emails.length === 0 && totalCount > 0 ? (
+					// Every loaded row just left (a whole page archived): the rest are on their way, not gone.
+					<SkeletonRows label="Loading conversations" />
 				) : emails.length === 0 ? (
 					empty
 				) : (
@@ -491,17 +501,7 @@ export default function EmailListRoute() {
 					</div>
 				)}
 			</div>
-			{similar && <Sheet open onOpenChange={(open) => !open && setSimilar(null)} title="Select Similar">
-				<div className="grid gap-1">
-					{([
-						["address", "Sender", similar.sender],
-						["domain", "Domain", similar.sender.includes("@") && similar.sender.split("@").at(-1)],
-						["name", "Name", similar.sender_name],
-					] as const).map(([scope, label, value]) => value && <Button key={scope} variant="ghost" className="justify-start" onClick={() => { selectSender(similar, scope); setSimilar(null); }}>
-						{label} <bdi dir="auto" className="min-w-0 truncate text-kumo-subtle">{value}</bdi>
-					</Button>)}
-				</div>
-			</Sheet>}
+			{similar && <SelectSimilarSheet email={similar} onPick={(scope) => selectSender(similar, scope)} onClose={() => setSimilar(null)} />}
 			{laterFor && (
 				<Suspense><LaterDialog
 					mailboxId={mailboxId}

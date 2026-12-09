@@ -2,21 +2,21 @@ import { Tabs } from "@cloudflare/kumo";
 import { useLocation, useParams } from "react-router";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import { useUIStore } from "~/hooks/useUIStore";
-import { listPath, listScroll, useListConversation } from "./list-conversation";
+import { listKey, listScroll, useListConversation } from "./list-conversation";
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 export function MailPage({ title, description, tabs, active, onTab, children }: { title: string; description?: string; tabs?: { value: string; label: string }[]; active?: string; onTab?(value: string): void; children: ReactNode }) {
 	const { pathname, search } = useLocation();
 	const { conversationId } = useParams();
 	const content = useRef<HTMLDivElement>(null);
+	const key = listKey(pathname, search);
 	useEffect(() => { document.title = title; }, [title]);
 	useLayoutEffect(() => {
 		const list = content.current;
 		if (conversationId || !list) return;
-		const key = listPath(pathname) + search;
-		const position = listScroll.get(key);
-		if (position !== undefined) list.scrollTop = position;
-	}, [conversationId, pathname, search]);
+		// A list comes back where it was left; a new tab or a new search starts at its top.
+		list.scrollTop = listScroll.get(key) ?? 0;
+	}, [conversationId, key]);
 	return <div className="flex h-full min-w-0 flex-col">
 		<div className="flex shrink-0 flex-col gap-1 border-b border-kumo-line px-4 pt-2 sm:flex-row sm:flex-wrap sm:items-baseline sm:justify-between sm:gap-x-4 md:px-6">
 			<div className="min-w-0 py-1.5">
@@ -39,7 +39,7 @@ export function MailListPage(props: Parameters<typeof MailPage>[0]) {
 		useUIStore.getState().selectEmail(conversationId ?? null);
 	}, [conversationId]);
 	useEffect(() => useUIStore.subscribe((next, previous) => {
-		if (conversationId && previous.selectedEmailId === conversationId && !next.selectedEmailId && !next.isComposing && next.composeOptions === previous.composeOptions) close();
+		if (conversationId && previous.selectedEmailId === conversationId && !next.selectedEmailId && next.isComposing === previous.isComposing && next.composeOptions === previous.composeOptions) close();
 	}), [close, conversationId]);
 	return <MailboxSplitView selectedEmailId={conversationId ?? null}><MailPage {...props} /></MailboxSplitView>;
 }

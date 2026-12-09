@@ -13,7 +13,7 @@ type Queued = { conversation_id: string; email_id: string; outgoing: number; att
  * every live inbound and accepted outbound message). Returns true while work remains.
  * A paused budget leaves the conversation unlabelled; a failing message is dropped after three tries.
  */
-export async function processAiLabelQueue(env: Env, sql: SqlStorage, mailboxId: string): Promise<boolean> {
+export async function processAiLabelQueue(env: Env, sql: SqlStorage, mailboxId: string, warmBrief?: (conversationId: string) => void): Promise<boolean> {
 	const batch = sql.exec<Queued>(`
 		SELECT q.conversation_id, q.email_id, q.outgoing, q.attempts, e.category, c.ai_label_email_id AS latest, e.sender_name AS senderName, e.raw_headers AS rawHeaders,
 			COALESCE(e.sender, '') AS sender, COALESCE(e.subject, '') AS subject, substr(COALESCE(e.body, ''), 1, 6000) AS body
@@ -27,6 +27,7 @@ export async function processAiLabelQueue(env: Env, sql: SqlStorage, mailboxId: 
 			done();
 			continue;
 		}
+		if (item.outgoing === 0) warmBrief?.(item.conversation_id);
 		try {
 			const result = await classifyPeopleConversation(env, {
 				mailboxId, category: "people", outgoing: item.outgoing === 1,

@@ -7,8 +7,7 @@ import type { loader } from "~/root";
 
 // Whispyr display bits used when the root loader data is absent — during the
 // error boundary render, and as a defensive default. Same fail-safe brand as
-// resolveBrand's server-side default (WISER-238). quizEnabled mirrors the
-// whispyr baseline so the fallback never hides a live feature (WISER-239).
+// resolveBrand's server-side default (WISER-238).
 const FALLBACK = {
 	brand: "whispyr",
 	name: "Whispyr",
@@ -22,7 +21,6 @@ const FALLBACK = {
 	legacyFavicon: "/favicon.ico",
 	legacyFaviconType: "image/x-icon",
 	legacyFaviconSizes: "48x48 32x32 16x16",
-	quizEnabled: true,
 	semanticSearchEnabled: false,
 	themeColor: "rgb(250 248 245)",
 } as const;

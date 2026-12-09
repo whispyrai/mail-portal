@@ -51,6 +51,7 @@ export const MailMarkedBlock = Node.create({
 		return {
 			// Rendered by hand below so the marker keeps its own attribute name.
 			marker: { default: null, rendered: false },
+			dir: { default: null },
 			style: {
 				default: null,
 				parseHTML: (element) => element.getAttribute("style"),

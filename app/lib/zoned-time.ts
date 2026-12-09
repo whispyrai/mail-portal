@@ -33,10 +33,24 @@ export function formatClock(hour: number, minute: number, arabic = false): strin
 export function formatRelative(date: Date, now = new Date()): string {
 	const seconds = Math.round((date.getTime() - now.getTime()) / 1000);
 	if (Math.abs(seconds) < 45) return "just now";
-	const units: [Intl.RelativeTimeFormatUnit, number][] = [["minute", 60], ["hour", 3600], ["day", 86400], ["week", 604800], ["month", 2629800], ["year", 31557600]];
-	let unit = units[0];
-	for (const candidate of units) if (Math.abs(seconds) >= candidate[1] * (candidate[0] === "minute" ? 1 : 0.9)) unit = candidate;
-	return new Intl.RelativeTimeFormat("en-US", { numeric: "auto" }).format(Math.round(seconds / unit[1]), unit[0]);
+	const words = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
+	if (Math.abs(seconds) < 3600 * 22) {
+		const unit = Math.abs(seconds) < 3600 ? 60 : 3600;
+		return words.format(Math.round(seconds / unit), unit === 60 ? "minute" : "hour");
+	}
+	// Past a day the words follow the calendar on the house clock, so "yesterday" stays yesterday until midnight.
+	const days = calendarDay(date) - calendarDay(now);
+	if (days === 0) return words.format(Math.round(seconds / 3600), "hour");
+	if (Math.abs(days) < 7) return words.format(days, "day");
+	const units: [Intl.RelativeTimeFormatUnit, number][] = [["week", 7], ["month", 30.4375], ["year", 365.25]];
+	const [unit, size] = [...units].reverse().find(([, length]) => Math.abs(days) >= length * 0.9) ?? units[0];
+	return words.format(Math.round(days / size), unit);
+}
+
+/** Days since the epoch of the date on the house wall calendar. */
+function calendarDay(date: Date): number {
+	const { year, month, day } = wallTime(date);
+	return Math.round(Date.UTC(year, month - 1, day) / 86_400_000);
 }
 
 /** "Mon, Oct 19, 2026, 12:57 PM", the exact time behind a relative one. */

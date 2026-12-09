@@ -14,6 +14,11 @@ import { formatWallTime } from "./zoned-time.ts";
 export const SEND_OUTCOME_WATCH_MS = 90_000;
 /** A bounce comes back after the message left; the watch keeps listening this long after "Sent". */
 export const BOUNCE_WATCH_MS = 60_000;
+/**
+ * The provider takes a message before it reaches the recipient's server, and a bad address bounces within seconds.
+ * The toast stays on "Sending…" until the delivery or the bounce is heard, or this long after the hand-over.
+ */
+export const DELIVERY_GRACE_MS = 12_000;
 
 export type SendOutcome =
 	| "pending"
@@ -38,13 +43,19 @@ export type SendToastCopy = {
 export function resolveSendOutcome({
 	status,
 	elapsedMs,
+	delivered,
+	handedOverMs,
 }: {
 	status: OutboundDeliveryStatus | undefined;
 	elapsedMs: number;
+	/** The provider confirmed delivery to the recipient's server. */
+	delivered: boolean;
+	/** How long ago the watch first saw the provider take the message; 0 until it has. */
+	handedOverMs: number;
 }): SendOutcome {
 	switch (status) {
 		case "sent":
-			return "sent";
+			return delivered || handedOverMs >= DELIVERY_GRACE_MS ? "sent" : "pending";
 		case "failed":
 		case "bounced":
 			return "failed";
@@ -59,18 +70,20 @@ export function resolveSendOutcome({
 
 /**
  * When to ask the server again: the moment the undo window closes (the message leaves then), every second until it
- * has an outcome, then every few seconds while a bounce may still come back. `false` once there is nothing to learn.
+ * is delivered, then every few seconds while a bounce may still come back. `false` once there is nothing to learn.
  */
 export function nextSendCheckMs({
 	status,
 	undoUntil,
 	now,
+	delivered,
 }: {
 	status: OutboundDeliveryStatus | undefined;
 	undoUntil?: string;
 	now: number;
+	delivered: boolean;
 }): number | false {
-	if (status === "sent") return 3_000;
+	if (status === "sent") return delivered ? 3_000 : 1_000;
 	if (status === "failed" || status === "bounced" || status === "unknown" || status === "cancelled") return false;
 	const closesAt = undoUntil ? Date.parse(undoUntil) : Number.NaN;
 	if (status === "queued" && Number.isFinite(closesAt) && closesAt > now) return Math.max(250, closesAt - now + 300);

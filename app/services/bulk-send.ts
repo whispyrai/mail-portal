@@ -12,8 +12,12 @@ type Reserved = { state: "reserved"; expiresAt: string };
 export type BulkProgress = {
 	status: "preparing" | "queued" | "running" | "done" | "failed" | "cancelled";
 	total: number;
-	processed: number;
+	cursor: number;
 	sent: number;
+	queued: number;
+	unconfirmed: number;
+	retryable: { id: string; email: string }[];
+	recipients: { emailId: string; email: string; status: string }[];
 	failed: number;
 	enqueued?: number;
 	errors?: { email: string; error: string }[];
@@ -24,7 +28,8 @@ const operation = (mailbox: string, id: string) => `${mailboxPath(mailbox)}/bulk
 
 export const bulkSend = {
 	recover: (mailbox: string, id: string) => apiRequest<Reserved | Admitted>("GET", operation(mailbox, id)),
-	progress: (mailbox: string, jobId: string) => apiRequest<BulkProgress>("GET", `${mailboxPath(mailbox)}/bulk/${encodeURIComponent(jobId)}`),
+	retry: (mailbox: string, id: string) => apiRequest<void>("POST", `${mailboxPath(mailbox)}/outbound-deliveries/${encodeURIComponent(id)}/retry`, {}),
+	progress: (mailbox: string, jobId: string, page: number) => apiRequest<BulkProgress>("GET", `${mailboxPath(mailbox)}/bulk/${encodeURIComponent(jobId)}?page=${page}`),
 	cancelReservation: (mailbox: string, id: string) => apiRequest<{ status: "cancelled" } | { status: "admitted"; jobId: string }>("DELETE", `${mailboxPath(mailbox)}/bulk/operations/${encodeURIComponent(id)}/reservation`),
 	submit: async (mailbox: string, request: BulkRequest) => {
 		const reservation = await apiRequest<Reserved | Admitted>("POST", `${mailboxPath(mailbox)}/bulk/operations/${encodeURIComponent(request.operationId)}/reserve`, request);

@@ -3,7 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 //
 // Brand registry for the Worker-rendered pages (login, admin, bulk, landing,
-// OAuth consent, quiz). One shared codebase serves multiple brands; the active
+// OAuth consent). One shared codebase serves multiple brands; the active
 // brand is selected at runtime by the `BRAND` env var and resolved via
 // `resolveBrand(env.BRAND)` (unset/unknown → whispyr, so a missing var can never
 // break the live portal). Each brand fully declares its own palette, font, mark,

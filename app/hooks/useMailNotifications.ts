@@ -24,7 +24,7 @@ export function useMailNotifications(activeMailbox: string | undefined) {
 	const toast = useKumoToastManager();
 	const { data: inbox } = useEmails(
 		mailboxId,
-		{ folder: Folders.INBOX, page: "1", limit: "15" },
+		{ folder: Folders.INBOX, page: "1", limit: "15", category: "people" },
 		{ enabled: !!mailboxId },
 	);
 

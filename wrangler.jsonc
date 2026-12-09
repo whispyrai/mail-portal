@@ -35,8 +35,7 @@
 			"vars": {
 				"BRAND": "whispyr",
 				// Brand-specific modules enabled in this environment (WISER-239). The
-				// rep-quiz (workers/quiz) is a Whispyr-only module; Wiser omits it.
-				"FEATURES": ["quiz", "semantic_search"],
+				"FEATURES": ["semantic_search"],
 				"DOMAINS": "whispyrcrm.com",
 				"EMAIL_ADDRESSES": [],
 				"INBOUND_QUEUE_NAME": "sales-mail-inbound",
