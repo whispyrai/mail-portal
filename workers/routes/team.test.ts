@@ -263,12 +263,12 @@ test("Team activity shows the acting admin and affected mailbox, only to admins"
 		VALUES ('agent@wiserchat.ai', 'agent@wiserchat.ai', 'PERSONAL', 'usr_agent', 0, 1, 1),
 		       ('admin@wiserchat.ai', 'admin@wiserchat.ai', 'PERSONAL', 'usr_admin', 1, 1, 1);
 	`);
-	const asked: { mailbox: string; actors: string[] }[] = [];
+	const asked: { mailbox: string; actors: string[]; ownerId: string }[] = [];
 	const MAILBOX = {
 		idFromName: (name: string) => name,
 		get: (mailbox: string) => ({
-			async listAdminMailboxActivity(actors: string[]) {
-				asked.push({ mailbox, actors });
+			async listAdminMailboxActivity(actors: string[], _before: string | null, _limit: number, ownerId: string) {
+				asked.push({ mailbox, actors, ownerId });
 				return mailbox === "agent@wiserchat.ai" ? [
 					{ id: "archived", actor_id: "usr_admin", action: "batch_archive", occurred_at: "2026-12-09T10:00:00.000Z" },
 					{ id: "autosave", actor_id: "usr_admin", action: "draft_updated", occurred_at: "2026-12-09T09:00:00.000Z" },
@@ -287,8 +287,8 @@ test("Team activity shows the acting admin and affected mailbox, only to admins"
 		id: "deactivated", action: "Deactivated teammate", actorEmail: "admin@wiserchat.ai",
 		mailbox: "agent@wiserchat.ai", at: "1970-01-01T00:00:01.000Z",
 	}] });
-	// An admin's own mailbox is theirs: only other admins' actions there would count.
-	assert.deepEqual(asked.find(({ mailbox }) => mailbox === "admin@wiserchat.ai")?.actors, []);
+	// The mailbox read filters out ordinary actions by its owner, but keeps Brief corrections.
+	assert.deepEqual(asked.find(({ mailbox }) => mailbox === "admin@wiserchat.ai"), { mailbox: "admin@wiserchat.ai", actors: ["usr_admin"], ownerId: "usr_admin" });
 	const member = await request(deps(), endpoint, {}, { env, session: { ...adminSession, role: "AGENT" } });
 	assert.equal(member.status, 403);
 });

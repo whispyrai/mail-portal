@@ -37,6 +37,7 @@ import {
   insertComposeSignature,
   insertComposeSignatureManually,
   planDelayedComposeSignature,
+  localizeComposeSignature,
   removeComposeSignatures,
   replaceWithAiDraft,
 } from "~/lib/compose-signature";
@@ -487,9 +488,9 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
     bodyUserDirtyRef.current = true;
     const signature = signatureSnapshotRef.current;
     const body = replaceWithAiDraft(snapshotRef.current.body, nextAiBody);
-    setBodyState(signature?.enabled
+    setBodyState(localizeComposeSignature(signature?.enabled
       ? insertComposeSignature(body, signature.text, "new", signature.logo).bodyHtml
-      : body);
+      : body));
     if (signature?.enabled) setCanInsertSignature(false);
   }, []);
 
@@ -614,6 +615,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
             thread_id: answers
               ? composeOptions.originalEmail?.thread_id ||
                 composeOptions.draftEmail?.thread_id ||
+                composeOptions.originalEmail?.id ||
                 undefined
               : undefined,
             draft_id: identity?.id,
@@ -806,11 +808,11 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
 
   const replyIsUnwritten = useCallback(() => {
     const opened = openedBodyRef.current;
-    return (composeOptions.mode === "reply" || composeOptions.mode === "reply-all") && opened !== null &&
+    return !composeOptions.draftEmail && (composeOptions.mode === "reply" || composeOptions.mode === "reply-all") && opened !== null &&
       composeReplyIsUnwritten(snapshotRef.current, opened);
-  }, [composeOptions.mode]);
+  }, [composeOptions.draftEmail, composeOptions.mode]);
 
-  const requestClose = useCallback(async (onClosed?: () => void) => {
+  const requestClose = useCallback(async (onClosed?: () => void, saveBeforeLeaving = false) => {
     if (isSending || isResolvingClose) return;
     closeCompletionRef.current = onClosed ?? null;
     if (replyIsUnwritten()) {
@@ -829,7 +831,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
       finishClose();
       return;
     }
-    if (closePlan === "ask") {
+    if (closePlan === "ask" && !saveBeforeLeaving) {
       setClosePrompt({ reason: "unsaved" });
       return;
     }
@@ -964,9 +966,9 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
 				const finalSnapshot = snapshotRef.current;
 				const recipients = sendableRecipients(finalSnapshot);
 				const signature = signatureSnapshotRef.current ?? signatureSettings?.signature;
-				const html = signature?.enabled
+				const html = localizeComposeSignature(signature?.enabled
 					? insertComposeSignature(finalSnapshot.body, signature.text, "new", signature.logo).bodyHtml
-					: finalSnapshot.body;
+					: finalSnapshot.body);
 				const sendPayload = {
 					source_draft_id: draft.identity?.id,
 					source_draft_version: draft.identity?.version,
@@ -1135,7 +1137,6 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
     formTitle,
     handleSaveDraft,
     handleSend,
-    sendLater: (at: Date) => void requestSend(at.toISOString()),
     isMissingAttachmentWarningOpen: Boolean(pendingMissingAttachment),
     confirmMissingAttachment,
     cancelMissingAttachment,

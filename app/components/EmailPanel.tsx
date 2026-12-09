@@ -289,9 +289,9 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	}
 
 	const latest = latestMessage ?? email;
-	const folderId = email.folder_id ?? folder ?? Folders.INBOX;
+	const folderId = folder ?? email.folder_id ?? Folders.INBOX;
 	const isTrash = folderId === Folders.TRASH;
-	const conversationLoaded = !email.thread_id || threadRepliesFetched;
+	const conversationLoaded = threadRepliesFetched;
 	const canForwardLatest = conversationLoaded && withCompleteBody(latest) !== null;
 	const reachesOthers = (message: Email) => {
 		const all = replyRecipientFields({ original: message, mailboxAddress: currentMailbox?.email ?? mailboxId, all: true });
@@ -536,7 +536,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 							pendingMessageFocusRef.current = messageId;
 							setExpandedMessages((current) => new Set(current).add(messageId));
 						}}
-						onNextStep={() => startCompose({ mode: "reply", originalEmail: latest, aiDraft: "reply" })}
+						onNextStep={() => { if (!latestTrust.unsafe) replyTo(latest, "reply", "reply"); }}
 					/>
 				)}
 				<div className="mt-2 border-t border-kumo-line">
@@ -594,8 +594,9 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				</div>
 				{/* The one composer renders itself here, directly under the last message, when it answers this conversation. */}
 				<div id={INLINE_COMPOSE_HOST_ID} />
-				{showsReplyActions && (
-					<div className="flex gap-2 border-t border-kumo-line px-4 py-3 md:px-6">
+			</div>
+			{showsReplyActions && (
+					<div className="flex shrink-0 gap-2 border-t border-kumo-line bg-kumo-base px-4 pt-3 pb-safe md:px-6">
 						<ReplyButton label="Reply" keyName="R" icon={<ArrowBendUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "reply")} disabled={latestTrust.unsafe} />
 						{threadHasOthers && <ReplyButton label="Reply all" keyName="A" icon={<ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(replyAllTo, "reply-all")} disabled={latestTrust.unsafe} />}
 						<ReplyButton label="Forward" keyName="F" icon={<ArrowBendUpRightIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "forward")} disabled={latestTrust.unsafe || !canForwardLatest} />
@@ -605,7 +606,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 						</Button>
 					</div>
 				)}
-			</div>
 
 			<EmailPanelDialogs
 				sourceViewEmail={sourceViewEmail}

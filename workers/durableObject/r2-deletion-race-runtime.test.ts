@@ -439,21 +439,15 @@ test(
         repairAttempt,
         repairUnownedKey,
       );
-      assert.equal((queuedRepairSibling.outbox as JsonRecord).state, "pending");
+      // The scheduled alarm can claim this unowned sibling while R2 deletion is paused.
+      assert.match(String((queuedRepairSibling.outbox as JsonRecord).state), /^(pending|deleting)$/);
       assert.equal(queuedRepairSibling.objectExists, true);
       await control.put("release", "1");
       await repairAlarm;
       await rpc(repairMailbox, "/alarm", {});
-      assert.equal(
-        (
-          await state(
-            repairMailbox,
-            repairEmail,
-            repairAttempt,
-            repairUnownedKey,
-          )
-        ).objectExists,
-        false,
+      await waitFor(
+        () => state(repairMailbox, repairEmail, repairAttempt, repairUnownedKey),
+        (value) => value.outbox === undefined && value.objectExists === false,
       );
       assert.equal(
         (

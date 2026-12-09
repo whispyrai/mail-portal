@@ -39,7 +39,7 @@ function NavRow({ to, name, icon, unread, attentionCount, active }: { to: string
 }
 
 function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: { mailbox: Mailbox; expanded: boolean; toggle(): void; single: boolean; backgroundReady: boolean }) {
-	const { folder, mailboxId } = useParams();
+	const { folder } = useParams();
 	const [params] = useSearchParams();
 	const labelId = params.get("label_id");
 	const boxes = useFolders(mailbox.id, expanded || backgroundReady);
@@ -65,15 +65,13 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 	}
 
 	return <section className="grid gap-0.5">
-		{!single && <div className="flex min-w-0 items-center gap-0.5">
-			<NavLink to={mailboxPath(mailbox.id, Folders.INBOX)} end className={({ isActive }) => navClass(isActive || mailboxId === mailbox.id) + " flex-1"}>
-				<span dir="ltr" className="min-w-0 flex-1 truncate text-start">{mailbox.email}</span>
-				{!expanded && Boolean(unread) && <span className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread messages`}>{unread}</span>}
-			</NavLink>
-			<Button variant="ghost" shape="square" size="sm" icon={expanded ? <CaretDownIcon size={15} /> : <CaretRightIcon className="rtl:rotate-180" size={15} />} aria-label={`Folders for ${mailbox.email}`} aria-expanded={expanded} onClick={toggle} />
-		</div>}
+		{!single && <Button variant="ghost" className="w-full min-w-0 justify-start" aria-expanded={expanded} onClick={toggle}>
+			{expanded ? <CaretDownIcon size={15} /> : <CaretRightIcon size={15} className="rtl:rotate-180" />}
+			<span dir="ltr" className="min-w-0 flex-1 truncate text-start">{mailbox.email}</span>
+			{!expanded && Boolean(unread) && <span className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread messages`}>{unread}</span>}
+		</Button>}
 		{expanded && <div className={`grid gap-0.5 ${single ? "" : "ps-2"}`}>
-			{folders.filter(([id]) => id !== Folders.INBOX || single).map(([id, Icon]) => <NavRow key={id} to={mailboxPath(mailbox.id, id)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} unread={id === Folders.OUTBOX ? undefined : known.get(id)?.unreadCount} attentionCount={id === Folders.OUTBOX ? outbox?.failed : undefined} />)}
+			{folders.map(([id, Icon]) => <NavRow key={id} to={mailboxPath(mailbox.id, id)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} unread={id === Folders.OUTBOX ? undefined : known.get(id)?.unreadCount} attentionCount={id === Folders.OUTBOX ? outbox?.failed : undefined} />)}
 			{custom.map((row) => <NavRow key={row.id} to={mailboxPath(mailbox.id, row.id)} icon={<FolderSimpleIcon size={15} />} name={row.name} unread={row.unreadCount} />)}
 			{labels.data?.map((row) => <NavRow key={row.id} to={`${mailboxPath(mailbox.id, inFolder)}?${new URLSearchParams({ label_id: row.id })}`} icon={<TagIcon size={15} />} name={row.name} active={labelId === row.id} />)}
 			{boxes.isError && <Button variant="ghost" size="sm" onClick={() => void boxes.refetch()}>Retry folders</Button>}

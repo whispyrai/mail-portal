@@ -13,12 +13,11 @@ import {
 } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { redirect, useLocation, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { Link, redirect, useLocation, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { Folders } from "shared/folders";
 import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
 import { StableFolderRow as EmailRow, isUnread } from "~/components/EmailRow";
 import LabelChip from "~/components/labels/LabelChip";
-import LabelPicker from "~/components/labels/LabelPicker";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
 import { EmptyState } from "~/components/ui/EmptyState";
@@ -35,12 +34,14 @@ import { useLabels, useMutateLabels } from "~/queries/labels";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useCurrentActor } from "~/queries/shell";
 import { listScroll } from "~/components/global/list-conversation";
-import SelectSimilarSheet, { similarKey, type SimilarScope } from "~/components/SelectSimilarSheet";
+import { similarKey, type SimilarScope } from "~/lib/similar-mail";
 import api from "~/services/api";
 import type { Email, Label } from "~/types";
 import { InboxZero } from "./inbox-zero";
 
 // Delivery actions show only on Outbox rows, after their delivery state loads; the inbox never needs them.
+const LabelPicker = lazy(() => import("~/components/labels/LabelPicker"));
+const SelectSimilarSheet = lazy(() => import("~/components/SelectSimilarSheet"));
 const LaterDialog = lazy(() => import("~/components/LaterDialog"));
 const OutboundDeliveryActions = lazy(() => import("~/components/OutboundDeliveryActions"));
 
@@ -101,7 +102,8 @@ export default function EmailListRoute() {
 	const mutateLabels = useMutateLabels();
 	const { data: mailboxes } = useMailboxes();
 	const { data: actor } = useCurrentActor();
-	const { data: folders = [] } = useFolders(mailboxId);
+	const folderQuery = useFolders(mailboxId);
+	const folders = folderQuery.data ?? [];
 	const { data: labels = [] } = useLabels(mailboxId);
 
 	const isInbox = folder === Folders.INBOX;
@@ -135,7 +137,9 @@ export default function EmailListRoute() {
 	);
 	const emails = isOutbox ? outboxFolderView(rawEmails, deliveryById, totalCount).emails : rawEmails;
 	const ids = useMemo(() => emails.map((email) => email.id), [emails]);
+	const selectableIds = emails.filter((row) => !row.bulk_job_id).map((row) => row.id);
 	const byId = useMemo(() => new Map(emails.map((email) => [email.id, email])), [emails]);
+	const bulkPath = (job: string) => `${mailboxPath(mailboxId, "bulk")}?${new URLSearchParams({ job })}`;
 	const directMessage = isOutbox || folder === Folders.DRAFT;
 	const openRow = emails.find((email) => (directMessage ? email.id : email.conversation_id ?? email.thread_id ?? email.id) === conversationId);
 	const linkedThread = useThreadReplies(mailboxId, conversationId && !directMessage && !openRow ? conversationId : null);
@@ -175,6 +179,7 @@ export default function EmailListRoute() {
 	};
 	const openConversation = (email: Email) => {
 		setCursorId(email.id);
+		if (email.bulk_job_id) { navigate(bulkPath(email.bulk_job_id)); return; }
 		const id = directMessage ? email.id : email.conversation_id ?? email.thread_id ?? email.id;
 		if (!conversationId && listContainer.current) listScroll.set(scrollKey, listContainer.current.scrollTop);
 		const marksRead = canAutoRead && isUnread(email) && folder !== Folders.SENT && !isOutbox;
@@ -213,13 +218,13 @@ export default function EmailListRoute() {
 		const next = new Set(selection);
 		if (range && anchorRef.current && byId.has(anchorRef.current)) {
 			const [from, to] = [ids.indexOf(anchorRef.current), ids.indexOf(email.id)].sort((a, b) => a - b);
-			for (const id of ids.slice(from, to + 1)) next.add(id);
+			for (const id of ids.slice(from, to + 1)) if (!byId.get(id)?.bulk_job_id) next.add(id);
 		} else if (next.has(email.id)) next.delete(email.id);
 		else next.add(email.id);
 		anchorRef.current = email.id;
 		setSelection(next);
 	};
-	const selectedEmails = [...selection].map((id) => byId.get(id) ?? unloaded.get(id)).filter((email): email is Email => Boolean(email));
+	const selectedEmails = [...selection].map((id) => byId.get(id) ?? unloaded.get(id)).filter((email): email is Email => Boolean(email && !email.bulk_job_id));
 	const clearSelection = () => {
 		selectRun.current++;
 		setSelecting(false);
@@ -345,7 +350,7 @@ export default function EmailListRoute() {
 				return;
 			}
 			const target = currentId ? byId.get(currentId) : command === "open-message" ? emails[0] : undefined;
-			if (!target) return;
+			if (!target || (target.bulk_job_id && command !== "open-message")) return;
 			const one = triageTarget(target, folder);
 			switch (command) {
 				case "open-message":
@@ -388,7 +393,14 @@ export default function EmailListRoute() {
 	const clearLabel = () => writeParams((params) => params.delete("label_id"), false);
 	const empty = (() => {
 		if (labelId) return <EmptyState icon={<EnvelopeSimpleIcon size={20} />} title={`No conversations labeled ${selectedLabel?.name ?? ""} in ${folderName}`} onClear={clearLabel} />;
-		if (isInbox && tab === "people") return <InboxZero handled={handledToday()} />;
+		if (isInbox && tab === "people") {
+			const handled = handledToday();
+			if (folderQuery.isPending) return <SkeletonRows count={2} />;
+			if (!folders.some((entry) => entry.id !== Folders.DRAFT && entry.hasMail)) {
+				return <EmptyState icon={<TrayIcon size={20} />} title="Your Inbox Is Ready" description="New mail from people will show up here." />;
+			}
+			return <InboxZero handled={handled} />;
+		}
 		if (isInbox) return <EmptyState icon={<TrayIcon size={20} />} title="Updates" description="Newsletters, notifications and receipts land here, away from your people." />;
 		const quiet = QUIET_LINES[folder] ?? { icon: <EnvelopeSimpleIcon size={20} />, title: folderName, description: `Conversations you move to ${folderName} show up here.` };
 		return (
@@ -437,19 +449,19 @@ export default function EmailListRoute() {
 					/>
 				)}
 			</header>
-			{(emails.length > 0 || totalCount > 0) && bulk.size > 0 && (
+			{(emails.length > 0 || totalCount > 0) && bulk.size > 0 && (folder !== Folders.SENT || selectableIds.length > 0) && (
 				<BatchTriageToolbar
-					loadedCount={emails.length}
+					loadedCount={selectableIds.length}
 					totalCount={isOutbox ? emails.length : totalCount}
 					selectedCount={selectedEmails.length}
 					selecting={selecting}
 					allowed={bulk}
-					onToggleAll={() => (selectedEmails.length >= emails.length ? clearSelection() : setSelection(new Set(ids)))}
+					onToggleAll={() => (selectedEmails.length >= selectableIds.length ? clearSelection() : setSelection(new Set(selectableIds)))}
 					onClear={clearSelection}
 					onAction={runBulk}
 					moveTargets={folders.filter((entry) => entry.id !== folder && entry.id !== Folders.OUTBOX && entry.id !== Folders.DRAFT && entry.id !== Folders.SNOOZED && entry.id !== Folders.SENT)}
 					onMove={moveSelected}
-					labelControl={labels.length > 0 ? <LabelPicker labels={labels} selectedIds={labelsOnAll} onToggle={toggleLabel} buttonLabel="Label selected" /> : undefined}
+					labelControl={labels.length > 0 && selectedEmails.length > 0 ? <Suspense><LabelPicker labels={labels} selectedIds={labelsOnAll} onToggle={toggleLabel} buttonLabel="Label selected" /></Suspense> : undefined}
 					onMakeRule={ruleSenders ? () => navigate(`/settings/rules?${new URLSearchParams({ mailbox: mailboxId, from: ruleSenders, action: ruleAction, folder: ruleFolder })}`, { state: { rulePreview: selectedEmails.slice(0, 5).map((row) => row.subject), selectionCount: selectedEmails.length } }) : undefined}
 				/>
 			)}
@@ -466,6 +478,16 @@ export default function EmailListRoute() {
 				) : (
 					<div role="list" aria-label={`${folderName} conversations`}>
 						{emails.map((email) => {
+							if (email.bulk_job_id) return <div key={email.id} data-email-id={email.id} role="listitem">
+								<Link data-row-open to={bulkPath(email.bulk_job_id)}
+									className="flex items-center gap-3 border-b border-kumo-line px-4 py-2.5 hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring">
+									<PaperPlaneTiltIcon size={16} className="shrink-0 text-kumo-subtle" aria-hidden="true" />
+									<span className="min-w-0 flex-1">
+										<span dir="auto" className="block truncate text-sm font-medium">{email.subject || "Bulk Send"}</span>
+										<span className="text-xs text-kumo-subtle">Bulk send · View recipients</span>
+									</span>
+								</Link>
+							</div>;
 							const delivery = deliveryById.get(email.id);
 							const undelivered = !isOutbox && delivery && ["bounced", "failed", "unknown"].includes(delivery.status) ? delivery : null;
 							return (
@@ -501,7 +523,7 @@ export default function EmailListRoute() {
 					</div>
 				)}
 			</div>
-			{similar && <SelectSimilarSheet email={similar} onPick={(scope) => selectSender(similar, scope)} onClose={() => setSimilar(null)} />}
+			{similar && <Suspense><SelectSimilarSheet email={similar} onPick={(scope) => selectSender(similar, scope)} onClose={() => setSimilar(null)} /></Suspense>}
 			{laterFor && (
 				<Suspense><LaterDialog
 					mailboxId={mailboxId}

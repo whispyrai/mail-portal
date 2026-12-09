@@ -41,9 +41,7 @@ function ManagedInlineImagePreview({
 			contentEditable={false}
 			data-managed-inline-image-preview="v1"
 		>
-			{node.attrs.signatureLogo && isSignatureLogoUrl(node.attrs.src) ? (
-				<img src={node.attrs.src} alt={node.attrs.alt ?? ""} width={48} height={48} draggable={false} />
-			) : previewUrl ? (
+			{previewUrl ? (
 				<img
 					src={previewUrl}
 					alt={node.attrs.alt || "Inline image"}
@@ -147,6 +145,19 @@ export const ManagedInlineImage = TiptapImage.extend<ManagedInlineImageOptions>(
 		return [];
 	},
 	addNodeView() {
-		return ReactNodeViewRenderer(ManagedInlineImagePreview);
+		const managedPreview = ReactNodeViewRenderer(ManagedInlineImagePreview);
+		return (props) => {
+			const { node } = props;
+			if (!node.attrs.signatureLogo || !isSignatureLogoUrl(node.attrs.src)) return managedPreview(props);
+
+			const dom = document.createElement("img");
+			dom.src = node.attrs.src;
+			dom.alt = node.attrs.alt ?? "";
+			dom.width = 48;
+			dom.height = 48;
+			dom.draggable = false;
+			dom.className = "my-2 inline-block max-w-full rounded-md";
+			return { dom };
+		};
 	},
 });

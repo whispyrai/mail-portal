@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Navigate, useSearchParams } from "react-router";
+import { Navigate, redirect, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { MailListPage, MoreRows } from "~/components/global/MailPage";
 import { asEmail, CrossMailboxRow } from "~/components/global/CrossMailboxRow";
 import { ErrorState } from "~/components/ui/ErrorState";
@@ -15,8 +15,16 @@ import { TrayIcon } from "@phosphor-icons/react";
 
 const tabs = [{ value: "people", label: "People" }, { value: "updates", label: "Updates" }];
 
+export function loader({ params, request }: LoaderFunctionArgs) {
+	if (params.mailboxId && !params.conversationId) {
+		return redirect(mailboxPath(params.mailboxId, params.folder) + new URL(request.url).search);
+	}
+	return null;
+}
+
 export default function AllInboxes() {
 	const [params, setParams] = useSearchParams();
+	const { mailboxId, folder, conversationId } = useParams();
 	const tab = params.get("tab") === "updates" ? "updates" : "people";
 	const { data: mailboxes } = useMailboxes();
 	const single = mailboxes?.length === 1 ? mailboxes[0] : null;
@@ -37,7 +45,7 @@ export default function AllInboxes() {
 		return email ? [{ row, email }] : [];
 	});
 	const counts = query.data?.pages[0]?.counts;
-	if (single) return <Navigate to={tab === "updates" ? `${mailboxPath(single.id)}?tab=updates` : mailboxPath(single.id)} replace />;
+	if (single) return <Navigate to={mailboxPath(mailboxId ?? single.id, folder, conversationId) + (params.size ? `?${params}` : "")} replace />;
 	return <MailListPage title="All Inboxes" tabs={tabs.map((item) => {
 		const unread = counts?.[item.value === "updates" ? "updates" : "people"].unread;
 		return { ...item, label: unread ? `${item.label} · ${unread} unread` : item.label };

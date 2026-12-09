@@ -23,11 +23,10 @@ const richTextEditor = readFileSync(
 	"utf8",
 );
 
-test("initial editor normalization does not steal focus from the To field", () => {
-	assert.match(richTextEditor, /const initialValueRef = useRef\(value\)/);
+test("external editor updates leave recipient and subject focus where the writer put it", () => {
 	assert.match(
 		richTextEditor,
-		/const shouldRestoreEditorFocus = value !== initialValueRef\.current;[\s\S]*?if \(!shouldRestoreEditorFocus\) return;[\s\S]*?editor\.commands\.focus\('start'\)/,
+		/const focused = editor\.view\.hasFocus\(\);[\s\S]*?setContent\(value, \{ emitUpdate: false \}\);[\s\S]*?if \(focused && value !== initialValueRef\.current\)/,
 	);
 });
 

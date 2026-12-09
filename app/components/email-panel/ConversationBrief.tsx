@@ -19,9 +19,9 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 }) {
 	const { data, isPending, isError, refetch } = useConversationBrief(mailboxId, conversationId, latestMessageId);
 	const [fixing, setFixing] = useState(false);
-	const slot = "mx-4 mt-3 h-44 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] md:mx-6 md:h-36";
+	const card = "mx-4 mt-3 md:mx-6";
 	if (data?.state === "not_needed") return null;
-	if (data?.state !== "ready") return <AiSurface title="Brief" className={slot}>
+	if (data?.state !== "ready") return <AiSurface title="Brief" className={isPending ? `${card} min-h-32 md:min-h-24` : card}>
 		{isPending ? <p role="status">Reading the conversation…</p> : isError
 			? <Button type="button" variant="ghost" size="sm" onClick={() => void refetch()}>Retry Brief</Button>
 			: data?.message}
@@ -45,7 +45,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 	return (
 		<AiSurface
 			title="Brief"
-			className={slot}
+			className={card}
 			action={<Button type="button" size="sm" variant="ghost" onClick={() => setFixing(true)} className="text-ai">Fix Brief</Button>}
 		>
 			<div className="grid gap-1 pb-1">

@@ -2994,4 +2994,24 @@ export const mailboxMigrations: Migration[] = [
 		},
 	},
 
+
+	{
+		name: "51_inbox_conversation_activity",
+		sql: txn(`
+			CREATE TRIGGER conversation_inbox_activity AFTER INSERT ON conversation_folders
+			WHEN NEW.folder_id = 'inbox' BEGIN
+				UPDATE conversation_folders SET latest_at = MAX(NEW.latest_at, COALESCE((
+					SELECT MAX(COALESCE(date, '')) FROM emails
+					WHERE COALESCE(thread_id, id) = NEW.conversation_id
+						AND folder_id NOT IN ('draft', 'outbox', '_cancelled_outbound', 'trash', 'spam', 'suspicious')
+				), '')) WHERE conversation_id = NEW.conversation_id AND folder_id = 'inbox';
+			END;
+			UPDATE conversation_folders AS f SET latest_at = MAX(f.latest_at, COALESCE((
+				SELECT MAX(COALESCE(e.date, '')) FROM emails e
+				WHERE COALESCE(e.thread_id, e.id) = +f.conversation_id
+					AND e.folder_id NOT IN ('draft', 'outbox', '_cancelled_outbound', 'trash', 'spam', 'suspicious')
+			), '')) WHERE f.folder_id = 'inbox';
+		`),
+	},
+
 ];

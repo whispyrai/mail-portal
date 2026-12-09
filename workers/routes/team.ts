@@ -211,7 +211,7 @@ const MAILBOX_ACTIONS: Record<string, string> = {
 };
 
 async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
-	const [{ results: deactivations }, { results: adminActions }, { results: admins }, { results: mailboxes }] = await Promise.all([
+	const [{ results: deactivations }, { results: adminActions }, { results: users }, { results: mailboxes }] = await Promise.all([
 		env.DB.prepare(
 			`SELECT audit.id, actor.email AS actorEmail, teammate.mailbox_address AS mailbox, audit.created_at AS timestamp
 			 FROM credential_recovery_audit audit
@@ -225,23 +225,24 @@ async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
 			 FROM team_activity activity JOIN users actor ON actor.id = activity.actor_id
 			 ORDER BY activity.created_at DESC, activity.id DESC LIMIT 100`,
 		).all<Omit<TeamActivity, "at"> & { timestamp: number }>(),
-		env.DB.prepare("SELECT id, email FROM users WHERE role = 'ADMIN'").all<{ id: string; email: string }>(),
+		env.DB.prepare("SELECT id, email, role FROM users").all<{ id: string; email: string; role: string }>(),
 		env.DB.prepare("SELECT id, address, owner_user_id FROM mailboxes")
 			.all<{ id: string; address: string; owner_user_id: string | null }>(),
 	]);
-	const adminEmail = new Map(admins.map(({ id, email }) => [id, email]));
+	const emailByActor = new Map(users.map(({ id, email }) => [id, email]));
+	const actors = users.filter(({ role }) => role === "ADMIN").map(({ id }) => id);
 	// An admin acting in a teammate's personal mailbox, recorded as that admin.
 	const inMailboxes = await Promise.all(mailboxes.map(async ({ id, address, owner_user_id }) => {
-		const actors = admins.map((admin) => admin.id).filter((admin) => admin !== owner_user_id);
-		const events = await getMailboxStub(env, id).listAdminMailboxActivity(actors, null, 100);
+		const events = await getMailboxStub(env, id).listAdminMailboxActivity(actors, null, 100, owner_user_id);
 		return events.flatMap((event) => {
 			let action = MAILBOX_ACTIONS[event.action];
 			if (event.action === "email_updated") {
 				if (event.starred !== null && event.starred !== undefined) action = event.starred ? "Starred mail" : "Unstarred mail";
 				else if (event.read !== null && event.read !== undefined) action = event.read ? "Marked mail read" : "Marked mail unread";
 			}
-			return action ? [{
-				id: event.id, action, actorEmail: adminEmail.get(event.actor_id)!, mailbox: address, at: event.occurred_at,
+			const actorEmail = emailByActor.get(event.actor_id);
+			return action && actorEmail ? [{
+				id: event.id, action, actorEmail, mailbox: address, at: event.occurred_at,
 				...(event.email_id ? { message: { id: event.email_id, subject: event.subject || "(No subject)" } } : {}),
 			}] : [];
 		});

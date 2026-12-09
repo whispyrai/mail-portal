@@ -508,8 +508,11 @@ async function verifyAutomationDryRunReplay(page, viewportName) {
 		assert.equal(await closeButton.isDisabled(), true);
 		assert.equal(await cancelButton.isDisabled(), true);
 		gates[1].release();
-		await editor.getByText("Recovered the completed test. No duplicate history was added.").waitFor();
-		await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Test");
+		const result = editor.getByRole("status").filter({ hasText: "Recovered the completed test. No duplicate history was added." });
+		await result.waitFor();
+		const resultHandle = await result.elementHandle();
+		await page.waitForFunction((node) => document.activeElement === node, resultHandle);
+		await resultHandle.dispose();
 		assert.equal(await editor.getByRole("alert").filter({ hasText: "couldn’t confirm" }).count(), 0);
 		assert.equal(requests.length, 2);
 		assert.deepEqual(requests.map((request) => request.status), [201, 200]);

@@ -221,3 +221,34 @@ body > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
     scroll-behavior: auto !important;
   }
 }
+
+@media (width < 48rem) {
+  body > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
+    width: calc(100% - 3.75rem);
+  }
+  [role="region"][aria-label="Notifications"] > * {
+    pointer-events: none;
+  }
+  [role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 0.5rem;
+  }
+  [role="region"][aria-label="Notifications"] [data-toast-title],
+  [role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) > p {
+    grid-column: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-block: 0;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+  [role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) > div {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  [role="region"][aria-label="Notifications"] button {
+    pointer-events: auto;
+  }
+}

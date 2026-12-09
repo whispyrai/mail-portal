@@ -18,6 +18,7 @@ export interface ListLabel {
 
 /** One row of a threaded list: the conversation's latest message in the listed folder plus conversation-wide facts. */
 export interface ConversationListRow {
+	bulk_job_id?: string | null;
 	id: string;
 	conversation_id: string;
 	subject: string | null;

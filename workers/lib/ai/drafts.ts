@@ -26,7 +26,7 @@ export type DraftRequest = z.infer<typeof draftSchema>;
 type DraftInput = {
 	request: DraftRequest; mailboxId: string; actorUserId: string; shared: boolean;
 	company: CompanyNotes; voice: VoiceCard | null; voiceSource?: "settings" | "sent"; examples: SentWriting[];
-	signature: string; thread: MailEvidence[]; model?: string; threadMailboxId?: string; senderName?: string;
+	signature: string; thread: MailEvidence[]; model?: string; threadMailboxId?: string; senderName?: string; timing?: (stage: string, ms: number) => void;
 };
 const draftOutput = z.object({
 	subject: z.string().trim().max(300).nullish(), body: z.string().trim().min(1).max(3600),
@@ -189,11 +189,7 @@ function personalNameClosing(thread: MailEvidence[], mailbox: string) {
 	return "";
 }
 
-function safeCompanyClosing(signOff: string | undefined) {
-	const lines = signOff?.trim().split(/\r?\n/) ?? [];
-	return lines.length && lines.length <= 3 && SIMPLE_CLOSING.test(lines[0]!) &&
-		lines.every((line) => line.length <= 60) ? lines.join("\n") : "";
-}
+const REPEATED_QUESTION = "the follow-up repeated a question already asked by our side";
 
 const QUESTION_TOPIC = [
 	/\bbudget\b|\bprice range\b|(?:ميزاني[ةتك]|الرينج|نطاق السعر)/iu,
@@ -273,7 +269,7 @@ function checkClaims(env: Env, identity: { mailboxId: string; actorUserId: strin
 	body: string; thread: ReturnType<typeof draftEvidence>; company: CompanyNotes; instruction: string;
 }) {
 	return runTextModel(env, { ...identity, feature: "draft_claim_check" }, {
-		model: DRAFT_MODEL, maxTokens: 500,
+		model: DRAFT_MODEL, maxTokens: 320,
 		messages: [
 			{ role: "system", content: CLAIM_CHECK_POLICY },
 			aiContextAsUntrustedData(JSON.stringify({
@@ -314,7 +310,6 @@ export async function makeDraft(env: Env, input: DraftInput) {
 	const { request, mailboxId, actorUserId, company, shared, voice } = input;
 	const signature = input.signature.trim();
 	const personalFooter = extractSentSignature(input.examples, mailboxId) || personalNameClosing(input.thread, mailboxId);
-	const companyFooter = safeCompanyClosing(company.howWeSignOff);
 	const refining = request.kind === "refine";
 	const isThread = request.kind === "reply" || request.kind === "follow-up";
 	const threadMailboxId = input.threadMailboxId ?? mailboxId;
@@ -393,7 +388,7 @@ ${prompt}`).map(({ body }) =>
 	const dialect = /Egyptian/i.test(company.tone ?? "") ? "Egyptian Arabic" : "Arabic";
 	const model = input.model ?? (refining ? SCOUT : DRAFT_MODEL);
 	const generate = (retry: string | null) => runTextModel(env, { mailboxId, actorUserId, feature: refining ? "draft_refinement" : "writing_draft" }, {
-		model, maxTokens: model === GPT_OSS ? 1200 : 550, temperature: regeneration ? 0.55 : undefined,
+		model, maxTokens: model === GPT_OSS ? 1200 : refining || !isThread ? 550 : 360, temperature: regeneration ? 0.55 : undefined,
 		messages: [
 			{ role: "system", content: DRAFT_POLICY + (retry ? `\n\nRetry reason: ${retry}. ${isThread ? "Start over on this same email, keeping the writer's greeting, rhythm and spacing. Acknowledge something specific they wrote. Keep their information on their side. A reply can be warm without confirming we will act. Do not state that we are reviewing, investigating or handling something, intend to do anything, or that a request is outside our remit. Ask only a useful new question if needed. Avoid committing to anything. Use empty sources and proof arrays for an acknowledgment or question." : "Keep the requested content and omit the unsupported details."}` : "") },
 			aiContextAsUntrustedData(JSON.stringify({
@@ -404,7 +399,7 @@ ${prompt}`).map(({ body }) =>
 					...(previousQuestions.length ? { questionsAlreadyAskedByUs: previousQuestions.slice(-5) } : {}),
 					...(requirements ? { buyerRequirementsToAcknowledge: requirements } : {}),
 					...(request.kind === "new" ? { request: request.prompt } : {}),
-					company: { ...company, howWeSignOff: undefined }, writingSettings: shared || !voice ? null : { ...voice, signOff: undefined }, sentStyleExamples: examples, observedExampleShape: styles, thread: facts,
+					company, writingSettings: shared ? null : voice, sentStyleExamples: examples, observedExampleShape: styles, thread: facts,
 				}),
 			}), { label: "EVIDENCE", maxChars: 20_000 }),
 		],
@@ -423,8 +418,8 @@ ${prompt}`).map(({ body }) =>
 			const quotes = candidate.proof.map(({ source, quote }) => ({ source, quote: normalizeProof(quote) }))
 				.filter(({ source, quote }) => quote.length >= 4 && authority.get(source)?.includes(quote));
 			const cleaned = candidate.body.replace(/^(?:(?:subject|re):[^\r\n]*(?:\r?\n|$)\s*)+/i, "").trim();
-			const identities = [input.senderName ?? "", mailboxId.split("@")[0] ?? "", ...companyFooter.split("\n").slice(1)];
-			const closed = refining ? cleaned : removeInventedFooter(cleaned, [signature, personalFooter, companyFooter], identities);
+			const identities = [input.senderName ?? "", mailboxId.split("@")[0] ?? "", ...(shared ? [company.whatWeDo.split(/\s+(?:is|helps|builds|makes)\b/i)[0] ?? ""] : [])];
+			const closed = refining ? cleaned : removeInventedFooter(cleaned, [signature, personalFooter], identities);
 			const proofs = quotes.map(({ quote }) => quote);
 			// On the second try a thread reply keeps its grounded sentences instead of falling back to a bare acknowledgment.
 			const body = retry && isThread && !refining ? closed.split("\n")
@@ -441,7 +436,7 @@ ${prompt}`).map(({ body }) =>
 			if (isThread && /^(?:hi[^\n]*[\n\s]+)?(?:i (?:can(?:not|'t)|am unable to) (?:write|draft|generate|provide (?:a|the) reply)|there (?:isn't|is not) enough (?:context|information) to (?:write|draft|reply))/i.test(body)) {
 				return invalid("the text was a drafting refusal");
 			}
-			if (repeatsQuestion(body)) return invalid("the follow-up repeated a question already asked in our last message. Refer to the previous ask without asking it again. Ask a genuinely different question, or simply invite a reply.");
+			if (repeatsQuestion(body)) return invalid(REPEATED_QUESTION);
 			if (!supportsDetails(text)) {
 				return invalid("the draft introduced an unsupported number or date");
 			}
@@ -456,7 +451,9 @@ ${prompt}`).map(({ body }) =>
 	});
 
 	const checked = async (retry: string | null) => {
+		const generationStarted = Date.now();
 		const draft = await generate(retry);
+		input.timing?.("model", Date.now() - generationStarted);
 		if (!draft.valid || refining) return draft;
 		const assertsStatus = arabic || /\b(?:we|i|our|my|available|out of stock|in stock|not available)\b|(?:عندنا|متاح|متوف|بنقدر|دلوقتي|نقدر|هن|سوف)/iu.test(draft.body);
 		const said = draft.body.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -464,7 +461,9 @@ ${prompt}`).map(({ body }) =>
 			return { valid: false as const, reason: "write the grounded reply itself, beyond a greeting or permission to check" };
 		}
 		if (!assertsStatus) return draft;
+		const checkStarted = Date.now();
 		const check = await checkClaims(env, { mailboxId, actorUserId }, { body: draft.body, thread: facts, company, instruction });
+		input.timing?.("claims", Date.now() - checkStarted);
 		if (!check.ok) return { valid: false as const, reason: check.reason };
 		const checkedLines = check.body.split("\n").map((line) => line.trim()).filter((line) => line && !SIMPLE_CLOSING.test(line));
 		if (!checkedLines.length || (checkedLines.length === 1 && GREETING_ONLY.test(checkedLines[0]!))) {
@@ -475,15 +474,17 @@ ${prompt}`).map(({ body }) =>
 		}
 		const newStatus = [...check.body.matchAll(OUR_CLAIM), ...check.body.matchAll(UNSUPPORTED_STATUS)].some(({ 0: claim }) => !draft.body.includes(claim));
 		if (newStatus) return { valid: false as const, reason: "do not introduce a new claim about our actions or policy" };
-		if (repeatsQuestion(check.body)) return { valid: false as const, reason: "do not ask the recipient the same question our side already asked" };
+		if (repeatsQuestion(check.body)) return { valid: false as const, reason: REPEATED_QUESTION };
 		if (!supportsDetails(check.body)) {
 			return { valid: false as const, reason: "the draft introduced an unsupported number or date" };
 		}
 		if (isThread && arabic && !arabicText(check.body)) return { valid: false as const, reason: "keep the email body in Arabic" };
-		return { ...draft, body: removeInventedFooter(check.body, [signature, personalFooter, companyFooter], [input.senderName ?? ""]) };
+		return { ...draft, body: removeInventedFooter(check.body, [signature, personalFooter], [input.senderName ?? ""]) };
 	};
 	const first = await checked(null);
-	const candidate = first.valid ? first : await checked(first.reason);
+	// We already have a fact-only follow-up when the model repeats our own question.
+	const candidate = first.valid || (followingUp && previousQuestions.length && first.reason === REPEATED_QUESTION)
+		? first : await checked(first.reason);
 	if (!candidate.valid && (!isThread || (followingUp && !previousQuestions.length) || (regeneration && !followingUp))) {
 		throw new UnsupportedDraft(undefined, candidate.reason);
 	}

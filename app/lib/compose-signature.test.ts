@@ -10,6 +10,7 @@ import {
 	FORWARDED_MESSAGE_MARKER,
 	MAIL_SIGNATURE_MARKER,
 	planDelayedComposeSignature,
+	localizeComposeSignature,
 	QUOTED_REPLY_ATTRIBUTE,
 	removeComposeSignatures,
 	replaceWithAiDraft,
@@ -20,7 +21,7 @@ const quotedReply =
 	'<blockquote data-mail-quoted-reply="v1">On Monday, a@example.com wrote:<br>Original</blockquote>';
 
 test("AI context contains only authored content, never signatures or forwarded mail", () => {
-	const signature = '<div data-mail-signature="v1">Hesham<br>Wiser</div>';
+	const signature = '<div data-mail-signature="v1" dir="auto" style="text-align:start">Hesham<br>Wiser</div>';
 	const forwarded =
 		'<div data-mail-forwarded-message="v1"><p>Original message</p></div>';
 	assert.equal(
@@ -41,12 +42,12 @@ test("plain-text signatures normalize newlines and escape hostile markup", () =>
 		renderComposeSignature(
 			"Hesham & Team\r\n<script>alert(\"x\")</script>\rIt\'s safe",
 		),
-		'<div data-mail-signature="v1">Hesham &amp; Team<br>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;<br>It&#39;s safe</div>',
+		'<div data-mail-signature="v1" dir="auto" style="text-align:start">Hesham &amp; Team<br>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;<br>It&#39;s safe</div>',
 	);
 });
 
 test("an AI draft replaces only the written part, keeping the sign-off and forwarded block", () => {
-	const signature = '<div data-mail-signature="v1">Hesham<br>Wiser</div>';
+	const signature = '<div data-mail-signature="v1" dir="auto" style="text-align:start">Hesham<br>Wiser</div>';
 	const forwarded = '<div data-mail-forwarded-message="v1"><p>Original</p></div>';
 	const current = `<p>Old authored text</p>${signature}${forwarded}`;
 	const draft = "<p>AI replacement</p>";
@@ -61,7 +62,7 @@ test("manual insertion preserves authored and forwarded content and refuses a du
 	const inserted = insertComposeSignatureManually(edited, "Hesham", "forward");
 	assert.deepEqual(inserted, {
 		bodyHtml:
-			'<p data-user="yes">My exact edit</p><div data-mail-signature="v1">Hesham</div>' +
+			'<p data-user="yes">My exact edit</p><div data-mail-signature="v1" dir="auto" style="text-align:start">Hesham</div>' +
 			forward,
 		inserted: true,
 		reason: "inserted",
@@ -88,7 +89,7 @@ test("delayed settings insert only into pristine content and otherwise offer a m
 		{
 			action: "insert",
 			bodyHtml:
-				'<p>Reply seed</p><div data-mail-signature="v1">Team</div>',
+				'<p>Reply seed</p><div data-mail-signature="v1" dir="auto" style="text-align:start">Team</div>',
 		},
 	);
 	const edited = "<p>User typed & kept this byte-for-byte</p>";
@@ -122,7 +123,7 @@ test("delayed settings insert only into pristine content and otherwise offer a m
 		}),
 		{ action: "none", bodyHtml: edited, reason: "disabled" },
 	);
-	const signed = '<p>Body</p><div data-mail-signature="v1">Team</div>';
+	const signed = '<p>Body</p><div data-mail-signature="v1" dir="auto" style="text-align:start">Team</div>';
 	assert.deepEqual(
 		planDelayedComposeSignature({
 			bodyHtml: signed,
@@ -158,7 +159,7 @@ test("forward signatures are inserted immediately before the stable forwarded-me
 		insertComposeSignature(`<p>My note</p>${forwarded}`, "Team", "forward"),
 		{
 			bodyHtml:
-				'<p>My note</p><div data-mail-signature="v1">Team</div>' +
+				'<p>My note</p><div data-mail-signature="v1" dir="auto" style="text-align:start">Team</div>' +
 				forwarded,
 			inserted: true,
 			reason: "inserted",
@@ -168,7 +169,7 @@ test("forward signatures are inserted immediately before the stable forwarded-me
 		'<div data-mail-forwarded-message="v1"><div data-mail-signature="v1">Sender signature</div></div>';
 	assert.equal(
 		insertComposeSignature(quotedSignature, "My signature", "forward").bodyHtml,
-		'<div data-mail-signature="v1">My signature</div>' + quotedSignature,
+		'<div data-mail-signature="v1" dir="auto" style="text-align:start">My signature</div>' + quotedSignature,
 	);
 });
 
@@ -181,7 +182,7 @@ test("new and reply modes insert once at the bottom while Draft mode is a no-op"
 	for (const mode of modes) {
 		assert.deepEqual(insertComposeSignature("<p>Hello</p>", "Team", mode), {
 			bodyHtml:
-				'<p>Hello</p><div data-mail-signature="v1">Team</div>',
+				'<p>Hello</p><div data-mail-signature="v1" dir="auto" style="text-align:start">Team</div>',
 			inserted: true,
 			reason: "inserted",
 		});
@@ -201,7 +202,7 @@ test("new and reply modes insert once at the bottom while Draft mode is a no-op"
 });
 
 test("marked signatures can be detected, extracted, and completely removed", () => {
-	const signature = '<div data-mail-signature="v1">Hesham<br>Wiser</div>';
+	const signature = '<div data-mail-signature="v1" dir="auto" style="text-align:start">Hesham<br>Wiser</div>';
 	const body = `<p>Hello</p>${signature}<p>Middle</p>${signature}`;
 	assert.equal(hasComposeSignature(body), true);
 	assert.equal(extractComposeSignature(body), signature);
@@ -255,4 +256,21 @@ test("reply signatures are inserted above the quoted original", () => {
 		insertComposeSignature(quotedSignature, "Team", "reply").bodyHtml,
 		`${signature}${quotedSignature}`,
 	);
+});
+
+test("late settings leave a writable paragraph above the marked block", () => {
+	const signOff = renderComposeSignature("Best regards,");
+	assert.deepEqual(planDelayedComposeSignature({
+		bodyHtml: "", signatureText: "Best regards,", enabled: true, mode: "reply", pristine: true,
+	}), { action: "insert", bodyHtml: `<p><br></p>${signOff}` });
+});
+
+test("Arabic localizes only the default closing, and a custom English closing stays LTR", () => {
+	const authored = "<p>شكرا جزيلا على رسالتك ونتمنى لكم يوما طيبا</p>";
+	const logo = { url: "https://mail.wiserchat.ai/wiser-apple-touch-icon.png", alt: "WiserChat logo" };
+	const defaultBody = insertComposeSignature(authored, "Best regards,\nWiserChat", "reply", logo).bodyHtml;
+	const customBody = insertComposeSignature(authored, "Best regards,\nCustom writing", "reply").bodyHtml;
+	assert.match(localizeComposeSignature(defaultBody), /dir="auto".*مع أطيب التحيات،<br>WiserChat/);
+	assert.match(customBody, /dir="auto".*Best regards,/);
+	assert.equal(localizeComposeSignature(customBody), customBody);
 });

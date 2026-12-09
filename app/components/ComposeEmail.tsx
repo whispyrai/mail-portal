@@ -188,7 +188,6 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     formTitle,
     handleSaveDraft,
     handleSend,
-    sendLater,
     isMissingAttachmentWarningOpen,
     confirmMissingAttachment,
     cancelMissingAttachment,
@@ -312,7 +311,16 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   };
   const title = formTitle;
   const focusBody = () => editor?.commands.focus("start");
-  const navigationBlocker = useBlocker(isComposing && hasUnconfirmedWork);
+  const scheduledForRef = useRef<string>(undefined);
+  const startedInline = useRef(false);
+  useEffect(() => {
+    if (wantsInline) startedInline.current = true;
+    if (!isComposing) startedInline.current = false;
+  }, [isComposing, wantsInline]);
+  const navigationBlocker = useBlocker(({ currentLocation, nextLocation }) =>
+    isComposing && (hasUnconfirmedWork || (startedInline.current &&
+      (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search))),
+  );
   const handledBlockedNavigationRef = useRef(false);
   const handledQueuedComposeRef = useRef(false);
   const composeFormRef = useRef<HTMLFormElement>(null);
@@ -335,7 +343,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     }
     if (navigationBlocker.state === "blocked" && !handledBlockedNavigationRef.current) {
       handledBlockedNavigationRef.current = true;
-      void requestClose(() => navigationBlocker.proceed());
+      void requestClose(() => navigationBlocker.proceed(), startedInline.current);
     }
   }, [navigationBlocker, requestClose]);
 
@@ -504,7 +512,9 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
           noValidate
           onSubmit={(e) => {
             if (recipientProblem({ to, cc, bcc })) document.getElementById("compose-to")?.focus();
-            handleSend(e);
+            const scheduledFor = scheduledForRef.current;
+            scheduledForRef.current = undefined;
+            handleSend(e, scheduledFor);
           }}
           onKeyDown={revealByKey}
           onPaste={handleOuterPaste}
@@ -588,6 +598,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
             {!isInline && (
               <Input
                 aria-label="Subject"
+                name="subject"
                 type="text"
                 placeholder="What’s this about?"
                 dir="auto"
@@ -635,7 +646,10 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                 label={sendButtonLabel}
                 loading={isSending}
                 disabled={sendBlocked}
-                onSendLater={sendLater}
+                onSendLater={(at) => {
+                  scheduledForRef.current = at.toISOString();
+                  composeFormRef.current?.requestSubmit();
+                }}
                 className="basis-full sm:basis-auto"
               />
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">

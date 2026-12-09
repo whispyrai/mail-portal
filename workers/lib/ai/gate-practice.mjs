@@ -166,7 +166,6 @@ function loadBrand(brand, snapshots, runDir, ai, lib, realVoices) {
 		whatWeDo: manifest.company.sells,
 		whoWeWriteTo: manifest.company.whoWeWriteTo ?? "",
 		neverSay: manifest.company.neverSay.join("\n"),
-		howWeSignOff: manifest.company.signOff,
 		facts: manifest.company.facts ?? "",
 	};
 	const active = new Set(manifest.accounts.filter((a) => a.active !== false && !a.detached).map((a) => a.email));

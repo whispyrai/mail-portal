@@ -35,7 +35,13 @@ export function useSaveDraft() {
 		mutationFn: ({ mailboxId, draft }: { mailboxId: string; draft: DraftSave }) => composeApi.saveDraft(mailboxId, draft),
 		onSuccess: (saved, { mailboxId }) => {
 			qc.setQueryData<Email>(queryKeys.emails.detail(mailboxId, saved.id), (open) => open && { ...open, ...saved });
-			if (saved.thread_id) qc.setQueryData<Email[]>(queryKeys.emails.thread(mailboxId, saved.thread_id), (thread) => thread?.map((message) => message.id === saved.id ? { ...message, ...saved } : message));
+			if (saved.thread_id) qc.setQueryData<Email[]>(queryKeys.emails.thread(mailboxId, saved.thread_id), (thread) => {
+				if (!thread) return thread;
+				if (thread.some((message) => message.id === saved.id)) {
+					return thread.map((message) => message.id === saved.id ? { ...message, ...saved } : message);
+				}
+				return [...thread, saved];
+			});
 		},
 	});
 }

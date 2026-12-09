@@ -296,29 +296,12 @@ function expectProduct(condition, finding) {
 	detail(`PRODUCT FINDING ${finding}`);
 }
 
-async function openMobileSidebar(page) {
-	const nav = page.locator("#mail-navigation");
-	for (let attempt = 1; attempt <= 5; attempt += 1) {
-		if (await nav.isVisible()) return;
-		try {
-			await page.getByRole("button", { name: "Mail menu", exact: true }).click({ timeout: 3_000 });
-			await nav.waitFor({ timeout: 3_000 });
-			return;
-		} catch (error) {
-			detail(`mobile sidebar hydration attempt ${attempt}: ${error}`);
-			await page.waitForTimeout(750);
-		}
-	}
-	throw new Error("Mobile mail menu did not open after client hydration");
-}
-
-async function openCompose(page, mobile) {
+async function openCompose(page) {
 	const compose = page.getByRole("region", { name: "New Message" });
 	for (let attempt = 1; attempt <= 5; attempt += 1) {
 		try {
 			if (await compose.isVisible()) return compose;
-			if (mobile) await openMobileSidebar(page);
-			await page.locator("#mail-navigation").getByRole("button", { name: "Compose", exact: true }).click({ timeout: 3_000 });
+			await page.getByRole("button", { name: "Compose", exact: true }).click({ timeout: 3_000 });
 			await compose.waitFor({ timeout: 3_000 });
 			return compose;
 		} catch (error) {
@@ -435,7 +418,7 @@ async function verifyCompose({ context, baseUrl, name, viewport }) {
 	const bytes = Buffer.from(`compose attachment bytes for ${name}`);
 	try {
 		await page.goto(inboxUrl(baseUrl), { waitUntil: "networkidle" });
-		const compose = await openCompose(page, name === "mobile");
+		const compose = await openCompose(page);
 		await compose.getByLabel("Choose files to attach").setInputFiles({ name: filename, mimeType: "application/pdf", buffer: bytes });
 		const retry = compose.getByRole("button", { name: `Retry ${filename}` });
 		await retry.waitFor();
@@ -544,7 +527,7 @@ async function assertLockedComposeFileTransfers(compose, uploadRequests, prefix)
 // The words "attach"/"attachment" are kept out of this draft so the missing-file prompt does not open on Send.
 async function seedPersistedCompose(page, baseUrl, name) {
 	await page.goto(inboxUrl(baseUrl), { waitUntil: "networkidle" });
-	const compose = await openCompose(page, name === "mobile");
+	const compose = await openCompose(page);
 	await compose.getByLabel("To", { exact: true }).fill("buyer@example.com");
 	await compose.getByLabel("Subject", { exact: true }).fill(`Terminal file lock ${name}`);
 	await compose.getByLabel("Message body", { exact: true }).fill("Hello from the file lock verification.");
@@ -680,7 +663,7 @@ async function verifyBulk({ context, baseUrl, name }) {
 		const reserveBody = reserveRequest.postDataJSON();
 		assert.deepEqual(reserveBody.attachmentUploadIds, [uploadId]);
 		detail(`bulk reserve request ${JSON.stringify({ url: reserveRequest.url(), attachmentUploadIds: reserveBody.attachmentUploadIds })}`);
-		await page.getByRole("status").filter({ hasText: "queued for delivery" }).waitFor();
+		await page.getByRole("status").filter({ hasText: /(?:0 sent · 1 queued|1 sent · 0 queued) · 0 failed/ }).waitFor();
 		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-success.png`), fullPage: true });
 		const geometry = await assertNoHorizontalOverflow(page);
 		assertExpectedLostConnection(browserEvents, requests[0].url);

@@ -372,6 +372,15 @@ const CONVERSATION_ROW_COLUMNS = `
 	CASE WHEN ${lastHandledSql("actor_id")} IS NULL THEN ${lastSentSql("date")} END AS imported_sent_at,
 	CASE WHEN ${lastHandledSql("actor_id")} IS NULL THEN substr(${lastSentSql("body")}, -1800) END AS imported_signature_candidate`;
 
+const BULK_SENT_ROWS = `
+  SELECT f.conversation_id, f.latest_at, f.latest_email_id,
+    CASE WHEN d.idempotency_key GLOB 'bulk:*:*'
+      THEN substr(d.idempotency_key, 6, instr(substr(d.idempotency_key, 6), ':') - 1) END AS bulk_job_id
+  FROM conversation_folders f
+  LEFT JOIN outbound_deliveries d ON d.email_id = f.latest_email_id AND d.kind = 'bulk'
+  WHERE f.folder_id = 'sent'
+`;
+
 const ALLOWED_SORT_COLUMNS = [
   "id",
   "subject",
@@ -976,15 +985,42 @@ export class MailboxDO extends DurableObject<Env> {
       }));
     }
 
+    if (visibleFolderId === Folders.SENT && !label_id) {
+      return this.#conversationRows([
+        ...this.ctx.storage.sql.exec(
+          `WITH rows AS (${BULK_SENT_ROWS}), ranked AS (
+            SELECT *, ROW_NUMBER() OVER (
+              PARTITION BY bulk_job_id ORDER BY latest_at DESC, conversation_id
+            ) AS batch_rank
+            FROM rows WHERE bulk_job_id IS NOT NULL
+          ), page AS MATERIALIZED (
+            SELECT conversation_id, latest_at, latest_email_id, bulk_job_id FROM rows WHERE bulk_job_id IS NULL
+            UNION ALL
+            SELECT conversation_id, latest_at, latest_email_id, bulk_job_id FROM ranked WHERE batch_rank = 1
+            ORDER BY latest_at DESC, conversation_id LIMIT ? OFFSET ?
+          )
+          SELECT ${CONVERSATION_ROW_COLUMNS}, page.bulk_job_id
+          FROM page JOIN emails e ON e.id = page.latest_email_id JOIN conversations c ON c.id = page.conversation_id
+          ORDER BY page.latest_at DESC, page.conversation_id`,
+          limit, offset,
+        ),
+      ]);
+    }
+
     const page_ = label_id
-      ? `SELECT COALESCE(e.thread_id, e.id) AS conversation_id,
-					MAX(COALESCE(e.date, '')) AS latest_at, e.id AS latest_email_id
-				FROM email_labels el
-				JOIN emails e ON e.id = el.email_id
-				WHERE el.label_id = ?4 AND e.folder_id = ?1
-					AND (?5 IS NULL OR e.category = ?5)
-				GROUP BY COALESCE(e.thread_id, e.id)
-				ORDER BY latest_at DESC, conversation_id ASC
+      ? `SELECT labeled.conversation_id, labeled.latest_email_id,
+					MAX(labeled.latest_at, COALESCE(inbox.latest_at, '')) AS latest_at
+				FROM (
+					SELECT COALESCE(e.thread_id, e.id) AS conversation_id,
+						MAX(COALESCE(e.date, '')) AS latest_at, e.id AS latest_email_id
+					FROM email_labels el JOIN emails e ON e.id = el.email_id
+					WHERE el.label_id = ?4 AND e.folder_id = ?1
+						AND (?5 IS NULL OR e.category = ?5)
+					GROUP BY COALESCE(e.thread_id, e.id)
+				) labeled
+				LEFT JOIN conversation_folders inbox ON ?1 = 'inbox'
+					AND inbox.conversation_id = labeled.conversation_id AND inbox.folder_id = 'inbox'
+				ORDER BY latest_at DESC, labeled.conversation_id ASC
 				LIMIT ?2 OFFSET ?3`
       : `SELECT conversation_id, latest_at, latest_email_id
 				FROM conversation_folders
@@ -994,7 +1030,7 @@ export class MailboxDO extends DurableObject<Env> {
     const rows = [
       ...this.ctx.storage.sql.exec(
         `WITH page AS MATERIALIZED (${page_})
-			SELECT ${CONVERSATION_ROW_COLUMNS}
+			SELECT ${CONVERSATION_ROW_COLUMNS}, page.latest_at
 			FROM page
 			JOIN emails e ON e.id = page.latest_email_id
 			JOIN conversations c ON c.id = page.conversation_id
@@ -1006,7 +1042,7 @@ export class MailboxDO extends DurableObject<Env> {
         category ?? null,
       ),
     ];
-    return this.#conversationRows(rows);
+    return this.#conversationRows(rows, visibleFolderId === Folders.INBOX);
   }
 
   async getInboxPage(input: {
@@ -1043,7 +1079,7 @@ export class MailboxDO extends DurableObject<Env> {
         Math.min(Math.max(input.limit, 1), 100),
         input.priority ?? 1,
       ),
-    ]);
+    ], true);
   }
 
   /**
@@ -1087,12 +1123,14 @@ export class MailboxDO extends DurableObject<Env> {
   /** Shape threaded list rows: booleans, snippet, labels and who handled the conversation last. */
   #conversationRows(
     rows: Record<string, SqlStorageValue>[],
+    inbox = false,
   ): ConversationListRow[] {
     const labelsByEmail = this.#labelsForEmailIds(
       rows.map((row) => String(row.id)),
     );
     return rows.map(({ raw_headers, follow_up_opening, follow_up_contact, ...row }: any) => ({
       ...row,
+      ...(inbox && row.latest_at ? { date: row.latest_at } : {}),
       ...(follow_up_opening !== undefined ? describeFollowUp(row.recipient ?? "", follow_up_opening, follow_up_contact) : {}),
       sender_trust: listSenderTrust(row, raw_headers),
       read: !!row.read,
@@ -1142,6 +1180,10 @@ export class MailboxDO extends DurableObject<Env> {
         visibleFolderId,
         labelId ?? null,
       );
+    }
+    if (visibleFolderId === Folders.SENT && !labelId) {
+      return count(`WITH rows AS (${BULK_SENT_ROWS})
+        SELECT COUNT(CASE WHEN bulk_job_id IS NULL THEN 1 END) + COUNT(DISTINCT bulk_job_id) AS total FROM rows`);
     }
     if (labelId) {
       return count(
@@ -1224,8 +1266,12 @@ export class MailboxDO extends DurableObject<Env> {
     return readOwnSentWriting(this.ctx.storage.sql, userId);
   }
 
+  async recordBriefCorrection(actorId: string, conversationId: string) {
+    this.#recordActivity({ kind: "user", id: actorId }, "brief_corrected", "conversation", conversationId, {});
+  }
+
   /** What these administrators did in this mailbox, newest first. */
-  async listAdminMailboxActivity(actorIds: string[], before: string | null, limit: number) {
+  async listAdminMailboxActivity(actorIds: string[], before: string | null, limit: number, ownerId: string | null = null) {
     if (!actorIds.length) return [];
     return [
       ...this.ctx.storage.sql.exec<{ id: string; actor_id: string; action: string; occurred_at: string; email_id: string | null; subject: string | null; read: number | null; starred: number | null }>(
@@ -1240,10 +1286,13 @@ export class MailboxDO extends DurableObject<Env> {
            WHEN 'outbound_delivery' THEN json_extract(a.metadata_json, '$.emailId')
            ELSE NULL
          END
-         WHERE a.actor_kind = 'user' AND a.actor_id IN (${actorIds.map(() => "?").join(", ")})
+         WHERE a.actor_kind = 'user'
+           AND (a.action = 'brief_corrected' OR (
+             a.actor_id IN (${actorIds.map(() => "?").join(", ")}) AND a.actor_id IS NOT ?
+           ))
            AND (? IS NULL OR a.occurred_at < ?)
          ORDER BY a.occurred_at DESC, a.id DESC LIMIT ?`,
-        ...actorIds, before, before, Math.min(Math.max(limit, 1), 200),
+        ...actorIds, ownerId, before, before, Math.min(Math.max(limit, 1), 200),
       ),
     ];
   }
@@ -6534,13 +6583,15 @@ export class MailboxDO extends DurableObject<Env> {
         id: string;
         name: string;
         unreadCount: number;
+        hasMail: number;
       }>(
         `SELECT f.id, f.name,
+                    EXISTS(SELECT 1 FROM emails e WHERE e.folder_id = f.id) AS hasMail,
 					(SELECT COUNT(*) FROM emails e WHERE e.folder_id = f.id AND e.read = 0) AS unreadCount
 				 FROM folders f WHERE f.id <> ?1 ORDER BY f.id`,
         InternalFolders.RETIRED_OUTBOUND,
       ),
-    ].map((row) => ({ ...row, unreadCount: Number(row.unreadCount) }));
+    ].map((row) => ({ ...row, unreadCount: Number(row.unreadCount), hasMail: Boolean(row.hasMail) }));
   }
 
   async listLabels() {
@@ -12387,47 +12438,48 @@ export class MailboxDO extends DurableObject<Env> {
   async getBulkJob(jobId: string, page = 1): Promise<BulkJobProgress | null> {
     if (!BULK_JOB_ID_PATTERN.test(jobId)) return null;
     const job = await this.ctx.storage.get<BulkJob>(`bulk:job:${jobId}`);
-    if (!job) return null;
     const prefix = `bulk:${jobId}:`;
     const statuses = new Map([...this.ctx.storage.sql.exec<{ status: string; count: number }>(
       `SELECT status, COUNT(*) AS count FROM outbound_deliveries
-       WHERE idempotency_key GLOB ? GROUP BY status`,
+       WHERE kind = 'bulk' AND idempotency_key GLOB ? GROUP BY status`,
       prefix + "*",
     )].map(({ status, count }) => [status, count]));
     const count = (status: string) => statuses.get(status) ?? 0;
-    const failed = job.failed + count("failed") + count("bounced") + count("cancelled");
+    const recorded = [...statuses.values()].reduce((sum, size) => sum + size, 0);
+    if (!job && recorded === 0) return null;
+    const failed = (job?.failed ?? 0) + count("failed") + count("bounced") + count("cancelled");
     const sent = count("sent");
     const unconfirmed = count("unknown");
-    const terminal = job.status === "cancelled" || job.status === "failed";
+    const terminal = !job || job.status === "cancelled" || job.status === "failed";
     const queued = terminal ? count("queued") + count("sending") + count("retrying") : Math.max(0, job.total - sent - failed - unconfirmed);
     const retryable = [...this.ctx.storage.sql.exec<{ id: string; email: string }>(
       `SELECT d.id, e.recipient AS email FROM outbound_deliveries d
        JOIN emails e ON e.id = d.email_id
-       WHERE d.idempotency_key GLOB ? AND d.status = 'failed'
+       WHERE d.kind = 'bulk' AND d.idempotency_key GLOB ? AND d.status = 'failed'
        ORDER BY d.id LIMIT 50`,
       prefix + "*",
     )];
     const recipients = [...this.ctx.storage.sql.exec<{ emailId: string; email: string; status: string }>(
       `SELECT d.email_id AS emailId, e.recipient AS email, d.status
        FROM outbound_deliveries d JOIN emails e ON e.id = d.email_id
-       WHERE d.idempotency_key GLOB ?
-       ORDER BY d.idempotency_key LIMIT 25 OFFSET ?`,
+       WHERE d.kind = 'bulk' AND d.idempotency_key GLOB ?
+       ORDER BY length(d.idempotency_key), d.idempotency_key LIMIT 25 OFFSET ?`,
       prefix + "*", (page - 1) * 25,
     )];
     return {
-      id: job.id,
+      id: jobId,
       recipients,
-      status: job.status === "done" && queued > 0 ? "running" : job.status,
+      status: queued > 0 && (!job || job.status === "done") ? "running" : job?.status ?? "done",
       sent, queued, unconfirmed, retryable,
-      total: job.total,
-      enqueued: job.enqueued,
+      total: job?.total ?? recorded,
+      enqueued: job?.enqueued ?? recorded,
       failed,
-      cursor: job.cursor,
-      createdAt: job.createdAt,
-      updatedAt: job.updatedAt,
-      errorCount: job.errors.length,
-      errorsTruncated: job.failed > job.errors.length,
-      errors: job.errors
+      cursor: job?.cursor ?? recorded,
+      createdAt: job?.createdAt ?? 0,
+      updatedAt: job?.updatedAt ?? 0,
+      errorCount: job?.errors.length ?? 0,
+      errorsTruncated: job ? job.failed > job.errors.length : false,
+      errors: (job?.errors ?? [])
         .slice(0, 100)
         .map((error) => ({
           email: error.email.slice(0, BULK_LIMITS.emailChars),

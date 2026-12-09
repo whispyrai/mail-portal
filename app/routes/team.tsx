@@ -212,7 +212,7 @@ function Company() {
 	const { notes } = query.data;
 	return <Section heading="Company Notes" description="Guide what AI drafts say about your company.">
 		{edit ? <AdminDialog title="Edit Company Notes"><SubmitForm label="Done" stickyActions cancel={() => setEdit(false)} saved="Company notes saved" submit={async (data) => {
-			cache.setQueryData(key, await teamSettings.saveCompany({ howWeSignOff: "", ...fieldsFrom(data, companyFields) }));
+			cache.setQueryData(key, await teamSettings.saveCompany(fieldsFrom(data, companyFields)));
 			setEdit(false);
 		}}><TextFields fields={companyFields} values={notes} /></SubmitForm></AdminDialog> :
 			<><dl className="grid gap-4">{companyFields.map(([name, label]) => notes[name] && <div key={name}><dt className="text-sm font-semibold">{label}</dt><dd dir="auto" className="mt-1 whitespace-pre-wrap break-words text-sm text-kumo-strong">{notes[name]}</dd></div>)}</dl>

@@ -11,5 +11,5 @@ export type VoiceResponse = { state: "ready"; card: VoiceCard; source: "settings
 const voicePath = (id: string) => `${mailboxPath(id)}/ai/voice`;
 export const writingApi = {
 	voice: (id: string) => apiRequest<VoiceResponse>("GET", voicePath(id)),
-	updateVoice: (id: string, card: VoiceCard) => apiRequest<VoiceResponse>("PUT", voicePath(id), { signOff: "", ...card }),
+	updateVoice: (id: string, card: VoiceCard) => apiRequest<VoiceResponse>("PUT", voicePath(id), card),
 };

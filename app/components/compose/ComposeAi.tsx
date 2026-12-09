@@ -113,7 +113,8 @@ export default function ComposeAi({
 		if (!editor || pending.current) return;
 		const controller = new AbortController();
 		pending.current = controller;
-		const beforeSubject = subject;
+		const subjectField = controls.current?.closest("form")?.elements.namedItem("subject");
+		const beforeSubject = subjectField instanceof HTMLInputElement ? subjectField.value : subject;
 		const live = () => pending.current === controller && !editor.isDestroyed;
 		setBusy(true);
 		setHeld(null);

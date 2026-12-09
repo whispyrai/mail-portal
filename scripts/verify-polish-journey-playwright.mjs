@@ -795,7 +795,9 @@ async function inlineComposerGeometry(page) {
 			activeElement: document.activeElement?.getAttribute("aria-label")
 				?? document.activeElement?.tagName ?? null,
 			editorHtml: editor?.innerHTML ?? "",
-			editorText: editor?.textContent ?? "",
+			editorText: [...(editor?.childNodes ?? [])].filter((node) =>
+				!(node instanceof Element && node.hasAttribute("data-mail-signature")),
+			).map((node) => node.textContent).join(""),
 			hostTop: hostBox.top,
 			hostWidth: hostBox.width,
 			hostScrollWidth: host.scrollWidth,
@@ -1256,7 +1258,10 @@ async function verifySendFeedback(page, baseUrl, name) {
 		lastErrorCode: "ses_rejected", lastErrorMessage: "The address does not exist.",
 	}] } }));
 	await page.route(`**/emails/${emailId}/delivery-failure`, (route) => route.fulfill({ json: {
-		failure: { reason: "The address does not exist.", action: "Check the address and send again." },
+		failure: {
+			deliveryId, emailId, status: "failed", recipients: ["journey-recipient@example.com"],
+			reason: "The address does not exist.", action: "Check the address and send again.", fix: "edit", failedAt: date,
+		},
 	} }));
 	await page.route("**/api/v1/mailboxes/*/emails?*", (route) => {
 		if (new URL(route.request().url()).searchParams.get("folder") !== "outbox") return route.fallback();
@@ -1282,8 +1287,8 @@ async function verifySendFeedback(page, baseUrl, name) {
 		await save("sending");
 
 		if (name === "mobile") await page.getByRole("button", { name: "Mail menu", exact: true }).click();
-		await page.getByRole("link", { name: "All Inboxes", exact: true }).click();
-		await page.waitForURL((url) => url.pathname === "/inbox");
+		await page.getByRole("link", { name: "Sent", exact: true }).first().click();
+		await page.waitForURL((url) => url.pathname.endsWith("/sent"));
 		await notices.getByText("Sending…", { exact: true }).waitFor();
 		await save("away-mid-send");
 		await page.goBack();
@@ -1741,16 +1746,10 @@ async function verifyKeyboard(page, baseUrl, name) {
 		if (afterJJ === afterJ) problems.push(`second j did not advance (stuck on ${afterJ})`);
 		if (afterK !== afterJ) problems.push(`k did not step back (j=${afterJ}, jj=${afterJJ}, k=${afterK})`);
 
-		// Enter belongs to whatever control has focus. The list shortcut must not
-		// cancel a focused button's own activation.
-		if (name === "mobile") await page.getByRole("button", { name: "Mail menu", exact: true }).click();
-		const buttonFocused = await page.evaluate(() => {
-			const compose = Array.from(document.querySelectorAll("button")).find(
-				(button) => button.textContent?.trim() === "Compose",
-			);
-			compose?.focus();
-			return Boolean(compose) && document.activeElement === compose;
-		});
+		// Enter belongs to the visible Compose button at both widths.
+		const compose = page.getByRole("button", { name: "Compose", exact: true });
+		await compose.focus();
+		const buttonFocused = await compose.evaluate((button) => document.activeElement === button);
 		if (!buttonFocused) {
 			problems.push("could not focus the Compose button for the Enter activation check");
 		} else {
@@ -2016,23 +2015,15 @@ async function verifyAccountMenu(page, baseUrl, name) {
 	try {
 		await openInbox(page, baseUrl);
 		if (name === "mobile") await page.getByRole("button", { name: "Mail menu", exact: true }).click();
-		await page.getByRole("button", { name: /Account menu/i }).click();
-		const settings = name === "mobile"
-			? page.getByRole("dialog", { name: "Account" }).getByRole("link", { name: "Settings", exact: true })
-			: page.getByRole("menuitem", { name: "Settings", exact: true });
-		await settings.click();
+		await page.getByRole("link", { name: "Settings", exact: true }).click();
 		await page.waitForURL((url) => url.pathname === "/settings/account");
 		const path = shot(name, item, "account");
 		await page.screenshot({ path });
 		await openInbox(page, baseUrl);
 		if (name === "mobile") await page.getByRole("button", { name: "Mail menu", exact: true }).click();
-		await page.getByRole("button", { name: "Compose options", exact: true }).click();
-		const bulk = name === "mobile"
-			? page.getByRole("dialog", { name: "Compose Options" }).getByRole("link", { name: "Bulk send", exact: true })
-			: page.getByRole("menuitem", { name: "Bulk send", exact: true });
-		await bulk.click();
+		await page.getByRole("link", { name: "Bulk Send", exact: true }).click();
 		await page.waitForURL((url) => url.pathname.endsWith("/bulk"));
-		record(item, name, "PASS", "Settings opens from Account and Bulk Send opens from Compose Options", [path]);
+		record(item, name, "PASS", "Settings and Bulk Send open from their sidebar links", [path]);
 	} catch (error) {
 		record(item, name, "FAIL", formatFailure(error), []);
 	}
@@ -2162,6 +2153,7 @@ async function main() {
 		const failed = findings.filter((f) => f.status === "FAIL");
 		progress(`SUMMARY ${findings.length} checks, ${failed.length} FAIL`);
 		for (const finding of findings) progress(`  ${finding.status} ${finding.item} @${finding.viewport}`);
+		if (failed.length > 0) process.exitCode = 1;
 	}
 }
 

@@ -9,10 +9,10 @@ test("SPA navigation and browser Back cannot unmount unconfirmed or saving work"
 	const compose = read("./ComposeEmail.tsx");
 	const form = read("../hooks/useComposeForm.ts");
 
-	assert.match(compose, /useBlocker\(isComposing && hasUnconfirmedWork\)/);
+	assert.match(compose, /useBlocker\([\s\S]*?isComposing && \(hasUnconfirmedWork/);
 	assert.match(
 		compose,
-		/navigationBlocker\.state === "blocked"[\s\S]*?requestClose\(\(\) => navigationBlocker\.proceed\(\)\)/,
+		/navigationBlocker\.state === "blocked"[\s\S]*?requestClose\(\(\) => navigationBlocker\.proceed\(\), startedInline.current\)/,
 	);
 	assert.match(compose, /navigationBlocker\.reset\(\)/);
 	assert.match(

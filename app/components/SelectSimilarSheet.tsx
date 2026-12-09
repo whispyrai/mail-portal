@@ -2,11 +2,7 @@ import { Button } from "@cloudflare/kumo";
 import { Sheet } from "~/components/ui/Sheet";
 import type { Email } from "~/types";
 
-export type SimilarScope = "address" | "domain" | "name";
-
-/** What two rows share when they are "similar" by this scope: the sender's address, their domain, or their name. */
-export const similarKey = (scope: SimilarScope) => (row: Email) =>
-	scope === "name" ? row.sender_name?.trim().toLowerCase() : scope === "domain" ? row.sender.toLowerCase().split("@").at(-1) : row.sender.toLowerCase();
+import type { SimilarScope } from "~/lib/similar-mail";
 
 /** Select similar: pick what the selection should share with this row. */
 export default function SelectSimilarSheet({ email, onPick, onClose }: { email: Email; onPick(scope: SimilarScope): void; onClose(): void }) {

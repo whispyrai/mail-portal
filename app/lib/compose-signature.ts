@@ -76,11 +76,28 @@ function escapeHtml(value: string): string {
 		.replace(/'/g, "&#39;");
 }
 
+const ENGLISH_CLOSING = "Best regards,";
+const ARABIC_CLOSING = "مع أطيب التحيات،";
+
+export function localizeComposeSignature(bodyHtml: string): string {
+	const authored = extractAiAuthoredContent(bodyHtml).replace(/<[^>]*>|&[\w#]+;/g, " ");
+	const arabic = (authored.match(/\p{Script=Arabic}/gu) ?? []).length;
+	const letters = (authored.match(/\p{L}/gu) ?? []).length;
+	const index = quotedTailIndex(bodyHtml);
+	const localized = authoredContent(bodyHtml).replace(signatureBlockPattern(), (block) =>
+		block.includes('data-mail-signature-logo="v1"')
+			? block.replace(/(<p>)(?:Best regards,|مع أطيب التحيات،)(?=<br\s*\/?\s*>)/i,
+				(_match, paragraph: string) => paragraph + (arabic > letters / 2 ? ARABIC_CLOSING : ENGLISH_CLOSING))
+			: block,
+	);
+	return index < 0 ? localized : localized + bodyHtml.slice(index);
+}
+
 export function renderComposeSignature(text: string, logo?: SignatureLogo): string {
 	const body = escapeHtml(normalizePlainText(text)).replace(/\n/g, "<br>");
-	if (!logo) return `<div ${MAIL_SIGNATURE_MARKER}>${body}</div>`;
+	if (!logo) return `<div ${MAIL_SIGNATURE_MARKER} dir="auto" style="text-align:start">${body}</div>`;
 	const image = `<img data-mail-signature-logo="v1" src="${escapeHtml(logo.url)}" alt="${escapeHtml(logo.alt)}" width="48" height="48" style="display:inline-block;width:48px;height:48px;border:0">`;
-	return `<div ${MAIL_SIGNATURE_MARKER} dir="auto" style="margin-top:16px"><p>${body}<br>${image}</p></div>`;
+	return `<div ${MAIL_SIGNATURE_MARKER} dir="auto" style="margin-top:16px;text-align:start"><p>${body}<br>${image}</p></div>`;
 }
 
 export function extractComposeSignature(bodyHtml: string): string | null {
@@ -132,7 +149,7 @@ export function insertComposeSignature(
 	return {
 		bodyHtml: tailIndex >= 0
 			? `${bodyHtml.slice(0, tailIndex)}${signature}${bodyHtml.slice(tailIndex)}`
-			: `${bodyHtml}${signature}`,
+			: `${bodyHtml || "<p><br></p>"}${signature}`,
 		inserted: true,
 		reason: "inserted",
 	};

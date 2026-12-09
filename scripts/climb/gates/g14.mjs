@@ -1,12 +1,15 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { repo, run } from "../lib/runtime.mjs";
 
 export default {
 	title: "House lint",
 	threshold: "0 violations of the house rule set (eslint.config.mjs) in app/ and the worker-rendered pages",
-	async run() {
-		const { output } = await run(join(repo, "node_modules/.bin/eslint"), ["-f", "json", "app", "workers/routes"]);
-		const files = JSON.parse(output.slice(output.indexOf("[")));
+	async run(ctx) {
+		const report = join(ctx.evidence("g14"), "eslint.json");
+		const { code, output } = await run(join(repo, "node_modules/.bin/eslint"), ["-f", "json", "-o", report, "app", "workers/routes"]);
+		if (code !== 0 && code !== 1) throw new Error(output);
+		const files = JSON.parse(readFileSync(report, "utf8"));
 		const byLaw = {};
 		const where = [];
 		for (const file of files) {

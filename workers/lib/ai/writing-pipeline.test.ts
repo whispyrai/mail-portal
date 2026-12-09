@@ -93,7 +93,6 @@ test("an unsupported number is never shown in a draft", async () => {
 test("an Arabic shared draft leaves the closing and company name out", async () => {
 	const f = fixture([reply("أهلاً يا محمود،\n\nشكرًا على رسالتك بخصوص الطلب.\n\nمع أطيب التحيات،\nWiserChat")]);
 	const result = await makeDraft(f.env, { ...draftInput, shared: true, signature: "",
-		company: { ...draftInput.company, howWeSignOff: "Best regards,\nWiserChat" },
 		thread: [{ ...thread[0]!, body: "هل تم قبول الطلب؟" }] });
 	assert.equal(result.text, "أهلاً يا محمود،\n\nشكرًا على رسالتك بخصوص الطلب.");
 });
@@ -146,7 +145,7 @@ test("sent history excludes unattributed, bulk, pending and other writers", () =
 	assert.deepEqual(result.samples.map(({ id, threadId }) => ({ id, threadId })), [{ id: "own", threadId: "thread" }]);
 });
 
-const card = { greeting: "Hey", signOff: "Cheers", length: "Short", formality: "Casual", language: "English", phrases: "quick" };
+const card = { greeting: "Hey", length: "Short", formality: "Casual", language: "English", phrases: "quick" };
 const distinctWriting = [
 	"Thanks for asking about our upcoming sales demonstration.",
 	"See the photographs from the apartment tour attached.",
@@ -160,19 +159,18 @@ const distinctWriting = [
 	"Let me know if you prefer the blue option.",
 ].map((body, i) => ({ id: String(i), threadId: String(i), subject: "Demo", recipients: "a@b", body }));
 
-test("thin voice uses company defaults and saved settings, without inference or style examples", async () => {
+test("thin voice uses saved settings, without inference or style examples", async () => {
 	const f = fixture([]);
-	const company = { ...COMPANY_NOTES.whispyr, howWeSignOff: "Use a short courteous close." };
 	const samples = distinctWriting.slice(0, 9);
 	await f.env.BUCKET.put(`ai/voices/${mailboxId}/${actorUserId}.json`,
 		JSON.stringify({ card, edited: false, atSendCount: 9 }));
-	const defaults = await learnVoice(f.env, mailboxId, actorUserId, { total: 99, samples }, company);
+	const defaults = await learnVoice(f.env, mailboxId, actorUserId, { total: 99, samples });
 	assert.deepEqual(defaults, { source: "settings", edited: false, examples: [], card: {
-		greeting: "", signOff: company.howWeSignOff, length: "", formality: "", language: "", phrases: "",
+		greeting: "", length: "", formality: "", language: "", phrases: "",
 	} });
 	await writeVoiceCard(f.env, mailboxId, actorUserId, 20, card);
 	for (const set of [samples, distinctWriting]) {
-		assert.deepEqual(await learnVoice(f.env, mailboxId, actorUserId, { total: 99, samples: set }, company),
+		assert.deepEqual(await learnVoice(f.env, mailboxId, actorUserId, { total: 99, samples: set }),
 			{ source: "settings", edited: true, examples: [], card });
 	}
 	assert.equal(f.calls(), 0);
@@ -180,8 +178,7 @@ test("thin voice uses company defaults and saved settings, without inference or 
 
 test("voice learning requires five threads and falls back on a repeated template", async () => {
 	const f = fixture([card]);
-	const company = COMPANY_NOTES.whispyr;
-	const learn = (samples: typeof distinctWriting) => learnVoice(f.env, mailboxId, actorUserId, { total: samples.length, samples }, company);
+	const learn = (samples: typeof distinctWriting) => learnVoice(f.env, mailboxId, actorUserId, { total: samples.length, samples });
 	assert.equal((await learn(distinctWriting.map((m, i) => ({ ...m, threadId: String(i % 4) })))).source, "settings");
 	assert.equal((await learn(distinctWriting.map((m, i) => ({ ...m, body: `Hello client ${i}, can we book a quick sales demonstration next week?` })))).source, "settings");
 	assert.deepEqual(await learn(distinctWriting), { source: "sent", edited: false, card, examples: distinctWriting });
@@ -296,8 +293,8 @@ test("spreadsheet markdown conversion caches validated text without conversion o
 });
 
 test("projection applies configured credit to ledger charges and reports existing Vectorize storage", async () => {
-	const f = fixture([{ greeting: "Hey", signOff: "Cheers", length: "Short", formality: "Casual", language: "English", phrases: "quick" }]);
-	await learnVoice(f.env, mailboxId, actorUserId, { total: distinctWriting.length, samples: distinctWriting }, COMPANY_NOTES.whispyr);
+	const f = fixture([{ greeting: "Hey", length: "Short", formality: "Casual", language: "English", phrases: "quick" }]);
+	await learnVoice(f.env, mailboxId, actorUserId, { total: distinctWriting.length, samples: distinctWriting });
 	await recordVectorize(f.env, "vectorize_upsert", 1, mailboxId);
 	f.env.SEMANTIC_INDEX = { describe: async () => ({ vectorCount: 4000, dimensions: 1024 }) } as typeof f.env.SEMANTIC_INDEX;
 	const before = await readAiUsage(f.env);
@@ -600,7 +597,6 @@ test("reply to an address confirmation from the addressed mailbox, without guess
 test("an Arabic follow-up does not repeat the unanswered budget question a teammate asked", async () => {
 	const f = fixture([
 		reply("أهلاً يا محمود،\n\nممكن توضح الميزانية؟"),
-		reply("أهلاً يا محمود،\n\nبنتابع رسالتنا بخصوص الشقة. إمتى يناسبك الاستلام؟"),
 	]);
 	const answer = await makeDraft(f.env, { ...draftInput, mailboxId: "contact@company.example", shared: true,
 		thread: [
@@ -610,7 +606,7 @@ test("an Arabic follow-up does not repeat the unanswered budget question a teamm
 		] });
 	assert.match(answer.text, /إمتى يناسبك الاستلام/);
 	assert.doesNotMatch(answer.text, /الميزانية/);
-	assert.equal(f.calls(), 2);
+	assert.equal(f.calls(), 1);
 });
 
 

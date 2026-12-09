@@ -133,7 +133,9 @@ type DraftScope = { id: string; actor: string; owner: string | null; shared: boo
 async function prepareDraft(
 	env: Env, scope: DraftScope, request: z.output<typeof draftSchema>, sessionVersion: number | undefined,
 	defer?: (work: Promise<unknown>) => void,
+	timing?: (stage: string, ms: number) => void,
 ) {
+	const started = Date.now();
 	const { id, actor, owner, shared, stub } = scope;
 	const threadId = "conversationId" in request ? request.conversationId : undefined;
 	const threadMailboxId = "threadMailboxId" in request ? request.threadMailboxId?.toLowerCase() ?? id : id;
@@ -147,13 +149,14 @@ async function prepareDraft(
 		env.BUCKET.get(`mailboxes/${id}.json`).then((object) => object?.json<{ signature?: unknown; fromName?: string }>()),
 	]);
 	const signature = normalizeEffectiveSignature(settings?.signature);
-	const voice = history && owner ? await learnVoice(env, id, owner, history, company, undefined, defer) : null;
+	const voice = history && owner ? await learnVoice(env, id, owner, history, undefined, defer) : null;
 	const sourced = history?.samples.map((sample) => ({ ...sample, body: mailWritingText(sample.body) }))
 		.filter(({ body }) => body.length >= 15) ?? [];
 	const extracted = owner && !signature.text ? extractSentSignature(sourced, id) : "";
 	const senderName = settings?.fromName?.trim() || thread.find((mail) => mail.sender.toLowerCase() === id)?.senderName ||
 		(!shared ? id.split("@")[0]?.replace(/[._-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()) : undefined);
-	return makeDraft(env, { request, mailboxId: id, actorUserId: actor, shared, company, senderName,
+	timing?.("context", Date.now() - started);
+	return makeDraft(env, { timing, request, mailboxId: id, actorUserId: actor, shared, company, senderName,
 		voice: voice?.card ?? null, voiceSource: !voice?.edited && sourced.length ? "sent" : voice?.source,
 		examples: voice?.examples.length ? voice.examples : !voice?.edited ? sourced : [],
 		signature: signature.enabled ? signature.text : extracted, thread, threadMailboxId });
@@ -161,6 +164,7 @@ async function prepareDraft(
 
 mailboxRoutes.post("/draft", async (c) => {
 	const request = await jsonInput(c, draftSchema);
+	const timing = new Map<string, number>();
 	const result = await aiDeadline(mailbox(c, async (scope) => {
 		if (request.kind === "follow-up" && !request.regeneration && (!request.threadMailboxId || request.threadMailboxId === scope.id)) {
 			const thread = await threadFrom(scope.stub, request.conversationId, c.env);
@@ -171,24 +175,21 @@ mailboxRoutes.post("/draft", async (c) => {
 			}
 		}
 		return prepareDraft(c.env, scope, request, c.var.session?.sessionVersion,
-			(work) => c.executionCtx.waitUntil(work.catch(() => undefined)));
+			(work) => c.executionCtx.waitUntil(work.catch(() => undefined)),
+			(stage, ms) => timing.set(stage, (timing.get(stage) ?? 0) + ms));
 	}), 15_000);
-	return c.json({ state: "ready", ...result, body: textToHtml(result.text) }, 200, { "cache-control": "no-store" });
+	return c.json({ state: "ready", ...result, body: textToHtml(result.text) }, 200, { "cache-control": "no-store",
+		"server-timing": [...timing].map(([stage, ms]) => `${stage};dur=${ms}`).join(", ") });
 });
 
 mailboxRoutes.get("/voice", async (c) => {
 	const result = await mailbox(c, async ({ id, owner, shared, stub }) => {
 		if (shared || !owner) return { state: "company", card: null };
-		const [history, company] = await Promise.all([personalHistory(c.env, stub, id, owner), readCompanyNotes(c.env)]);
-		const { card, source, edited } = await learnVoice(c.env, id, owner, history, company);
+		const history = await personalHistory(c.env, stub, id, owner);
+		const { card, source, edited } = await learnVoice(c.env, id, owner, history);
 		return { state: "ready", card, source, edited };
 	});
 	return c.json(result);
-});
-mailboxRoutes.get("/signature-suggestion", async (c) => {
-	const signature = await mailbox(c, async ({ id, owner, stub }) =>
-		owner ? extractSentSignature((await personalHistory(c.env, stub, id, owner)).samples, id) : "");
-	return c.json({ signature });
 });
 mailboxRoutes.put("/voice", async (c) => {
 	const card = await jsonInput(c, voiceSchema);
@@ -211,6 +212,7 @@ mailboxRoutes.put("/conversations/:id/brief/correction", async (c) => {
 	await mailbox(c, async (scope) => {
 		const messages = await threadFrom(scope.stub, id, c.env);
 		await writeBriefCorrection(c.env, scope.id, correction, id, messages.at(-1)?.id);
+		await scope.stub.recordBriefCorrection(scope.actor, id);
 	});
 	return c.json({ state: "ready", brief: correctedBrief(correction) });
 });

@@ -23,6 +23,7 @@ export interface Mailbox {
 }
 
 export interface Email {
+	bulk_job_id?: string | null;
 	sender_trust?: ConversationListRow["sender_trust"];
 	id: string;
 	/** Stable grouping key returned by threaded folder lists. */
@@ -133,6 +134,7 @@ export type AttachmentRef =
 	  };
 
 export interface Folder {
+	hasMail?: boolean;
 	id: string;
 	name: string;
 	unreadCount: number;

@@ -64,3 +64,18 @@ test("search finds words in subject, people, body and attachment names, and forg
 	db.prepare("DELETE FROM emails WHERE id = 's1'").run();
 	assert.deepEqual(hits("eid"), []);
 });
+
+test("an accepted reply moves the Inbox row without changing its inbound representative, a draft does not", () => {
+	const db = mailbox();
+	insert(db, { id: "in", thread_id: "one", folder_id: "inbox", date: "2026-01-01", read: 0 });
+	insert(db, { id: "other", thread_id: "two", folder_id: "inbox", date: "2026-01-02", read: 1 });
+	insert(db, { id: "draft", thread_id: "one", folder_id: "draft", date: "2026-01-04", read: 1 });
+	assert.equal(summary(db, "inbox")[0]?.conversation_id, "two");
+	insert(db, { id: "sent", thread_id: "one", folder_id: "sent", date: "2026-01-03", read: 1 });
+	assert.deepEqual({ ...summary(db, "inbox")[0] }, {
+		conversation_id: "one", latest_email_id: "in", message_count: 1, unread_count: 1, category: "people",
+	});
+	assert.equal(db.prepare("SELECT latest_at FROM conversation_folders WHERE folder_id = 'inbox' AND conversation_id = 'one'").get()?.latest_at, "2026-01-03");
+	db.prepare("DELETE FROM emails WHERE id = 'sent'").run();
+	assert.equal(summary(db, "inbox")[0]?.conversation_id, "two");
+});

@@ -106,7 +106,7 @@ function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: At
 	template.innerHTML = DOMPurify.sanitize(source, {
 		USE_PROFILES: { html: true },
 		ADD_ATTR: ["target"],
-		FORBID_ATTR: ["data-mail-cid", "data-attachment-id"],
+		FORBID_ATTR: ["data-mail-cid", "data-attachment-id", "data-remote-image-drawn", "data-remote-image-blocked"],
 		FORCE_BODY: true,
 	});
 	const content = template.content;
@@ -209,7 +209,7 @@ body {
 }
 a { color: #2563eb; }
 img { max-width: 100%; height: auto; }
-img:not([src]):not([srcset]) { display: none !important; }
+img:not([src]):not([srcset]):not([data-remote-image-drawn]) { display: none !important; }
 img[data-attachment-id] { cursor: zoom-in; }
 .mail-image-missing {
 	display: inline-block;
@@ -274,6 +274,11 @@ function markMissing(image: HTMLImageElement): boolean {
 	note.textContent = MISSING_IMAGE;
 	image.replaceWith(note);
 	return true;
+}
+
+function revealPictureSource(image: HTMLImageElement) {
+	if (image.parentElement?.tagName !== "PICTURE" || image.hasAttribute("src") || image.hasAttribute("srcset")) return;
+	image.toggleAttribute("data-remote-image-drawn", image.complete && image.naturalWidth > 0);
 }
 
 /**
@@ -377,12 +382,17 @@ export default function EmailIframe({
 
 			setMissingImages(0);
 			if (imagesAllowed) {
+				doc.addEventListener("load", (event) => {
+					const target = event.target as Element;
+					if (target.tagName === "IMG") revealPictureSource(target as HTMLImageElement);
+				}, { capture: true, signal });
 				doc.addEventListener("error", (event) => {
 					const target = event.target as Element;
 					if (target.tagName === "IMG" && markMissing(target as HTMLImageElement)) setMissingImages((count) => count + 1);
 				}, { capture: true, signal });
 				for (const image of doc.images) {
 					if (image.hasAttribute("data-mail-cid")) continue;
+					revealPictureSource(image);
 					if (image.complete && image.naturalWidth === 0 && image.getAttribute("src") && markMissing(image)) setMissingImages((count) => count + 1);
 				}
 				const cidImages = [...doc.querySelectorAll<HTMLImageElement>("img[data-mail-cid]")];

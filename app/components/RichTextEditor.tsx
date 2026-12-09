@@ -24,6 +24,7 @@ import { Color } from "@tiptap/extension-color";
 import Highlight from "@tiptap/extension-highlight";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
+import { TextSelection } from "@tiptap/pm/state";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -33,6 +34,7 @@ import {
 	type InlineImageInsertion,
 } from "~/lib/compose-inline-images";
 import { InlineImagePreviewRegistry } from "~/lib/inline-image-preview-registry";
+import { MAIL_SIGNATURE_ATTRIBUTE } from "~/lib/compose-signature";
 import { MailMarkedBlock } from "./MailMarkedBlock";
 import { ManagedInlineImage } from "./ManagedInlineImage";
 
@@ -137,6 +139,19 @@ export default function RichTextEditor({
 		],
 		content: value,
 		editorProps: {
+			handleDOMEvents: {
+				mousedown: (view, event) => {
+					const first = view.state.doc.firstChild;
+					if (event.button !== 0 || first?.type.name !== "paragraph" ||
+						first.content.content.some((node) => node.type.name !== "hardBreak") ||
+						!view.dom.querySelector(`[${MAIL_SIGNATURE_ATTRIBUTE}]`)) return false;
+					// Blank space belongs to the empty writing line, not the footer.
+					event.preventDefault();
+					view.dispatch(view.state.tr.setSelection(TextSelection.atStart(view.state.doc)));
+					view.focus();
+					return true;
+				},
+			},
 			handlePaste: (view, event) => {
 				return consumeEditorFiles(event, view.state.selection.from);
 			},
@@ -171,18 +186,13 @@ export default function RichTextEditor({
 
 	useEffect(() => {
 		if (!editor || editor.isDestroyed) return;
-		const shouldRestoreEditorFocus = value !== initialValueRef.current;
 		if (value !== emittedRef.current && value !== editor.getHTML()) {
+			const focused = editor.view.hasFocus();
 			emittedRef.current = value;
 			editor.commands.setContent(value, { emitUpdate: false });
-			if (!shouldRestoreEditorFocus) return;
-			// External updates, such as AI drafting, should return focus above quoted text.
-			const rafId = requestAnimationFrame(() => {
-				if (!editor.isDestroyed) {
-					editor.commands.focus('start');
-				}
-			});
-			return () => cancelAnimationFrame(rafId);
+			if (focused && value !== initialValueRef.current) {
+				editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atStart(editor.state.doc)));
+			}
 		}
 	}, [value, editor]);
 
