@@ -265,6 +265,7 @@ app.get("/api/v1/mailboxes", async (c: AppContext) => {
 			email: mailbox.address,
 			name: mailbox.address,
 			type: mailbox.type,
+			mine: mailbox.mine === 1,
 		})),
 	);
 });

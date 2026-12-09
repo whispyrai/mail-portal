@@ -152,12 +152,14 @@ export function readAutomationPlanningContext(
 	};
 }
 
+/** The messages a rule test checks: the ones a person selected, or else the most recent incoming mail. */
 export function readAutomationDryRunContexts(
 	sql: AutomationRulesSql,
 	now: number,
+	selected?: readonly string[],
 ): AutomationPlanningContext[] {
 	const cutoff = new Date(now - 30 * 24 * 60 * 60_000).toISOString();
-	const ids = [...sql.exec<{ id: string }>(
+	const ids = selected ?? [...sql.exec<{ id: string }>(
 		`SELECT id FROM emails
 		 WHERE recipient_memory_origin = 'live_inbound'
 		   AND folder_id <> ? AND date >= ? AND date <= ?

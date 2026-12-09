@@ -20,7 +20,7 @@ import { Moment } from "~/components/ui/Moment";
 import { Initials, PersonChip } from "~/components/ui/PersonChip";
 import { SnippetLine } from "~/components/SnippetLine";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
-import { formatSenderLabel, recipientOf } from "~/lib/mail-participants";
+import { companyOf, formatSenderLabel, recipientOf } from "~/lib/mail-participants";
 import { formatListDate, getSnippetText } from "~/lib/utils";
 import { formatRelative } from "~/lib/zoned-time";
 import { triageTarget, useRestoreEmail, useSetConversationRead, useTriage, useUpdateEmail } from "~/queries/emails";
@@ -30,7 +30,12 @@ import type { AiLabel } from "../../shared/conversation";
 
 const LaterDialog = lazy(() => import("~/components/LaterDialog"));
 
-const AI_LABEL: Record<AiLabel, string> = { needs_reply: "Needs Reply", waiting: "Waiting", fyi: "FYI" };
+/** Each triage label in its own colour, so a list can be scanned by colour: the reading header uses the same. */
+export const AI_LABEL: Record<AiLabel, [name: string, colour: string]> = {
+	needs_reply: ["Needs Reply", "bg-kumo-warning-tint text-kumo-warning"],
+	waiting: ["Waiting", "bg-kumo-brand/10 text-kumo-brand"],
+	fyi: ["FYI", "bg-kumo-fill text-kumo-strong"],
+};
 const SWIPE_COMMIT = 0.3;
 /** Short text in a row aligns with the column whatever its own direction; long text still truncates at its own end. */
 const OWN_DIRECTION = "[text-align:match-parent]";
@@ -49,7 +54,7 @@ function rowActions(folderId: string) {
 		star: folderId !== Folders.OUTBOX,
 		trash: plain && folderId !== Folders.TRASH,
 		restore: folderId === Folders.TRASH,
-		phishing: plain && ![Folders.SENT, Folders.TRASH, Folders.SPAM].includes(folderId as never),
+		phishing: plain && ![Folders.SENT, Folders.TRASH, Folders.SPAM, Folders.SUSPICIOUS].includes(folderId as never),
 	};
 }
 
@@ -78,6 +83,8 @@ type RowProps = {
 	trailing?: ReactNode;
 	/** One quiet line under the snippet (why a search hit matched, when Later brings it back). */
 	note?: ReactNode;
+	/** Which mailbox (and folder) a row in a list across mailboxes lives in, quiet at the end of the sender line. */
+	where?: ReactNode;
 	action?: ReactNode;
 	correspondent?: { address: string; name: string };
 	/** Called once the row leaves this list through its own action (archive, later, delete). */
@@ -98,6 +105,7 @@ export default function EmailRow({
 	menuExtra,
 	trailing,
 	note,
+	where,
 	action,
 	correspondent,
 	onLeave,
@@ -118,6 +126,7 @@ export default function EmailRow({
 	const senderAddress = sentTo?.address ?? email.sender;
 	const primaryName = sentTo?.name ?? formatSenderLabel({ sender: email.sender, sender_name: email.sender_name }).text;
 	const participants = sender.text.split(", ");
+	const company = sentTo ? null : companyOf(email.sender, sender.text, mailboxId);
 	const nameParts = participants.length > 1 ? participants.map((name, index) => <Fragment key={index}>
 		{index > 0 && ", "}<bdi dir="auto">{name}</bdi>
 	</Fragment>) : undefined;
@@ -172,14 +181,14 @@ export default function EmailRow({
 				if (swipe.swiped() || !event.currentTarget.contains(target) || target.closest(OWN_CLICK) || !window.getSelection()?.isCollapsed) return;
 				onOpen();
 			}}
-			className={`group relative isolate cursor-pointer overflow-hidden border-b border-kumo-line ${current ? "bg-kumo-tint" : checked ? "bg-kumo-brand/10" : "bg-kumo-base hover:bg-kumo-tint/60"}`}
+			className={`group @container relative isolate cursor-pointer overflow-hidden border-b border-kumo-line ${current ? "bg-kumo-tint" : checked ? "bg-kumo-brand/10" : "bg-kumo-base hover:bg-kumo-tint/60"}`}
 		>
 			{swipe.offset !== 0 && <SwipeReveal offset={swipe.offset} />}
 			<div
 				{...swipe.handlers}
 				onMouseDown={(event) => event.shiftKey && event.preventDefault()}
 				style={swipe.offset ? { transform: `translateX(${swipe.offset}px)` } : undefined}
-				className={`relative flex min-w-0 items-center gap-2.5 bg-inherit py-2 ps-2 pe-1 sm:ps-3 ${keyboardTarget ? "ring-2 ring-inset ring-kumo-ring" : ""} ${swipe.offset ? "" : "transition-transform"}`}
+				className={`relative flex min-w-0 items-center gap-2.5 bg-inherit py-2 ps-2 pe-1 @xl:ps-3 ${keyboardTarget ? "ring-2 ring-inset ring-kumo-ring" : ""} ${swipe.offset ? "" : "transition-transform"}`}
 			>
 				{onCheck && (
 					<Checkbox
@@ -202,14 +211,20 @@ export default function EmailRow({
 							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-success/10 px-1.5 py-px text-2xs font-medium text-kumo-success"><ShieldCheckIcon size={12} />Verified</span>
 						)}
 						{email.sender_trust !== "suspected_phishing" && email.ai_label && (
-							<span className="shrink-0 rounded-sm bg-ai/10 px-1.5 py-px text-2xs font-semibold text-ai">{AI_LABEL[email.ai_label]}</span>
+							<span className={`shrink-0 rounded-sm px-1.5 py-px text-2xs font-semibold ${AI_LABEL[email.ai_label][1]}`}>{AI_LABEL[email.ai_label][0]}</span>
 						)}
 						{sentTo && !correspondent && <span className="shrink-0 text-sm text-kumo-subtle">To</span>}
 						{senderAddress && folderId !== Folders.OUTBOX
 							? <PersonChip passive name={primaryName} displayName={nameParts} address={senderAddress} mailboxId={mailboxId} withInitials={false} className={`text-sm ${unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} />
 							: <span dir="auto" className="truncate text-sm text-kumo-strong">{highlight(sender.text)}</span>}
 						{count > 1 && <span aria-label={`${count} messages`} className="shrink-0 text-xs text-kumo-subtle">{count}</span>}
-						{handled && <span className="hidden min-w-0 shrink-[2] truncate text-xs text-kumo-subtle sm:inline">· {handled}</span>}
+						{/* Company and who handled it get only the room the name leaves, and each shows whole or not at all: one
+						    that doesn't fit wraps onto a hidden second line (the empty, full-height first item holds line one). */}
+						<span className="flex h-5 min-w-0 flex-[1_1_0] flex-wrap items-center gap-x-1.5 overflow-hidden whitespace-nowrap text-sm before:-me-1.5 before:h-full before:w-0 before:content-['']">
+							{company && <span dir="auto" className="text-kumo-subtle">· {company}</span>}
+							{handled && <span className="hidden text-xs text-kumo-subtle @xl:inline">· {handled}</span>}
+						</span>
+						{where && <span className="flex min-w-0 shrink-0 items-baseline gap-1 ps-2 text-xs text-kumo-subtle @xl:shrink">{where}</span>}
 					</span>
 				<button
 					type="button"
@@ -217,25 +232,25 @@ export default function EmailRow({
 					className="flex min-w-0 w-full flex-col gap-0.5 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 				>
 					<span className="flex w-full min-w-0 items-baseline gap-1.5 text-sm">
-						<span dir="auto" className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "sm:max-w-[60%]" : ""}`}>
+						<span dir="auto" className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "@xl:max-w-[60%]" : ""}`}>
 							{email.subject ? highlight(email.subject) : "No subject"}
 						</span>
-						{snippet && <SnippetLine text={snippet} highlight={highlight} className="hidden flex-1 text-kumo-subtle sm:flex" />}
+						{snippet && <SnippetLine text={snippet} highlight={highlight} className="hidden flex-1 text-kumo-subtle @xl:flex" />}
 					</span>
-					{snippet && <SnippetLine text={snippet} highlight={highlight} className="flex text-xs text-kumo-subtle sm:hidden" />}
-					{handled && <span dir="auto" className="truncate text-xs text-kumo-subtle sm:hidden">{handled}</span>}
+					{snippet && <SnippetLine text={snippet} highlight={highlight} className="flex text-xs text-kumo-subtle @xl:hidden" />}
+					{handled && <span dir="auto" className="truncate text-xs text-kumo-subtle @xl:hidden">{handled}</span>}
 					{note}
 				</button>
 				</div>
 				{action}
-				<div className={`relative flex shrink-0 flex-col items-end justify-center ${hoverActions.length ? "lg:min-w-30" : ""}`}>
-					<span className={`flex items-center gap-1.5 text-xs text-kumo-subtle ${hoverActions.length ? "lg:pointer-fine:group-hover:invisible" : ""}`}>
+				<div className={`relative flex shrink-0 flex-col items-end justify-center ${hoverActions.length ? "@2xl:min-w-30" : ""}`}>
+					<span className={`flex items-center gap-1.5 text-xs text-kumo-subtle ${hoverActions.length ? "@2xl:pointer-fine:group-hover:invisible" : ""}`}>
 						{email.has_attachments && <PaperclipIcon size={14} role="img" aria-label="Has attachments" />}
 						{email.starred && <StarIcon size={14} weight="fill" className="text-kumo-warning" aria-label="Starred" />}
 						{trailing ?? <Moment passive date={new Date(email.date)} short={formatListDate(email.date)} className={unread ? "font-semibold text-kumo-default" : ""} />}
 					</span>
 					{hoverActions.length > 0 && (
-						<div className="absolute end-0 hidden items-center gap-0.5 lg:pointer-fine:group-hover:flex">
+						<div className="absolute end-0 hidden items-center gap-0.5 @2xl:pointer-fine:group-hover:flex">
 							{hoverActions.map((action) => (
 								<Tooltip key={action.key} content={action.hint ? `${action.label} (${action.hint})` : action.label} asChild>
 									<Button variant="ghost" shape="square" size="sm" tabIndex={-1} icon={action.icon} aria-label={action.label} onClick={action.run} />

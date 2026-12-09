@@ -1,7 +1,6 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { Folders } from "../../../shared/folders.ts";
-import { prepareFollowUpText } from "./follow-up.ts";
 import { listSenderTrust } from "./mail-signals.ts";
 import type { Env } from "../../types.ts";
 import type { SessionClaims } from "../auth.ts";
@@ -13,12 +12,12 @@ import { normalizeEffectiveSignature } from "../mailbox-signature-settings.ts";
 import { searchWithAi } from "../semantic-unified-search.ts";
 import { SearchQueryError } from "../../../shared/mail-search.ts";
 import { threadEvidence, writingBody, type MailEvidenceRow } from "./thread.ts";
-import { conversationBrief, correctedBrief, translateMessage } from "./conversation.ts";
+import { conversationBrief, translateMessage } from "./conversation.ts";
 import { draftSchema, makeDraft, UnsupportedDraft } from "./drafts.ts";
 import { readAiUsage } from "./projection.ts";
 import { AiPaused, AiTimedOut, aiDeadline } from "./usage.ts";
 import {
-	companySchema, extractSentSignature, learnVoice, mailWritingText, readCompanyNotes, voiceSchema, writeBriefCorrection, writeCompanyNotes,
+	briefEditsSchema, companySchema, extractSentSignature, learnVoice, mailWritingText, readBriefCorrection, readCompanyNotes, voiceSchema, writeBriefCorrection, writeCompanyNotes,
 	writeVoiceCard, type SentWritingHistory,
 } from "./writing.ts";
 
@@ -29,7 +28,7 @@ export const mailAiRoutes = new Hono<AiRouteContext>();
 const BOX = "/api/v1/mailboxes/:mailboxId/ai";
 const TEAM = "/api/v1/admin/ai";
 class AiRequestError extends Error {
-	readonly status: 400 | 401 | 403 | 404 | 413;
+	readonly status: 400 | 401 | 403 | 404 | 409 | 413;
 	constructor(status: AiRequestError["status"], message: string) {
 		super(message);
 		this.status = status;
@@ -134,6 +133,7 @@ async function prepareDraft(
 	env: Env, scope: DraftScope, request: z.output<typeof draftSchema>, sessionVersion: number | undefined,
 	defer?: (work: Promise<unknown>) => void,
 	timing?: (stage: string, ms: number) => void,
+	signal?: AbortSignal,
 ) {
 	const started = Date.now();
 	const { id, actor, owner, shared, stub } = scope;
@@ -156,7 +156,7 @@ async function prepareDraft(
 	const senderName = settings?.fromName?.trim() || thread.find((mail) => mail.sender.toLowerCase() === id)?.senderName ||
 		(!shared ? id.split("@")[0]?.replace(/[._-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()) : undefined);
 	timing?.("context", Date.now() - started);
-	return makeDraft(env, { timing, request, mailboxId: id, actorUserId: actor, shared, company, senderName,
+	return makeDraft(env, { timing, defer, signal, request, mailboxId: id, actorUserId: actor, shared, company, senderName,
 		voice: voice?.card ?? null, voiceSource: !voice?.edited && sourced.length ? "sent" : voice?.source,
 		examples: voice?.examples.length ? voice.examples : !voice?.edited ? sourced : [],
 		signature: signature.enabled ? signature.text : extracted, thread, threadMailboxId });
@@ -165,19 +165,10 @@ async function prepareDraft(
 mailboxRoutes.post("/draft", async (c) => {
 	const request = await jsonInput(c, draftSchema);
 	const timing = new Map<string, number>();
-	const result = await aiDeadline(mailbox(c, async (scope) => {
-		if (request.kind === "follow-up" && !request.regeneration && (!request.threadMailboxId || request.threadMailboxId === scope.id)) {
-			const thread = await threadFrom(scope.stub, request.conversationId, c.env);
-			const sent = [...thread].reverse().find((mail) => mail.folderId === Folders.SENT && mail.recipient);
-			if (sent) {
-				const correspondent = [...thread].reverse().find((mail) => mail.folderId !== Folders.SENT)?.senderName;
-				return { text: prepareFollowUpText(sent, correspondent?.split(/\s+/)[0]), notes: [], subject: undefined };
-			}
-		}
-		return prepareDraft(c.env, scope, request, c.var.session?.sessionVersion,
-			(work) => c.executionCtx.waitUntil(work.catch(() => undefined)),
-			(stage, ms) => timing.set(stage, (timing.get(stage) ?? 0) + ms));
-	}), 15_000);
+	const result = await aiDeadline(mailbox(c, (scope) => prepareDraft(c.env, scope, request, c.var.session?.sessionVersion,
+		(work) => c.executionCtx.waitUntil(work.catch(() => undefined)),
+		(stage, ms) => timing.set(stage, (timing.get(stage) ?? 0) + ms),
+		c.req.raw.signal)), 12_500);
 	return c.json({ state: "ready", ...result, body: textToHtml(result.text) }, 200, { "cache-control": "no-store",
 		"server-timing": [...timing].map(([stage, ms]) => `${stage};dur=${ms}`).join(", ") });
 });
@@ -203,18 +194,28 @@ mailboxRoutes.put("/voice", async (c) => {
 });
 mailboxRoutes.get("/conversations/:id/brief", async (c) => {
 	const id = c.req.param("id");
-	const brief = await mailbox(c, async (scope) => conversationBrief(c.env, scope.id, id, await threadFrom(scope.stub, id, c.env)));
+	const brief = await mailbox(c, async (scope) => conversationBrief(c.env, scope.id, id, await threadFrom(scope.stub, id, c.env),
+		(work) => c.executionCtx.waitUntil(work.catch(() => undefined))));
 	return c.json(brief ? { state: "ready", brief } : { state: "not_needed" });
 });
 mailboxRoutes.put("/conversations/:id/brief/correction", async (c) => {
 	const id = c.req.param("id");
-	const { correction } = await jsonInput(c, z.object({ correction: z.string().trim().min(1).max(900) }));
-	await mailbox(c, async (scope) => {
+	const { edits, latest } = await jsonInput(c, z.object({ edits: briefEditsSchema.nullable(), latest: z.string().min(1) }));
+	const brief = await mailbox(c, async (scope) => {
 		const messages = await threadFrom(scope.stub, id, c.env);
-		await writeBriefCorrection(c.env, scope.id, correction, id, messages.at(-1)?.id);
+		const through = messages.at(-1)?.id;
+		if (through !== latest) throw new AiRequestError(409, "New mail arrived. Reopen Fix Brief to edit the latest version.");
+		const stored = await readBriefCorrection(c.env, scope.id, id);
+		const current = stored && (!stored.through || stored.through === latest) ? stored : null;
+		await writeBriefCorrection(c.env, scope.id, id, {
+			through: latest,
+			edits: edits ? { ...current?.edits, ...edits } : current?.previous ?? null,
+			...(edits ? { previous: current?.edits ?? null } : {}),
+		});
 		await scope.stub.recordBriefCorrection(scope.actor, id);
+		return conversationBrief(c.env, scope.id, id, messages, (work) => c.executionCtx.waitUntil(work.catch(() => undefined)));
 	});
-	return c.json({ state: "ready", brief: correctedBrief(correction) });
+	return c.json(brief ? { state: "ready", brief } : { state: "not_needed" });
 });
 mailboxRoutes.post("/messages/:id/translate", async (c) => {
 	const id = c.req.param("id");
@@ -232,7 +233,9 @@ mailboxRoutes.get("/messages/:id/trust", async (c) => {
 		const m = await stub.getEmail(c.req.param("id"));
 		if (!m) throw new AiRequestError(404, "Message was not found");
 		if (m.folder_id === Folders.SENT || m.folder_id === Folders.DRAFT) return null;
-		return m.folder_id === Folders.SPAM ? "reported" : listSenderTrust(m, m.raw_headers);
+		// A person's report lives in Suspicious with what the app caught itself (older reports in Spam still read as reported).
+		const detected = listSenderTrust(m, m.raw_headers);
+		return detected === "suspected_phishing" ? detected : m.folder_id === Folders.SUSPICIOUS || m.folder_id === Folders.SPAM ? "reported" : detected;
 	});
 	return c.json({ trust });
 });
@@ -243,10 +246,10 @@ mailboxRoutes.post("/messages/:id/report-phishing", async (c) => {
 		if (!message || !message.folder_id || message.folder_id === Folders.SENT || message.folder_id === Folders.DRAFT) {
 			throw new AiRequestError(404, "Message was not found");
 		}
-		if (message.folder_id !== Folders.SPAM && await stub.moveEmail(id, Folders.SPAM, { kind: "user", id: actor }) !== true) {
+		if (message.folder_id !== Folders.SUSPICIOUS && await stub.moveEmail(id, Folders.SUSPICIOUS, { kind: "user", id: actor }) !== true) {
 			throw new AiRequestError(400, "Move the message out of Later before reporting it");
 		}
-		return message.folder_id === Folders.SPAM ? null : message.folder_id;
+		return message.folder_id === Folders.SUSPICIOUS ? null : message.folder_id;
 	});
 	return c.json({ state: "reported", previousFolderId });
 });

@@ -111,42 +111,69 @@ iframe[aria-label="Email content"] {
   box-shadow: 0 0 0 0.625rem #ffffff;
 }
 
-/* Kumo leaves dialog portals unlayered. Give the whole portal a stacking
-   context so its backdrop and surface stay above sticky app chrome. */
-body > [data-base-ui-portal]:has(> [role="dialog"]) {
-  position: relative;
+/* Toasts have one place on every screen: a strip of their own at the bottom centre. While a toast shows, ToastRoom
+   sets --toast-room to the strip's height and the app, every dialog and every sheet end above it, so a toast never
+   covers a control, a name or a heading at any width. One toast shows at a time, the newest, and its words wrap
+   rather than being cut. */
+[data-mail-shell] {
+  height: calc(100dvh - var(--toast-room, 0px));
+  /* Fixed parts of the app (the phone menu, compose) end with the shell, above the strip. */
+  contain: layout;
+  transition: height 0.15s ease-out;
+}
+
+/* Kumo leaves dialog portals unlayered. Give the whole portal a stacking context above sticky app chrome, ending
+   above the toast strip so a dialog's own controls stay clear of a toast too. */
+body > [data-base-ui-portal]:has(> [role="dialog"]),
+body > [data-base-ui-portal]:has(> [role="alertdialog"]) {
+  position: fixed;
+  inset: 0 0 var(--toast-room, 0px);
+  contain: layout;
   z-index: 60;
 }
 
-/* Toast outcomes must remain visible while a dialog stays open. */
+/* Toast outcomes stay visible while a dialog is open. */
 body > [data-base-ui-portal]:has(> [role="region"][aria-label="Notifications"]) {
   position: relative;
   z-index: 70;
 }
 
-/* Toasts have one place on every screen: the top of the window, over the app bar's free end, where no control the
-   next step needs ever sits (Reply, Forward, Compose, a row's action, a dialog's footer). They stack downward, and a
-   toast is one compact line (its words, then its action) so it stays inside the bar. */
 body > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
-  inset-block: 0.25rem auto;
-  inset-inline: auto 0.5rem;
-  width: min(23rem, calc(100% - 1rem));
+  inset-block: auto calc(0.5rem + env(safe-area-inset-bottom));
+  inset-inline: 0;
+  margin-inline: auto;
+  width: min(28rem, calc(100% - 1rem));
 }
 
-[role="region"][aria-label="Notifications"] > * {
-  inset-block: 0 auto;
-  transform-origin: top;
-  padding: 0.25rem 2.25rem 0.25rem 0.875rem;
-  transform: translateX(var(--toast-swipe-movement-x)) translateY(calc(var(--toast-swipe-movement-y) + (var(--toast-index) * var(--peek)) + (var(--shrink) * var(--height)))) scale(var(--scale));
-}
-
+[role="region"][aria-label="Notifications"] > *,
 [role="region"][aria-label="Notifications"] > [data-expanded] {
-  transform: translateX(var(--toast-swipe-movement-x)) translateY(calc(var(--toast-offset-y) + (var(--toast-index) * var(--gap)) + var(--toast-swipe-movement-y)));
+  inset-block: auto 0;
+  height: auto;
+  transform-origin: bottom;
+  padding: 0.25rem 2.25rem 0.25rem 0.875rem;
+  transform: translateX(var(--toast-swipe-movement-x)) translateY(var(--toast-swipe-movement-y));
+}
+
+/* An older toast steps aside for the newest; nothing stacks above the strip. */
+[role="region"][aria-label="Notifications"] > * + * {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* With a mouse, only a toast's buttons take the pointer. A toast rises where the pointer often rests (under the Send
+   that was just clicked), and resting on its words would hold it on screen until the mouse moved. */
+@media (hover: hover) and (pointer: fine) {
+  [role="region"][aria-label="Notifications"] > * {
+    pointer-events: none;
+  }
+  [role="region"][aria-label="Notifications"] > :first-child button {
+    pointer-events: auto;
+  }
 }
 
 [role="region"][aria-label="Notifications"] > [data-starting-style],
 [role="region"][aria-label="Notifications"] > [data-ending-style]:not([data-limited]) {
-  transform: translateY(-150%);
+  transform: translateY(150%);
 }
 
 [role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) {
@@ -223,12 +250,6 @@ body > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
 }
 
 @media (width < 48rem) {
-  body > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
-    width: calc(100% - 3.75rem);
-  }
-  [role="region"][aria-label="Notifications"] > * {
-    pointer-events: none;
-  }
   [role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -237,9 +258,6 @@ body > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
   [role="region"][aria-label="Notifications"] [data-toast-title],
   [role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) > p {
     grid-column: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     padding-block: 0;
     font-size: 0.875rem;
     line-height: 1.25rem;
@@ -247,8 +265,5 @@ body > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
   [role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) > div {
     grid-column: 2;
     grid-row: 1 / span 2;
-  }
-  [role="region"][aria-label="Notifications"] button {
-    pointer-events: auto;
   }
 }

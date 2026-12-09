@@ -1,10 +1,10 @@
-import { Button, Input } from "@cloudflare/kumo";
+import { Button, Textarea } from "@cloudflare/kumo";
 import { ArrowRightIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { AiSurface } from "~/components/ui/AiSurface";
 import { Sheet } from "~/components/ui/Sheet";
 import { isolateLtrRuns } from "~/lib/bidi";
-import { useConversationBrief, useCorrectBrief, type BriefLine } from "~/queries/ai";
+import { useConversationBrief, useCorrectBrief, type BriefLine, type BriefContent, type BriefEdits } from "~/queries/ai";
 import { firstName } from "./conversation-facts";
 
 type Cited = { id: string; sender: string };
@@ -19,14 +19,17 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 }) {
 	const { data, isPending, isError, refetch } = useConversationBrief(mailboxId, conversationId, latestMessageId);
 	const [fixing, setFixing] = useState(false);
-	const card = "mx-4 mt-3 md:mx-6";
+	const change = useCorrectBrief();
+	const card = "mx-4 mt-3 md:mx-6 h-44 md:h-36 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]";
+	const applyEdit = (edits: BriefEdits | null) =>
+		change.mutate({ mailboxId, conversationId, edits, latest: latestMessageId }, { onSuccess: () => setFixing(false) });
 	if (data?.state === "not_needed") return null;
-	if (data?.state !== "ready") return <AiSurface title="Brief" className={isPending ? `${card} min-h-32 md:min-h-24` : card}>
+	if (data?.state !== "ready") return <AiSurface title="Brief" className={card}>
 		{isPending ? <p role="status">Reading the conversation…</p> : isError
 			? <Button type="button" variant="ghost" size="sm" onClick={() => void refetch()}>Retry Brief</Button>
 			: data?.message}
 	</AiSurface>;
-	const { about, owedByUs, owedByThem, next } = data.brief;
+	const { about, owedByUs, owedByThem, next, canUndo } = data.brief;
 	const citations = (line: BriefLine) => line.citations.flatMap((id) => {
 		const index = messages.findIndex((candidate) => candidate.id === id);
 		if (index < 0) return [];
@@ -38,7 +41,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 			aria-label={`Go to message ${index + 1} from ${name}`}
 			className="ms-1 inline-block whitespace-nowrap rounded-sm px-1 text-xs font-medium text-ai underline decoration-ai/50 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 		>
-			<bdi>{name} · {index + 1}</bdi>
+			<bdi dir="auto">{name}</bdi> <bdi dir="ltr">· {index + 1}</bdi>
 		</button>;
 	});
 	const line = (entry: BriefLine) => <p dir="auto" className="min-w-0 break-words">{isolateLtrRuns(entry.text)}{citations(entry)}</p>;
@@ -46,7 +49,10 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 		<AiSurface
 			title="Brief"
 			className={card}
-			action={<Button type="button" size="sm" variant="ghost" onClick={() => setFixing(true)} className="text-ai">Fix Brief</Button>}
+			action={<>
+				{canUndo && <Button type="button" size="sm" variant="ghost" aria-label="Undo Brief correction" onClick={() => applyEdit(null)} disabled={change.isPending}>Undo</Button>}
+				<Button type="button" size="sm" variant="ghost" onClick={() => setFixing(true)} className="text-ai" disabled={change.isPending}>Fix Brief</Button>
+			</>}
 		>
 			<div className="grid gap-1 pb-1">
 				{line(about)}
@@ -61,28 +67,34 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 					{citations(next)}
 				</p>}
 			</div>
+			{change.isError && !fixing && <p role="alert" className="text-sm text-kumo-danger">Couldn't update the Brief. Try again.</p>}
 			<Sheet open={fixing} onOpenChange={setFixing} title="Fix Brief">
-				{fixing && <BriefCorrection mailboxId={mailboxId} conversationId={conversationId} onClose={() => setFixing(false)} />}
+				{fixing && <BriefCorrection brief={data.brief} saving={change.isPending} failed={change.isError}
+					onSave={applyEdit} onClose={() => setFixing(false)} />}
 			</Sheet>
 		</AiSurface>
 	);
 }
 
-function BriefCorrection({ mailboxId, conversationId, onClose }: { mailboxId: string; conversationId: string; onClose(): void }) {
-	const [correction, setCorrection] = useState("");
-	const correct = useCorrectBrief();
+function BriefCorrection({ brief, saving, failed, onSave, onClose }: {
+	brief: BriefContent; saving: boolean; failed: boolean; onSave(edits: BriefEdits): void; onClose(): void;
+}) {
+	const [edits, setEdits] = useState<BriefEdits>({});
+	const sections = [["about", "Summary"], ["owedByUs", "Our side"], ["owedByThem", "Their side"], ["next", "Next step"]] as const;
+	const changes = Object.fromEntries(sections.flatMap(([key]) =>
+		edits[key]?.trim() !== undefined && edits[key]?.trim() !== brief[key]?.text ? [[key, edits[key]!.trim()]] : []));
+	const canSave = Object.keys(changes).length > 0 && changes.about !== "";
 	return <form className="grid gap-3 p-2" onSubmit={(event) => {
 		event.preventDefault();
-		if (!correction.trim()) return;
-		correct.mutate({ mailboxId, conversationId, correction: correction.trim() }, {
-			onSuccess: onClose,
-		});
+		if (canSave) onSave(changes);
 	}}>
-		<Input label="What should the Brief say?" maxLength={900} value={correction} onChange={(event) => setCorrection(event.target.value)} dir="auto" className="max-sm:text-base" />
-		{correct.isError && <p role="alert" className="text-sm text-kumo-danger">Couldn't update the Brief. Try again.</p>}
+		{sections.map(([key, label]) => brief[key] && <Textarea key={key} label={label} aria-label={label} maxLength={400}
+			value={edits[key] ?? brief[key].text} onChange={(event) => setEdits((current) => ({ ...current, [key]: event.target.value }))}
+			rows={2} dir="auto" className="max-sm:text-base" />)}
+		{failed && <p role="alert" className="text-sm text-kumo-danger">Couldn't update the Brief. Try again.</p>}
 		<div className="flex justify-end gap-2">
 			<Button type="button" size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
-			<Button type="submit" size="sm" variant="primary" loading={correct.isPending} disabled={!correction.trim() || correct.isPending}>Save</Button>
+			<Button type="submit" size="sm" variant="primary" loading={saving} disabled={!canSave || saving}>Save</Button>
 		</div>
 	</form>;
 }

@@ -257,6 +257,7 @@ export function useDryRunAutomationRule(mailboxId: string, onAccessRevoked?: Acc
 			ruleId?: string;
 			ruleVersion?: number;
 			acknowledgedZero: boolean;
+			emailIds?: string[];
 			operationId: string;
 		}) => withAccessBoundary(
 			mailboxId,

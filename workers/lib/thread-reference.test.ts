@@ -23,3 +23,13 @@ test("thread reference resolution follows candidate order and rejects duplicates
 		null,
 	);
 });
+
+test("SES wire references can find a bare Sent provider ID without relaxing ordinary IDs", () => {
+	const provider = "010b01a1979a54e9-c1438ee3-389c-4857-9b69-092a601a6aac-000000";
+	const rows = [{ id: "sent", messageId: provider, threadId: "original" }];
+	assert.equal(resolveUnambiguousThreadReference([`${provider}@eu-west-2.amazonses.com`], rows), "original");
+	assert.equal(resolveUnambiguousThreadReference([`${provider}@example.org`], rows), null);
+	assert.equal(resolveUnambiguousThreadReference([`${provider}@eu-west-2.amazonses.com`], [
+		...rows, { id: "duplicate", messageId: provider, threadId: "other" },
+	]), null);
+});

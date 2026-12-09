@@ -11,6 +11,7 @@ export type SearchHit = { mailboxId: string; email: Email; reason?: string; rank
 
 export async function searchMailbox(mailboxId: string, query: string, timezone: string, page: number, limit: number, signal: AbortSignal) {
 	const answer = await post<{ results: Hit[]; totalCount: number; filters: AiSearchFilters | null }>(`${mailboxPath(mailboxId)}/ai/search`, { query, timezone, page, limit }, { signal });
+	const words = (answer.filters ? [...answer.filters.terms, ...answer.filters.phrases] : query.split(/\s+/).filter((word) => word && !word.includes(":"))).map((word) => word.toLowerCase());
 	const items = answer.results.flatMap(({ lexical, semantic }): SearchHit[] => {
 		const email = lexical ?? (semantic && {
 			id: semantic.messageId, conversation_id: semantic.conversationId, folder_id: semantic.folderId,
@@ -19,11 +20,20 @@ export async function searchMailbox(mailboxId: string, query: string, timezone: 
 		});
 		if (!email) return [];
 		const reason = semantic?.source === "attachment" ? `File · ${semantic.attachmentFilename} · ${semantic.excerpt}` :
-			semantic?.excerpt && lexical ? `Message · ${semantic.excerpt}` : undefined;
+			semantic?.excerpt && lexical ? `Message · ${semantic.excerpt}` :
+			lexical && bodyOnly(lexical, words) ? "Matched in the message text" : undefined;
 		return [{ mailboxId, email, reason, rank: lexical?.search_relevance ?? (lexical ? 0 : 2) }];
 	});
 	return { ...answer, items };
 }
+
+/** A lexical hit whose subject and sender hold none of the searched words matched in its text (the row's preview
+ * shows the passage): the row says so, setting it apart from subject matches. */
+function bodyOnly(email: Email, words: string[]) {
+	const seen = `${email.subject} ${email.sender} ${email.sender_name ?? ""}`.toLowerCase();
+	return words.length > 0 && !words.some((word) => seen.includes(word));
+}
+
 
 export function searchMailboxFiles(mailboxId: string, query: string, timezone: string, page: number, limit: number, signal: AbortSignal) {
 	return post<{ files: MailboxAttachmentItem[]; totalCount: number; filters: AiSearchFilters | null }>(

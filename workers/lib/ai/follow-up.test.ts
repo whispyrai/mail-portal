@@ -15,13 +15,22 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 	const sent = (id: string, address: string, subject = "Sales outreach") =>
 		insert.run(id, id, "sent", earlier, "rep@example.com", address, subject, "Hi Amanda,\nCan we talk?");
 	sent("waiting", "amanda@example.org");
+	sent("replied-elsewhere", "Ana Lee <ana@example.org>");
 	sent("responded", "prospect@example.org");
 	sent("bounced", "invalid@example.org");
 	sent("report", "engineers@example.com", "Weekly log report");
 	sent("alert", "engineers@example.com", "Backend alert: repeated failures");
+	sent("support", "support@example.org", "A support question");
+	sent("legacy", "support@vendor.example", "Billing question");
+	const provider = "010b01a1979a54e9-c1438ee3-389c-4857-9b69-092a601a6aac-000000";
+	db.prepare("UPDATE emails SET message_id = ? WHERE id = 'legacy'").run(provider);
+	insert.run("support-reply", "support", "inbox", later, "support@example.org", "rep@example.com", "Re: A support question", "I fixed it.");
+	db.prepare("UPDATE emails SET category = 'updates' WHERE id = 'support-reply'").run();
+	insert.run("legacy-reply", "support-elsewhere", "inbox", later, "support@mail.vendor.example", "rep@example.com", "Re: Billing question", "The case is closed.");
+	db.prepare("UPDATE emails SET in_reply_to = ? WHERE id = 'legacy-reply'").run(`${provider}@eu-west-2.amazonses.com`);
 	insert.run("duplicate", "duplicate", "sent", "2026-01-01T09:00:00Z", "rep@example.com", "amanda@example.org", "Sales outreach", "Hi Amanda,\nCan we talk?");
 	insert.run("draft", "waiting", "draft", later, "rep@example.com", "amanda@example.org", "Sales outreach", "Draft follow-up");
-	insert.run("unrelated", "other", "inbox", later, "amanda@example.org", "rep@example.com", "Other project", "Different conversation.");
+	insert.run("unrelated", "other", "inbox", later, "ana@example.org", "rep@example.com", "Other project", "Different conversation.");
 	insert.run("reply", "responded", "archive", later, "prospect@example.org", "rep@example.com", "Re: Sales outreach", "Yes.");
 	insert.run("dsn", "dsn", "inbox", later, "mailer-daemon@example.com", "rep@example.com",
 		"Delivery Status Notification (Failure)", "An error occurred while trying to deliver the mail to the following recipients:\ninvalid@example.org\n");

@@ -42,7 +42,7 @@ export default function PanelMenu({ label, hint, icon, title, items, empty, chec
 			))}
 		</div>
 	);
-	const trigger = <Button variant="ghost" shape="square" size="sm" icon={icon} aria-label={label} onClick={phone ? () => setOpen(true) : undefined} />;
+	const trigger = <Button variant="ghost" shape="square" size={phone ? "base" : "sm"} icon={icon} aria-label={label} onClick={phone ? () => setOpen(true) : undefined} />;
 	if (phone) {
 		return (
 			<>

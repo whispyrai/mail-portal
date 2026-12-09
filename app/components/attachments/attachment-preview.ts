@@ -1,13 +1,14 @@
 import { isMailboxAttachmentPreviewable } from "../../../shared/mailbox-attachments.ts";
 
-export type AttachmentPreviewType = "image" | "pdf";
+export type AttachmentPreviewType = "image" | "pdf" | "docx";
 
 export function previewTypeForAttachment(
 	filename: string,
 	mimetype: string,
 ): AttachmentPreviewType | null {
-	if (!isMailboxAttachmentPreviewable(filename, mimetype)) return null;
 	const normalizedMime = mimetype.split(";", 1)[0]!.trim().toLowerCase();
+	if (/\.docx$/i.test(filename) && normalizedMime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") return "docx";
+	if (!isMailboxAttachmentPreviewable(filename, mimetype)) return null;
 	return normalizedMime === "application/pdf" ? "pdf" : "image";
 }
 

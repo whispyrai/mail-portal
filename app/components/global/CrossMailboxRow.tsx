@@ -23,18 +23,18 @@ export function asEmail(row: ConversationListRow): Email {
 const PLACE: Partial<Record<string, string>> = { draft: "Draft", sent: "Sent", archive: "Archived", snoozed: "Later", spam: "Spam", suspicious: "Suspicious", trash: "Trash", outbox: "Outbox" };
 
 /**
- * A row in a list that spans mailboxes. `showMailbox` names the mailbox (and the folder, when not the inbox) on a quiet
- * line that keeps the caller's own note (why a search hit matched) beside it.
+ * A row in a list that spans mailboxes. `showMailbox` names the mailbox (and the folder, when not the inbox) quietly at
+ * the end of the sender line, so a row stays two lines.
  */
-export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, ...props }: Omit<ComponentProps<typeof EmailRow>, "onOpen" | "shared"> & { showMailbox?: boolean }) {
+/** Open a row's conversation in the list's reading pane, marking it read the way a click on the row does. */
+export function useOpenConversation() {
 	const conversation = useListConversation();
-	const opened = useParams();
 	const { data } = useMailboxes();
 	const { data: actor } = useCurrentActor();
-	const shared = data?.some((box) => box.id === mailboxId && box.type === "SHARED");
 	const mark = useSetConversationRead();
 	const update = useUpdateEmail();
-	function open() {
+	return (mailboxId: string, folderId: string, email: Email) => {
+		const shared = data?.some((box) => box.id === mailboxId && box.type === "SHARED");
 		const conversationId = email.conversation_id ?? email.thread_id ?? email.id;
 		const direct = folderId === "draft" || folderId === "outbox";
 		conversation.open(mailboxId, folderId, email.id);
@@ -42,12 +42,23 @@ export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, ...pr
 			if (email.thread_count && email.thread_count > 1) mark.mutate({ mailboxId, emailId: email.id, conversationId, folderId, read: true });
 			else update.mutate({ mailboxId, id: email.id, data: { read: true } });
 		}
-	}
-	const place = PLACE[folderId];
-	const note = showMailbox ? <span className="flex w-full min-w-0 items-baseline gap-1.5 text-xs text-kumo-subtle">
-		<bdi dir="ltr" className="min-w-0 shrink-[3] truncate">{data?.find((box) => box.id === mailboxId)?.email ?? mailboxId}</bdi>
-		{place && <span className={`shrink-0 ${folderId === "draft" ? "font-medium text-kumo-danger" : "font-medium text-kumo-strong"}`}>· {place}</span>}
-		{props.note && <span className="flex min-w-0 flex-1 items-baseline gap-1.5"><span aria-hidden="true">·</span>{props.note}</span>}
-	</span> : props.note;
-	return <EmailRow {...props} email={email} mailboxId={mailboxId} folderId={folderId} shared={shared} current={opened.mailboxId === mailboxId && opened.conversationId === email.id} note={note} onOpen={open} />;
+	};
+}
+
+export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, ...props }: Omit<ComponentProps<typeof EmailRow>, "onOpen" | "shared"> & { showMailbox?: boolean }) {
+	const opened = useParams();
+	const { data } = useMailboxes();
+	const { data: actor } = useCurrentActor();
+	const shared = data?.some((box) => box.id === mailboxId && box.type === "SHARED");
+	const openConversation = useOpenConversation();
+	const place = showMailbox ? PLACE[folderId] : undefined;
+	// The person's own mailbox goes unsaid; a shared or teammate's mailbox, and a folder other than the inbox, are named.
+	const box = showMailbox && mailboxId !== actor?.mailbox ? data?.find((entry) => entry.id === mailboxId)?.email ?? mailboxId : null;
+	// A narrow row names the mailbox by its first part, so the person's name keeps the room.
+	const [local, domain] = box?.split("@") ?? [];
+	const where = (box || place) && <>
+		{box && <bdi dir="ltr" className="min-w-0 truncate">{local}{domain && <span className="hidden @xl:inline">@{domain}</span>}</bdi>}
+		{place && <span className={`shrink-0 font-medium ${folderId === "draft" ? "text-kumo-danger" : "text-kumo-strong"}`}>{box && "· "}{place}</span>}
+	</>;
+	return <EmailRow {...props} email={email} mailboxId={mailboxId} folderId={folderId} shared={shared} current={opened.mailboxId === mailboxId && opened.conversationId === email.id} where={where || undefined} onOpen={() => openConversation(mailboxId, folderId, email)} />;
 }

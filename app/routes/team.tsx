@@ -1,8 +1,8 @@
-import { Button, Dialog, Input, useKumoToastManager } from "@cloudflare/kumo";
+import { Button, Dialog, Input, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
 import { BellIcon, ClockCounterClockwiseIcon, UsersIcon } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { data, Link, Navigate, useNavigate, useParams, type LoaderFunctionArgs } from "react-router";
 import { teamApi } from "../../shared/team-api";
 import type { Person, PersonRole } from "../../shared/team";
 import { MailPage } from "~/components/global/MailPage";
@@ -18,6 +18,7 @@ import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { mailboxPath } from "~/lib/mail-path";
 import { useCurrentActor } from "~/queries/shell";
 import { teamSettings } from "~/queries/team-settings";
+import NotFound from "./not-found";
 
 const tabs = [
 	{ value: "people", label: "People" }, { value: "shared-mailboxes", label: "Shared Mailboxes" },
@@ -26,6 +27,10 @@ const tabs = [
 
 const peopleKey = ["team", "people"] as const;
 const boxesKey = ["team", "mailboxes"] as const;
+
+function TeamAddress({ address, className = "" }: { address: string; className?: string }) {
+	return <Tooltip content={address} asChild><bdi dir="ltr" tabIndex={0} className={`inline-block max-w-full truncate align-bottom ${className}`}>{address}</bdi></Tooltip>;
+}
 
 function AdminDialog({ title, children }: { title: string; children: ReactNode }) {
 	return <Dialog.Root open>
@@ -40,6 +45,11 @@ const roles = [{ value: "AGENT", label: "Member" }, { value: "ADMIN", label: "Ad
 
 function AddPerson({ close, added }: { close(): void; added(): void }) {
 	const [role, setRole] = useState<PersonRole>("AGENT");
+	const nameInput = useRef<HTMLInputElement>(null);
+	useEffect(() => {
+		const frame = requestAnimationFrame(() => nameInput.current?.focus());
+		return () => cancelAnimationFrame(frame);
+	}, []);
 	const cache = useQueryClient();
 	return <AdminDialog title="Add Teammate">
 		<SubmitForm label="Add teammate" cancel={close} submit={async (data) => {
@@ -49,7 +59,7 @@ function AddPerson({ close, added }: { close(): void; added(): void }) {
 			added();
 			close();
 		}}>
-			<Input name="name" label="Name" dir="auto" required />
+			<Input ref={nameInput} autoFocus name="name" label="Name" dir="auto" required />
 			<Input name="address" label="Email address" dir="ltr" type="email" required />
 			<Input name="password" label="Password" type="password" autoComplete="new-password" minLength={8} required />
 			<Select<PersonRole> label="Role" value={role} options={[...roles]} onChange={setRole} />
@@ -74,7 +84,7 @@ function People({ actorEmail }: { actorEmail: string }) {
 	};
 	const rows = people.data?.people ?? [];
 	const columns: { label: string; width?: string; render(row: Person): ReactNode }[] = [
-				{ label: "Teammate", width: "w-1/3", render: (row) => <div className="flex items-center gap-2"><Initials name={row.name || row.email} /><span className="min-w-0">{row.name && <span dir="auto" className="block font-medium">{row.name}</span>}<span dir="ltr" className="block break-all text-start text-sm text-kumo-subtle">{row.email}</span></span></div> },
+				{ label: "Teammate", width: "w-1/3", render: (row) => <div className="flex items-center gap-2"><Initials name={row.name || row.email} /><span className="min-w-0 flex-1">{row.name && <span dir="auto" className="block font-medium">{row.name}</span>}<TeamAddress address={row.email} className="block text-start text-sm text-kumo-subtle" /></span></div> },
 				{ label: "Role", render: (row) => row.role === "ADMIN" ? "Admin" : "Member" },
 				{ label: "Status", render: (row) => row.isActive ? "Active" : <><p>Deactivated</p><p className="text-xs text-kumo-subtle">Signed out · Notifications off</p></> },
 				{ label: "Actions", width: "w-1/3", render: (row) => row.email !== actorEmail && <div className="flex flex-wrap items-center gap-1">
@@ -120,7 +130,7 @@ function People({ actorEmail }: { actorEmail: string }) {
 			</div>} />}
 		{add && <AddPerson close={() => setAdd(false)} added={() => { refresh(); toast.add({ title: "Teammate added" }); }} />}
 		{password && <AdminDialog title="Set Password">
-			<p dir="auto" className="mb-3 break-all text-sm text-kumo-subtle">{password.name || password.email}</p>
+			<p dir="auto" className="mb-3 text-sm text-kumo-subtle">{password.name || <TeamAddress address={password.email} />}</p>
 			<SubmitForm label="Set password" saved="Password changed" cancel={() => setPassword(null)} submit={async (data) => { await teamApi.setPassword(password.id, String(data.get("password"))); setPassword(null); }}>
 				<Input name="password" label="New password" type="password" minLength={8} required autoComplete="new-password" />
 			</SubmitForm>
@@ -148,7 +158,7 @@ function Members({ mailboxId, address }: { mailboxId: string; address: string })
 	return <Section heading={`Members of ${address}`}>
 		{available.length > 0 && <div><Button variant="secondary" onClick={() => { setMember(available[0].id); setAdding(true); }}>Add member</Button></div>}
 		<RecordTable label="Mailbox members" rows={members} rowKey={(row) => row.id} columns={[
-			{ label: "Email", render: (row) => <bdi dir="ltr" className="break-all">{row.email}</bdi> },
+			{ label: "Email", render: (row) => <TeamAddress address={row.email} /> },
 			{ label: "Access", render: (row) => row.isActive ? "Active" : <><p>Deactivated</p><p className="text-xs text-kumo-subtle">Signed out · Notifications off</p></> },
 			{ label: "Actions", render: (row) => <Button variant="ghost" size="sm" onClick={() => ask({
 				title: "Remove Mailbox Member?", description: `${row.email} will lose access to this mailbox.`, confirmLabel: "Remove", destructive: true,
@@ -179,7 +189,7 @@ function SharedMailboxes() {
 		{boxes.isPending ? <SkeletonRows count={3} /> : boxes.isError ? <ErrorState title="Shared Mailboxes Could Not Load" onRetry={() => void boxes.refetch()} /> :
 			!rows.length ? <EmptyState title="Add a Shared Mailbox" description="Give teammates one address they can read and reply from together." icon={<UsersIcon size={20} />} /> :
 			<RecordTable label="Shared mailboxes" rows={rows} rowKey={(row) => row.id} columns={[
-				{ label: "Address", render: (row) => <bdi dir="ltr" className="break-all">{row.address}</bdi> },
+				{ label: "Address", render: (row) => <TeamAddress address={row.address} /> },
 				{ label: "Members", render: (row) => row.memberCount },
 				{ label: "Actions", render: (row) => <Button variant="ghost" size="sm" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? "" : row.id)}>{selected === row.id ? "Hide members" : "View members"}</Button> },
 			]} />}
@@ -275,17 +285,24 @@ function Activity() {
 	if (!entries.length) return <EmptyState title="Team Activity" description="What an admin does in a teammate's mailbox, and every deactivation, shows here with the admin who did it." icon={<ClockCounterClockwiseIcon size={20} />} />;
 	return <RecordTable label="Team activity" rows={entries} rowKey={(row) => row.id} columns={[
 		{ label: "Action", render: (row) => <><p>{row.action}</p>{row.message && <Link className="text-sm text-kumo-brand hover:underline" to={mailboxPath(row.mailbox, "open", row.message.id)}><bdi dir="auto">{row.message.subject}</bdi></Link>}</> },
-		{ label: "Admin", render: (row) => <bdi dir="ltr">{row.actorEmail}</bdi> },
-		{ label: "Mailbox", render: (row) => <bdi dir="ltr">{row.mailbox}</bdi> },
+		{ label: "Admin", render: (row) => <TeamAddress address={row.actorEmail} /> },
+		{ label: "Mailbox", render: (row) => <TeamAddress address={row.mailbox} /> },
 		{ label: "When", render: (row) => <Moment date={new Date(row.at)} /> },
 	]} />;
+}
+
+export function loader({ params }: LoaderFunctionArgs) {
+	return params.tab && !tabs.some((item) => item.value === params.tab)
+		? data(null, { status: 404 })
+		: null;
 }
 
 export default function Team() {
 	const actor = useCurrentActor();
 	const { tab } = useParams();
 	const navigate = useNavigate();
-	if (!tab || !tabs.some((item) => item.value === tab)) return <Navigate to="/team/people" replace />;
+	if (!tab) return <Navigate to="/team/people" replace />;
+	if (!tabs.some((item) => item.value === tab)) return <MailPage title="Team"><NotFound /></MailPage>;
 	return <MailPage title="Team" tabs={actor.data?.role === "ADMIN" ? tabs : undefined} active={tab} onTab={(next) => navigate(`/team/${next}`)}>
 		<div className="mx-auto w-full max-w-5xl px-4 py-4 md:px-6">
 			{actor.isPending ? <SkeletonRows count={4} /> : actor.isError ? <ErrorState title="Team Could Not Load" onRetry={() => void actor.refetch()} /> :

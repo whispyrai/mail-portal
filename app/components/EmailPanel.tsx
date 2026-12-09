@@ -18,6 +18,7 @@ import { useLocation, useParams } from "react-router";
 import { Folders } from "shared/folders";
 import { normalizedAddress, sendableRecipients } from "shared/recipient-addresses";
 import ConversationBrief from "~/components/email-panel/ConversationBrief";
+import { newestReplyAllMessage, replyAllRecipientCount } from "~/lib/reply-all-message";
 import { firstName, presenceLines } from "~/components/email-panel/conversation-facts";
 import EmailPanelDialogs from "~/components/email-panel/EmailPanelDialogs";
 import EmailPanelHeader from "~/components/email-panel/EmailPanelHeader";
@@ -35,7 +36,7 @@ import { evaluateStoredDraftAttachments } from "~/lib/compose-attachment-policy"
 import { LogicalSendIdentity } from "~/lib/compose-send-identity";
 import { composeSurface, INLINE_COMPOSE_HOST_ID } from "~/lib/compose-surface";
 import { planComposeEnqueueResult } from "~/lib/outbound-enqueue-outcome";
-import { recipientProblem, replyRecipientFields } from "~/lib/recipient-input";
+import { recipientProblem } from "~/lib/recipient-input";
 import { toEmailListValue, toIsoDate } from "~/lib/utils";
 import { buildEmailBodyQueryOptions } from "~/queries/email-body";
 import {
@@ -133,6 +134,9 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	// in), else the newest one.
 	const [readingId, setReadingId] = useState<string | null>(null);
 	const latestMessage = answerable.find((message) => message.id === readingId) ?? answerable.at(-1) ?? email;
+	const replyAllTo = newestReplyAllMessage(answerable, currentMailbox?.email ?? mailboxId ?? "") ?? latestMessage;
+	const threadHasOthers = replyAllTo && replyAllRecipientCount(replyAllTo, currentMailbox?.email ?? mailboxId ?? "") > 1;
+	const replyAllTrust = useMessageTrust(mailboxId ?? "", replyAllTo?.id ?? "", !!replyAllTo && !isSelf(replyAllTo));
 	// Phishing is never answered: the bar and its keys stay off for it.
 	const latestTrust = useMessageTrust(mailboxId ?? "", latestMessage?.id ?? "", !!latestMessage && !isSelf(latestMessage));
 	// The Brief reads the whole conversation: it follows the newest message, never the one being read.
@@ -177,14 +181,15 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	useEffect(() => {
 		if (!pendingThreadAction || pendingThreadAction.emailId !== emailId) return;
 		if (!email || !latestMessage || (email.thread_id && !threadRepliesFetched) || !latestTrust.checked) return;
-		if (latestTrust.unsafe) {
+		if (pendingThreadAction.action === "reply-all" && !replyAllTrust.checked) return;
+		if ((pendingThreadAction.action === "reply-all" ? replyAllTrust : latestTrust).unsafe) {
 			clearThreadAction();
 			return;
 		}
 		const { action, aiDraft } = pendingThreadAction;
 		if (action !== "forward") {
 			clearThreadAction();
-			replyTo(latestMessage, action, aiDraft);
+			replyTo(action === "reply-all" ? replyAllTo ?? latestMessage : latestMessage, action, aiDraft);
 			return;
 		}
 		const complete = withCompleteBody(latestMessage);
@@ -249,7 +254,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		pendingMessageFocusRef.current = null;
 	}, [currentEmailId, allMessages.length, expandedMessages, email?.thread_id, threadRepliesFetched, isInlineComposing]);
 
-	const conversationId = email ? (email.thread_id ?? email.id) : undefined;
+	const conversationId = email ? (email.conversation_id ?? email.thread_id ?? email.id) : undefined;
 	useReportPresence(mailboxId, conversationId, answersThisConversation ? "replying" : "viewing");
 	const presence = useConversationPresence(mailboxId, conversationId);
 	const isShared = mailboxes.find((mailbox) => mailbox.id.toLowerCase() === mailboxId?.toLowerCase() || mailbox.email.toLowerCase() === mailboxId?.toLowerCase())?.type === "SHARED";
@@ -293,14 +298,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const isTrash = folderId === Folders.TRASH;
 	const conversationLoaded = threadRepliesFetched;
 	const canForwardLatest = conversationLoaded && withCompleteBody(latest) !== null;
-	const reachesOthers = (message: Email) => {
-		const all = replyRecipientFields({ original: message, mailboxAddress: currentMailbox?.email ?? mailboxId, all: true });
-		const one = replyRecipientFields({ original: message, mailboxAddress: currentMailbox?.email ?? mailboxId, all: false });
-		return all.to !== one.to || all.cc !== "";
-	};
-	// Reply all stays in the bar whenever anyone else is on the conversation, whichever message is being read.
-	const threadHasOthers = answerable.some(reachesOthers);
-	const replyAllTo = reachesOthers(latest) ? latest : [...answerable].reverse().find(reachesOthers) ?? latest;
 	const showsReplyActions = !isDraftFolder && !isOutboxFolder && conversationLoaded && !isInlineComposing;
 	const latestOutbound = [...allMessages].reverse().find((message) => isSelf(message) && !draftMessageIds.has(message.id) && message.folder_id !== Folders.OUTBOX);
 	const lastReplyAt = latestOutbound && toIsoDate(latestOutbound.date);
@@ -363,7 +360,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		);
 	const fixDelivery = (message: Email) => (badAddress: string) => {
 		const complete = withCompleteBody(message) ?? message;
-		startCompose({ mode: "new", draftEmail: { ...complete, id: "", in_reply_to: null }, highlightRecipient: badAddress });
+		startCompose({ mode: "new", draftEmail: { ...complete, id: "", in_reply_to: null }, highlightRecipient: badAddress, correctsEmailId: message.id });
 	};
 
 	const handleEditDraft = (draft: Email = email) => {
@@ -473,7 +470,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 
 	keyAnswerRef.current = showsReplyActions && !latestTrust.unsafe ? (command) => {
 		if (command === "reply") answer(latest, "reply");
-		else if (command === "reply-all") answer(threadHasOthers ? replyAllTo : latest, threadHasOthers ? "reply-all" : "reply");
+		else if (command === "reply-all" && !replyAllTrust.unsafe) answer(replyAllTo ?? latest, "reply-all");
 		else if (command === "forward" && canForwardLatest) answer(latest, "forward");
 	} : null;
 
@@ -486,7 +483,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	);
 	if (folded.size < 2) folded.clear();
 	const moveTargets = folders
-		.filter((candidate) => candidate.id !== folderId && candidate.id !== Folders.SNOOZED && candidate.id !== Folders.DRAFT && candidate.id !== Folders.OUTBOX && candidate.id !== Folders.SENT)
+		.filter((candidate) => candidate.id !== folderId && candidate.id !== Folders.SNOOZED && candidate.id !== Folders.DRAFT && candidate.id !== Folders.OUTBOX && candidate.id !== Folders.SENT && candidate.id !== Folders.ARCHIVE && candidate.id !== Folders.TRASH)
 		.map((candidate) => ({ key: candidate.id, label: candidate.name, onSelect: () => moveTo(candidate) }));
 
 	return (
@@ -523,6 +520,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				<EmailPanelHeader
 					subject={email.subject}
 					labels={email.labels ?? []}
+					aiLabel={latestTrust.unsafe ? null : email.ai_label}
 					presence={isShared ? presenceLines(presence, nameOf) : []}
 					lastReply={lastReply}
 				/>
@@ -531,9 +529,10 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 						mailboxId={mailboxId}
 						conversationId={conversationId}
 						latestMessageId={newestAnswerableId}
-						messages={allMessages.map((message) => ({ id: message.id, sender: message.sender_name || message.sender }))}
+						messages={answerable.map((message) => ({ id: message.id, sender: message.sender_name || message.sender }))}
 						onCite={(messageId) => {
 							pendingMessageFocusRef.current = messageId;
+							setUnfolded(true);
 							setExpandedMessages((current) => new Set(current).add(messageId));
 						}}
 						onNextStep={() => { if (!latestTrust.unsafe) replyTo(latest, "reply", "reply"); }}
@@ -583,7 +582,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 								onDeleteDraft={isDraft ? () => handleDeleteDraft(message) : undefined}
 								onViewSource={() => setSourceViewEmail(message)}
 								onAction={canAnswer ? (action) => answer(message, action) : undefined}
-								canReplyAll={canAnswer && reachesOthers(message)}
 								onActivate={canAnswer ? () => setReadingId(message.id) : undefined}
 								onReported={closePanel}
 								onFixDelivery={sentByUs ? fixDelivery(message) : undefined}
@@ -598,7 +596,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 			{showsReplyActions && (
 					<div className="flex shrink-0 gap-2 border-t border-kumo-line bg-kumo-base px-4 pt-3 pb-safe md:px-6">
 						<ReplyButton label="Reply" keyName="R" icon={<ArrowBendUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "reply")} disabled={latestTrust.unsafe} />
-						{threadHasOthers && <ReplyButton label="Reply all" keyName="A" icon={<ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(replyAllTo, "reply-all")} disabled={latestTrust.unsafe} />}
+						{threadHasOthers && <ReplyButton label="Reply all" keyName="A" icon={<ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(replyAllTo ?? latest, "reply-all")} disabled={!replyAllTrust.checked || replyAllTrust.unsafe} />}
 						<ReplyButton label="Forward" keyName="F" icon={<ArrowBendUpRightIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "forward")} disabled={latestTrust.unsafe || !canForwardLatest} />
 						{/* Where the reply keys are learned: the bar the reader's eyes end on. */}
 						<Button variant="ghost" size="sm" onClick={() => window.dispatchEvent(new CustomEvent<MailCommand>(MAIL_COMMAND_EVENT, { detail: "show-shortcuts" }))} aria-keyshortcuts="?" className="ms-auto self-center text-kumo-subtle max-md:hidden">

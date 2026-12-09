@@ -1,7 +1,7 @@
-import { Button, Input, useKumoToastManager } from "@cloudflare/kumo";
+import { Button, Input, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { displaySignatureName } from "../../shared/mailbox-signature-settings";
 import type { AccountResponse, Theme, UpdatePreferencesRequest } from "../../shared/account";
 import { accountApi } from "../../shared/account-api";
@@ -59,7 +59,7 @@ function Account({ own, email }: { own: string; email: string }) {
 				void cache.invalidateQueries({ queryKey: ["mailbox-signature-settings", own] });
 				setEditing(null);
 			}}><Input name="name" label="Name on your email" defaultValue={name ? displaySignatureName(name) : ""} dir="auto" required maxLength={100} /></SubmitForm> :
-				<div className="flex flex-wrap items-center justify-between gap-2"><div>{name && <p dir="auto" className="font-medium">{name}</p>}<p dir="ltr" className="break-all text-start text-sm text-kumo-subtle">{email}</p></div><Button variant="secondary" onClick={() => setEditing("name")}>{name && displaySignatureName(name) !== name ? "Fix capitalization" : "Edit name"}</Button></div>}
+				<div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0">{name && <p dir="auto" className="font-medium">{name}</p>}<Tooltip content={email} asChild><p dir="ltr" tabIndex={0} className="truncate text-start text-sm text-kumo-subtle">{email}</p></Tooltip></div><Button variant="secondary" onClick={() => setEditing("name")}>Edit name</Button></div>}
 		</Section>
 		<Section heading="Password">
 			{editing === "password" ? <SubmitForm label="Change password" cancel={() => setEditing(null)} saved="Password changed" submit={async (data) => {
@@ -133,9 +133,11 @@ function Writing({ mailboxId }: { mailboxId: string }) {
 	const data = voice.data;
 	const ready = data?.state === "ready" ? data : null;
 	const card = ready?.card ?? null;
+	const actor = useCurrentActor();
 	return <>
 		<SignatureSettingsCard mailboxId={mailboxId} />
 		<Section heading="Writing Voice" description="Choose how your AI drafts sound.">
+			{actor.data?.role === "ADMIN" && <Link to="/team/company" className="text-sm text-kumo-brand hover:underline">Company notes</Link>}
 			{voice.isPending ? <SkeletonRows count={3} /> : voice.isError ? <ErrorState title="Writing Voice Could Not Load" onRetry={() => void voice.refetch()} />
 				: data?.state === "company" ? <p className="text-sm text-kumo-subtle">Drafts from this mailbox use the company’s writing voice.</p>
 				: data && "message" in data ? <p className="text-sm text-ai">{data.message}</p>
@@ -156,19 +158,18 @@ function Writing({ mailboxId }: { mailboxId: string }) {
 }
 
 export default function Settings() {
-	const { tab } = useParams();
+	const { tab = "account" } = useParams();
 	const [params, setParams] = useSearchParams();
 	const navigate = useNavigate();
 	const actor = useCurrentActor();
 	const boxes = useMailboxes();
 	const tabs = settingsTabs.filter((tab) => tab.value !== "connections" || actor.data?.role === "ADMIN");
 	const mailboxId = params.get("mailbox") ?? actor.data?.mailbox;
-	if (!tab) return <Navigate to="/settings/account" replace />;
 	if (!tabs.some((item) => item.value === tab) && actor.isSuccess) return <Navigate to="/settings/account" replace />;
 	const picker = ["writing", "rules"].includes(tab);
 	return <MailPage title="Settings" tabs={tabs} active={tab} onTab={(next) => navigate(`/settings/${next}`)}>
 		{actor.isError ? <ErrorState title="Settings Could Not Load" onRetry={() => void actor.refetch()} /> : !actor.data || !mailboxId ? <SkeletonRows count={5} /> : <>
-			<div className={tab === "rules" ? "flex h-full min-h-0 flex-col" : "mx-auto w-full max-w-3xl px-4 py-4 md:px-6"}>
+			<div className={`mx-auto w-full max-w-3xl px-4 py-4 md:px-6 ${tab === "rules" ? "flex h-full min-h-0 flex-col" : ""}`}>
 				{picker && boxes.data && boxes.data.length > 1 && <div className={tab === "rules" ? "shrink-0 px-4 py-3 md:px-6" : "mb-4"}><Select label="Mailbox" className="max-w-sm" options={boxes.data.map((box) => ({ value: box.id, label: box.email }))} value={mailboxId} onChange={(value) => { const next = new URLSearchParams(params); next.set("mailbox", value); setParams(next); }} /></div>}
 				{tab === "rules" && <div className="min-h-0 flex-1"><Rules key={mailboxId} mailboxId={mailboxId} /></div>}
 				{tab === "account" && <Account own={actor.data.mailbox} email={actor.data.email} />}

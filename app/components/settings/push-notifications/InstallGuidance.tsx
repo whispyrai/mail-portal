@@ -72,6 +72,10 @@ export function InstallGuidance({
 		);
 	}
 
+	if (environment.platform === "desktop" && environment.browser === "safari") {
+		return <Guidance title="Install Mail">On your Mac, choose File, then Add to Dock in Safari.</Guidance>;
+	}
+
 	if (
 		environment.platform === "android" ||
 		environment.browser === "chrome" ||
@@ -79,7 +83,7 @@ export function InstallGuidance({
 	) {
 		return (
 			<Guidance title={forNotifications ? "Install to enable notifications" : "Install Mail"}>
-				Open the browser menu and look for &quot;Install app&quot; or &quot;Add to Home Screen&quot;. If you see it, install Mail and open it from your home screen or app list.
+				Open the browser menu and look for &quot;Install app&quot; or &quot;Add to Home Screen&quot;. Choose it to install Mail. In desktop Chrome, look under Cast, save, and share. In Edge, look under Apps.
 			</Guidance>
 		);
 	}

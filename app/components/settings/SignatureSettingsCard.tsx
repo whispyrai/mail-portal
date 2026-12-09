@@ -24,7 +24,7 @@ export function SignatureSettingsCard({ mailboxId }: { mailboxId: string }) {
 				setEditing(false);
 			}}>
 				<Textarea name="signature" label="Sign-off" dir="auto" defaultValue={query.data.signature.text} rows={5} maxLength={MAILBOX_SIGNATURE_LIMITS.textCharacters} />
-				<p className="text-sm text-kumo-subtle">Leave this blank to use the default sign-off and company logo.</p>
+				<p className="text-sm text-kumo-subtle">Leave this blank to use your suggested sign-off.</p>
 			</SubmitForm>
 		</> : <>
 			<SignOff signature={query.data.signature} />

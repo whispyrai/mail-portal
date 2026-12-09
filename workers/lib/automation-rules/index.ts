@@ -1766,7 +1766,6 @@ export function createAutomationRulesModule(input: {
 			if (replay) return replay;
 		}
 		const timestampMs = now();
-		const cutoff = timestampMs - AUTOMATION_RUNTIME_LIMITS.testRetentionMs;
 		if (
 			!Number.isSafeInteger(command.proposedOrdinal) ||
 			command.proposedOrdinal < 0 ||
@@ -1786,16 +1785,11 @@ export function createAutomationRulesModule(input: {
 		const orderedRules = [...existingRules];
 		orderedRules.splice(proposedOrdinal, 0, proposal);
 		const normalizedRules = orderedRules.map((rule, ordinal) => ({ ...rule, ordinal }));
-		const contexts = command.contexts
-			.filter((context) => {
-				const date = Date.parse(context.snapshot.date);
-				return Number.isFinite(date) && date >= cutoff && date <= timestampMs;
-			})
-			.sort((left, right) =>
-				right.snapshot.date.localeCompare(left.snapshot.date) ||
-				right.snapshot.messageId.localeCompare(left.snapshot.messageId)
-			)
-			.slice(0, AUTOMATION_RULE_LIMITS.dryRunMessages);
+		// The caller chose which messages to check (recent mail, or a person's selection); newest first for the samples.
+		const contexts = [...command.contexts].sort((left, right) =>
+			right.snapshot.date.localeCompare(left.snapshot.date) ||
+			right.snapshot.messageId.localeCompare(left.snapshot.messageId)
+		);
 		const evaluations = contexts.map((context) => {
 			const plan = planAutomationRun(normalizedRules, context);
 			return {

@@ -49,6 +49,7 @@ export async function handleSendEmail(c: AppContext) {
 		thread_id,
 		source_draft_id,
 		source_draft_version,
+		corrects_email_id,
 		idempotency_key,
 		scheduled_for,
 	} = parsed.data;
@@ -75,6 +76,7 @@ export async function handleSendEmail(c: AppContext) {
 		{
 			idempotencyKey: idempotency_key,
 			source: "ui",
+			...(corrects_email_id ? { correctsEmailId: corrects_email_id } : {}),
 			actor,
 			snapshot: {
 				mailboxId: mailboxId.toLowerCase(),

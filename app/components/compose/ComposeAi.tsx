@@ -229,6 +229,7 @@ export default function ComposeAi({
 	return (
 		// Its pieces flow into the composer's foot; the notice and the prompt take their own row under it.
 		<div ref={controls} className="contents">
+			<span role="status" className="sr-only">{busy ? "Writing and checking the draft." : ""}</span>
 			{selection && !phone ? (
 				<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 					<DropdownMenu.Trigger render={trigger} />

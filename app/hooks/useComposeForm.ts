@@ -241,10 +241,11 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
     [],
   );
 
+  const signatureContext = composeOptions.originalEmail ? `${composeOptions.originalEmail.subject} ${composeOptions.originalEmail.snippet ?? ""}` : "";
   const handleBodyChange = useCallback((nextBody: string) => {
     bodyUserDirtyRef.current = true;
-    setBodyState(nextBody);
-  }, []);
+    setBodyState(localizeComposeSignature(nextBody, signatureContext));
+  }, [signatureContext]);
 
   const setBodyProgrammatically = useCallback(
     (nextBody: string) => {
@@ -401,8 +402,8 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
 				composeOptions.draftEmail.id,
 				composeOptions.draftEmail.attachments,
 			);
-		} else if (forwardedOriginal && seededAttachments.length > 0) {
-			hydrateFromDraft(forwardedOriginal.id, seededAttachments);
+		} else if ((composeOptions.correctsEmailId || forwardedOriginal) && seededAttachments.length > 0) {
+			hydrateFromDraft(composeOptions.correctsEmailId ?? forwardedOriginal!.id, seededAttachments);
 		} else {
 			resetAttachments();
 		}
@@ -458,12 +459,12 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
       pristine: !bodyUserDirtyRef.current,
     });
     if (plan.action === "insert") {
-      setBodyProgrammatically(plan.bodyHtml);
+      setBodyProgrammatically(localizeComposeSignature(plan.bodyHtml, signatureContext));
       setCanInsertSignature(false);
     } else {
       setCanInsertSignature(plan.action === "offer-manual");
     }
-  }, [composeOptions, fingerprint, setBodyProgrammatically, signatureSettings?.signature]);
+  }, [composeOptions, fingerprint, setBodyProgrammatically, signatureContext, signatureSettings?.signature]);
 
   const insertSignature = useCallback(() => {
     const signature = signatureSnapshotRef.current;
@@ -979,6 +980,10 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
 					subject: finalSnapshot.subject,
 					html,
 					attachments: draft.attachmentRefs,
+					...(!leftOriginMailbox && composeOptions.correctsEmailId ? {
+						corrects_email_id: composeOptions.correctsEmailId,
+						thread_id: composeOptions.draftEmail?.thread_id ?? undefined,
+					} : {}),
 					...(scheduledFor ? { scheduled_for: scheduledFor } : {}),
 				};
 				const sendPersistenceKey = draft.identity
@@ -1111,7 +1116,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
   const draftStatusLabel =
     lifecycle.phase === "failed"
       ? "Save failed"
-      : draftIdentity
+      : draftIdentity && lifecycle.localRevision > 0 && lifecycle.phase === "saved"
         ? "Draft saved"
         : "";
 

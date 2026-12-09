@@ -34,7 +34,7 @@ import {
 	type InlineImageInsertion,
 } from "~/lib/compose-inline-images";
 import { InlineImagePreviewRegistry } from "~/lib/inline-image-preview-registry";
-import { MAIL_SIGNATURE_ATTRIBUTE } from "~/lib/compose-signature";
+import { extractAiAuthoredContent, MAIL_SIGNATURE_ATTRIBUTE } from "~/lib/compose-signature";
 import { MailMarkedBlock } from "./MailMarkedBlock";
 import { ManagedInlineImage } from "./ManagedInlineImage";
 
@@ -126,7 +126,7 @@ export default function RichTextEditor({
 		autofocus: autoFocus ? "start" : false,
 		extensions: [
 			// StarterKit brings Underline and Link; registering them again makes TipTap warn and doubles their shortcuts.
-			StarterKit.configure({ link: { openOnClick: false } }),
+			StarterKit.configure({ link: { openOnClick: false }, paragraph: { HTMLAttributes: { dir: "auto", style: "margin-block:0" } }, heading: { HTMLAttributes: { dir: "auto" } } }),
 			MailMarkedBlock,
 			TextAlign.configure({ types: ["heading", "paragraph"] }),
 				ManagedInlineImage.configure({
@@ -165,7 +165,7 @@ export default function RichTextEditor({
 			attributes: {
 				"aria-label": "Message body",
 				dir: "auto",
-				class: `prose prose-sm max-w-none focus:outline-none break-words text-base leading-[1.6] sm:text-sm ${compact ? `min-h-24 px-1 py-2 max-md:min-h-0 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
+				class: `prose prose-sm max-w-none focus:outline-none break-words text-base leading-[1.6] sm:text-sm ${compact ? `px-1 py-1 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
 			},
 		},
 		onUpdate: ({ editor }) => {
@@ -188,10 +188,16 @@ export default function RichTextEditor({
 		if (!editor || editor.isDestroyed) return;
 		if (value !== emittedRef.current && value !== editor.getHTML()) {
 			const focused = editor.view.hasFocus();
+			const sameAuthoredText = extractAiAuthoredContent(value) === extractAiAuthoredContent(emittedRef.current ?? "");
+			const { anchor, head } = editor.state.selection;
 			emittedRef.current = value;
 			editor.commands.setContent(value, { emitUpdate: false });
 			if (focused && value !== initialValueRef.current) {
-				editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atStart(editor.state.doc)));
+				const { doc } = editor.state;
+				const selection = sameAuthoredText && Math.max(anchor, head) <= doc.content.size
+					? TextSelection.between(doc.resolve(anchor), doc.resolve(head))
+					: TextSelection.atStart(doc);
+				editor.view.dispatch(editor.state.tr.setSelection(selection));
 			}
 		}
 	}, [value, editor]);

@@ -153,7 +153,7 @@ export function fakeOutbound() {
 }
 
 /** Serve the production build (build/server) in workerd with persisted state on 127.0.0.1:<port>. */
-export async function startApp({ stateDir, port, outbound = fakeOutbound() }) {
+export async function startApp({ stateDir, port, outbound = fakeOutbound(), aiProxy, snapshotJwtSecret, snapshotBuckets }) {
 	const { unstable_getMiniflareWorkerOptions } = await import("wrangler");
 	const { Miniflare, Log, LogLevel, Response: MiniflareResponse } = await import("miniflare");
 	globalThis.Response ??= MiniflareResponse;
@@ -186,6 +186,9 @@ export async function startApp({ stateDir, port, outbound = fakeOutbound() }) {
 			modulesRoot: server,
 			modules: [entry, ...files(server).filter((path) => path.endsWith(".js") && path !== entry)].map((path) => ({ type: "ESModule", path })),
 			outboundService: (request) => outbound.service(request),
+			...(snapshotJwtSecret ? { bindings: { ...workerOptions.bindings, JWT_SECRET: snapshotJwtSecret } } : {}),
+			...(snapshotBuckets ? { r2Buckets: snapshotBuckets } : {}),
+			...(aiProxy ? { ai: { binding: "AI", remoteProxyConnectionString: new URL(aiProxy) } } : {}),
 		}],
 	});
 	const url = await mf.ready;

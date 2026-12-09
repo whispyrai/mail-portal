@@ -12,7 +12,7 @@ type ListContext = {
 	Variables: { session?: SessionClaims; mailboxStub?: DurableObjectStub<MailboxDO> };
 };
 
-/** All Inboxes reads at most this many mailboxes; past it the list is the newest of the first ones in the sidebar. */
+/** All Inboxes reads at most this many mailboxes; past it the list is the newest of the first ones by address. */
 const MAX_MAILBOXES = 50;
 
 /** Where a cross-mailbox page ended: the sort time, the mailbox and conversation of its last row, and for Later whether it was due. */
@@ -98,8 +98,9 @@ export async function withHandlerNames<T extends HandlerEvidence>(env: Env, rows
 	});
 }
 
-async function sidebarMailboxes(env: Env, session: SessionClaims) {
-	return (await listStableLiveMailboxes(env, session.sub, session.sessionVersion)).slice(0, MAX_MAILBOXES).map((mailbox) => mailbox.id);
+/** The person's own mail: their mailbox and the shared ones they belong to, never the ones only an admin can open. */
+async function myMailboxes(env: Env, session: SessionClaims) {
+	return (await listStableLiveMailboxes(env, session.sub, session.sessionVersion)).filter((mailbox) => mailbox.mine).slice(0, MAX_MAILBOXES).map((mailbox) => mailbox.id);
 }
 
 /** Newest first across mailboxes; equal times order by mailbox, then conversation. */
@@ -108,9 +109,21 @@ const newestFirst = (a: CrossMailboxRow, b: CrossMailboxRow) =>
 
 const inboxPriority = (row: CrossMailboxRow) => row.ai_label === "needs_reply" ? 0 : 1;
 
+/** One message sent to several of the person's mailboxes (an invite to the team) shows once, where it sorts first. */
+export function onceEach(rows: CrossMailboxRow[]) {
+	const seen = new Set<string>();
+	return rows.filter((row) => {
+		if (!row.sender || !row.date) return true;
+		const key = `${row.sender.toLowerCase()}\n${row.subject ?? ""}\n${row.date}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
+
 export const mailListRoutes = new Hono<ListContext>();
 
-/** All Inboxes: one paged list over every mailbox in the sidebar, with the tab's counts. */
+/** All Inboxes: one paged list over the person's own mail, with the tab's counts. */
 mailListRoutes.get("/api/v1/inbox", async (c) => {
 	const session = c.var.session;
 	if (!session) return c.json({ error: "Unauthorized" }, 401);
@@ -120,7 +133,7 @@ mailListRoutes.get("/api/v1/inbox", async (c) => {
 	const limit = pageLimit(c.req.query("limit"));
 	const cursor = decodeCursor(c.req.query("cursor"));
 	if (c.req.query("cursor") && !cursor) return c.json({ error: "Invalid cursor" }, 400);
-	const mailboxes = await sidebarMailboxes(c.env, session);
+	const mailboxes = await myMailboxes(c.env, session);
 	const pages = await Promise.all(
 		mailboxes.map(async (mailboxId) => {
 			const stub = getMailboxStub(c.env, mailboxId);
@@ -138,7 +151,7 @@ mailListRoutes.get("/api/v1/inbox", async (c) => {
 			return { rows: rows.map((row) => ({ ...(row as CrossMailboxRow), mailboxId })), counts };
 		}),
 	);
-	const merged = pages.flatMap((page) => page.rows).sort((a, b) => inboxPriority(a) - inboxPriority(b) || newestFirst(a, b));
+	const merged = onceEach(pages.flatMap((page) => page.rows).sort((a, b) => inboxPriority(a) - inboxPriority(b) || newestFirst(a, b)));
 	const items = await withHandlerNames(c.env, merged.slice(0, limit));
 	const last = items.at(-1);
 	const counts = { people: { conversations: 0, unread: 0 }, updates: { conversations: 0, unread: 0 } };
@@ -155,14 +168,14 @@ mailListRoutes.get("/api/v1/inbox", async (c) => {
 	});
 });
 
-/** Follow Up across every mailbox in the sidebar, newest first, one page at a time. */
+/** Follow Up across the person's own mail, newest first, one page at a time. */
 mailListRoutes.get("/api/v1/follow-up", async (c) => {
 	const session = c.var.session;
 	if (!session) return c.json({ error: "Unauthorized" }, 401);
 	const limit = pageLimit(c.req.query("limit"));
 	const cursor = decodeCursor(c.req.query("cursor"));
 	if (c.req.query("cursor") && !cursor) return c.json({ error: "Invalid cursor" }, 400);
-	const mailboxes = await sidebarMailboxes(c.env, session);
+	const mailboxes = await myMailboxes(c.env, session);
 	const lists = await Promise.all(
 		mailboxes.map(async (mailboxId) =>
 			(await getMailboxStub(c.env, mailboxId).listFollowUp({

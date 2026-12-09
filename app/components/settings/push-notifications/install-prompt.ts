@@ -34,7 +34,10 @@ export function useInstallPrompt() {
 	return useSyncExternalStore(subscribe, () => prompt, () => null);
 }
 
-export async function installMailApp() {
-	if (prompt) await prompt.prompt();
+export function installMailApp(): boolean {
+	if (!prompt) return false;
+	const current = prompt;
 	update(null);
+	void current.prompt().catch(() => undefined);
+	return true;
 }

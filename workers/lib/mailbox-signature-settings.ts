@@ -1,3 +1,4 @@
+import { extractSentSignature, type SentWriting } from "./ai/writing.ts";
 import {
 	MAILBOX_SIGNATURE_LIMITS,
 	displaySignatureName,
@@ -118,4 +119,17 @@ export function defaultMailboxSignature(input: {
 export function resolveMailboxSignature(stored: unknown, fallback: MailboxSignature): MailboxSignature {
 	const signature = normalizeEffectiveSignature(stored);
 	return signature.text.trim() ? { enabled: true, text: signature.text } : fallback;
+}
+
+export function learnMailboxSignature(newestFirst: SentWriting[], address: string): string {
+	const seen = new Set<string>();
+	const recent = newestFirst.filter((sample) => {
+		const thread = sample.threadId || sample.id;
+		if (seen.has(thread)) return false;
+		seen.add(thread);
+		return true;
+	}).slice(0, 8);
+	const newest = extractSentSignature(recent.slice(0, 4), address);
+	const previous = extractSentSignature(recent.slice(4), address);
+	return newest && newest === previous ? newest : extractSentSignature(newestFirst, address);
 }

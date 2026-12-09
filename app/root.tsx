@@ -10,6 +10,7 @@ import {
 	TooltipProvider,
 } from "@cloudflare/kumo";
 import { WarningIcon } from "@phosphor-icons/react";
+import { ToastRoom } from "~/components/ui/ToastRoom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { forwardRef, useEffect, useState } from "react";
 import {
@@ -159,6 +160,7 @@ export default function App() {
 							{/* Above the Outlet so no in-app navigation can unmount a send
 							    watch: it needs only the toast manager, the query client and
 							    the store, all of which live here. */}
+							<ToastRoom />
 							<SendOutcomeWatcher />
 							<PasskeySetupOffer />
 							<Outlet />

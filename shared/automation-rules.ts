@@ -10,6 +10,8 @@ export const AUTOMATION_RULE_LIMITS = {
 	filenameSuffixes: 10,
 	conditionValueChars: 320,
 	dryRunMessages: 100,
+	/** A test of a rule made from a selection checks those conversations, up to this many. */
+	dryRunSelection: 2_000,
 	dryRunSamples: 20,
 	liveRuns: 5_000,
 	dryRuns: 500,

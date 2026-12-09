@@ -28,7 +28,7 @@ export function SubmitForm({ submit, saved, label = "Save", children, cancel, st
 
 export function TextFields<T extends Record<string, string>>({ fields, values, onEdit }: { fields: ReadonlyArray<readonly [keyof T & string, string, number]>; values: T; onEdit?: (name: keyof T & string, value: string) => void }) {
 	return <>{fields.map(([name, label, maxLength]) =>
-		<Textarea key={name} name={name} label={label} aria-label={label} defaultValue={values[name]} maxLength={maxLength} dir="auto" rows={2} onValueChange={onEdit && ((value) => onEdit(name, value))} />)}</>;
+		<Textarea key={name} name={name} label={label} aria-label={label} defaultValue={values[name]} maxLength={maxLength} dir="auto" rows={2} className="min-h-16 [field-sizing:content]" onValueChange={onEdit && ((value) => onEdit(name, value))} />)}</>;
 }
 
 export function fieldsFrom<T extends string>(data: FormData, fields: readonly (readonly [T, string, number])[]) {

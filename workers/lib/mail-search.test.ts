@@ -303,7 +303,28 @@ test("conversation search groups before paginating and excludes Spam from its de
 		('split', 'inbox', 'MIT', 'Here are the anniversary changes', '2026-07-11T10:00:00Z'),
 		('bodyonly', 'inbox', 'Latest version', 'MIT anniversary', '2026-07-12T10:00:00Z');`);
 	const result = run(db, { terms: ["MIT", "anniversary"], groupByConversation: true, excludeSpam: true });
-	assert.deepEqual(result.rows.map((row) => row.id), ["split", "mit", "bodyonly"]);
-	assert.deepEqual(result.rows.map((row) => row.search_relevance), [0, 0, 1]);
+	assert.deepEqual(result.rows.map((row) => row.id), ["mit", "split", "bodyonly"]);
+	assert.deepEqual(result.rows.map((row) => row.search_relevance), [0, 1, 2]);
+	db.close();
+});
+
+test("migration reconnects a legacy Sent SES message to its real reply before grouping search", () => {
+	const db = new DatabaseSync(":memory:");
+	const stop = mailboxMigrations.findIndex(({ name }) => name === "52_reconcile_ses_thread_aliases");
+	assert.ok(stop >= 0);
+	applySqliteMigrations(db, mailboxMigrations.slice(0, stop));
+	const provider = "010b01a1979a54e9-c1438ee3-389c-4857-9b69-092a601a6aac-000000";
+	const send = db.prepare(`INSERT INTO emails (id, thread_id, subject, folder_id, date, sender, recipient, message_id, in_reply_to)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+	send.run("sent", "sent", "Campaign for Agency", "sent", "2026-07-10T10:00:00Z",
+		"author@example.com", "team@example.com", provider, null);
+	send.run("received", "reply-thread", "Re: Campaign for Agency", "inbox", "2026-07-10T11:00:00Z",
+		"team@example.com", "author@example.com", "recipient@domain.example", `${provider}@eu-west-2.amazonses.com`);
+	assert.equal(run(db, { terms: ["Agency"], groupByConversation: true }).count.total, 2);
+	applySqliteMigrations(db, mailboxMigrations.slice(stop));
+	const result = run(db, { terms: ["Agency"], groupByConversation: true });
+	assert.equal(result.count.total, 1);
+	assert.equal(result.rows[0]?.thread_id, "reply-thread");
+	assert.equal(db.prepare("SELECT COUNT(*) AS n FROM emails WHERE thread_id = 'reply-thread'").get()?.n, 2);
 	db.close();
 });

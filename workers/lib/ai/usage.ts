@@ -81,6 +81,21 @@ export async function costedCached<T>(env: Env, input: RunParams<T>): Promise<T>
 	finally { pending.delete(cacheKey); }
 }
 
+export async function cacheSelectedResponse<T>(
+	env: Env, identity: AiIdentity, key: unknown, select: () => Promise<T>, ttl?: (value: T) => number | undefined,
+) {
+	const cacheScope = JSON.stringify([identity.mailboxId, identity.actorUserId]);
+	const cacheKey = await buildAiCacheKey({
+		...identity, model: "selected", tier: "cheap", promptVersion: "selected-v1", sourceVersion: "1",
+		input: [cacheScope, key],
+	});
+	const cached = await getCachedAiResponse<T>(env, { cacheKey, cacheScope });
+	if (cached !== null) return cached;
+	const value = await select();
+	await putCachedAiResponse(env, { ...identity, cacheKey, cacheScope, value, ttlMs: ttl?.(value) });
+	return value;
+}
+
 export class AiTimedOut extends Error {
 	constructor() { super("AI took too long"); }
 }

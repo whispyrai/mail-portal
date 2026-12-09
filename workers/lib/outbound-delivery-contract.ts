@@ -85,6 +85,7 @@ export interface EnqueueOutboundCommand {
 	actor: OutboundDeliveryActor;
 	snapshot: OutboundMessageSnapshot;
 	requestedAt: string;
+	correctsEmailId?: string;
 	/** The initial undo snackbar deadline. */
 	undoUntil: string;
 	/** Optional Send Later time. */

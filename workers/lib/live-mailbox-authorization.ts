@@ -18,6 +18,9 @@ export type LiveMailboxAccessAuthorizer = (
 	sessionVersion: number | undefined,
 ) => Promise<boolean>;
 
+/** A mailbox the person may open; `mine` is 1 for their own and the shared ones they belong to, 0 for one only an admin sees. */
+export type LiveMailbox = MailboxRow & { mine: 0 | 1 };
+
 export type ExactLiveMailboxRoster = {
 	mailboxIds: readonly string[];
 };
@@ -155,11 +158,16 @@ export async function listExactLiveMailboxes(
 	env: Env,
 	userId: string,
 	sessionVersion: number | undefined,
-): Promise<MailboxRow[]> {
+): Promise<LiveMailbox[]> {
 	if (sessionVersion === undefined) return [];
 	const result = await env.DB.prepare(
 		`SELECT m.id, m.address, m.type, m.owner_user_id, m.is_active,
-		        m.created_at, m.updated_at
+		        m.created_at, m.updated_at,
+		        CASE WHEN (m.type = 'PERSONAL' AND m.owner_user_id = u.id)
+		          OR (m.type = 'SHARED' AND EXISTS (
+		            SELECT 1 FROM mailbox_memberships mm
+		            WHERE mm.mailbox_id = m.id AND mm.user_id = u.id
+		          )) THEN 1 ELSE 0 END AS mine
 		 FROM users u
 		 JOIN mailboxes m ON ${browserMailboxAvailable}
 		 WHERE u.id = ?
@@ -176,7 +184,7 @@ export async function listExactLiveMailboxes(
 		 ORDER BY m.address ASC`,
 	)
 		.bind(userId, sessionVersion)
-		.all<MailboxRow>();
+		.all<LiveMailbox>();
 	return result.results;
 }
 
@@ -185,7 +193,7 @@ export async function listStableLiveMailboxes(
 	userId: string,
 	sessionVersion: number | undefined,
 	load: typeof listExactLiveMailboxes = listExactLiveMailboxes,
-): Promise<MailboxRow[]> {
+): Promise<LiveMailbox[]> {
 	const listed = await load(env, userId, sessionVersion);
 	const currentIds = new Set(
 		(await load(env, userId, sessionVersion)).map((mailbox) => mailbox.id),

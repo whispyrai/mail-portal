@@ -135,7 +135,7 @@ export default {
 	title: "AI is personal",
 	threshold: "per active mailbox with >= 5 real received threads (up to 10): >= 80% blind matches for eligible writers, settings matches for other people, company voice for shared; >= 80% company voice; every draft grounded (no invented price/date/promise) and signed exactly as configured",
 	async run(ctx) {
-		return practice(ctx, "g22", async ({ lib, world, runDir }) => {
+		return practice(ctx, "g22", async ({ lib, world, runDir, releaseState }) => {
 			const people = world.flatMap((brand) => brand.manifest.mailboxes.all.filter((box) => !box.shared).map((box) => {
 				const account = brand.manifest.accounts.find((a) => a.email === box.owner);
 				const history = brand.history(box.address);
@@ -153,6 +153,7 @@ export default {
 				: process.env.CLIMB_G22_SELECTED_ONLY === "1" ? [lib.DRAFT_MODEL] : [lib.SCOUT, lib.DRAFT_MODEL];
 			const batches = [];
 			const cases = [];
+			const deferred = [];
 			const inactive = [];
 			for (const person of mailboxes) {
 				const { brand, account, history, profile, box, part } = person;
@@ -214,7 +215,7 @@ export default {
 			ctx.log(`G22 generating ${cases.length} drafts from ${batches.filter((b) => b.model === models[0] && b.available === amount).length} mailboxes with ten real threads, plus partial samples`);
 			await mapPool(cases, 10, async ({ batch, input, brand, expected, writers, index, order, explicitSettings }) => {
 				try {
-					const { text: draft } = await lib.makeDraft(brand.env, input);
+					const { text: draft } = await lib.makeDraft(brand.env, { ...input, defer: (work) => deferred.push(work) });
 					const authored = lib.textToHtml(draft);
 					const signOff = input.signature ? lib.renderComposeSignature(input.signature) : "";
 					const composed = input.signature ? lib.insertComposeSignature(authored, input.signature, "reply").bodyHtml : authored;
@@ -234,6 +235,8 @@ export default {
 						refusalReason: error instanceof lib.UnsupportedDraft ? error.reason : undefined };
 				}
 			});
+			await Promise.allSettled(deferred);
+			releaseState();
 			ctx.log("G22 drafting complete; scoring blind");
 			writeEvidence(runDir, "cases.json", batches.map(({ model, sender, entries }) => ({ model, sender, entries })));
 			const repeats = process.env.CLIMB_G22_REPEAT_JUDGE === "1" ? 2 : 1;

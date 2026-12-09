@@ -8,6 +8,7 @@ import {
 } from "~/lib/mail-keyboard";
 import { mailboxPath } from "~/lib/mail-path";
 import { useUIStore } from "~/hooks/useUIStore";
+import { useCurrentActor } from "~/queries/push";
 
 export const MAIL_COMMAND_EVENT = "mail-portal:command";
 export const MAIL_FOCUS_SEARCH_EVENT = "mail-portal:focus-search";
@@ -23,6 +24,7 @@ function publish(command: MailCommand) {
 
 export default function MailKeyboardController() {
 	const { mailboxId } = useParams<{ mailboxId: string }>();
+	const { data: actor } = useCurrentActor();
 	const navigate = useNavigate();
 	// null until first asked for: the guide loads then and stays mounted so it can animate closed.
 	const [showShortcuts, setShowShortcuts] = useState<boolean | null>(null);
@@ -123,7 +125,9 @@ export default function MailKeyboardController() {
 						"go-drafts": "draft",
 						"go-archive": "archive",
 					}[resolution.command];
-					if (mailboxId) navigate(mailboxPath(mailboxId, folder));
+					// Outside a mailbox, the Inbox is everyone's Inbox and the other folders are the person's own.
+					const box = mailboxId ?? (folder === "inbox" ? undefined : actor?.mailbox);
+					navigate(box ? mailboxPath(box, folder) : "/inbox");
 					return;
 				}
 				default:
@@ -137,6 +141,7 @@ export default function MailKeyboardController() {
 			resetPrefix();
 		};
 	}, [
+		actor?.mailbox,
 		closePanel,
 		isComposing,
 		mailboxId,

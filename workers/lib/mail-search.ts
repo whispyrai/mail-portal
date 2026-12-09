@@ -311,16 +311,21 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 	const strongMatch = ranked
 		? data.where.replace(data.match!, `emails_fts MATCH ${dataParams.add(`(${data.fts}) AND {subject sender files}: (${matchName})`)}`)
 		: "";
-	// Keep two index-ordered windows. A subject, sender or file match outranks
-	// a body-only match even if it is older. Each window can stop at the page boundary.
+	const subjectNeedles = search.needles.map((needle) => ftsPhrase(needle, !search.phrases.has(needle))).filter(Boolean);
+	const allInSubject = ranked && options.groupByConversation && subjectNeedles.length > 1
+		? data.where.replace(data.match!, `emails_fts MATCH ${dataParams.add(`(${data.fts}) AND subject : (${subjectNeedles.join(" AND ")})`)}`)
+		: "";
+	// Keep two index-ordered windows for ungrouped hits. Conversation search can also
+	// rank the full subject before a partial subject or an incidental body hit.
 	const group = "COALESCE(e.thread_id, e.id)";
 	const candidates = options.groupByConversation ? `
 		matches AS MATERIALIZED (
 			SELECT e.id, ${group} AS conversation, ${data.indexed ? "emails_fts.rowid" : "NULL"} AS doc,
-				${ranked ? "1" : "0"} AS relevance
+				${ranked ? allInSubject ? "2" : "1" : "0"} AS relevance
 			FROM ${data.indexed ? indexFrom : data.from} ${data.where}
-			${ranked ? `UNION ALL SELECT e.id, ${group}, emails_fts.rowid, 0
+			${ranked ? `UNION ALL SELECT e.id, ${group}, emails_fts.rowid, ${allInSubject ? "1" : "0"}
 				FROM ${indexFrom} ${strongMatch}` : ""}
+			${allInSubject ? `UNION ALL SELECT e.id, ${group}, emails_fts.rowid, 0 FROM ${indexFrom} ${allInSubject}` : ""}
 		), hits AS MATERIALIZED (
 			SELECT e.id, doc, relevance FROM (
 				SELECT m.*, ROW_NUMBER() OVER (PARTITION BY conversation ORDER BY

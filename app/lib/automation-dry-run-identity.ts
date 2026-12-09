@@ -9,6 +9,7 @@ export function automationDryRunIntent(input: {
 	ruleVersion?: number;
 	definition: AutomationRuleDefinition;
 	acknowledgedZero: boolean;
+	emailIds?: readonly string[];
 }): unknown[] {
 	return [
 		input.mailboxId.toLowerCase(),
@@ -17,5 +18,6 @@ export function automationDryRunIntent(input: {
 		input.ruleVersion,
 		canonicalAutomationRuleDefinition(input.definition),
 		input.acknowledgedZero,
+		input.emailIds,
 	];
 }

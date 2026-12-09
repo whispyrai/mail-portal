@@ -34,6 +34,7 @@ export function useReportPhishing(mailboxId: string, messageId: string, onReport
 		cache.invalidateQueries({ queryKey: ["unified-search"] }),
 		cache.invalidateQueries({ queryKey: ["search-files"] }),
 		cache.invalidateQueries({ queryKey: ["emails", mailboxId] }),
+		cache.invalidateQueries({ queryKey: ["all-inboxes"] }),
 	]);
 	const report = useMutation({
 		mutationFn: () => aiApi.reportPhishing(mailboxId, messageId),
@@ -51,13 +52,13 @@ export function useReportPhishing(mailboxId: string, messageId: string, onReport
 					notice.failed("Couldn't undo the phishing report", error);
 				}
 			} : undefined;
-			notice.done("Reported and moved to Spam.", undo ? () => { void undo(); } : undefined);
+			notice.done("Reported and moved to Suspicious.", undo ? () => { void undo(); } : undefined);
 			onReported?.();
 		},
 	});
 	return () => ask({
 		title: "Report Phishing?",
-		description: "Move this message to Spam.",
+		description: "Move this message to Suspicious, with its links and replies turned off.",
 		confirmLabel: "Report phishing",
 		action: async () => { await report.mutateAsync(); },
 	});

@@ -3,6 +3,7 @@ import { apiRequest, mailboxPath } from "../../shared/api-request.ts";
 export type BulkRequest = {
 	operationId: string;
 	subject: string;
+	displaySubject?: string;
 	text: string;
 	recipients: Record<string, string>[];
 	attachmentUploadIds: string[];

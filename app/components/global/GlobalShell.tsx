@@ -54,6 +54,28 @@ function AdminBanner() {
 	);
 }
 
+function NewDeviceOffer({ email }: { email: string }) {
+	const [open, setOpen] = useState(false);
+	const key = `mail-portal:app-setup-seen:${email}`;
+	useEffect(() => {
+		if (!localStorage.getItem(key)) setOpen(true);
+	}, [key]);
+	const dismiss = () => {
+		localStorage.setItem(key, "yes");
+		setOpen(false);
+	};
+	if (!open) return null;
+	return (
+		<aside className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-kumo-line bg-kumo-recessed px-4 py-2 text-sm md:px-6">
+			<p>Keep Mail handy. Install the app and turn on new mail notifications.</p>
+			<div className="flex gap-2">
+				<Link to="/settings/notifications" onClick={dismiss} className="self-center font-medium text-kumo-brand hover:underline">Set up Mail</Link>
+				<Button size="sm" variant="ghost" onClick={dismiss}>Not now</Button>
+			</div>
+		</aside>
+	);
+}
+
 export default function GlobalShell() {
 	useCaptureInstallPrompt();
 	const { pathname, search } = useLocation();
@@ -95,7 +117,7 @@ export default function GlobalShell() {
 	useMailNotifications(backgroundMailbox);
 
 	return (
-		<div className="flex h-dvh min-w-0 overflow-hidden bg-kumo-base">
+		<div data-mail-shell className="flex h-dvh min-w-0 overflow-hidden bg-kumo-base">
 			<MailKeyboardController />
 			<ExistingPushRegistration mailboxId={backgroundMailbox} onAccessRevoked={onMailboxGone} />
 			{open && <button type="button" aria-label="Close mail menu" onClick={close} className="fixed inset-0 z-30 bg-kumo-contrast/30 md:hidden" />}
@@ -104,6 +126,7 @@ export default function GlobalShell() {
 			</div>
 			<div className="flex min-w-0 flex-1 flex-col">
 				<Header />
+				{settled && actor?.role === "AGENT" && <NewDeviceOffer key={actor.email} email={actor.email} />}
 				{settled && actor?.role === "ADMIN" && <AdminBanner />}
 				<main className="min-h-0 min-w-0 flex-1 overflow-hidden">
 					<Outlet />

@@ -13,7 +13,7 @@ import {
 } from "@tanstack/react-query";
 import { projectEmailList } from "~/lib/email-list-projection";
 import { holdFolderCounts } from "~/lib/folder-counts";
-import { Folders } from "../../shared/folders.ts";
+import { Folders, getFolderDisplayName } from "../../shared/folders.ts";
 import { mailApi } from "../../shared/mail-api.ts";
 import { updateEmailFailureTitle } from "~/lib/conversation-actions";
 import { useCallback, useSyncExternalStore } from "react";
@@ -460,6 +460,8 @@ export function triageTarget(email: Email, folderId: string) {
   };
 }
 export type TriageTarget = Omit<ReturnType<typeof triageTarget>, "unreadCount" | "row"> & {
+  /** In a list across mailboxes, the row's own mailbox; else the request's. */
+  mailboxId?: string;
   unreadCount?: number;
   row?: Email;
   /** Messages that opening the conversation marked read: Undo makes them unread again. */
@@ -477,6 +479,8 @@ export type TriageRequest = {
   onlyIfNoReply?: boolean;
   /** The toast line, e.g. "Archived" or "Later: Sun, Dec 13, 9:00 AM". */
   done: string;
+  /** After Undo puts the rows back: the list picks them again. */
+  onUndo?(): void;
 };
 
 const UNDO_MS = 5_000;
@@ -599,11 +603,18 @@ export function useTriage() {
   const invalidate = useInvalidateEmailData();
   const updateEmail = useUpdateEmail();
   return (request: TriageRequest) => {
+    // A list across mailboxes sends one request: each mailbox writes its own rows, under one toast.
+    const boxes = new Map<string, TriageTarget[]>();
+    for (const target of request.targets) {
+      const box = target.mailboxId ?? request.mailboxId;
+      boxes.set(box, [...(boxes.get(box) ?? []), target]);
+    }
+    const parts: TriageRequest[] = [...boxes].map(([mailboxId, targets]) => ({ ...request, mailboxId, targets }));
     // Later on sent mail keeps it in Sent; everything else leaves the list it was in.
     const stays =
       request.kind === "later" &&
       request.targets.every((target) => target.folderId === Folders.SENT);
-    if (!stays) for (const target of request.targets) leaving.set(target.emailId, { mailboxId: request.mailboxId, folderId: target.folderId, email: target.row });
+    if (!stays) for (const part of parts) for (const target of part.targets) leaving.set(target.emailId, { mailboxId: part.mailboxId, folderId: target.folderId, email: target.row });
     const hideRows = stays
       ? () => {}
       : overrideRows(
@@ -615,24 +626,28 @@ export function useTriage() {
       hideRows();
     };
     const to = request.kind === "archive" ? Folders.ARCHIVE : request.kind === "trash" ? Folders.TRASH : request.kind === "move" ? request.toFolderId : undefined;
-    const restoreCounts = holdFolderCounts(request.mailboxId, stays ? [] : request.targets.flatMap((target) => {
+    const restores = parts.map((part) => holdFolderCounts(part.mailboxId, stays ? [] : part.targets.flatMap((target) => {
       const unread = target.unreadCount ?? 0;
       return [{ folder: target.folderId, count: -unread }, ...(to ? [{ folder: to, count: unread }] : [])];
-    }));
+    })));
     const isLater = request.kind === "later";
-    if (isLater) { pendingLater.add(request); bump(); }
-    const settleLater = () => { if (pendingLater.delete(request)) bump(); };
-    const rollback = () => { rollbackRows(); restoreCounts(); };
+    if (isLater) { for (const part of parts) pendingLater.add(part); bump(); }
+    const settleLater = () => {
+      let settled = false;
+      for (const part of parts) settled = pendingLater.delete(part) || settled;
+      if (settled) bump();
+    };
+    const rollback = () => { rollbackRows(); for (const restore of restores) restore(); };
     let toastId = "";
     // The write goes out when the Undo toast goes away (its own timer, its close, or the page leaving), never
     // while it is still on screen: a toast held open by a hover still means nothing has been written.
     const flush = () => {
       if (!held.delete(flush)) return;
       if (toastId) toastManager.close(toastId);
-      writeTriage(request).then(
+      Promise.all(parts.map(writeTriage)).then(
         () => {
           countHandled(request.targets.length);
-          void invalidate(request.mailboxId).finally(rollback);
+          void Promise.all(parts.map((part) => invalidate(part.mailboxId))).finally(rollback);
           if (isLater) void qc.invalidateQueries({ queryKey: ["later"] }).finally(settleLater);
         },
         (error: unknown) => {
@@ -643,7 +658,7 @@ export function useTriage() {
             description: failureReason(error),
             variant: "error",
           });
-          invalidate(request.mailboxId);
+          for (const part of parts) void invalidate(part.mailboxId);
         },
       );
     };
@@ -665,9 +680,13 @@ export function useTriage() {
                 if (!held.delete(flush)) return;
                 rollback();
                 settleLater();
-                for (const id of request.targets.flatMap((target) => target.unreadBeforeOpen ?? []))
-                  updateEmail.mutate({ mailboxId: request.mailboxId, id, data: { read: false } });
+                for (const part of parts)
+                  for (const id of part.targets.flatMap((target) => target.unreadBeforeOpen ?? []))
+                    updateEmail.mutate({ mailboxId: part.mailboxId, id, data: { read: false } });
                 toastManager.close(toastId);
+                request.onUndo?.();
+                const from = request.targets[0]?.folderId;
+                toastManager.add({ title: stays ? "Later canceled" : `Moved back to ${getFolderDisplayName(from ?? Folders.INBOX)}` });
               },
             },
           ],

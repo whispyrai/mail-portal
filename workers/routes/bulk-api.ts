@@ -40,6 +40,7 @@ const BulkSendBody = z
 	.object({
 		operationId: z.string().uuid(),
 		subject: z.string().min(1).max(BULK_LIMITS.subjectChars),
+		displaySubject: z.string().trim().min(1).max(BULK_LIMITS.subjectChars).optional(),
 		html: z.string().max(BULK_LIMITS.bodyChars).optional(),
 		text: z.string().max(BULK_LIMITS.bodyChars).optional(),
 		recipients: z.array(BulkRecipient).min(1),
@@ -135,6 +136,7 @@ export async function handleReserveBulkOperation(c: AppContext) {
 		const fingerprint = await bulkAdmissionFingerprint({
 			actorUserId: session.sub,
 			subject: parsed.data.subject,
+			displaySubject: parsed.data.displaySubject,
 			html: parsed.data.html,
 			text: parsed.data.text,
 			recipients: parsed.data.recipients,
@@ -429,6 +431,7 @@ export async function handleCreateBulkJob(c: AppContext) {
 			fromEmail: mailboxId,
 			fromName,
 			subject: parsed.data.subject,
+			displaySubject: parsed.data.displaySubject,
 			html: parsed.data.html,
 			text: parsed.data.text,
 			recipients: parsed.data.recipients,

@@ -45,6 +45,8 @@ export interface ComposeOptions {
 	aiDraft?: "reply" | "follow-up";
 	/** Fix and resend: the address that bounced, selected in the recipients so it can be corrected. */
 	highlightRecipient?: string;
+	/** Existing failed message this send replaces once accepted. */
+	correctsEmailId?: string;
 }
 
 /** Two compose requests aim at the same thing when mode and both anchors match. */

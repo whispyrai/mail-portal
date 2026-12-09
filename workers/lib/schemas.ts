@@ -174,6 +174,7 @@ export const SendEmailRequestSchema = z
 		thread_id: orNone(z.string()),
 		source_draft_id: z.string().optional(),
 		source_draft_version: z.number().int().min(1).optional(),
+		corrects_email_id: z.string().min(1).max(700).optional(),
 		idempotency_key: z.string().min(8),
 		scheduled_for: orNone(z.string().datetime()),
 	})

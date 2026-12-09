@@ -150,6 +150,8 @@ test("dry-run candidates are newest live inbound Messages from only the last thi
 	assert.deepEqual(contexts.map((context) => context.snapshot.messageId), ["newer", "older"]);
 	assert.ok(contexts[0]?.currentInboxScope);
 	assert.equal(contexts[1]?.currentInboxScope, null);
+	const selected = readAutomationDryRunContexts(sql, Date.parse("2026-07-12T12:00:00.000Z"), ["expired", "imported", "missing"]);
+	assert.deepEqual(selected.map((context) => context.snapshot.messageId), ["expired", "imported"], "a selection is checked whatever its age");
 	database.close();
 });
 

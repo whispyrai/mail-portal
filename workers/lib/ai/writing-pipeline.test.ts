@@ -222,17 +222,21 @@ test("authored style text keeps formatting but drops the prior correspondent's q
 	), "H.,\n\nGot it.\n\nThanks");
 });
 
-test("a written Brief correction replaces the generated Brief until new mail arrives", async () => {
+test("Brief edits preserve sources and unedited fields, can be undone, and expire on new mail", async () => {
 	const cited = (text: string, id = "1") => ({
 		about: { text, citations: [id] }, owedByUs: null, owedByThem: null, next: null,
 	});
-	const f = fixture([`Here is the result {not JSON}\n\x60\x60\x60json\n${JSON.stringify(cited("Before"))}\n\x60\x60\x60\nEnd {notes}`, cited("After", "4")]);
+	const original = { ...cited("Before"), owedByThem: { text: "Send the agreed details.", citations: ["2"] } };
+	const f = fixture([original, cited("After", "4")]);
 	const messages = [...thread, { ...thread[0], id: "two" }, { ...thread[0], id: "three" }];
-	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), cited("Before", "one"));
-	await writeBriefCorrection(f.env, mailboxId, "Focus on the demo", "one", "three");
-	const corrected = { ...cited("Focus on the demo"), about: { text: "Focus on the demo", citations: [] } };
+	const before = { ...original, about: { text: "Before", citations: ["one"] }, owedByThem: { text: "Send the agreed details.", citations: ["two"] } };
+	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), before);
+	await writeBriefCorrection(f.env, mailboxId, "one", { edits: { about: "Focus on the demo" }, through: "three", previous: null });
+	const corrected = { ...before, about: { ...before.about, text: "Focus on the demo" }, canUndo: true };
 	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), corrected);
-	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), corrected);
+	await writeBriefCorrection(f.env, mailboxId, "one", { edits: null, through: "three" });
+	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), before);
+	await writeBriefCorrection(f.env, mailboxId, "one", { edits: { about: "Focus on the demo" }, through: "three" });
 	assert.equal(f.calls(), 1);
 	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", [...messages, { ...thread[0], id: "four" }]), cited("After", "four"));
 	assert.equal(f.calls(), 2);
@@ -479,15 +483,15 @@ test("grounding accepts exact proof of an existing commitment and rejects a quot
 	assert.equal(f.calls(), 2);
 });
 
-test("a follow-up uses our actual sent message and its recipient", async () => {
-	const f = fixture([reply("Following up on the brochure I sent. Would a demo be useful?", ["sent"])]);
-	await makeDraft(f.env, { ...draftInput, request: { kind: "follow-up", conversationId: "one" }, thread: [
-		{ id: "sent", sender: mailboxId, recipient: "buyer@example.com", folderId: "sent", subject: "Brochure", body: "Here's our brochure." },
+test("a follow-up uses the sent ask and its recipient without waiting for a model", async () => {
+	const f = fixture([]);
+	const draft = await makeDraft(f.env, { ...draftInput, request: { kind: "follow-up", conversationId: "one" }, thread: [
+		{ id: "sent", sender: mailboxId, recipient: "Sara Adel <buyer@example.com>", folderId: "sent", subject: "Brochure", body: "Hello,\n\nCan you send us the approved image?" },
 		{ id: "notice", sender: "mailer-daemon@example.com", subject: "Receipt", body: "Automatic notice" },
 	] });
-	const { messages } = f.prompts[0] as { messages: { content: string }[] };
-	assert.match(messages[1]!.content, /"replyTo":"sent"/);
-	assert.match(messages[1]!.content, /"to":\{"address":"buyer@example.com"/);
+	assert.match(draft.text, /^Hello Sara,/);
+	assert.match(draft.text, /Brochure.+Can you send us the approved image/);
+	assert.equal(f.calls(), 0);
 });
 
 test("Outlook inline quotes cannot become evidence from the current sender", async () => {
@@ -604,9 +608,10 @@ test("an Arabic follow-up does not repeat the unanswered budget question a teamm
 			{ id: "sent", sender: "teammate@company.example", authored: true, folderId: "sent",
 				subject: "شقة في التجمع", body: "ممكن تقولي الرينج اللي بتدور فيه؟", recipient: "prospect@example.com" },
 		] });
-	assert.match(answer.text, /إمتى يناسبك الاستلام/);
-	assert.doesNotMatch(answer.text, /الميزانية/);
-	assert.equal(f.calls(), 1);
+	assert.match(answer.text, /شارع التسعين/);
+	assert.match(answer.text, /رينج السعر اللي سألك عنه زميلي/);
+	assert.doesNotMatch(answer.text, /استلام|[؟?]/);
+	assert.equal(f.calls(), 0);
 });
 
 
@@ -623,7 +628,7 @@ test("a buyer reply retains the requested size, area and move-in deadline after 
 test("regenerating an unanswered Arabic follow-up can rephrase it without repeating the prior question", async () => {
 	const sameQuestion = reply("أهلاً يا محمود،\n\nممكن توضح الميزانية؟");
 	const f = fixture([sameQuestion, sameQuestion]);
-	const before = "أهلاً محمود،\n\nبنتابع معاك بخصوص شقة في التجمع. إمتى يناسبك الاستلام؟";
+	const before = "أهلاً محمود،\n\nبكمل معاك بخصوص الشقة القريبة من شارع التسعين. لو تبعتلنا رينج السعر اللي سألك عنه زميلي، ده هيساعدنا نضيّق الاختيارات.";
 	const answer = await makeDraft(f.env, { ...draftInput, mailboxId: "contact@company.example", shared: true,
 		request: { ...draftInput.request, regeneration: { id: crypto.randomUUID(), previous: before } },
 		thread: [
@@ -632,8 +637,8 @@ test("regenerating an unanswered Arabic follow-up can rephrase it without repeat
 				subject: "شقة في التجمع", body: "ممكن تقولي الرينج اللي بتدور فيه؟", recipient: "prospect@example.com" },
 		] });
 	assert.notEqual(answer.text, before);
-	assert.match(answer.text, /ميعاد استلام/);
-	assert.doesNotMatch(answer.text, /الميزانية|الرينج/);
+	assert.match(answer.text, /الرينج اللي سألك عنه زميلي/);
+	assert.doesNotMatch(answer.text, /استلام|[؟?]/);
 });
 
 
@@ -645,4 +650,98 @@ test("pricing reply offers the company’s demo and addresses per-seat and billi
 	assert.match(draft.text, /per-seat pricing and monthly versus annual billing/);
 	assert.doesNotMatch(draft.text, /\d|can.t provide/i);
 	assert.equal(f.calls(), 0);
+});
+
+test("a changed translation repairs Egyptian Arabic's future and the review it depends on", async () => {
+	const f = fixture(["All done. I have sent the booking sheet after Finance reviewed line nine."]);
+	const result = await translateMessage(f.env, mailboxId, { ...thread[0]!, body: "تمام. هبعت شيت الحجوزات بعد ما فاينانس تراجع السطر التاسع." });
+	assert.match(result.text, /I will send the booking sheet after Finance reviews line nine/);
+});
+
+test("the newest Egyptian Arabic delivery dependency and an independently cited rota survive the Brief", async () => {
+	const f = fixture([{
+		about: { text: "East approved, west on hold.", citations: ["2"] },
+		owedByUs: { text: "Send wording.", citations: ["2"] },
+		owedByThem: { text: "Send the sheet.", citations: ["1"] }, next: null,
+	}]);
+	const current = await conversationBrief(f.env, mailboxId, "handoff", [
+		{ ...thread[0]!, id: "rota", body: "That's right. We can send the west rota on Sunday." },
+		{ ...thread[0]!, id: "us", sender: mailboxId, folderId: "sent", body: "I'll send the Arabic copy and add consent date to the report." },
+		{ ...thread[0]!, id: "sheet", body: "تمام. هبعت شيت الحجوزات بعد ما فاينانس تراجع السطر التاسع." },
+	]);
+	assert.match(current?.owedByThem?.text ?? "", /بعد ما فاينانس تراجع السطر التاسع.*west rota on Sunday/);
+	assert.deepEqual(current?.owedByThem?.citations, ["sheet", "rota"]);
+	assert.equal(current?.owedByUs?.text, "Send wording.");
+});
+
+test("a short home search Brief attributes the outstanding budget question to our side", async () => {
+	const f = fixture([{ about: { text: "شقة غرفتين", citations: ["1"] }, owedByUs: null, owedByThem: null, next: null }]);
+	const current = await conversationBrief(f.env, mailboxId, "housing", [
+		{ ...thread[0]!, id: "buyer", body: "بدور على شقة غرفتين في التجمع قريبة من شارع التسعين." },
+		{ ...thread[0]!, id: "us", sender: mailboxId, folderId: "sent", body: "ممكن تقولي الرينج اللي بتدور فيه؟" },
+	]);
+	assert.match(current?.about.text ?? "", /غرفتين.+شارع التسعين/);
+	assert.deepEqual(current?.owedByThem?.citations, ["us"]);
+	assert.match(current?.owedByThem?.text ?? "", /^سألنا/);
+	assert.equal(current?.next, null);
+});
+
+test("the newest substantive support decision supersedes a refund discussion and a satisfaction survey", async () => {
+	const f = fixture([{
+		about: { text: "Billing and renewal.", citations: ["2"] },
+		owedByUs: null, owedByThem: { text: "Issue the refund.", citations: ["1"] }, next: null,
+	}]);
+	const current = await conversationBrief(f.env, mailboxId, "billing", [
+		{ ...thread[0]!, id: "proposal", body: "We can offer a refund." },
+		{ ...thread[0]!, id: "renewal", body: "Your current payment method on file is Payment Method 2. Since you've decided not to move forward with the refund and your Max 20x plan remains active, I'll close this out here." },
+		{ ...thread[0]!, id: "survey", subject: "Re: Rate your conversation", body: "Please rate your conversation." },
+	]);
+	assert.match(current?.about.text ?? "", /Payment Method 2.*Max 20x.*without a refund/);
+	assert.deepEqual(current?.about.citations, ["renewal"]);
+	assert.equal(current?.owedByThem, null);
+});
+
+test("short CRM Briefs keep seat counts, billing choices and WhatsApp routing questions", async () => {
+	const generic = { about: { text: "CRM demo.", citations: ["1"] }, owedByUs: null, owedByThem: null, next: null };
+	const f = fixture([generic, generic]);
+	const quote = await conversationBrief(f.env, mailboxId, "sales", [
+		{ ...thread[0]!, body: "We have 15 people on the sales side. What's the price per seat and do we pay annually or can we start monthly?" },
+	]);
+	assert.match(quote?.about.text ?? "", /per-seat.*15 salespeople.*monthly or annually/);
+	const routing = await conversationBrief(f.env, mailboxId, "routing", [
+		{ ...thread[0]!, body: "عندنا فريقين للمبيعات وكل واحد بيشتغل من رقم واتساب مختلف. ينفع أشوف إزاي الليد بيتوزع بينهم في الديمو؟" },
+	]);
+	assert.match(routing?.about.text ?? "", /الليد بيتوزع.*فريقين.*رقم واتساب مختلف/);
+});
+
+test("Writing Voice shows a real language even if an older learned card stored a register", async () => {
+	const f = fixture([]);
+	await f.env.BUCKET.put(`ai/voices/${mailboxId}/${actorUserId}.json`,
+		JSON.stringify({ card: { ...card, language: "technical" }, edited: false, qualified: true, atSendCount: 10 }));
+	const result = await learnVoice(f.env, mailboxId, actorUserId, { total: 10, samples: distinctWriting });
+	assert.equal(result.card.language, "English");
+});
+
+test("a welcome message does not authorize a promise to get started", async () => {
+	const f = fixture([reply("Thanks for the welcome. I'll start by creating a project."), reply("Thanks for the welcome.")]);
+	const result = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, body: "Welcome. Create a project to get started." }] });
+	assert.equal(result.text, "Thanks for the welcome.");
+});
+
+test("a held draft reopens without another paid attempt while Regenerate can retry", async () => {
+	const f = fixture([reply("That will cost 500 EGP."), reply("We can offer 700 EGP."), reply("Would you be open to a short chat?")]);
+	const request = { kind: "new" as const, prompt: "Introduce us to this prospect." };
+	await assert.rejects(makeDraft(f.env, { ...draftInput, request, thread: [] }), UnsupportedDraft);
+	await assert.rejects(makeDraft(f.env, { ...draftInput, request, thread: [] }), UnsupportedDraft);
+	assert.equal(f.calls(), 2);
+	const regenerated = await makeDraft(f.env, { ...draftInput, request: { ...request, regeneration: { id: crypto.randomUUID() } }, thread: [] });
+	assert.equal(regenerated.text, "Would you be open to a short chat?");
+});
+
+test("the property reply doesn't ask for a price range twice", async () => {
+	const f = fixture([reply("Hi Sara,\n\nCould you let us know your preferred price range? To start matching your search, could you let us know your preferred price range?")]);
+	const result = await makeDraft(f.env, { ...draftInput, shared: true, company: COMPANY_NOTES.wiser,
+		thread: [{ ...thread[0]!, senderName: "Sara Adel", body: "Do you have 2 bedrooms ready to move in? Near 90th if possible, we need to move before the end of March." }] });
+	assert.equal((result.text.match(/price range/g) ?? []).length, 1);
+	assert.match(result.text, /two-bedroom.+near 90th.+end of March/);
 });

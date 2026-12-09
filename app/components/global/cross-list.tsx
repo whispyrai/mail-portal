@@ -1,0 +1,218 @@
+import { UsersIcon } from "@phosphor-icons/react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useLocation, useNavigate, useParams } from "react-router";
+import { Folders } from "shared/folders";
+import type { BulkAction } from "~/components/BatchTriageToolbar";
+import { isUnread, type RowAction } from "~/components/EmailRow";
+import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
+import { useUIStore } from "~/hooks/useUIStore";
+import type { MailCommand } from "~/lib/mail-keyboard";
+import { similarKey, type SimilarScope } from "~/lib/similar-mail";
+import { ruleSelection } from "~/lib/rule-selection";
+import { triageTarget, useSetConversationRead, useTriage, useUpdateEmail } from "~/queries/emails";
+import type { Email } from "~/types";
+import { listKey } from "./list-conversation";
+
+const LaterDialog = lazy(() => import("~/components/LaterDialog"));
+const SelectSimilarSheet = lazy(() => import("~/components/SelectSimilarSheet"));
+
+const kept = new Map<string, ReadonlySet<string>>();
+const listeners = new Set<() => void>();
+const NONE: ReadonlySet<string> = new Set();
+const subscribe = (listener: () => void) => {
+	listeners.add(listener);
+	return () => void listeners.delete(listener);
+};
+
+/**
+ * The rows picked in a list, kept by list outside the URL (hundreds of ids never go into an address): going to a rule
+ * preview and back, or an Undo, finds them still picked.
+ */
+export function keepSelection(list: string, ids: ReadonlySet<string>) {
+	if (ids.size) kept.set(list, ids);
+	else kept.delete(list);
+	for (const listener of listeners) listener();
+}
+
+export function useListSelection(list: string) {
+	const selection = useSyncExternalStore(subscribe, () => kept.get(list) ?? NONE, () => NONE);
+	return [selection, (ids: ReadonlySet<string>) => keepSelection(list, ids)] as const;
+}
+
+export type Hit = { mailboxId: string; email: Email };
+export const hitKey = (hit: Hit) => `${hit.mailboxId}/${hit.email.id}`;
+const folderOf = (hit: Hit) => hit.email.folder_id ?? Folders.INBOX;
+const canArchive = (folder: string) => ![Folders.ARCHIVE, Folders.SENT, Folders.SNOOZED, Folders.TRASH, Folders.DRAFT, Folders.OUTBOX].includes(folder as never);
+const canTrash = (folder: string) => ![Folders.TRASH, Folders.DRAFT, Folders.OUTBOX].includes(folder as never);
+
+/**
+ * Selection, bulk actions and the keyboard for a list across mailboxes (All Inboxes, search, Follow Up, Later), the
+ * same as in one mailbox: tick boxes with shift for a range, j/k to move, Enter to open, e, #, u, s, h and r on the row
+ * under the cursor or the open one. Archiving the open conversation opens the next.
+ */
+export function useCrossList(hits: Hit[], { bulk, open, onRefresh }: { bulk: ReadonlySet<BulkAction>; open(hit: Hit): void; onRefresh?(): void }) {
+	const { pathname, search } = useLocation();
+	const navigate = useNavigate();
+	const opened = useParams();
+	const list = listKey(pathname, search);
+	const [selection, setSelection] = useListSelection(list);
+	const [cursor, setCursor] = useState<string | null>(null);
+	const anchor = useRef<string | null>(null);
+	const [laterFor, setLaterFor] = useState<Hit | null>(null);
+	const [similar, setSimilar] = useState<Hit | null>(null);
+	const triage = useTriage();
+	const update = useUpdateEmail();
+	const setRead = useSetConversationRead();
+	const requestThreadAction = useUIStore((state) => state.requestThreadAction);
+	const keys = hits.map(hitKey);
+	const picked = hits.filter((hit) => selection.has(hitKey(hit)));
+	const openKey = opened.mailboxId && opened.conversationId ? `${opened.mailboxId}/${opened.conversationId}` : null;
+
+	const check = (hit: Hit, range: boolean) => {
+		const key = hitKey(hit);
+		const next = new Set(selection);
+		if (range && anchor.current && keys.includes(anchor.current)) {
+			const [from, to] = [keys.indexOf(anchor.current), keys.indexOf(key)].sort((a, b) => a - b);
+			for (const each of keys.slice(from, to + 1)) next.add(each);
+		} else if (next.has(key)) next.delete(key);
+		else next.add(key);
+		anchor.current = key;
+		setSelection(next);
+	};
+
+	/** Archive or Delete rows under one Undo; Undo puts the selection back too. */
+	const remove = (rows: Hit[], kind: "archive" | "trash") => {
+		const movable = rows.filter((hit) => (kind === "archive" ? canArchive : canTrash)(folderOf(hit)));
+		if (!movable.length) return;
+		const before = selection;
+		const gone = new Set(movable.map(hitKey));
+		if (openKey && gone.has(openKey)) {
+			// The next conversation opens in its place, the way a sweep through mail goes on.
+			const index = keys.indexOf(openKey);
+			const next = hits.slice(index + 1).find((hit) => !gone.has(hitKey(hit))) ?? hits.slice(0, index).reverse().find((hit) => !gone.has(hitKey(hit)));
+			if (next) open(next);
+			else navigate({ pathname: pathname.split("/").slice(0, 2).join("/"), search }, { replace: true });
+		}
+		void triage({
+			mailboxId: movable[0].mailboxId,
+			targets: movable.map((hit) => ({ ...triageTarget(hit.email, folderOf(hit)), mailboxId: hit.mailboxId })),
+			kind,
+			done: `${kind === "archive" ? "Archived" : "Moved to Trash"}${movable.length > 1 ? `: ${movable.length} conversations` : ""}`,
+			onUndo: () => keepSelection(list, before),
+		});
+		setSelection(new Set([...selection].filter((key) => !gone.has(key))));
+	};
+
+	const markRead = (rows: Hit[], read: boolean) => {
+		for (const hit of rows) {
+			if (folderOf(hit) === Folders.SENT) continue;
+			const target = triageTarget(hit.email, folderOf(hit));
+			if (target.conversationId) setRead.mutate({ mailboxId: hit.mailboxId, emailId: hit.email.id, conversationId: target.conversationId, folderId: target.folderId, read });
+			else update.mutate({ mailboxId: hit.mailboxId, id: hit.email.id, data: { read } });
+		}
+	};
+
+	const runBulk = (action: BulkAction) => {
+		if (action === "archive" || action === "trash") remove(picked, action);
+		else if (action === "star") for (const hit of picked) update.mutate({ mailboxId: hit.mailboxId, id: hit.email.id, data: { starred: true } });
+		else if (action === "read" || action === "unread") markRead(picked, action === "read");
+	};
+
+	// A rule acts in one mailbox: offered when the selection is all from one, matching every sender in it.
+	const ruleBox = picked.length && picked.every((hit) => hit.mailboxId === picked[0].mailboxId) ? picked[0].mailboxId : null;
+	const makeRule = ruleBox ? () => navigate(`/settings/rules?${new URLSearchParams({
+		mailbox: ruleBox,
+		from: [...new Set(picked.map((hit) => hit.email.sender.toLowerCase()))].join(","),
+		action: "archive",
+	})}`, { state: { ruleSelection: ruleSelection(picked.map((hit) => hit.email)) } }) : undefined;
+
+	const selectSimilar = (hit: Hit, scope: SimilarScope) => {
+		const key = similarKey(scope);
+		const value = key(hit.email);
+		if (value) setSelection(new Set([...selection, ...hits.filter((each) => each.mailboxId === hit.mailboxId && key(each.email) === value).map(hitKey)]));
+	};
+
+	const calls = useRef({ remove, markRead, open, check });
+	calls.current = { remove, markRead, open, check };
+	useEffect(() => {
+		const onCommand = (event: Event) => {
+			const command = (event as CustomEvent<MailCommand>).detail;
+			if (command === "refresh") return onRefresh?.();
+			if (command === "close-surface") {
+				if (selection.size) setSelection(new Set());
+				return;
+			}
+			if (!hits.length) return;
+			// With rows ticked and nothing open, e and # act on the ticked rows.
+			if ((command === "archive" || command === "trash") && picked.length && !openKey) {
+				if (bulk.has(command)) calls.current.remove(picked, command);
+				return;
+			}
+			// The focused row is the cursor the person sees; state can trail it by a render when keys come fast.
+			const row = document.activeElement?.closest("[data-email-id]");
+			const focused = row ? hits.find((hit) => hit.email.id === row.getAttribute("data-email-id")) : undefined;
+			const currentKey = (focused && hitKey(focused)) ?? (cursor && keys.includes(cursor) ? cursor : null) ?? openKey;
+			const index = currentKey ? keys.indexOf(currentKey) : -1;
+			if (command === "next-message" || command === "previous-message") {
+				const next = hits[command === "next-message" ? Math.min(index + 1, hits.length - 1) : Math.max(index < 0 ? hits.length - 1 : index - 1, 0)];
+				setCursor(hitKey(next));
+				if (openKey) calls.current.open(next);
+				const element = document.querySelector<HTMLElement>(`[data-email-id="${CSS.escape(next.email.id)}"]`);
+				element?.querySelector<HTMLElement>("[data-row-open]")?.focus({ preventScroll: true });
+				element?.scrollIntoView({ block: "nearest" });
+				return;
+			}
+			const hit = index >= 0 ? hits[index] : command === "open-message" ? hits[0] : undefined;
+			if (!hit) return;
+			switch (command) {
+				case "open-message":
+					calls.current.open(hit);
+					return;
+				case "reply":
+				case "reply-all":
+				case "forward":
+					// An open conversation answers these itself.
+					if (!openKey) {
+						calls.current.open(hit);
+						requestThreadAction({ emailId: hit.email.id, action: command });
+					}
+					return;
+				case "archive":
+				case "trash":
+					if (!bulk.has(command)) return;
+					setCursor(keys[index + 1] ?? keys[index - 1] ?? null);
+					calls.current.remove([hit], command);
+					return;
+				case "toggle-unread":
+					if (bulk.has("read")) calls.current.markRead([hit], isUnread(hit.email));
+					return;
+				case "toggle-star":
+					update.mutate({ mailboxId: hit.mailboxId, id: hit.email.id, data: { starred: !hit.email.starred } });
+					return;
+				case "later":
+					if (bulk.has("later")) setLaterFor(hit);
+					return;
+				default:
+			}
+		};
+		window.addEventListener(MAIL_COMMAND_EVENT, onCommand);
+		return () => window.removeEventListener(MAIL_COMMAND_EVENT, onCommand);
+	});
+
+	return {
+		selection,
+		picked,
+		cursor,
+		check,
+		runBulk,
+		makeRule,
+		toggleAll: () => setSelection(picked.length >= hits.length ? new Set() : new Set(keys)),
+		clear: () => setSelection(new Set()),
+		/** The row's own "Select similar…" entry. */
+		similarAction: (hit: Hit): RowAction => ({ key: "similar", label: "Select similar…", icon: <UsersIcon size={16} />, run: () => setSimilar(hit) }),
+		dialogs: <>
+			{similar && <Suspense><SelectSimilarSheet email={similar.email} onPick={(scope) => selectSimilar(similar, scope)} onClose={() => setSimilar(null)} /></Suspense>}
+			{laterFor && <Suspense><LaterDialog mailboxId={laterFor.mailboxId} target={triageTarget(laterFor.email, folderOf(laterFor))} open onOpenChange={(next) => !next && setLaterFor(null)} /></Suspense>}
+		</>,
+	};
+}

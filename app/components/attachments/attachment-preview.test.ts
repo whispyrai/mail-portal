@@ -6,7 +6,7 @@ import {
 	previewTypeForAttachment,
 } from "./attachment-preview.ts";
 
-test("only strict raster image and PDF MIME/extension pairs can preview", () => {
+test("only supported MIME and extension pairs can preview", () => {
 	assert.equal(previewTypeForAttachment("scan.PDF", "application/pdf"), "pdf");
 	assert.equal(previewTypeForAttachment("photo.jpeg", "image/jpeg"), "image");
 	assert.equal(previewTypeForAttachment("photo.png", "image/png; charset=binary"), "image");
@@ -15,6 +15,8 @@ test("only strict raster image and PDF MIME/extension pairs can preview", () => 
 	assert.equal(previewTypeForAttachment("page.html", "text/html"), null);
 	assert.equal(previewTypeForAttachment("photo.jpg", "image/png"), null);
 	assert.equal(previewTypeForAttachment("report.pdf", "application/octet-stream"), null);
+	assert.equal(previewTypeForAttachment("brief.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"), "docx");
+	assert.equal(previewTypeForAttachment("brief.docm", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"), null);
 });
 
 test("an object URL lease revokes exactly once", () => {

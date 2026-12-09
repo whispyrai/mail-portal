@@ -9,7 +9,7 @@ import { useRetryOutboundDelivery } from "~/queries/emails";
 /** Why one sent message did not arrive; null when it did. */
 function useDeliveryFailure(mailboxId: string, emailId: string, enabled: boolean) {
 	return useQuery({
-		queryKey: ["delivery-failure", mailboxId, emailId],
+		queryKey: ["outbound", mailboxId, "failure", emailId],
 		queryFn: () =>
 			mailApi.deliveryFailure(mailboxId, emailId).then(({ failure }) => failure),
 		enabled,

@@ -79,14 +79,16 @@ function escapeHtml(value: string): string {
 const ENGLISH_CLOSING = "Best regards,";
 const ARABIC_CLOSING = "مع أطيب التحيات،";
 
-export function localizeComposeSignature(bodyHtml: string): string {
-	const authored = extractAiAuthoredContent(bodyHtml).replace(/<[^>]*>|&[\w#]+;/g, " ");
+export function localizeComposeSignature(bodyHtml: string, context = ""): string {
+	const plain = (value: string) => value.replace(/<[^>]*>|&[\w#]+;/g, " ");
+	const written = plain(extractAiAuthoredContent(bodyHtml));
+	const authored = /\p{L}/u.test(written) ? written : plain(context);
 	const arabic = (authored.match(/\p{Script=Arabic}/gu) ?? []).length;
 	const letters = (authored.match(/\p{L}/gu) ?? []).length;
 	const index = quotedTailIndex(bodyHtml);
 	const localized = authoredContent(bodyHtml).replace(signatureBlockPattern(), (block) =>
 		block.includes('data-mail-signature-logo="v1"')
-			? block.replace(/(<p>)(?:Best regards,|مع أطيب التحيات،)(?=<br\s*\/?\s*>)/i,
+			? block.replace(/(<p\b[^>]*>)(?:Best regards,|مع أطيب التحيات،)(?=<br\s*\/?\s*>)/i,
 				(_match, paragraph: string) => paragraph + (arabic > letters / 2 ? ARABIC_CLOSING : ENGLISH_CLOSING))
 			: block,
 	);
@@ -97,7 +99,7 @@ export function renderComposeSignature(text: string, logo?: SignatureLogo): stri
 	const body = escapeHtml(normalizePlainText(text)).replace(/\n/g, "<br>");
 	if (!logo) return `<div ${MAIL_SIGNATURE_MARKER} dir="auto" style="text-align:start">${body}</div>`;
 	const image = `<img data-mail-signature-logo="v1" src="${escapeHtml(logo.url)}" alt="${escapeHtml(logo.alt)}" width="48" height="48" style="display:inline-block;width:48px;height:48px;border:0">`;
-	return `<div ${MAIL_SIGNATURE_MARKER} dir="auto" style="margin-top:16px;text-align:start"><p>${body}<br>${image}</p></div>`;
+	return `<div ${MAIL_SIGNATURE_MARKER} dir="auto" style="margin-top:8px;text-align:start"><p>${body}<br>${image}</p></div>`;
 }
 
 export function extractComposeSignature(bodyHtml: string): string | null {

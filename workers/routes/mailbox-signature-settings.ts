@@ -4,11 +4,14 @@ import {
 	type MailboxSignatureSettingsResponse,
 } from "../../shared/mailbox-signature-settings.ts";
 import type { SessionClaims } from "../lib/auth.ts";
+import { getMailboxStub } from "../lib/email-helpers.ts";
 import { mailboxAccess } from "../lib/mailbox-access.ts";
 import { normalizeMailAddress } from "../lib/mail-address.ts";
 import {
 	InvalidMailboxSignatureError,
 	defaultMailboxSignature,
+	learnMailboxSignature,
+	normalizeEffectiveSignature,
 	resolveMailboxSignature,
 	parseSignatureUpdate,
 } from "../lib/mailbox-signature-settings.ts";
@@ -31,6 +34,7 @@ type SignatureAccess = { canRead: boolean; canManage: boolean };
 export interface MailboxSignatureSettingsOperations {
 	access(env: Env, userId: string, mailboxAddress: string): Promise<SignatureAccess>;
 	read(env: Env, mailboxAddress: string): Promise<Record<string, unknown> | null>;
+	learnSignature?(env: Env, mailboxAddress: string): Promise<string>;
 	updateSignature(
 		env: Env,
 		mailboxAddress: string,
@@ -62,6 +66,10 @@ const productionOperations: MailboxSignatureSettingsOperations = {
 			...(value && typeof value === "object" && !Array.isArray(value) ? value : {}),
 			type: box?.type,
 		};
+	},
+	async learnSignature(env, mailboxAddress) {
+		const candidates = await getMailboxStub(env, mailboxAddress).signatureSamples();
+		return learnMailboxSignature(candidates, mailboxAddress);
 	},
 	async updateSignature(env, mailboxAddress, signature) {
 		const [settings, box] = await Promise.all([
@@ -139,6 +147,7 @@ function signatureResponse(
 	address: string,
 	settings: Record<string, unknown>,
 	canManage: boolean,
+	learned?: string,
 ): MailboxSignatureSettingsResponse {
 	const brand = resolveBrand(c.env.BRAND);
 	const fromName = settings.fromName;
@@ -151,7 +160,8 @@ function signatureResponse(
 		address, fromName, shared: String(settings.type).toUpperCase() === "SHARED", company,
 		logoUrl: new URL(brand.appleTouchIcon, origin).href,
 	});
-	return { signature: resolveMailboxSignature(settings.signature, defaultSignature), canManage, defaultSignature };
+	const base = learned ? { enabled: true, text: learned } : defaultSignature;
+	return { signature: resolveMailboxSignature(settings.signature, base), canManage, defaultSignature };
 }
 
 export function createMailboxSignatureSettingsRoutes(
@@ -182,6 +192,11 @@ export function createMailboxSignatureSettingsRoutes(
 		await next();
 	});
 
+	function learnFromMail(env: Env, mailbox: string, settings: Record<string, unknown>) {
+		if (String(settings.type).toUpperCase() === "SHARED" || normalizeEffectiveSignature(settings.signature).text.trim()) return undefined;
+		return dependencies.operations.learnSignature?.(env, mailbox).catch(() => undefined);
+	}
+
 	app.get("/api/v1/mailboxes/:mailboxId/settings", async (c) => {
 		const mailbox = mailboxAddress(c.var.authorizedMailboxId);
 		const access = await dependencies.operations.access(c.env, c.get("session")!.sub, mailbox);
@@ -192,6 +207,8 @@ export function createMailboxSignatureSettingsRoutes(
 			(settings) => ({ status: "success" as const, settings }),
 			(error: unknown) => ({ status: "failed" as const, error }),
 		);
+		const learned = read.status === "success" && read.settings && access.canRead
+			? await learnFromMail(c.env, mailbox, read.settings) : undefined;
 		const currentAccess = await dependencies.operations.access(
 			c.env,
 			c.get("session")!.sub,
@@ -203,7 +220,7 @@ export function createMailboxSignatureSettingsRoutes(
 		if (read.status === "failed") throw read.error;
 		const settings = read.settings;
 		if (!settings) throw new SignatureRouteError("NOT_FOUND", "Mailbox settings were not found", 404);
-		return c.json(signatureResponse(c, mailbox, settings, currentAccess.canManage));
+		return c.json(signatureResponse(c, mailbox, settings, currentAccess.canManage, currentAccess.canRead ? learned : undefined));
 	});
 
 	app.patch("/api/v1/mailboxes/:mailboxId/settings/signature", async (c) => {
@@ -214,7 +231,10 @@ export function createMailboxSignatureSettingsRoutes(
 		}
 		const signature = parseSignatureUpdate(await boundedJsonBody(c.req.raw));
 		const settings = await dependencies.operations.updateSignature(c.env, mailbox, signature);
-		return c.json(signatureResponse(c, mailbox, settings, true));
+		const learned = access.canRead ? await learnFromMail(c.env, mailbox, settings) : undefined;
+		const current = learned ? await dependencies.operations.access(c.env, c.get("session")!.sub, mailbox) : access;
+		if (!current.canManage) throw new SignatureRouteError("FORBIDDEN", "Signature settings cannot be changed", 403);
+		return c.json(signatureResponse(c, mailbox, settings, true, current.canRead ? learned : undefined));
 	});
 	return app;
 }

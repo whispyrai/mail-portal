@@ -23,30 +23,33 @@ export function describeFollowUp(recipient: string, preview: string, observedNam
 	return { follow_up_name: toName, follow_up_company: team?.[1] || companyFromDomain(domain) };
 }
 
-export function prepareFollowUpText(sent: { subject: string; body: string }, name?: string) {
+export function prepareFollowUpText(sent: { subject: string; body: string; recipient?: string }, name?: string, shared = false, previous?: string) {
 	const body = mailWritingText(sent.body);
 	const firstLine = body.split("\n")[0]?.trim() ?? "";
 	const observed = /^(?:(?:hi|dear|hello|hey|good (?:morning|afternoon))\b|أهلا|أهلاً|مرحبا|مرحباً|صباح|مساء|السلام عليكم)/iu;
 	const subject = sent.subject.replace(/^(?:(?:re|fwd?|aw):\s*)+/i, "").trim().replace(/[.!?؟]+$/, "");
 	const letters = `${subject} ${body.slice(0, 900)}`.match(/\p{L}/gu) ?? [];
 	const arabic = letters.filter((letter) => /\p{Script=Arabic}/u.test(letter)).length * 2 > letters.length;
-	const greeting = observed.test(firstLine) && firstLine.length <= 60 && !/[.!?؟]/.test(firstLine)
-		? firstLine : arabic ? `أهلاً${name ? ` ${name}` : ""}،` : `Hi${name ? ` ${name}` : ""},`;
+	const contact = name || describeFollowUp(sent.recipient ?? "", body).follow_up_name?.split(/\s+/)[0];
+	const greeting = observed.test(firstLine) && firstLine.length <= 60 && !/[.!?؟]/.test(firstLine);
+	const salutation = greeting ? /^(?:good (?:morning|afternoon)|[\p{L}\p{M}]+)/iu.exec(firstLine)?.[0] : undefined;
+	const namedGreeting = greeting && (!contact || firstLine.toLowerCase().includes(contact.toLowerCase())) ? firstLine
+		: `${salutation || (arabic ? "أهلاً" : "Hi")}${contact ? ` ${contact}` : ""}${arabic ? "،" : ","}`;
+	const topic = subject && !/^(?:re:|no subject|follow up|checking in|hello|hi)$/i.test(subject) ? subject : "";
 	const demo = /\b(?:demo|walk[- ]?through)\b|(?:ديمو|عرض توضيحي)/iu.test(body.slice(0, 1200));
 	const quote = /\b(?:quotation|quote|proposal|estimate)\b|(?:عرض سعر|عرض الأسعار)/iu.test(`${subject} ${body.slice(0, 1200)}`);
-	const topic = subject && !/^(?:(?:re:|no subject|follow up|checking in|hello|hi)$|your\b)/i.test(subject) ? subject : "";
-	const message = arabic
-		? demo ? "بتابع معاك بخصوص الديمو اللي اقترحته في رسالتي السابقة. إيه الوقت اللي يناسبك؟"
-			: quote ? "بتابع معاك بخصوص العرض اللي اتكلمنا عنه في رسالتي السابقة. في أي نقطة تحب أوضحها؟"
-				: topic ? `بتابع معاك بخصوص رسالتي عن «${topic}». في أي نقطة تحب أوضحها؟` : "بتابع رسالتي السابقة. هل في أي نقطة تحب أوضحها؟"
-		: demo ? `I wanted to follow up on the demo I mentioned${topic ? ` in my email about ${topic}` : ""}. Would there be a good time to take a look together?`
-			: quote ? `I wanted to follow up on the proposal I mentioned${topic ? ` in my email about ${topic}` : ""}. Is there anything you'd like to go over?`
-				: topic ? `I'm following up on my note about ${topic}. Is there anything I can clarify?` : "I'm following up on my last note. Is there anything I can clarify?";
-	return `${greeting}\n\n${message}`;
+	const ask = body.slice(0, 1600).match(/(?:^|[.!؟\n]\s*)(?:could you|can you|would you|are you|do you|what|when|هل|ممكن|إمتى)[^\n?؟]{4,145}[?؟]/imu)?.[0]
+		.trim().replace(/^[.!؟]\s*/, "");
+	const note = demo ? "the demo" : quote ? "the proposal" : "the note";
+	const englishTopic = topic ? `${note} about ${topic}` : note;
+	const arabicTopic = topic && /\p{Script=Arabic}/u.test(topic) ? `رسالتي عن «${topic}»` : demo ? "الديمو اللي اقترحته" : quote ? "العرض اللي اتكلمنا عنه" : "رسالتي اللي فاتت";
+	const author = shared ? "we" : "I";
+	const progression = arabic
+		? `${previous?.includes("بخصوص") ? "حبيت أتابع" : "بتابع معاك"} بخصوص ${arabicTopic}.${ask ? ` السؤال كان: «${ask}»` : " في أي نقطة تحب أوضحها؟"}`
+		: `${previous?.includes("following up") ? "Checking in" : `${author === "I" ? "I'm" : "We're"} following up`} on ${englishTopic} ${author} sent.${ask ? ` The question was: “${ask}”` : " Is there anything you'd like to go over?"}`;
+	return `${namedGreeting}\n\n${progression}`;
 }
 
-// Page from Sent so a draft cannot hide the candidate. A different thread with the
-// same correspondent is not a reply to this outreach.
 export const followUpPageSql = `
 	SELECT f.conversation_id, f.latest_at, f.latest_email_id
 	FROM conversation_folders f JOIN emails outbound ON outbound.id = f.latest_email_id
@@ -58,8 +61,17 @@ export const followUpPageSql = `
 		AND lower(outbound.recipient) NOT GLOB '*mailer-daemon@*'
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB 'fwd:*invoice*'
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB 'fwd:*فاتورة*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB 'fwd:*دعوة تفويض*'
+		AND NOT (
+			lower(COALESCE(outbound.subject, '')) GLOB 'fwd:*'
+			AND lower(substr(COALESCE(outbound.body, ''), 1, 2000)) GLOB '*from:*no-reply@*'
+		)
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*weekly*report*'
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*log report*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*log review*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*whispyr-crm-backend*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*automated reminder*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB 'reminder:*'
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*backend*alert*'
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB 'fwd:*alert*'
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*log digest*'
@@ -79,10 +91,26 @@ export const followUpPageSql = `
 		)
 		AND NOT EXISTS (
 			SELECT 1 FROM emails newer
-			WHERE COALESCE(newer.thread_id, newer.id) = +f.conversation_id
-				AND newer.date >= f.latest_at AND newer.id <> outbound.id
+			WHERE newer.date >= f.latest_at AND newer.id <> outbound.id
+				AND (
+					COALESCE(newer.thread_id, newer.id) = +f.conversation_id
+					OR newer.in_reply_to = outbound.message_id
+					OR (
+						length(outbound.message_id) = 60 AND instr(outbound.message_id, '@') = 0
+						AND substr(newer.in_reply_to, 1, length(outbound.message_id) + 1) = outbound.message_id || '@'
+						AND newer.in_reply_to GLOB '*@*.amazonses.com'
+					)
+					OR (
+						length(newer.sender) > 3 AND (
+							instr(',' || replace(replace(lower(outbound.recipient), ' ', ''), ';', ',') || ',', ',' || lower(newer.sender) || ',') > 0
+							OR instr(lower(outbound.recipient), '<' || lower(newer.sender) || '>') > 0
+						)
+					)
+				)
 				AND newer.folder_id NOT IN ('sent', 'draft', 'outbox', 'spam', 'suspicious', '_cancelled_outbound')
-				AND newer.category = 'people' AND lower(COALESCE(newer.sender, '')) <> lower(outbound.sender)
+				AND lower(COALESCE(newer.sender, '')) <> lower(outbound.sender)
+				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'automatic reply*'
+				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'out of office*'
 		)
 		AND NOT EXISTS (
 			SELECT 1 FROM outbound_deliveries d

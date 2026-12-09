@@ -1,3 +1,4 @@
+import { learnMailboxSignature } from "./mailbox-signature-settings.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -49,4 +50,12 @@ test("personal defaults use a proper name while shared defaults use the company"
 	assert.equal(defaultMailboxSignature({ ...input, shared: true }).text, "Best regards,\nWiserChat");
 	assert.equal(resolveMailboxSignature({ enabled: false, text: "" }, fallback), fallback);
 	assert.deepEqual(resolveMailboxSignature({ enabled: false, text: "Thanks, Hesham" }, fallback), { enabled: true, text: "Thanks, Hesham" });
+});
+
+test("a stable recent sign-off wins over an older, more frequent one", () => {
+	const samples = Array.from({ length: 31 }, (_, i) => ({
+		id: String(i), subject: "", recipients: "", body: `Here are the notes for our next meeting.\n\n${i < 7 ? "sam" : "Best regards,\nSam Lee\nThe company"}`,
+	}));
+	assert.equal(learnMailboxSignature(samples, "sam@example.com"), "sam");
+	assert.match(learnMailboxSignature(samples.slice(5), "sam@example.com"), /Sam Lee/);
 });

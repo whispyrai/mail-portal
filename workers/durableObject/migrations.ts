@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { isMachineMail, senderTrust } from "../lib/ai/mail-signals.ts";
+import { sesProviderMessageId } from "../lib/thread-reference.ts";
 import { foldArabicSql } from "../../shared/arabic-search.ts";
 
 const latestForTriage = (conversation: string) => `SELECT e.id FROM emails e
@@ -3012,6 +3013,62 @@ export const mailboxMigrations: Migration[] = [
 					AND e.folder_id NOT IN ('draft', 'outbox', '_cancelled_outbound', 'trash', 'spam', 'suspicious')
 			), '')) WHERE f.folder_id = 'inbox';
 		`),
+	},
+
+	{
+		name: "52_reconcile_ses_thread_aliases",
+		sql: `CREATE INDEX idx_emails_ses_references ON emails (in_reply_to)
+			WHERE in_reply_to LIKE '%@%.amazonses.com';`,
+		after(sql) {
+			const replies = sql.exec<{ thread: string; in_reply_to: string; sender: string; recipient: string }>(
+				`SELECT COALESCE(thread_id, id) AS thread, in_reply_to, sender, recipient
+				 FROM emails WHERE folder_id NOT IN ('sent', 'draft', 'outbox', 'spam', 'suspicious')
+				 AND in_reply_to LIKE '%@%.amazonses.com'`,
+			);
+			const candidates = new Map<string, Set<string>>();
+			for (const reply of replies) {
+				const alias = sesProviderMessageId(reply.in_reply_to.replace(/^<|>$/g, ""));
+				if (!alias) continue;
+				const rows = [...sql.exec<{ id: string }>(`SELECT parent.id FROM emails parent
+					WHERE parent.message_id = ? AND parent.folder_id = 'sent'
+						AND parent.recipient = ? COLLATE NOCASE AND parent.sender = ? COLLATE NOCASE
+						AND COALESCE(parent.thread_id, parent.id) <> ?
+						AND NOT EXISTS (SELECT 1 FROM emails related WHERE related.id <> parent.id
+							AND COALESCE(related.thread_id, related.id) = COALESCE(parent.thread_id, parent.id))`,
+					alias, reply.sender, reply.recipient, reply.thread)];
+				if (rows.length !== 1) continue;
+				const id = rows[0]!.id;
+				const threads = candidates.get(id) ?? new Set<string>();
+				threads.add(reply.thread);
+				candidates.set(id, threads);
+			}
+			for (const [id, threads] of candidates) {
+				if (threads.size !== 1) continue;
+				const thread = [...threads][0]!;
+				sql.exec("UPDATE emails SET thread_id = ? WHERE id = ?", thread, id);
+				sql.exec(reconcileTriage("?1"), thread);
+			}
+		},
+	},
+	{
+		name: "53_reclassify_machine_people_mail",
+		sql: `CREATE INDEX idx_emails_follow_up_incoming ON emails (date, sender)
+			WHERE folder_id NOT IN ('sent', 'draft', 'outbox', 'spam', 'suspicious', '_cancelled_outbound');`,
+		after(sql) {
+			const rows = [...sql.exec<{ id: string; sender: string | null; sender_name: string | null; subject: string | null; raw_headers: string | null }>(
+				`SELECT id, sender, sender_name, subject, raw_headers FROM emails
+				 WHERE folder_id NOT IN ('sent', 'draft', 'outbox') AND category = 'people'`,
+			)];
+			for (const row of rows) {
+				if (isMachineMail({ sender: row.sender ?? "", senderName: row.sender_name ?? undefined,
+					subject: row.subject ?? "", rawHeaders: row.raw_headers })) {
+					sql.exec("UPDATE emails SET category = 'updates' WHERE id = ?", row.id);
+				}
+			}
+			sql.exec(`UPDATE conversations SET ai_label = NULL WHERE ai_label IS NOT NULL AND EXISTS (
+				SELECT 1 FROM emails e WHERE e.id = ai_label_email_id AND e.category = 'updates'
+			)`);
+		},
 	},
 
 ];

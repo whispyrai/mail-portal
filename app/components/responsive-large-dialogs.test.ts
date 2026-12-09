@@ -34,10 +34,10 @@ test("every large portal dialog can shrink inside a mobile viewport", () => {
 	);
 });
 
-test("dialog portals render above persistent application chrome", () => {
+test("dialog portals render above application chrome and leave room for toasts", () => {
 	assert.match(
 		indexStyleSheet,
-		/body > \[data-base-ui-portal\]:has\(> \[role="dialog"\]\)\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*60;/s,
+		/body > \[data-base-ui-portal\]:has\(> \[role="dialog"\]\)[^{]*\{[^}]*position:\s*fixed;[^}]*inset:\s*0 0 var\(--toast-room, 0px\);[^}]*z-index:\s*60;/s,
 	);
 });
 

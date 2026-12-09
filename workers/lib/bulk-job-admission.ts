@@ -145,6 +145,7 @@ export function planBulkRecipientEnqueueDisposition(
 type BulkFingerprintInput = {
 	actorUserId: string;
 	subject: string;
+	displaySubject?: string;
 	html?: string;
 	text?: string;
 	recipients: Record<string, string>[];
@@ -160,6 +161,7 @@ export async function bulkAdmissionFingerprint(
 		html: input.html ?? null,
 		recipients: input.recipients,
 		subject: input.subject,
+		...(input.displaySubject ? { displaySubject: input.displaySubject } : {}),
 		text: input.text ?? null,
 	});
 	const digest = await crypto.subtle.digest(

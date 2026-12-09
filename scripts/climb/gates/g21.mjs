@@ -22,6 +22,10 @@ async function calibrate(brand, lib, models) {
 	const repeats = [];
 	const misses = [];
 	const rejected = [];
+	// Account for every provider call, including a hedge that lost the race.
+	const deferred = [];
+	const defer = (work) => deferred.push(work);
+	const settle = () => Promise.allSettled(deferred.splice(0));
 	const repeat = async (name, action, valid) => {
 		try {
 			const measured = async () => {
@@ -29,7 +33,7 @@ async function calibrate(brand, lib, models) {
 				catch (error) {
 					if (!(error instanceof lib.UnsupportedDraft)) throw error;
 					return { refused: true };
-				}
+				} finally { await settle(); }
 			};
 			const first = await measured();
 			if (first?.refused) rejected.push(name);
@@ -61,7 +65,7 @@ async function calibrate(brand, lib, models) {
 	const voice = await repeat("writing_voice", () => lib.learnVoice(brand.env, mailboxId, actorUserId,
 		{ total: history.sentCount, samples: history.samples.slice(0, 40) }, history), (x) => !!x?.card);
 	if (ambiguous) await repeat("people_label", () => lib.classifyPeopleConversation(brand.env, { mailboxId, newest: ambiguous, category: "people", outgoing: false }), (x) => x?.citation === ambiguous.id);
-	if (brandBrief) await repeat("conversation_brief", () => lib.conversationBrief(brand.env, brandBrief.mailboxId, brandBrief.id, brandBrief.thread), (x) => !!x?.about?.citations.length);
+	if (brandBrief) await repeat("conversation_brief", () => lib.conversationBrief(brand.env, brandBrief.mailboxId, brandBrief.id, brandBrief.thread, defer), (x) => !!x?.about?.citations.length);
 	if (arabic) await repeat("message_translation", () => lib.translateMessage(brand.env, mailboxId, arabic), (x) => !!x?.text);
 	const call = (feature, ...text) => lib.createSemanticEmbeddingRunner(brand.env, { ...args, feature })(text);
 	await repeat("semantic_query_embedding", () => call("semantic_query_embedding", query), (x) => x[0]?.length === lib.VECTOR_DIMENSIONS);
@@ -77,14 +81,15 @@ async function calibrate(brand, lib, models) {
 	const sample = data.find(({ thread }) => lib.isReplyableDraftMail(thread.at(-1)));
 	const sentSample = data.find(({ thread }) => thread.some((mail) => mail.folderId === "sent" && mail.sender.toLowerCase() === mailboxId));
 	const draftParams = { ...args, company, voice: voice?.card ?? null, voiceSource: voice?.source, examples: voice?.examples ?? [],
-		signature, shared: false };
+		signature, shared: false, defer };
 	const draftCosts = [];
 	const draft = (label, input) => repeat(label, async () => {
 		const before = rows().length;
 		try { return await lib.makeDraft(brand.env, { ...draftParams, ...input }); }
 		finally {
+			await settle();
 			const calls = rows().slice(before).filter((row) => row.state === "completed" && ["writing_draft", "draft_claim_check"].includes(row.feature));
-			if (calls.length) draftCosts.push({ model: calls[0].model, neurons: calls.reduce((sum, row) => sum + row.neurons, 0) });
+			if (calls.length) draftCosts.push({ model: input.model, neurons: calls.reduce((sum, row) => sum + row.neurons, 0) });
 		}
 	}, (x) => Boolean(x?.text) && (!draftParams.signature || !x.text.includes(draftParams.signature)));
 	const newRequest = { kind: "new", prompt: "Write a quick introduction and ask if they'd like to discuss their needs." };

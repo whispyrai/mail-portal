@@ -18,6 +18,7 @@ import { formatBytes } from "~/lib/utils";
 import { attachmentsApi } from "~/services/attachments-api";
 import { useAttachmentDownload } from "./attachment-download.ts";
 import { fileTypeLabel, previewTypeForAttachment } from "./attachment-preview.ts";
+import { DOCX_PREVIEW_LIMIT, readDocxParagraphs } from "./docx-preview";
 
 export type PreviewAttachment = Pick<
 	MailboxAttachmentItem,
@@ -74,7 +75,8 @@ export function DownloadError({ download }: { download: AttachmentDownload }) {
 /** The kind of preview this browser can show in place, if any. */
 export function inlinePreviewType(attachment: PreviewAttachment) {
 	const type = previewTypeForAttachment(attachment.filename, attachment.mimetype);
-	return type === "pdf" && !navigator.pdfViewerEnabled ? null : type;
+	if (type === "pdf" && typeof navigator !== "undefined" && !navigator.pdfViewerEnabled) return null;
+	return type === "docx" && attachment.size > DOCX_PREVIEW_LIMIT ? null : type;
 }
 
 /**
@@ -116,6 +118,9 @@ export function AttachmentView({
 		);
 	}
 
+	if (previewType === "docx") {
+		return <DocxView key={`${attachment.id}:${attempt}`} url={url} onFail={() => setFailed(true)} />;
+	}
 	return previewType === "pdf" ? (
 		<PdfView key={`${attachment.id}:${attempt}`} url={url} filename={attachment.filename} onFail={() => setFailed(true)} />
 	) : (
@@ -164,31 +169,51 @@ function PdfView({ url, filename, onFail }: { url: string; filename: string; onF
 	const [zoom, setZoom] = useState<number | null>(null);
 	const step = zoom === null ? -1 : PDF_ZOOM.indexOf(zoom);
 	return (
-		<div className="relative size-full min-h-0">
+		<div className="flex size-full min-h-0 flex-col">
 			<iframe
 				key={zoom ?? "fit"}
-				src={zoom ? `${url}#zoom=${zoom}` : url}
+				src={phone ? `${url}${zoom ? `#zoom=${zoom}` : "#view=FitH"}` : url}
 				aria-label={filename}
 				onLoad={(event) => {
 					// A missing file answers with an error page instead of the PDF.
 					const type = event.currentTarget.contentDocument?.contentType;
 					if (type && type !== "application/pdf") onFail();
 				}}
-				className="size-full min-h-0 border-0 bg-kumo-recessed"
+				className="min-h-0 w-full flex-1 border-0 bg-kumo-recessed"
 			/>
 			{phone && (
-				<div className="absolute inset-x-0 bottom-0 flex justify-center pb-safe">
-					<div className="mb-3 flex items-center gap-1 rounded-full border border-kumo-line bg-kumo-base p-1 shadow-md">
+				<div className="flex shrink-0 justify-center border-t border-kumo-line bg-kumo-base py-1">
+					<div className="flex items-center gap-1">
 						<Button variant="ghost" size="sm" shape="circle" aria-label="Zoom out" icon={<MagnifyingGlassMinusIcon size={18} />}
 							disabled={zoom === null} onClick={() => setZoom(step > 0 ? PDF_ZOOM[step - 1]! : null)} />
-						<span className="min-w-12 text-center text-sm tabular-nums text-kumo-strong" aria-live="polite">{zoom ? `${zoom}%` : "Fit"}</span>
+						<span className="min-w-12 text-center text-sm tabular-nums text-kumo-strong" aria-live="polite">{zoom ? `${zoom}%` : "Fit width"}</span>
 						<Button variant="ghost" size="sm" shape="circle" aria-label="Zoom in" icon={<MagnifyingGlassPlusIcon size={18} />}
 							disabled={step === PDF_ZOOM.length - 1} onClick={() => setZoom(PDF_ZOOM[step + 1]!)} />
+						{zoom && <Button variant="secondary" size="sm" onClick={() => setZoom(null)}>Fit width</Button>}
 					</div>
 				</div>
 			)}
 		</div>
 	);
+}
+
+function DocxView({ url, onFail }: { url: string; onFail: () => void }) {
+	const [paragraphs, setParagraphs] = useState<string[] | null>(null);
+	const failure = useRef(onFail);
+	failure.current = onFail;
+	useEffect(() => {
+		const load = new AbortController();
+		void fetch(url, { signal: load.signal }).then(readDocxParagraphs)
+			.then((text) => { if (!load.signal.aborted) setParagraphs(text); })
+			.catch(() => { if (!load.signal.aborted) failure.current(); });
+		return () => load.abort();
+	}, [url]);
+	return <div className="size-full min-h-0 overflow-y-auto">
+		{paragraphs ? <article className="mx-auto max-w-prose space-y-3 px-5 py-5 text-sm text-kumo-strong">
+			<p className="border-b border-kumo-line pb-2 text-xs text-kumo-subtle">Text preview. Download for the original formatting.</p>
+			{paragraphs.map((text, index) => <p key={index} dir="auto" className="break-words">{text || <br />}</p>)}
+		</article> : <p role="status" className="p-5 text-sm text-kumo-subtle">Opening document…</p>}
+	</div>;
 }
 
 function ImagePreview({ url, filename, onFail }: { url: string; filename: string; onFail: () => void }) {

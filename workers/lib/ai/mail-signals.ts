@@ -12,12 +12,15 @@ export function readMessageHeaders(value: string | null | undefined): Header[] {
 }
 
 const MACHINE_SENDER = /^(?:no[._-]?reply|do[._-]?not[._-]?reply|notifications?|notify|newsletters?|alerts?|mailer-daemon|postmaster|bounce|testflight|system|automation|receipts?|billing|grafana|upcoming[._-]invoice|failed[._-]payments)[+._-]?[^@]*@|@(?:accounts\.google\.com|facebookmail\.com|testflight\.apple\.com|workos-mail\.com|healthchecks\.io)$/i;
-const MACHINE_SUBJECT = /^(?:automatic reply\b|auto(?:matic)?[- ]?response\b|out of (?:the )?office\b|undeliver(?:able|ed)\b|delivery (?:status notification|failure)\b|mail delivery failed\b|your (?:sign[ -]?in|login|verification|security|one-time) code\b|sign in to\b|log in to\b|verify your email address\b|(?:sign[ -]?in|verification) code\b|payment receipt\b|receipt (?:for|from)\b|your\b.{0,45}\breceipt\b|testflight\b)/i;
+const MACHINE_SUBJECT = /^(?:(?:re:\s*)?rate your (?:conversation|experience)\b|automatic reply\b|auto(?:matic)?[- ]?response\b|out of (?:the )?office\b|undeliver(?:able|ed)\b|delivery (?:status notification|failure)\b|mail delivery failed\b|your (?:sign[ -]?in|login|verification|security|one-time) code\b|sign in to\b|log in to\b|Verify your email\b|(?:sign[ -]?in|verification) code\b|payment receipt\b|receipt (?:for|from)\b|your\b.{0,45}\breceipt\b|testflight\b)/i;
 const ACCESS_CODE = /\b(?:verification|confirmation|security|login|sign[ -]?in|one[ -]time) (?:code|passcode|pin)\b|\bverify (?:your )?(?:email|account)\b/i;
 const SERVICE_INVITE = /^(?:you(?:'ve| have) been invited[!. ]*|you're invited to join|invitation to join)\b/i;
 const SERVICE_VERIFICATION = /^(?:verify|confirm) (?:your )?(?:apple|posthog|email|account|sign[ -]?in)\b/i;
 const SERVICE_SENDER = /@(?:whispyrcrm\.com|whispyrai\.com|posthog\.com|apple\.com|cityscapeglobal\.com)$/i;
 const ARABIC_CODE = /(?:كود|رمز) (?:تسجيل|التحقق|الدخول|التأكيد).{0,40}\d{4,8}/u;
+const ENGINEERING_SUBJECT = /(?:\b(?:log (?:review|report|digest)|backend alert|server error|automated reminder|deployment report)\b|\bwhispyr-crm-(?:backend|frontend)\b)/i;
+const INTERNAL_TEST = /^(?:(?:re|fwd?):\s*)*(?:test(?: e-?mail| message)?[!.]?|are you receiving this\??)$/iu;
+const COLD_SALES = /\b(?:quick demo|book (?:a|your) (?:call|demo)|schedule a (?:call|demo)|(?:would|are) you (?:open|interested) (?:to|in))\b[\s\S]{0,800}\b(?:unsubscribe|opt out|not relevant)\b/i;
 const APP_REMINDER = /^don['’]t forget\b/i;
 
 function metaDomain(domain: string) {
@@ -73,7 +76,8 @@ export function senderTrust(mail: SignalMail): "verified_meta" | "suspected_phis
 
 export function isMachineMail(mail: SignalMail): boolean {
 	const sender = /<([^<>]+)>\s*$/.exec(mail.sender)?.[1] ?? mail.sender;
-	if (MACHINE_SENDER.test(sender) || MACHINE_SUBJECT.test(mail.subject) || ARABIC_CODE.test(mail.subject) ||
+	if (MACHINE_SENDER.test(sender) || MACHINE_SUBJECT.test(mail.subject) || ENGINEERING_SUBJECT.test(mail.subject)
+		|| INTERNAL_TEST.test(mail.subject.trim()) || /(?:^|[.@])insightscout\.co$/i.test(sender) || ARABIC_CODE.test(mail.subject) ||
 		ACCESS_CODE.test(mail.subject) || (SERVICE_SENDER.test(sender) && (SERVICE_INVITE.test(mail.subject) || SERVICE_VERIFICATION.test(mail.subject))) ||
 		(APP_REMINDER.test(mail.subject) && /@(?:whispyrcrm|whispyrai)\.com$/i.test(mail.sender)) ||
 		senderTrust(mail) !== null) return true;
@@ -91,6 +95,7 @@ const REQUEST = /[?؟]|\b(?:could you|can you|would you|please (?:send|confirm|s
 export function rulePeopleLabel(mail: SignalMail & { body: string }, outgoing: boolean) {
 	const text = `${mail.subject}\n${mail.body}`;
 	if (isMachineMail(mail) || /^(?:(?:legal|copyright|privacy) notice|إشعار (?:قانوني|حقوق)|إنذار قانوني)/iu.test(mail.subject)) return null;
+	if (!outgoing && COLD_SALES.test(text)) return null;
 	if (outgoing) return "waiting";
 	if (REQUEST.test(text)) return "needs_reply";
 	if (/^(?:thanks|thank you|got it|received|noted|تمام|شكرا|شكراً|تسلم)[!.،\s]*$/iu.test(mail.body.trim()) ||
@@ -100,8 +105,8 @@ export function rulePeopleLabel(mail: SignalMail & { body: string }, outgoing: b
 
 export function qualifiesForBrief(messages: Array<SignalMail & { body: string }>) {
 	return !messages.some((mail) => senderTrust(mail) === "suspected_phishing") &&
-		(messages.length >= 3 || messages.some(({ body }) => body.length >= 1300)) &&
-		messages.some((mail) => !isMachineMail(mail));
+		messages.some((mail) => !isMachineMail(mail) &&
+			(messages.length >= 2 || mail.body.length >= 1300 || (mail.body.length >= 45 && REQUEST.test(mail.body))));
 }
 
 

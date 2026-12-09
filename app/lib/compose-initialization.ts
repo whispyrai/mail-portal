@@ -3,6 +3,7 @@ import { replyRecipientFields } from "./recipient-input.ts";
 import {
 	FORWARDED_MESSAGE_MARKER,
 	insertComposeSignature,
+	localizeComposeSignature,
 } from "./compose-signature.ts";
 import { escapeHtml } from "./html-text.ts";
 import { formatQuotedDate } from "../../shared/dates.ts";
@@ -125,7 +126,7 @@ function forwardBody(original: NonNullable<ComposeOptions["originalEmail"]>) {
 		.join("<br>");
 	const body = quotedText(original.body || "");
 
-	return `<p><br></p><div ${FORWARDED_MESSAGE_MARKER} style="border: 1px solid #ddd; padding: 1em; background-color: #f9f9f9; margin: 1em 0;"><p><strong>---------- Forwarded message ----------</strong><br>${header}</p>${body ? quotedHtml(body) : ""}</div>`;
+	return `<p><br></p><div ${FORWARDED_MESSAGE_MARKER} style="border-inline-start: 2px solid #999; padding-inline-start: 0.75em; margin-block: 0.75em;"><p><strong>---------- Forwarded message ----------</strong><br>${header}</p>${body ? quotedHtml(body) : ""}</div>`;
 }
 
 function withSignature(
@@ -188,7 +189,7 @@ export function buildInitialComposeFields(input: {
 				all: mode === "reply-all",
 			}),
 			subject: prefixedSubject(original.subject, "Re"),
-			body: blankBody(mode, signature),
+			body: localizeComposeSignature(blankBody(mode, signature), `${original.subject} ${original.snippet ?? ""}`),
 		};
 	}
 

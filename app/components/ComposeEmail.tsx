@@ -492,6 +492,16 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     />
   );
 
+  const attachmentList = (
+    <ComposeAttachments
+      attachments={attachments}
+      bodyHtml={body}
+      onRemove={removeAttachment}
+      onRetry={retryAttachment}
+      disabled={fileTransfersDisabled}
+    />
+  );
+
   return (
     <>
       <ComposeChrome
@@ -595,8 +605,9 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
               </div>
             )}
 
-            {!isInline && (
+            {(!isInline || composeOptions.mode === "forward") && (
               <Input
+                label={composeOptions.mode === "forward" ? "Subject" : undefined}
                 aria-label="Subject"
                 name="subject"
                 type="text"
@@ -615,6 +626,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
               />
             )}
 
+            {composeOptions.mode === "forward" && attachmentList}
             <div ref={editorAreaRef} className={isInline ? "min-w-0 scroll-mb-40" : "flex min-h-[200px] flex-1 flex-col"}>
               <RichTextEditor
                 value={body}
@@ -629,17 +641,10 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
               />
             </div>
 
-            <ComposeAttachments
-              attachments={attachments}
-              bodyHtml={body}
-              onRemove={removeAttachment}
-              onRetry={retryAttachment}
-              disabled={fileTransfersDisabled}
-            />
+            {composeOptions.mode !== "forward" && attachmentList}
           </div>
 
-          {/* Send stays in reach: the foot sticks to the bottom of the conversation, and above the keyboard on a phone. */}
-          <div className={`flex shrink-0 flex-col gap-2 border-t border-kumo-line bg-kumo-base px-4 pt-2.5 pb-safe sm:px-6 ${isInline ? "sticky bottom-0 z-10" : ""}`}>
+          <div className="flex shrink-0 flex-col gap-2 border-t border-kumo-line bg-kumo-base px-4 py-2.5 pb-safe sm:px-6">
             {isInline && showRecipientFields && <WhoGetsIt to={to} cc={cc} bcc={bcc} mailboxAddress={originMailboxId ?? ""} />}
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <SendButton

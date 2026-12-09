@@ -52,8 +52,6 @@ interface ThreadMessageProps {
 	onViewSource?: () => void;
 	/** Reply, Reply all or Forward answering this message. */
 	onAction?: (action: MessageAction) => void;
-	/** Reply all reaches someone Reply does not. */
-	canReplyAll?: boolean;
 	/** The reader clicked, focused or typed in this message: it is the one being read. */
 	onActivate?: () => void;
 	/** Report phishing moved this message to Spam. */
@@ -89,7 +87,6 @@ export default function ThreadMessage({
 	onDeleteDraft,
 	onViewSource,
 	onAction,
-	canReplyAll,
 	onActivate,
 	onReported,
 	onFixDelivery,
@@ -148,12 +145,12 @@ export default function ThreadMessage({
 
 	const held = translated && translation.data && isAiHeld(translation.data) ? translation.data.message : null;
 	const shownTranslation = translated && translation.data?.state === "ready" ? translation.data.text : null;
-	const canTranslate = !isDraft && Boolean(mailboxId) && needsTranslation(`${email.subject} ${text}`, reader);
+	const canTranslate = !isDraft && Boolean(mailboxId) && (isSelf ? reader === "en" && /\p{Script=Arabic}/u.test(text) && needsTranslation(text, reader) : needsTranslation(`${email.subject} ${text}`, reader));
 	const actions: PanelMenuItem[] = [
 		...(onAction && !unsafe
 			? [
 					{ key: "reply", label: "Reply", icon: <ArrowBendUpLeftIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => onAction("reply") },
-					...(canReplyAll ? [{ key: "reply-all", label: "Reply all", icon: <ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => onAction("reply-all") }] : []),
+					{ key: "reply-all", label: "Reply all", icon: <ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => onAction("reply-all") },
 					{ key: "forward", label: "Forward", icon: <ArrowBendUpRightIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => onAction("forward") },
 				]
 			: []),
@@ -187,7 +184,7 @@ export default function ThreadMessage({
 									disabled={Boolean(held)}
 									className="text-ai"
 								>
-									<span className="max-sm:sr-only">{shownTranslation ? "Hide translation" : "Translate"}</span>
+									<span className="max-sm:text-xs">{shownTranslation ? "Hide translation" : "Translate"}</span>
 								</Button>
 							</Tooltip>
 						)}
@@ -273,7 +270,7 @@ function Sender({ label, address, mailboxId, showAddress, isSelf, isDraft }: { l
 			) : (
 				<span dir="auto" className="truncate text-sm font-medium text-kumo-default">{label}</span>
 			)}
-			{showAddress && address && <span dir="ltr" className="min-w-0 text-xs text-kumo-subtle [overflow-wrap:anywhere]">{address}</span>}
+			{showAddress && address && <Tooltip content={address} asChild><span dir="ltr" tabIndex={0} className="min-w-0 max-w-full truncate text-xs text-kumo-subtle">{address}</span></Tooltip>}
 			{isDraft && <Badge variant="outline">Draft</Badge>}
 		</span>
 	);
@@ -285,8 +282,8 @@ function Addresses({ list }: { list: string }) {
 	const all = list.split(",").map((address) => address.trim()).filter(Boolean);
 	const shown = open ? all : all.slice(0, 3);
 	return (
-		<dd dir="ltr" className="min-w-0 text-start [overflow-wrap:anywhere]">
-			{shown.join(", ")}
+		<dd dir="ltr" className="min-w-0 text-start">
+			{shown.map((address, index) => <Tooltip key={index} content={address} asChild><span tabIndex={0} className="me-1 inline-block max-w-full truncate align-bottom">{address}{index < shown.length - 1 ? "," : ""}</span></Tooltip>)}
 			{!open && all.length > 3 && (
 				<button type="button" onClick={() => setOpen(true)} className="ms-1 rounded-sm font-medium text-kumo-default hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
 					+{all.length - 3} more

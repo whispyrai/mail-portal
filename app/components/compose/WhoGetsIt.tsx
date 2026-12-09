@@ -1,3 +1,4 @@
+import { Tooltip } from "@cloudflare/kumo";
 import { UsersIcon } from "@phosphor-icons/react";
 import { recipientName } from "~/lib/recipient-input";
 import { useConversationPresence } from "~/queries/presence";
@@ -8,8 +9,8 @@ const domainOf = (address: string) => normalizedAddress(address).split("@")[1] ?
 function Person({ address, outside }: { address: string; outside: boolean }) {
 	const name = recipientName(address);
 	return (
-		<span className="[overflow-wrap:anywhere]">
-			{name ? <span dir="auto">{name}</span> : <span dir="ltr">{address}</span>}
+		<span>
+			{name ? <span dir="auto">{name}</span> : <Tooltip content={address} asChild><span dir="ltr" tabIndex={0} className="inline-block max-w-full truncate align-bottom">{address}</span></Tooltip>}
 			{outside && <span className="text-kumo-warning"> (outside)</span>}
 		</span>
 	);

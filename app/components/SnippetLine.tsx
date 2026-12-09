@@ -14,7 +14,8 @@ export function SnippetLine({ text, highlight = (part) => part, className }: { t
 	if (!clause) {
 		return (
 			<span className={`min-w-0 overflow-hidden ${className}`}>
-				<span dir="auto" className={`min-w-0 flex-1 truncate [text-align:match-parent]`}>{highlight(text)}</span>
+				{/* Only as wide as its words, so an Arabic preview sits right after the subject instead of across the row. */}
+				<span dir="auto" className="min-w-0 truncate">{highlight(text)}</span>
 			</span>
 		);
 	}

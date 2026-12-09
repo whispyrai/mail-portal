@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -60,6 +60,11 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 			return (await res.json()).result[0];
 		},
 	};
+	const world = [];
+	const releaseState = () => {
+		for (const brand of world.splice(0)) brand.close();
+		for (const brand of brands) rmSync(join(runDir, brand), { recursive: true, force: true });
+	};
 	try {
 		const outfile = join(runDir, "slice.mjs");
 		await build({
@@ -84,17 +89,13 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 			outfile, platform: "node", bundle: true, format: "esm",
 		});
 		const lib = await import(pathToFileURL(outfile).href);
-		const world = [];
-		try {
-			const snapshots = ctx.snapshot ?? join(mail, "snapshots/real-v0");
-			const realVoices = JSON.parse(readFileSync(process.env.CLIMB_REAL_VOICES ?? join(mail, "scratch/a1/real-voice/voices.json"), "utf8"));
-			for (const brand of brands) world.push(loadBrand(brand, snapshots, runDir, ai, lib, realVoices[brand]));
-			return await fn({ lib, world, runDir });
-		} finally {
-			for (const brand of world) brand.close();
-		}
+		const snapshots = ctx.snapshot ?? join(mail, "snapshots/real-v0");
+		const realVoices = JSON.parse(readFileSync(process.env.CLIMB_REAL_VOICES ?? join(mail, "scratch/a1/real-voice/voices.json"), "utf8"));
+		for (const brand of brands) world.push(loadBrand(brand, snapshots, runDir, ai, lib, realVoices[brand]));
+		return await fn({ lib, world, runDir, releaseState });
 	} finally {
-		await close();
+		try { await close(); }
+		finally { releaseState(); }
 	}
 }
 

@@ -63,3 +63,15 @@ test("service invites and sign-in codes never get a Needs Reply label", () => {
 		assert.equal(rulePeopleLabel({ ...mail, body: "Could you verify your account?" }, false), null);
 	}
 });
+
+test("test mail, verify prompts, outreach and backend alerts never request a reply", () => {
+	for (const [sender, subject] of [
+		["person@example.org", "Are you receiving this?"],
+		["person@example.org", "Re: Test"],
+		["account@apple.com", "Verify your email"],
+		["hello@reach.insightscout.co", "Are customers finding you?"],
+		["person@example.org", "whispyr-crm-backend log review"],
+	]) {
+		assert.equal(rulePeopleLabel({ sender: sender!, subject: subject!, body: "Can you reply?" }, false), null);
+	}
+});

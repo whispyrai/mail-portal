@@ -61,6 +61,8 @@
 		"test:playwright:email-list-errors": "node scripts/verify-email-body-playwright.mjs --email-list-only",
 		"pretest:playwright:polish-journey": "npm run test:playwright:install",
 		"test:playwright:polish-journey": "node scripts/verify-polish-journey-playwright.mjs",
+		"pretest:playwright:toast-clearance": "npm run test:playwright:install",
+		"test:playwright:toast-clearance": "node scripts/verify-toast-clearance-playwright.mjs",
 		"test:playwright:install": "playwright install chromium",
 		"canary:email-authorization": "node scripts/run-email-authorization-canary.mjs",
 		"transition:wiser-shared-mailboxes": "node scripts/transition-wiser-shared-mailboxes.mjs",

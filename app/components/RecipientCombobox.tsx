@@ -232,6 +232,17 @@ export default function RecipientCombobox({
 		focusInput();
 	}
 
+	// The first field containing the failed address opens directly in edit mode.
+	const editingFailure = useRef<string | null>(null);
+	useEffect(() => {
+		if (!marked || editingFailure.current === marked) return;
+		const index = chips.findIndex((address) => normalizedAddress(address) === marked);
+		if (index < 0) return;
+		editingFailure.current = marked;
+		editChip(index);
+		window.requestAnimationFrame(() => inputRef.current?.select());
+	}, [chips, marked]);
+
 	function handleChange(event: ChangeEvent<HTMLInputElement>) {
 		const text = event.target.value;
 		setSelectedChip(-1);
@@ -360,9 +371,9 @@ export default function RecipientCombobox({
 					event.preventDefault();
 					inputRef.current?.focus();
 				}}
-				className={`flex w-full cursor-text flex-wrap items-center gap-1.5 rounded-md border bg-kumo-control px-2 py-1.5 focus-within:ring-2 focus-within:ring-kumo-ring ${invalidChips.length > 0 ? "border-kumo-danger" : "border-kumo-line"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
+				className={`flex w-full cursor-text flex-wrap items-center gap-1.5 rounded-md border bg-kumo-control max-sm:flex-nowrap max-sm:overflow-x-auto px-2 py-1.5 focus-within:ring-2 focus-within:ring-kumo-ring ${invalidChips.length > 0 ? "border-kumo-danger" : "border-kumo-line"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
 			>
-				<label htmlFor={id} className="pe-1 text-sm text-kumo-subtle">
+				<label htmlFor={id} className="shrink-0 pe-1 text-sm text-kumo-subtle">
 					{label}
 				</label>
 				<div role="list" aria-label={`${label} recipients`} className="contents">
@@ -376,13 +387,13 @@ export default function RecipientCombobox({
 								role="listitem"
 								data-recipient-chip={address}
 								data-invalid={invalid || undefined}
-								className={`inline-flex min-h-8 max-w-full items-center gap-0.5 rounded-full border ps-2.5 pe-0.5 text-sm ${
+								className={`inline-flex min-h-8 max-w-full items-center max-sm:max-w-36 max-sm:shrink-0 gap-0.5 rounded-full border ps-2.5 pe-0.5 text-sm ${
 									invalid
 										? "border-kumo-danger bg-kumo-danger-tint text-kumo-danger"
 										: "border-kumo-line bg-kumo-fill text-kumo-default"
 								} ${selected ? "ring-2 ring-kumo-brand" : ""}`}
 							>
-<Tooltip content={invalid ? `Click to fix ${address}` : "Click to edit"} asChild>
+<Tooltip content={invalid ? `Click to fix ${address}` : `Edit ${address}`} asChild>
 								<button
 									type="button"
 									tabIndex={-1}
@@ -453,10 +464,10 @@ export default function RecipientCombobox({
 					}}
 					onKeyDown={handleKeyDown}
 					// An address being edited takes the room it needs, a row of its own if it must, so its start never scrolls away.
-					style={draft ? { minWidth: `min(100%, ${draft.length + 2}ch)` } : undefined}
+					style={draft ? { minWidth: `min(9rem, ${draft.length + 2}ch)` } : undefined}
 					// Narrow until something is typed, so adding a recipient never opens a new row and moves the fields below.
 					className={`min-h-8 flex-1 bg-transparent px-1 text-base text-kumo-default sm:text-sm outline-none placeholder:text-kumo-subtle disabled:cursor-not-allowed ${
-						draft || chips.length === 0 ? "min-w-[8rem]" : "min-w-8"
+						draft || chips.length === 0 ? "min-w-[5rem]" : "min-w-8"
 					}`}
 				/>
 				{end && <span className="ms-auto flex shrink-0 items-center">{end}</span>}
@@ -474,13 +485,13 @@ export default function RecipientCombobox({
 				</p>
 			)}
 
-			{/* In the flow of the form, not over it: the list pushes the fields below down and never covers them or Send. */}
+			{/* The list opens below its field without shifting the subject or the draft. */}
 			{expanded && (
 				<div
 					id={listboxId}
 					role="listbox"
 					aria-label={`${label} suggestions`}
-					className="mt-1 max-h-56 overflow-y-auto rounded-lg border border-kumo-line bg-kumo-elevated p-1 shadow-sm"
+					className="absolute inset-x-0 top-full z-20 mt-1 max-h-44 overflow-y-auto rounded-lg border border-kumo-line bg-kumo-elevated p-1 shadow-sm"
 				>
 					{suggestions.map((suggestion, index) => (
 						<button

@@ -32,7 +32,8 @@ const productionDependencies: AutomationRouteDependencies = {
 	canDisclose: hasLiveMailboxContentAccess,
 };
 
-const MAX_BODY_BYTES = AUTOMATION_RULE_LIMITS.definitionBytes + 4_096;
+/** A definition, the request's own fields, and a rule test's selected message ids (a uuid each, quoted). */
+const MAX_BODY_BYTES = AUTOMATION_RULE_LIMITS.definitionBytes + 4_096 + AUTOMATION_RULE_LIMITS.dryRunSelection * 40;
 const MAX_ID_CHARS = 300;
 const MAX_PAGE_SIZE = 100;
 const encoder = new TextEncoder();
@@ -66,6 +67,7 @@ const DryRunBody = z.object({
 	ruleId: identifier.optional(),
 	ruleVersion: positiveInteger.optional(),
 	acknowledgedZero: z.boolean(),
+	emailIds: z.array(identifier).min(1).max(AUTOMATION_RULE_LIMITS.dryRunSelection).optional(),
 	operationId: z.string().uuid(),
 }).strict().refine((value) => value.ruleVersion === undefined || value.ruleId !== undefined);
 const RestoreBody = z.object({

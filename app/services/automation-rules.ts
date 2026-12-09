@@ -378,6 +378,7 @@ export function dryRunAutomationRule(
 		ruleId?: string;
 		ruleVersion?: number;
 		acknowledgedZero: boolean;
+		emailIds?: string[];
 		operationId: string;
 	},
 	fetcher?: FetchLike,

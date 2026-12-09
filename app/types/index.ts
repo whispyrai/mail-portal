@@ -19,6 +19,8 @@ export interface Mailbox {
 	email: string;
 	name: string;
 	type?: "PERSONAL" | "SHARED";
+	/** The person's own mailbox or a shared one they belong to; false for one only an admin opens. */
+	mine?: boolean;
 	settings?: MailboxSettings;
 }
 

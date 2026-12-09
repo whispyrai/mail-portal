@@ -1,3 +1,4 @@
+import { installMailApp } from "~/components/settings/push-notifications/install-prompt";
 import { Button, Dialog, DropdownMenu, Input } from "@cloudflare/kumo";
 import {
 	ArchiveIcon, TrayArrowUpIcon, ShieldWarningIcon, BellRingingIcon, CaretDownIcon, CaretRightIcon, ClockIcon, FileTextIcon, FolderSimpleIcon, GearSixIcon, UsersIcon,
@@ -5,7 +6,7 @@ import {
 } from "@phosphor-icons/react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useState, type FormEvent, type ReactNode } from "react";
-import { NavLink, useLocation, useParams, useSearchParams } from "react-router";
+import { NavLink, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { Folders, getFolderDisplayName } from "shared/folders";
 import { useCurrentActor } from "~/queries/shell";
 import { useCreateFolder, useFolders } from "~/queries/folders";
@@ -28,6 +29,9 @@ const folders = [
 ] as const;
 
 const navClass = (active: boolean) => `flex min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-kumo-ring ${active ? "bg-kumo-fill font-semibold text-kumo-default" : "text-kumo-strong hover:bg-kumo-tint"}`;
+
+/** Folders of mail already dealt with or sent: an unread count there reads as a total and means nothing to act on. */
+const UNCOUNTED = new Set<string>([Folders.OUTBOX, Folders.ARCHIVE, Folders.SENT, Folders.TRASH]);
 
 function NavRow({ to, name, icon, unread, attentionCount, active }: { to: string; name: string; icon: ReactNode; unread?: number; attentionCount?: number; active?: boolean }) {
 	return <NavLink to={to} className={({ isActive }) => navClass(active ?? isActive)} aria-current={active === undefined ? undefined : active ? "page" : false}>
@@ -71,7 +75,7 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 			{!expanded && Boolean(unread) && <span className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread messages`}>{unread}</span>}
 		</Button>}
 		{expanded && <div className={`grid gap-0.5 ${single ? "" : "ps-2"}`}>
-			{folders.map(([id, Icon]) => <NavRow key={id} to={mailboxPath(mailbox.id, id)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} unread={id === Folders.OUTBOX ? undefined : known.get(id)?.unreadCount} attentionCount={id === Folders.OUTBOX ? outbox?.failed : undefined} />)}
+			{folders.map(([id, Icon]) => <NavRow key={id} to={mailboxPath(mailbox.id, id)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} unread={UNCOUNTED.has(id) ? undefined : known.get(id)?.unreadCount} attentionCount={id === Folders.OUTBOX ? outbox?.failed : undefined} />)}
 			{custom.map((row) => <NavRow key={row.id} to={mailboxPath(mailbox.id, row.id)} icon={<FolderSimpleIcon size={15} />} name={row.name} unread={row.unreadCount} />)}
 			{labels.data?.map((row) => <NavRow key={row.id} to={`${mailboxPath(mailbox.id, inFolder)}?${new URLSearchParams({ label_id: row.id })}`} icon={<TagIcon size={15} />} name={row.name} active={labelId === row.id} />)}
 			{boxes.isError && <Button variant="ghost" size="sm" onClick={() => void boxes.refetch()}>Retry folders</Button>}
@@ -100,18 +104,25 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 function AccountMenu({ email, name }: { email: string; name?: string }) {
 	const phone = useIsPhone();
 	const [open, setOpen] = useState(false);
+	const navigate = useNavigate();
+	const install = () => {
+		setOpen(false);
+		if (!installMailApp()) navigate("/settings/notifications");
+	};
 	const signOut = () => document.querySelector<HTMLFormElement>("#mail-sign-out")?.requestSubmit();
 	const identity = <><Initials name={name || email} /><span className="min-w-0 flex-1 text-start">{name && <span dir="auto" className="block truncate font-medium">{name}</span>}<span dir="ltr" className="block truncate text-xs text-kumo-subtle">{email}</span></span><CaretDownIcon size={14} className="shrink-0" aria-hidden="true" /><span className="sr-only">Account menu</span></>;
 	return <div className="shrink-0 border-t border-kumo-line p-2 pb-safe">
 		<form id="mail-sign-out" action="/logout" method="post" hidden />
 		{phone ? <>
 			{open && <div className="grid gap-1 pb-1">
+				<Button variant="ghost" className="w-full justify-start" onClick={install}>Install app</Button>
 				<Button variant="ghost" className="w-full justify-start" onClick={signOut}>Sign out</Button>
 			</div>}
-			<Button variant="ghost" aria-expanded={open} className="w-full justify-start" onClick={() => setOpen(!open)}>{identity}</Button>
+			<Button variant="ghost" aria-label={`Account menu for ${email}`} aria-expanded={open} className="w-full justify-start" onClick={() => setOpen(!open)}>{identity}</Button>
 		</> : <DropdownMenu open={open} onOpenChange={setOpen}>
-			<DropdownMenu.Trigger render={<Button variant="ghost" className="w-full justify-start">{identity}</Button>} />
+			<DropdownMenu.Trigger render={<Button variant="ghost" aria-label={`Account menu for ${email}`} className="w-full justify-start">{identity}</Button>} />
 			<DropdownMenu.Content side="top" align="start">
+				<DropdownMenu.Item onClick={install}>Install app</DropdownMenu.Item>
 				<DropdownMenu.Item onClick={signOut}>Sign out</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu>}
@@ -127,8 +138,12 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 	const own = useMailbox(backgroundReady ? actor?.mailbox : undefined);
 	const startCompose = useUIStore((store) => store.startCompose);
 	const close = useUIStore((store) => store.closeSidebar);
-	const ordered = [...(boxes.data ?? [])].sort((a, b) => Number(b.id === actor?.mailbox) - Number(a.id === actor?.mailbox) || Number(a.type === "SHARED") - Number(b.type === "SHARED"));
+	// The person's own mail first (their mailbox, then the shared ones they belong to); what only an admin can open comes after.
+	const ordered = [...(boxes.data ?? [])].sort((a, b) => Number(b.id === actor?.mailbox) - Number(a.id === actor?.mailbox) || Number(b.mine !== false) - Number(a.mine !== false) || Number(a.type === "SHARED") - Number(b.type === "SHARED"));
+	const mine = ordered.filter((box) => box.mine !== false);
+	const team = ordered.filter((box) => box.mine === false);
 	const selected = mailboxId ?? actor?.mailbox;
+	const folderList = (box: Mailbox) => <MailboxFolders key={box.id} mailbox={box} backgroundReady={backgroundReady} expanded={ordered.length === 1 || (expansion[box.id] ?? selected === box.id)} toggle={() => setExpansion((current) => ({ ...current, [box.id]: !(current[box.id] ?? selected === box.id) }))} single={ordered.length === 1} />;
 	return <>
 		<div className="flex items-center justify-between gap-2 px-4 py-4">
 			<BrandLogo />
@@ -140,15 +155,19 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 				{selected && <NavRow to={mailboxPath(selected, "bulk")} name="Bulk Send" icon={<PaperPlaneTiltIcon size={16} />} />}
 			</div>
 			<div className="grid gap-0.5">
-				{ordered.length > 1 && <NavRow to="/inbox" name="All Inboxes" icon={<TrayIcon size={17} />} />}
+				{mine.length > 1 && <NavRow to="/inbox" name="All Inboxes" icon={<TrayIcon size={17} />} />}
 				<NavRow to="/follow-up" name="Follow Up" icon={<BellRingingIcon size={17} />} />
 				<NavRow to="/later" name="Later" icon={<ClockIcon size={17} />} />
 			</div>
 			<div className="mt-4 grid gap-1 border-t border-kumo-line pt-3">
-				{ordered.length > 1 && <h2 className="px-2.5 pb-1 text-xs font-semibold text-kumo-subtle">Mailboxes</h2>}
+				{ordered.length > 1 && <h2 className="px-2.5 pb-1 text-xs font-semibold text-kumo-subtle">{team.length ? "My Mailboxes" : "Mailboxes"}</h2>}
 				{boxes.isError && <div className="px-2.5 py-1 text-sm text-kumo-subtle"><p>{boxes.isFetching ? "Trying again…" : "Couldn’t load your mailboxes."}</p>{!boxes.isFetching && <Button variant="ghost" size="sm" onClick={() => void boxes.refetch()}>Retry</Button>}</div>}
-				{ordered.map((box) => <MailboxFolders key={box.id} mailbox={box} backgroundReady={backgroundReady} expanded={ordered.length === 1 || (expansion[box.id] ?? selected === box.id)} toggle={() => setExpansion((current) => ({ ...current, [box.id]: !(current[box.id] ?? selected === box.id) }))} single={ordered.length === 1} />)}
+				{mine.map(folderList)}
 			</div>
+			{team.length > 0 && <div className="mt-4 grid gap-1 border-t border-kumo-line pt-3">
+				<h2 className="px-2.5 pb-1 text-xs font-semibold text-kumo-subtle">Team Mailboxes</h2>
+				{team.map(folderList)}
+			</div>}
 		</nav>
 		<nav aria-label="Settings and team" className={`grid shrink-0 gap-0.5 border-t border-kumo-line px-3 py-2 ${actor?.role === "ADMIN" ? "grid-cols-2" : ""}`}>
 			<NavRow to="/settings/account" name="Settings" icon={<GearSixIcon size={17} />} active={pathname.startsWith("/settings")} />

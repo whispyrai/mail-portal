@@ -13,7 +13,9 @@ export type AiDraftRequest =
 export type AiRefineAction = "shorter" | "warmer" | "more-formal" | "arabic" | "english";
 
 export type BriefLine = { text: string; citations: string[] };
-export type AiBrief = { state: "ready"; brief: { about: BriefLine; owedByUs: BriefLine | null; owedByThem: BriefLine | null; next: BriefLine | null } } | { state: "not_needed" } | AiHeld;
+export type BriefContent = { about: BriefLine; owedByUs: BriefLine | null; owedByThem: BriefLine | null; next: BriefLine | null; canUndo?: boolean };
+export type BriefEdits = Partial<Record<Exclude<keyof BriefContent, "canUndo">, string>>;
+export type AiBrief = { state: "ready"; brief: BriefContent } | { state: "not_needed" } | AiHeld;
 
 export type AiTranslation = { state: "ready"; language: string; text: string; truncated: boolean } | AiHeld;
 
@@ -38,8 +40,8 @@ export const aiApi = {
 	},
 	brief: (mailboxId: string, conversationId: string) =>
 		apiRequest<AiBrief>("GET", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief`),
-	correctBrief: (mailboxId: string, conversationId: string, correction: string) =>
-		apiRequest<Extract<AiBrief, { state: "ready" }>>("PUT", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief/correction`, { correction }),
+	correctBrief: (mailboxId: string, conversationId: string, edits: BriefEdits | null, latest: string) =>
+		apiRequest<Extract<AiBrief, { state: "ready" }>>("PUT", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief/correction`, { edits, latest }),
 	translate: (mailboxId: string, messageId: string, target?: "ar" | "en") =>
 		apiRequest<AiTranslation>("POST", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/translate`, target ? { target } : {}),
 };
@@ -66,12 +68,12 @@ export function useConversationBrief(mailboxId: string | undefined, conversation
 export function useCorrectBrief() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: ({ mailboxId, conversationId, correction }: { mailboxId: string; conversationId: string; correction: string }) =>
-			aiApi.correctBrief(mailboxId, conversationId, correction),
-		onSuccess: async (result, { mailboxId, conversationId }) => {
-			const queryKey = aiKeys.brief(mailboxId, conversationId);
-			await queryClient.cancelQueries({ queryKey });
-			queryClient.setQueriesData({ queryKey }, result);
+		mutationFn: ({ mailboxId, conversationId, edits, latest }: { mailboxId: string; conversationId: string; edits: BriefEdits | null; latest: string }) =>
+			aiApi.correctBrief(mailboxId, conversationId, edits, latest),
+		onSuccess: async (result, { mailboxId, conversationId, latest }) => {
+			const queryKey = [...aiKeys.brief(mailboxId, conversationId), latest];
+			await queryClient.cancelQueries({ queryKey, exact: true });
+			queryClient.setQueryData(queryKey, result);
 		},
 	});
 }

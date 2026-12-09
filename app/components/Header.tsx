@@ -13,6 +13,7 @@ export default function Header() {
 	const navigate = useNavigate();
 	const input = useRef<HTMLInputElement>(null);
 	const clearInProgress = useRef(false);
+	const picked = useRef(false);
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
@@ -45,7 +46,10 @@ export default function Header() {
 				}
 			}}>
 				<MagnifyingGlassIcon size={17} className="shrink-0 text-kumo-subtle" aria-hidden="true" />
-				<input ref={input} role="searchbox" name="q" dir="auto" defaultValue={query} aria-label="Search mail" placeholder="Search mail" className="min-w-0 flex-1 bg-transparent rounded-sm py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:text-sm" />
+				<input ref={input} role="searchbox" name="q" dir="auto" defaultValue={query} aria-label="Search mail" placeholder="Search mail"
+					// Coming back to the box picks the whole old query, so what is typed next replaces it instead of landing inside it.
+					onFocus={(event) => { event.currentTarget.select(); picked.current = true; }}
+					onMouseUp={(event) => { if (picked.current) event.preventDefault(); picked.current = false; }} className="min-w-0 flex-1 bg-transparent rounded-sm py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:text-sm" />
 				{query && <Button variant="ghost" shape="square" size="sm" type="button" aria-label="Clear search" icon={<XIcon size={14} />} onMouseDown={(event) => event.preventDefault()} onClick={() => { clearInProgress.current = true; if (input.current) input.current.value = ""; input.current?.focus(); navigate("/search"); }} />}
 				<kbd aria-hidden="true" className="hidden shrink-0 text-xs text-kumo-subtle md:block">⌘ K</kbd>
 			</form>
