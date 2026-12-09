@@ -34,8 +34,8 @@ function TeamAddress({ address, className = "" }: { address: string; className?:
 
 function AdminDialog({ title, children }: { title: string; children: ReactNode }) {
 	return <Dialog.Root open>
-		<Dialog className="max-h-[90%] w-[calc(100%-2rem)] overflow-y-auto p-4 sm:w-96 sm:p-5">
-			<Dialog.Title className="mb-4 text-base font-semibold">{title}</Dialog.Title>
+		<Dialog className="flex max-h-[90dvh] w-[calc(100%-2rem)] flex-col overflow-y-auto p-4 sm:w-96 sm:p-5">
+			<Dialog.Title className="mb-4 shrink-0 text-base font-semibold">{title}</Dialog.Title>
 			{children}
 		</Dialog>
 	</Dialog.Root>;

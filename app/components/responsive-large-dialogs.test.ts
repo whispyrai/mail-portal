@@ -34,16 +34,13 @@ test("every large portal dialog can shrink inside a mobile viewport", () => {
 	);
 });
 
-test("dialog portals render above application chrome and leave room for toasts", () => {
+test("dialog portals render above application chrome", () => {
 	assert.match(
 		indexStyleSheet,
-		/body > \[data-base-ui-portal\]:has\(> \[role="dialog"\]\)[^{]*\{[^}]*position:\s*fixed;[^}]*inset:\s*0 0 var\(--toast-room\);[^}]*z-index:\s*60;/s,
+		/body > \[data-base-ui-portal\]:has\(> \[role="dialog"\]\)[^{]*\{[^}]*position:\s*relative;[^}]*z-index:\s*60;/s,
 	);
 });
 
-test("toast feedback renders above open dialogs", () => {
-	assert.match(
-		indexStyleSheet,
-		/body > \[data-base-ui-portal\]:has\(> \[role="region"\]\[aria-label="Notifications"\]\)\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*70;/s,
-	);
+test("the app fills the window: no strip is held back for toasts", () => {
+	assert.doesNotMatch(indexStyleSheet, /--toast-room|100dvh - /);
 });

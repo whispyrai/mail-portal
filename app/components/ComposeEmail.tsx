@@ -47,6 +47,7 @@ import ComposeAi from "./compose/ComposeAi";
 import SendButton from "./compose/SendButton";
 import { ReplyingNow, WhoGetsIt } from "./compose/WhoGetsIt";
 import { Select } from "./ui/Select";
+import { ToastSlot } from "./ui/ToastSlot";
 
 /**
  * The frame around the compose form: a panel docked at the bottom end for new mail (full screen under the app bar on a
@@ -347,11 +348,28 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     }
   }, [navigationBlocker, requestClose]);
 
-  // The inline composer opens below the last message, so bring it into view.
+  // The inline composer opens below the last message: once its editor is there, the conversation scrolls to its end,
+  // so the whole reply sits above the pinned Send row.
   useEffect(() => {
-    if (!isInline) return;
-    inlineSurfaceRef.current?.scrollIntoView({ block: "nearest" });
-  }, [isInline]);
+    const surface = inlineSurfaceRef.current;
+    if (!isInline || !editor || !surface) return;
+    const reveal = () => {
+      surface.scrollIntoView({ block: "end" });
+      // On a short screen the reply is taller than the pane: its top, where the writing starts, wins.
+      const area = editorAreaRef.current;
+      const pane = surface.parentElement?.parentElement;
+      if (area && pane && area.getBoundingClientRect().top < pane.getBoundingClientRect().top) area.scrollIntoView({ block: "start" });
+    };
+    reveal();
+    // The signature's logo lands after the reply opens and grows it; the reply stays in full view for that moment.
+    const observer = new ResizeObserver(reveal);
+    observer.observe(surface);
+    const settle = window.setTimeout(() => observer.disconnect(), 1500);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(settle);
+    };
+  }, [isInline, editor]);
 
   // A compose request made while this composer holds unsaved work waits here
   // until the same close flow that guards navigation resolves it.
@@ -644,7 +662,10 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
             {composeOptions.mode !== "forward" && attachmentList}
           </div>
 
-          <div className="flex shrink-0 flex-col gap-2 border-t border-kumo-line bg-kumo-base px-4 py-2.5 pb-safe sm:px-6">
+          {/* Send, attach, Draft with AI and Discard stay in sight while writing: the foot rides the bottom of the
+              visible conversation, and the line being typed is kept above it. Notices raised meanwhile sit on top of it. */}
+          <div className={`flex shrink-0 flex-col gap-2 border-t border-kumo-line bg-kumo-base px-4 py-2.5 pb-safe sm:px-6 ${isInline ? "sticky bottom-0 z-10" : ""}`}>
+            <ToastSlot rank={3} />
             {isInline && showRecipientFields && <WhoGetsIt to={to} cc={cc} bcc={bcc} mailboxAddress={originMailboxId ?? ""} />}
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <SendButton

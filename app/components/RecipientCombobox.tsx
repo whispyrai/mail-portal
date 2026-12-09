@@ -371,7 +371,7 @@ export default function RecipientCombobox({
 					event.preventDefault();
 					inputRef.current?.focus();
 				}}
-				className={`flex w-full cursor-text flex-wrap items-center gap-1.5 rounded-md border bg-kumo-control max-sm:flex-nowrap max-sm:overflow-x-auto px-2 py-1.5 focus-within:ring-2 focus-within:ring-kumo-ring ${invalidChips.length > 0 ? "border-kumo-danger" : "border-kumo-line"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
+				className={`flex w-full cursor-text flex-wrap items-center gap-1.5 rounded-md border bg-kumo-control px-2 py-1.5 focus-within:ring-2 focus-within:ring-kumo-ring ${invalidChips.length > 0 ? "border-kumo-danger" : "border-kumo-line"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
 			>
 				<label htmlFor={id} className="shrink-0 pe-1 text-sm text-kumo-subtle">
 					{label}
@@ -387,7 +387,7 @@ export default function RecipientCombobox({
 								role="listitem"
 								data-recipient-chip={address}
 								data-invalid={invalid || undefined}
-								className={`inline-flex min-h-8 max-w-full items-center max-sm:max-w-36 max-sm:shrink-0 gap-0.5 rounded-full border ps-2.5 pe-0.5 text-sm ${
+								className={`inline-flex min-h-8 max-w-full items-center gap-0.5 rounded-full border ps-2.5 pe-0.5 text-sm ${
 									invalid
 										? "border-kumo-danger bg-kumo-danger-tint text-kumo-danger"
 										: "border-kumo-line bg-kumo-fill text-kumo-default"
@@ -406,8 +406,7 @@ export default function RecipientCombobox({
 									{name ? (
 										<>
 											<span dir="auto" className="font-medium">{name}</span>{" "}
-											{/* A phone names the person only, so one chip never takes a row and pushes the fields below it. */}
-											<span dir="ltr" className="text-kumo-subtle max-sm:sr-only">{address}</span>
+											<span dir="ltr" className="text-kumo-subtle">{address}</span>
 										</>
 									) : (
 										<span dir="ltr">{address}</span>

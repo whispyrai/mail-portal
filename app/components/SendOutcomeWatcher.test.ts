@@ -22,9 +22,9 @@ test("the watcher is hosted where no in-app navigation can unmount it", () => {
 	// so switching routes mid-send neither orphans nor duplicates the toast.
 	assert.match(
 		root,
-		/<Toasty>[\s\S]*<SendOutcomeWatcher \/>[\s\S]*<Outlet \/>[\s\S]*<\/Toasty>/,
+		/<Toast\.Provider>[\s\S]*<SendOutcomeWatcher \/>[\s\S]*<Outlet \/>[\s\S]*<\/Toast\.Provider>/,
 	);
-	assert.match(root, /<QueryClientProvider[\s\S]*<Toasty>/);
+	assert.match(root, /<QueryClientProvider[\s\S]*<Toast\.Provider>/);
 	assert.doesNotMatch(
 		mailboxRoute,
 		/SendOutcomeWatcher/,

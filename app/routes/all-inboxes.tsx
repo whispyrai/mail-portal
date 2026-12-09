@@ -14,7 +14,7 @@ import { InboxZero } from "./inbox-zero";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { useMailboxes } from "~/queries/mailboxes";
 import { mailboxPath } from "~/lib/mail-path";
-import { TrayIcon, UsersIcon } from "@phosphor-icons/react";
+import { ArrowBendUpLeftIcon, TrayIcon, UsersIcon } from "@phosphor-icons/react";
 
 const bulk = new Set<BulkAction>(["archive", "read", "unread", "star", "trash"]);
 /** Later asks for a time in one mailbox, so it is offered a row at a time (its menu, or H). */
@@ -31,7 +31,7 @@ export function loader({ params, request }: LoaderFunctionArgs) {
 export default function AllInboxes() {
 	const [params, setParams] = useSearchParams();
 	const { mailboxId, folder, conversationId } = useParams();
-	const tab = params.get("tab") === "updates" ? "updates" : "people";
+	const tab = params.get("tab") === "updates" ? "updates" : params.get("tab") === "needs-reply" ? "needs-reply" : "people";
 	const { data: mailboxes } = useMailboxes();
 	const mine = mailboxes?.filter((box) => box.mine !== false);
 	const single = mine?.length === 1 ? mine[0] : null;
@@ -41,7 +41,7 @@ export default function AllInboxes() {
 		queryKey: ["all-inboxes", tab],
 		retry: false,
 		queryFn: ({ pageParam, signal }) => get<Awaited<ReturnType<typeof mailApi.allInboxes>>>("/api/v1/inbox", {
-			params: { category: tab, ...(pageParam ? { cursor: pageParam } : {}) },
+			params: { ...(tab === "needs-reply" ? { needsReply: "1" } : { category: tab }), ...(pageParam ? { cursor: pageParam } : {}) },
 			signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
 		}),
 		initialPageParam: null as string | null,
@@ -50,7 +50,7 @@ export default function AllInboxes() {
 	const override = useRowOverrides();
 	const hits = useSteadyOrder((query.data?.pages.flatMap((page) => page.items) ?? []).flatMap((row): Hit[] => {
 		const email = override(asEmail(row));
-		return email ? [{ mailboxId: row.mailboxId, email }] : [];
+		return email && (tab !== "needs-reply" || email.ai_label === "needs_reply") ? [{ mailboxId: row.mailboxId, email }] : [];
 	}), hitKey, tab);
 	const openConversation = useOpenConversation();
 	const rows = useCrossList(hits, {
@@ -63,12 +63,13 @@ export default function AllInboxes() {
 	const tabs = [
 		{ value: "people", icon: <UsersIcon size={14} />, name: "People", unread: counts?.people.unread },
 		{ value: "updates", icon: <TrayIcon size={14} />, name: "Updates", unread: counts?.updates.unread },
+		{ value: "needs-reply", icon: <ArrowBendUpLeftIcon size={14} />, name: "Needs Reply", unread: 0 },
 	].map(({ value, icon, name, unread }) => ({ value, label: <span className="flex items-center gap-1.5">{icon}{unread ? `${name} · ${unread} unread` : name}</span> }));
-	return <MailListPage title="All Inboxes" tabs={tabs} active={tab} onTab={(next) => setParams(next === "updates" ? { tab: next } : {})}>
+	return <MailListPage title="All Inboxes" tabs={tabs} active={tab} onTab={(next) => setParams(next === "people" ? {} : { tab: next })}>
 		{!query.data && !query.isError ? <SkeletonRows /> : query.isError && !query.data ? <ErrorState title="All Inboxes Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} /> : !hits.length
-			? tab === "people" ? <InboxZero handled={handledToday()} /> : <EmptyState title="You Are Caught Up" description="Newsletters, receipts, and notifications land here." icon={<TrayIcon size={20} />} />
+			? tab === "people" ? <InboxZero handled={handledToday()} /> : tab === "needs-reply" ? <EmptyState title="Nothing Needs a Reply" description="Mail waiting on your answer shows here, newest first." icon={<ArrowBendUpLeftIcon size={20} />} /> : <EmptyState title="You Are Caught Up" description="Newsletters, receipts, and notifications land here." icon={<TrayIcon size={20} />} />
 			: <>
-				<BatchTriageToolbar loadedCount={hits.length} totalCount={counts?.[tab].conversations ?? hits.length} selectedCount={rows.picked.length} allowed={bulk}
+				<BatchTriageToolbar loadedCount={hits.length} totalCount={tab === "needs-reply" ? hits.length : counts?.[tab].conversations ?? hits.length} selectedCount={rows.picked.length} allowed={bulk}
 					onToggleAll={rows.toggleAll} onClear={rows.clear} onAction={rows.runBulk} moveTargets={[]} onMove={() => {}} onMakeRule={rows.makeRule} />
 				<div role="list" aria-label="All Inboxes conversations">
 					{hits.map((hit) => <CrossMailboxRow key={hitKey(hit)} email={hit.email} showMailbox mailboxId={hit.mailboxId} folderId={hit.email.folder_id ?? "inbox"}

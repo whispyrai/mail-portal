@@ -16,6 +16,7 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 		insert.run(id, id, "sent", earlier, "rep@example.com", address, subject, "Hi Amanda,\nCan we talk?");
 	sent("waiting", "amanda@example.org");
 	sent("replied-elsewhere", "Ana Lee <ana@example.org>");
+	sent("same-correspondent", "Ana Lee <ana@example.org>", "Different sales outreach");
 	sent("responded", "prospect@example.org");
 	sent("bounced", "invalid@example.org");
 	sent("report", "engineers@example.com", "Weekly log report");
@@ -27,6 +28,7 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 	sent("legacy", "support@vendor.example", "Billing question");
 	const provider = "010b01a1979a54e9-c1438ee3-389c-4857-9b69-092a601a6aac-000000";
 	db.prepare("UPDATE emails SET message_id = ? WHERE id = 'legacy'").run(provider);
+	db.prepare("UPDATE emails SET message_id = 'ana-outreach@example.com' WHERE id = 'replied-elsewhere'").run();
 	insert.run("support-reply", "support", "inbox", later, "support@example.org", "rep@example.com", "Re: A support question", "I fixed it.");
 	db.prepare("UPDATE emails SET category = 'updates' WHERE id = 'support-reply'").run();
 	insert.run("legacy-reply", "support-elsewhere", "inbox", later, "support@mail.vendor.example", "rep@example.com", "Re: Billing question", "The case is closed.");
@@ -36,10 +38,12 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 	insert.run("vacation", "waiting", "inbox", later, "amanda@example.org", "rep@example.com", "On vacation", "I am away until Monday.");
 	db.prepare("UPDATE emails SET raw_headers = ? WHERE id = 'vacation'").run(JSON.stringify([{ key: "Auto-Submitted", value: "auto-replied" }]));
 	insert.run("unrelated", "other", "inbox", later, "ana@example.org", "rep@example.com", "Other project", "Different conversation.");
+	db.prepare("UPDATE emails SET in_reply_to = 'ana-outreach@example.com' WHERE id = 'unrelated'").run();
 	insert.run("reply", "responded", "archive", later, "prospect@example.org", "rep@example.com", "Re: Sales outreach", "Yes.");
-	insert.run("dsn", "dsn", "inbox", later, "mailer-daemon@example.com", "rep@example.com",
+	insert.run("dsn", "bounced", "inbox", later, "mailer-daemon@example.com", "rep@example.com",
 		"Delivery Status Notification (Failure)", "An error occurred while trying to deliver the mail to the following recipients:\ninvalid@example.org\n");
-	assert.deepEqual(db.prepare(followUpPageSql).all(later, null, 0, "", 10).map((row) => row.conversation_id), ["waiting"]);
+	sent("unrelated-bounce", "invalid@example.org", "A different email");
+	assert.deepEqual(db.prepare(followUpPageSql).all(later, null, 0, "", 10).map((row) => row.conversation_id), ["same-correspondent", "unrelated-bounce", "waiting"]);
 	db.close();
 });
 
@@ -57,6 +61,7 @@ test("the first follow-up is ready without inference and uses the original greet
 	const draft = prepareFollowUpText({ subject: "Re: CRM for Rocky Real Estate",
 		body: "Dear Kiran,\n\nWould you like a demo of the CRM?" });
 	assert.match(draft, /^Dear Kiran,\n\n/);
-	assert.match(draft, /demo.+Rocky Real Estate/);
+	assert.match(draft, /following up on my last email about a CRM demo/);
+	assert.doesNotMatch(draft, /CRM for Rocky Real Estate/);
 	assert.doesNotMatch(draft, /Best|Warm regards/);
 });

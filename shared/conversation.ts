@@ -59,6 +59,7 @@ export interface ConversationListRow {
 export interface CrossMailboxRow extends ConversationListRow {
 	mailboxId: string;
 	latest_at: string;
+	follow_up_draft?: { text: string; body: string };
 }
 
 /** A conversation put away until a time. `due` means its time came and there was nothing to bring back to the Inbox. */

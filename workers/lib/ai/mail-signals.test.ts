@@ -65,6 +65,9 @@ test("service invites and sign-in codes never get a Needs Reply label", () => {
 		{ sender: "identity@apple.com", subject: "Apple Account verification code" },
 		{ sender: "member@posthog.com", subject: "Your PostHog sign-in code" },
 		{ sender: "sales@whispyrai.com", subject: "You have been invited!" },
+		// Real mail: Apple sends from a subdomain, PostHog's invite opens with an emoji.
+		{ sender: "appleid@id.apple.com", subject: "Verify your Apple Account email address." },
+		{ sender: "joe@posthog.com", subject: "📮 Invite: Join our beta club!" },
 	]) {
 		assert.equal(isMachineMail(mail), true);
 		assert.equal(rulePeopleLabel({ ...mail, body: "Could you verify your account?" }, false), null);

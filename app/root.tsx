@@ -5,7 +5,6 @@
 import {
 	Button,
 	LinkProvider,
-	Toasty,
 	TooltipProvider,
 } from "@cloudflare/kumo";
 import { WarningIcon } from "@phosphor-icons/react";
@@ -24,6 +23,8 @@ import { useBrand } from "~/hooks/useBrand";
 import { ServiceWorkerRegistrar } from "~/components/pwa/ServiceWorkerRegistrar";
 import PasskeySetupOffer from "~/components/PasskeySetupOffer";
 import { ConfirmProvider } from "~/components/ui/Confirm";
+import { ToastHost } from "~/components/ui/ToastSlot";
+import { Toast } from "@cloudflare/kumo/primitives/toast";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import SendOutcomeWatcher from "~/components/SendOutcomeWatcher";
@@ -153,7 +154,7 @@ export default function App() {
 		<QueryClientProvider client={queryClient}>
 			<LinkProvider component={KumoLink}>
 				<TooltipProvider>
-					<Toasty>
+					<Toast.Provider>
 						<ConfirmProvider>
 							<ServiceWorkerRegistrar />
 							{/* Above the Outlet so no in-app navigation can unmount a send
@@ -163,7 +164,8 @@ export default function App() {
 							<PasskeySetupOffer />
 							<Outlet />
 						</ConfirmProvider>
-					</Toasty>
+						<ToastHost />
+					</Toast.Provider>
 				</TooltipProvider>
 			</LinkProvider>
 		</QueryClientProvider>

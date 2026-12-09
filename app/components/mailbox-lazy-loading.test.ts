@@ -21,7 +21,7 @@ test("the composer is reached through exactly one import path", () => {
 	// offers a host node instead, and the one mounted composer portals into it.
 	assert.doesNotMatch(panel, /import\("~\/components\/ComposeEmail"\)/);
 	assert.doesNotMatch(panel, /import ComposeEmail from/);
-	assert.match(panel, /<div id=\{INLINE_COMPOSE_HOST_ID\} \/>/);
+	assert.match(panel, /<div id=\{INLINE_COMPOSE_HOST_ID\}[^>]*\/>/);
 	assert.match(compose, /createPortal\(/);
 	assert.match(
 		compose,

@@ -3,11 +3,11 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
-import { describeFollowUp, followUpPageSql } from "../lib/ai/follow-up.ts";
+import { describeFollowUp, followUpHasReplySql, followUpPageSql } from "../lib/ai/follow-up.ts";
 import { isMachineMail, listSenderTrust } from "../lib/ai/mail-signals.ts";
 import { conversationBrief } from "../lib/ai/conversation.ts";
 import { threadEvidence } from "../lib/ai/thread.ts";
-import { processAiLabelQueue } from "../lib/ai/labels.ts";
+import { liveAiLabelSql, processAiLabelQueue } from "../lib/ai/labels.ts";
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import {
@@ -360,7 +360,7 @@ const CONVERSATION_ROW_COLUMNS = `
 	 WHERE d.conversation_id = page.conversation_id AND d.folder_id = '${Folders.DRAFT}'), 0) AS thread_count,
 	c.unread_count - COALESCE((SELECT d.unread_count FROM conversation_folders d
 	 WHERE d.conversation_id = page.conversation_id AND d.folder_id = '${Folders.DRAFT}'), 0) AS thread_unread_count,
-	c.category, c.ai_label,
+	c.category, ${liveAiLabelSql("page.conversation_id")} AS ai_label,
 	(SELECT GROUP_CONCAT(DISTINCT p.sender) FROM emails p
 	 WHERE COALESCE(p.thread_id, p.id) = +page.conversation_id AND p.folder_id NOT IN (${OWN_MAIL_FOLDERS})) AS participants,
 	(SELECT GROUP_CONCAT(DISTINCT ${senderDisplaySql("p")}) FROM emails p
@@ -1003,13 +1003,15 @@ export class MailboxDO extends DurableObject<Env> {
             SELECT conversation_id, latest_at, latest_email_id, bulk_job_id FROM ranked WHERE batch_rank = 1
             ORDER BY latest_at DESC, conversation_id LIMIT ? OFFSET ?
           )
-          SELECT ${CONVERSATION_ROW_COLUMNS}, page.bulk_job_id
+          SELECT ${CONVERSATION_ROW_COLUMNS}, page.bulk_job_id,
+            CASE WHEN c.ai_label = 'waiting' THEN ${followUpHasReplySql("e", "page.conversation_id")} ELSE 0 END AS waiting_has_reply
           FROM page JOIN emails e ON e.id = page.latest_email_id JOIN conversations c ON c.id = page.conversation_id
           ORDER BY page.latest_at DESC, page.conversation_id`,
           limit, offset,
         ),
       ];
-      return this.#conversationRows(rows.map((row) => {
+      return this.#conversationRows(rows.map(({ waiting_has_reply, ...row }) => {
+        if (waiting_has_reply) row.ai_label = null;
         if (!row.bulk_job_id) return row;
         const id = String(row.bulk_job_id);
         const job = this.ctx.storage.kv.get<BulkJob>(`bulk:job:${id}`);
@@ -1057,10 +1059,11 @@ export class MailboxDO extends DurableObject<Env> {
     return this.#conversationRows(rows, visibleFolderId === Folders.INBOX);
   }
 
+  /** One keyset page of the Inbox, newest first; `needsReply` keeps only the conversations waiting on an answer. */
   async getInboxPage(input: {
     category: MailCategory | null;
+    needsReply?: boolean;
     at: string | null;
-    priority?: number;
     ties: boolean;
     after: string;
     limit: number;
@@ -1068,28 +1071,23 @@ export class MailboxDO extends DurableObject<Env> {
     await this.#selfHealSnoozes();
     return this.#conversationRows([
       ...this.ctx.storage.sql.exec(
-        `WITH ranked AS (
-				SELECT f.conversation_id, f.latest_at, f.latest_email_id,
-				       CASE WHEN c.ai_label = 'needs_reply' THEN 0 ELSE 1 END AS priority
+        `WITH page AS MATERIALIZED (
+				SELECT f.conversation_id, f.latest_at, f.latest_email_id
 				FROM conversation_folders f JOIN conversations c ON c.id = f.conversation_id
-				WHERE f.folder_id = ?1 AND (?2 IS NULL OR f.category = ?2)
-			), page AS MATERIALIZED (
-				SELECT * FROM ranked
-				WHERE ?3 IS NULL OR priority > ?7 OR (
-					priority = ?7 AND (latest_at < ?3 OR (?4 = 1 AND latest_at = ?3 AND conversation_id > ?5))
-				)
-				ORDER BY priority, latest_at DESC, conversation_id LIMIT ?6
+				WHERE f.folder_id = ?1 AND (?2 IS NULL OR f.category = ?2) AND (?7 = 0 OR ${liveAiLabelSql("f.conversation_id")} = 'needs_reply')
+					AND (?3 IS NULL OR f.latest_at < ?3 OR (?4 = 1 AND f.latest_at = ?3 AND f.conversation_id > ?5))
+				ORDER BY f.latest_at DESC, f.conversation_id LIMIT ?6
 			)
 			SELECT ${CONVERSATION_ROW_COLUMNS}, page.latest_at
 			FROM page JOIN emails e ON e.id = page.latest_email_id JOIN conversations c ON c.id = page.conversation_id
-			ORDER BY page.priority, page.latest_at DESC, page.conversation_id`,
+			ORDER BY page.latest_at DESC, page.conversation_id`,
         Folders.INBOX,
         input.category,
         input.at,
         input.ties ? 1 : 0,
         input.after,
         Math.min(Math.max(input.limit, 1), 100),
-        input.priority ?? 1,
+        input.needsReply ? 1 : 0,
       ),
     ], true);
   }

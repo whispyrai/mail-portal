@@ -39,9 +39,10 @@ export default function SelectedTriageActions({ allowed, onClear, onAction, move
 	const actions = ACTIONS.filter((entry) => allowed.has(entry.action));
 	const destinations = moveTargets.filter(({ id }) => !(id === Folders.ARCHIVE && allowed.has("archive")) && !(id === Folders.TRASH && allowed.has("trash")));
 	return (<>
-			<div className="ms-auto flex items-center gap-1 lg:hidden">
-				{allowed.has("archive") && <Button variant="ghost" shape="square" icon={<ArchiveIcon size={16} />} aria-label="Archive" onClick={() => onAction("archive")} />}
-				<Button variant="ghost" shape="square" icon={<DotsThreeIcon size={18} />} aria-label="More bulk actions" onClick={() => setMoreOpen(true)} />
+			{/* On a phone the actions take the Compose bar's place at the foot, where the thumb is. */}
+			<div className="ms-auto flex items-center gap-1 lg:hidden max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:justify-end max-md:border-t max-md:border-kumo-line max-md:bg-kumo-base max-md:px-3 max-md:pt-2 max-md:pb-safe">
+				{allowed.has("archive") && <Button variant="ghost" icon={<ArchiveIcon size={16} />} onClick={() => onAction("archive")}>Archive</Button>}
+				<Button variant="ghost" icon={<DotsThreeIcon size={18} />} aria-label="More bulk actions" onClick={() => setMoreOpen(true)}>More</Button>
 				<Button variant="ghost" shape="square" icon={<XIcon size={16} />} aria-label="Clear selection" onClick={onClear} />
 				<Sheet open={moreOpen} onOpenChange={setMoreOpen} title="Bulk Actions">
 					<div className="grid gap-1">

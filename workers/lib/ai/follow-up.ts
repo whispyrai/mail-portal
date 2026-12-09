@@ -1,5 +1,6 @@
 import { parseRecipientText, recipientSeparatorPositions } from "../../../shared/recipient-addresses.ts";
 import { mailWritingText } from "./writing.ts";
+import { arabicGreeting, arabicText, firstArabicName } from "./draft-language.ts";
 
 const companyFromDomain = (domain: string) => {
 	const host = domain.split(".")[0] ?? "";
@@ -28,27 +29,59 @@ export function prepareFollowUpText(sent: { subject: string; body: string; recip
 	const firstLine = body.split("\n")[0]?.trim() ?? "";
 	const observed = /^(?:(?:hi|dear|hello|hey|good (?:morning|afternoon))\b|أهلا|أهلاً|مرحبا|مرحباً|صباح|مساء|السلام عليكم)/iu;
 	const subject = sent.subject.replace(/^(?:(?:re|fwd?|aw):\s*)+/i, "").trim().replace(/[.!?؟]+$/, "");
-	const letters = `${subject} ${body.slice(0, 900)}`.match(/\p{L}/gu) ?? [];
-	const arabic = letters.filter((letter) => /\p{Script=Arabic}/u.test(letter)).length * 2 > letters.length;
+	const arabic = arabicText(body ? body.slice(0, 900) : subject);
 	const contact = name || describeFollowUp(sent.recipient ?? "", body).follow_up_name?.split(/\s+/)[0];
 	const greeting = observed.test(firstLine) && firstLine.length <= 60 && !/[.!?؟]/.test(firstLine);
 	const salutation = greeting ? /^(?:good (?:morning|afternoon)|[\p{L}\p{M}]+)/iu.exec(firstLine)?.[0] : undefined;
-	const namedGreeting = greeting && (!contact || firstLine.toLowerCase().includes(contact.toLowerCase())) ? firstLine
-		: `${salutation || (arabic ? "أهلاً" : "Hi")}${contact ? ` ${contact}` : ""}${arabic ? "،" : ","}`;
-	const topic = subject && !/^(?:re:|no subject|follow up|checking in|hello|hi)$/i.test(subject) ? subject : "";
-	const demo = /\b(?:demo|walk[- ]?through)\b|(?:ديمو|عرض توضيحي)/iu.test(body.slice(0, 1200));
-	const quote = /\b(?:quotation|quote|proposal|estimate)\b|(?:عرض سعر|عرض الأسعار)/iu.test(`${subject} ${body.slice(0, 1200)}`);
-	const ask = body.slice(0, 1600).match(/(?:^|[.!؟\n]\s*)(?:could you|can you|would you|are you|do you|what|when|هل|ممكن|إمتى)[^\n?؟]{4,145}[?؟]/imu)?.[0]
-		.trim().replace(/^[.!؟]\s*/, "");
-	const note = demo ? "the demo" : quote ? "the proposal" : "the note";
-	const englishTopic = topic ? `${note} about ${topic}` : note;
-	const arabicTopic = topic && /\p{Script=Arabic}/u.test(topic) ? `رسالتي عن «${topic}»` : demo ? "الديمو اللي اقترحته" : quote ? "العرض اللي اتكلمنا عنه" : "رسالتي اللي فاتت";
-	const author = shared ? "we" : "I";
-	const progression = arabic
-		? `${previous?.includes("بخصوص") ? "حبيت أتابع" : "بتابع معاك"} بخصوص ${arabicTopic}.${ask ? ` السؤال كان: «${ask}»` : " في أي نقطة تحب أوضحها؟"}`
-		: `${previous?.includes("following up") ? "Checking in" : `${author === "I" ? "I'm" : "We're"} following up`} on ${englishTopic} ${author} sent.${ask ? ` The question was: “${ask}”` : " Is there anything you'd like to go over?"}`;
-	return `${namedGreeting}\n\n${progression}`;
+	const namedGreeting = arabic ? arabicGreeting(firstArabicName(contact))
+		: greeting && (!contact || firstLine.toLowerCase().includes(contact.toLowerCase())) ? firstLine
+			: `${salutation || "Hi"}${contact ? ` ${contact}` : ""},`;
+	const opening = `${subject}\n${body.slice(0, 1600)}`;
+	const demo = /\b(?:demo|walk[- ]?through)\b|(?:ديمو|عرض توضيحي)/iu.test(opening);
+	const crm = /\bCRM\b/i.test(opening);
+	const proposal = /\b(?:quotation|proposal|estimate)\b|(?:عرض سعر|عرض الأسعار)/iu.test(opening);
+	const brochure = /\bbrochure\b/i.test(opening);
+	const approvedImage = brochure && /\b(?:send|share)\b[^.?!\n]{0,40}\bapproved (?:image|photo)\b/i.test(body);
+	if (arabic) {
+		const lead = previous?.includes("بتابع") ? "حبيت أتابع" : "بتابع معاك";
+		const note = shared ? "رسالتنا اللي فاتت" : "رسالتي اللي فاتت";
+		const ask = demo ? "لسه يناسبك نحدد وقت للديمو؟" : "في أي نقطة تحب نتكلم فيها؟";
+		return `${namedGreeting}\n\n${lead} بخصوص ${note}. ${ask}`;
+	}
+	const lead = previous?.includes("following up") ? "Just checking in" : shared ? "We're following up" : "I'm following up";
+	const note = shared ? "our last email" : "my last email";
+	const topic = demo ? crm ? "a CRM demo" : "the demo" : proposal ? "the proposal" : brochure ? "the brochure" : crm ? "your CRM" : null;
+	const ask = demo ? "Would you be open to a short walkthrough?"
+		: approvedImage ? "Do you have the approved image handy?" : "Have you had a chance to take a look?";
+	return `${namedGreeting}\n\n${lead} on ${note}${topic ? ` about ${topic}` : ""}. ${ask}`;
 }
+
+export const followUpHasReplySql = (sent: string, conversation: string) => `EXISTS (
+			SELECT 1 FROM emails newer
+			WHERE newer.date >= ${sent}.date AND newer.id <> ${sent}.id
+				AND (
+					COALESCE(newer.thread_id, newer.id) = +${conversation}
+					OR newer.in_reply_to = ${sent}.message_id
+					OR (
+						length(${sent}.message_id) = 60 AND instr(${sent}.message_id, '@') = 0
+						AND substr(newer.in_reply_to, 1, length(${sent}.message_id) + 1) = ${sent}.message_id || '@'
+						AND newer.in_reply_to GLOB '*@*.amazonses.com'
+					)
+				)
+				AND newer.folder_id NOT IN ('sent', 'draft', 'outbox', 'spam', 'suspicious', '_cancelled_outbound')
+				AND lower(COALESCE(newer.sender, '')) <> lower(${sent}.sender)
+				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'automatic reply*'
+				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'auto-reply*'
+				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'out of office*'
+				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'out of the office*'
+				AND lower(COALESCE(newer.sender, '')) NOT GLOB 'mailer-daemon@*'
+				AND NOT EXISTS (
+					SELECT 1 FROM json_each(CASE WHEN json_valid(newer.raw_headers) THEN newer.raw_headers ELSE '[]' END) AS header
+					WHERE CASE WHEN header.type = 'object' THEN
+						lower(json_extract(header.value, '$.key')) = 'auto-submitted'
+						AND lower(trim(json_extract(header.value, '$.value'))) GLOB 'auto-*' END
+				)
+		)`;
 
 export const followUpPageSql = `
 	SELECT f.conversation_id, f.latest_at, f.latest_email_id
@@ -93,38 +126,7 @@ export const followUpPageSql = `
 				AND duplicate.subject = outbound.subject COLLATE NOCASE
 				AND duplicate.body = outbound.body
 		)
-		AND NOT EXISTS (
-			SELECT 1 FROM emails newer
-			WHERE newer.date >= f.latest_at AND newer.id <> outbound.id
-				AND (
-					COALESCE(newer.thread_id, newer.id) = +f.conversation_id
-					OR newer.in_reply_to = outbound.message_id
-					OR (
-						length(outbound.message_id) = 60 AND instr(outbound.message_id, '@') = 0
-						AND substr(newer.in_reply_to, 1, length(outbound.message_id) + 1) = outbound.message_id || '@'
-						AND newer.in_reply_to GLOB '*@*.amazonses.com'
-					)
-					OR (
-						length(newer.sender) > 3 AND (
-							instr(',' || replace(replace(lower(outbound.recipient), ' ', ''), ';', ',') || ',', ',' || lower(newer.sender) || ',') > 0
-							OR instr(lower(outbound.recipient), '<' || lower(newer.sender) || '>') > 0
-						)
-					)
-				)
-				AND newer.folder_id NOT IN ('sent', 'draft', 'outbox', 'spam', 'suspicious', '_cancelled_outbound')
-				AND lower(COALESCE(newer.sender, '')) <> lower(outbound.sender)
-				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'automatic reply*'
-				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'auto-reply*'
-				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'out of office*'
-				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'out of the office*'
-				AND lower(COALESCE(newer.sender, '')) NOT GLOB 'mailer-daemon@*'
-				AND NOT EXISTS (
-					SELECT 1 FROM json_each(CASE WHEN json_valid(newer.raw_headers) THEN newer.raw_headers ELSE '[]' END) AS header
-					WHERE CASE WHEN header.type = 'object' THEN
-						lower(json_extract(header.value, '$.key')) = 'auto-submitted'
-						AND lower(trim(json_extract(header.value, '$.value'))) GLOB 'auto-*' END
-				)
-		)
+		AND NOT ${followUpHasReplySql("outbound", "f.conversation_id")}
 		AND NOT EXISTS (
 			SELECT 1 FROM outbound_deliveries d
 			JOIN outbound_delivery_attempts a ON a.delivery_id = d.id
@@ -132,7 +134,11 @@ export const followUpPageSql = `
 		)
 		AND NOT EXISTS (
 			SELECT 1 FROM emails notice
-			WHERE (
+			WHERE notice.date >= outbound.date AND (
+				COALESCE(notice.thread_id, notice.id) = +f.conversation_id
+				OR notice.in_reply_to = outbound.message_id
+				OR (length(outbound.message_id) > 0 AND instr(notice.body, outbound.message_id) > 0)
+			) AND (
 				lower(COALESCE(notice.sender, '')) GLOB 'mailer-daemon@*' OR lower(COALESCE(notice.sender, '')) GLOB 'postmaster@*'
 			) AND (
 				lower(COALESCE(notice.subject, '')) GLOB 'delivery status notification*failure*'

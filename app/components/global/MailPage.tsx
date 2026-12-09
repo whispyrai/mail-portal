@@ -32,13 +32,15 @@ export function MailPage({ title, description, tabs, active, onTab, children }: 
 		// A list comes back where it was left; a new tab or a new search starts at its top.
 		list.scrollTop = listScroll.get(key) ?? 0;
 	}, [conversationId, key]);
-	return <div className="flex h-full min-w-0 flex-col">
+	// In a split view it shares the list pane with the toast slot under it, so it flexes rather than taking the full height.
+	return <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
 		<div ref={header} className="flex shrink-0 flex-col gap-1 border-b border-kumo-line px-4 pt-2 sm:flex-row sm:flex-wrap sm:items-baseline sm:justify-between sm:gap-x-4 md:px-6">
 			<div className="min-w-0 py-1.5">
 				<h1 className="text-xl font-semibold text-kumo-default">{title}</h1>
 				{description && <p className="mt-1 text-sm text-kumo-subtle">{description}</p>}
 			</div>
-			{tabs && <Tabs variant="underline" className="min-w-0 max-w-full" listClassName="h-auto flex-nowrap gap-1 overflow-x-auto border-0 pb-0" indicatorClassName="hidden" value={active} onValueChange={(value) => onTab?.(String(value))} tabs={tabs.map((tab) => ({
+			{/* Every section stays in sight: in a narrow list the tabs wrap onto a second row, never scroll sideways. */}
+			{tabs && <Tabs variant="underline" className="min-w-0 max-w-full max-sm:-ms-2" listClassName="h-auto flex-wrap gap-x-1 gap-y-0 border-0 pb-0" indicatorClassName="hidden" value={active} onValueChange={(value) => onTab?.(String(value))} tabs={tabs.map((tab) => ({
 				...tab,
 				className: "shrink-0 rounded-none border-b-2 border-transparent py-2 aria-selected:border-kumo-brand",
 			}))} />}

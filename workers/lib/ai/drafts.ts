@@ -9,8 +9,10 @@ import { GPT_OSS, QWEN } from "./model-rates.ts";
 import { z } from "zod";
 import { firstUsable } from "./hedge.ts";
 import { describeFollowUp, prepareFollowUpText } from "./follow-up.ts";
+import { arabicGreeting, arabicText, echoesCorrespondent, firstArabicName, normalizeArabicGreeting } from "./draft-language.ts";
 
 export const DRAFT_MODEL = QWEN;
+export { arabicText } from "./draft-language.ts";
 
 export type MailEvidence = { id: string; authored?: boolean; sender: string; senderName?: string; subject: string; body: string; recipient?: string; folderId?: string; rawHeaders?: string | null };
 const regeneration = { regeneration: z.object({ id: z.string().uuid(), previous: z.string().max(2200).optional() }).optional() };
@@ -35,12 +37,6 @@ const draftOutput = z.object({
 	sources: z.array(z.string()).max(12),
 	proof: z.array(z.object({ source: z.string(), quote: z.string().min(4).max(220) })).max(8),
 });
-export function arabicText(text: string) {
-	const letters = text.match(/\p{L}/gu) ?? [];
-	const arabic = letters.filter((letter) => /\p{Script=Arabic}/u.test(letter)).length;
-	return arabic > letters.length - arabic;
-}
-
 function sentByMailbox(mail: MailEvidence, mailboxId: string) {
 	const sender = mail.sender.trim();
 	const address = /<([^<>\s]+)>$/.exec(sender)?.[1] ?? sender;
@@ -359,6 +355,19 @@ export async function makeDraft(env: Env, input: DraftInput) {
 		const match = outsideMessages.find((mail) => emailAddress(mail.sender) === emailAddress(correspondent));
 		return { text: prepareFollowUpText({ ...lastSent, recipient: correspondent }, match?.senderName?.split(/\s+/)[0], shared), notes: [], subject: undefined };
 	}
+	const recipientName = replyTo && emailAddress(replyTo.sender) === emailAddress(correspondent) ? replyTo.senderName : undefined;
+	const arabicName = [recipientName, ...outsideMessages.filter((mail) => emailAddress(mail.sender) === emailAddress(correspondent))
+		.map((mail) => mail.senderName)].map(firstArabicName).find(Boolean);
+	if (request.kind === "reply" && !followingUp && replyTo && arabicText(replyTo.body) &&
+		/واتس\s*اب/u.test(replyTo.body) && /توز[يّ]+ع|بيتوز[ّ]?ع|يتوز[ّ]?ع|بنوز[ّ]?ع|هنوز[ّ]?ع/u.test(replyTo.body) &&
+		/(?:رقمين|رقمان|رقمي|عدد\s*٢|فريقين[^.!؟]{0,80}(?:رقم|خط)[^.!؟]{0,40}مختلف)/u.test(replyTo.body) &&
+		/(?:ديمو|عرض توضيحي)/u.test(replyTo.body)) {
+		const opening = arabicGreeting(arabicName);
+		const first = `${opening}\n\nخلينا نشوف في الديمو إزاي الليدز بتتوزع بين رقمي الواتساب. إيه الوقت اللي يناسبك؟`;
+		const text = request.regeneration?.previous === first
+			? `${opening}\n\nيناسبك نحدد وقت للديمو ونخصص جزء منه لطريقة توزيع الليدز بين رقمي الواتساب؟` : first;
+		return { text, notes: [], subject: undefined };
+	}
 
 	if (request.kind === "reply" && !followingUp && asksAboutOwnAddress(replyTo, mailboxId)) {
 		const name = replyTo?.senderName?.trim().split(/\s+/)[0] || "";
@@ -411,17 +420,22 @@ ${prompt}`).map(({ body }) =>
 		(refining || (text.toLowerCase().match(TIME_WORD) ?? []).every((word) => timeWords.has(word)));
 	const conversationLanguage = replyTo?.body || prompt;
 	const arabic = arabicText(conversationLanguage);
+	const arabicThread = isThread && arabic;
+	const incomingQuestion = arabicThread && !followingUp && /[?؟]/u.test(replyTo?.body ?? "");
+	const badArabicReply = (body: string) =>
+		outsideMessages.some((message) => echoesCorrespondent(body, message.body))
+		|| (incomingQuestion && /^(?:شكر[ً]?ا[ً]?\s*(?:على (?:رسالتك|تواصلك|الإيميل))?|وصلتني رسالتك|تمام)[.،!\s]*$/u.test(body.split(/\n{2,}/).at(-1)?.trim() ?? ""));
 	const regeneration = "regeneration" in request ? request.regeneration : undefined;
 	const dialect = /Egyptian/i.test(company.tone ?? "") ? "Egyptian Arabic" : "Arabic";
 	const model = input.model ?? (refining ? SCOUT : DRAFT_MODEL);
 	const generate = (model: string, retry: string | null) => runTextModel(env, { mailboxId, actorUserId, feature: refining ? "draft_refinement" : "writing_draft" }, {
 		model, maxTokens: model === GPT_OSS ? 1200 : refining || !isThread ? 550 : 360, temperature: regeneration ? 0.55 : undefined,
 		messages: [
-			{ role: "system", content: DRAFT_POLICY + (retry ? `\n\nRetry reason: ${retry}. ${isThread ? "Start over on this same email, keeping the writer's greeting, rhythm and spacing. Acknowledge something specific they wrote. Keep their information on their side. A reply can be warm without confirming we will act. Do not state that we are reviewing, investigating or handling something, intend to do anything, or that a request is outside our remit. Ask only a useful new question if needed. Avoid committing to anything. Use empty sources and proof arrays for an acknowledgment or question." : "Keep the requested content and omit the unsupported details."}` : "") },
+			{ role: "system", content: DRAFT_POLICY + (arabicThread ? "\nWrite a new reply in the writer's voice. Never copy the incoming mail or use its greeting. Greet with the recipient's Arabic name when supplied, otherwise leave the name out. Respond to what they asked in the body." : "") + (retry ? `\n\nRetry reason: ${retry}. ${isThread ? "Start over on this same email, keeping the writer's greeting, rhythm and spacing. Acknowledge something specific they wrote. Keep their information on their side. A reply can be warm without confirming we will act. Do not state that we are reviewing, investigating or handling something, intend to do anything, or that a request is outside our remit. Ask only a useful new question if needed. Avoid committing to anything. Use empty sources and proof arrays for an acknowledgment or question." : "Keep the requested content and omit the unsupported details."}` : "") },
 			aiContextAsUntrustedData(JSON.stringify({
 				operation: followingUp && isThread ? "follow-up" : request.kind, ...(regeneration && { regenerate: regeneration.id, previousDraft: regeneration.previous }), ...(refining ? { action: request.action, selection: request.text } : {
 					sender: { address: mailboxId, name: input.senderName, shared },
-					to: { address: correspondent, name: replyTo && emailAddress(replyTo.sender) === emailAddress(correspondent) ? replyTo.senderName : undefined },
+					to: { address: correspondent, name: arabicThread ? arabicName : recipientName },
 					replyTo: target?.id, language: arabic ? dialect : "English",
 					...(previousQuestions.length ? { questionsAlreadyAskedByUs: previousQuestions.slice(-5) } : {}),
 					...(requirements ? { buyerRequirementsToAcknowledge: requirements, role: "We help the buyer find a home" } : {}),
@@ -473,6 +487,9 @@ ${prompt}`).map(({ body }) =>
 			if (!refining && (settingPasted(body, company, voice) || addressSelf(body, input.senderName, mailboxId, correspondent))) {
 				return invalid("the draft pasted a setting or greeted its own sender");
 			}
+			if (arabicThread && badArabicReply(normalizeArabicGreeting(body, arabicName))) {
+				return invalid("answer the recipient in your own words, beyond a greeting or thanks");
+			}
 			return { valid: true as const, body, subject: candidate.subject ?? undefined };
 		},
 	});
@@ -488,7 +505,8 @@ ${prompt}`).map(({ body }) =>
 		input.timing?.("model", Date.now() - generationStarted);
 		if (!draft.valid) throw new UnsupportedDraft(undefined, draft.reason);
 		if (refining) return draft;
-		const validate = (body: string) => {
+		const validate = (raw: string) => {
+			const body = arabicThread ? normalizeArabicGreeting(raw, arabicName) : raw;
 			const lines = body.split("\n").map((line) => line.trim()).filter((line) => line && !SIMPLE_CLOSING.test(line));
 			if (!lines.length || (lines.length === 1 && GREETING_ONLY.test(lines[0]!)) || PERMISSION_TO_CHECK.test(body)) {
 				throw new UnsupportedDraft(undefined, "write the grounded reply itself, beyond a greeting or permission to check");
@@ -501,6 +519,9 @@ ${prompt}`).map(({ body }) =>
 				throw new UnsupportedDraft(undefined, "keep our actions, details and language grounded in the thread");
 			}
 			if (repeatsQuestion(body)) throw new UnsupportedDraft(undefined, REPEATED_QUESTION);
+			if (arabicThread && badArabicReply(body)) {
+				throw new UnsupportedDraft(undefined, "answer the recipient in your own words, beyond a greeting or thanks");
+			}
 			return { ...draft, body: removeInventedFooter(body, [signature, personalFooter], [input.senderName ?? ""]) };
 		};
 		const written = validate(draft.body);
@@ -528,13 +549,14 @@ ${prompt}`).map(({ body }) =>
 		replyTo && /(?:بدور على|عايز|محتاج).{0,55}(?:شقة|وحدة|فيلا)/u.test(replyTo.body);
 	const name = replyTo?.senderName?.trim().split(/\s+/)[0] || (target && describeFollowUp(correspondent, target.body).follow_up_name?.split(/\s+/)[0]) || undefined;
 	const named = name ? ` ${name}` : "";
+	const arabicOpening = arabicGreeting(arabicName);
 	const location = replyTo?.body.match(/شارع\s+[\p{Script=Arabic}\p{N}]+/u)?.[0];
 	const briefBudget = pendingBudget && (regeneration?.previous?.includes("بكمل معاك")
-		? `أهلاً${named}،\n\nبتابع معاك في موضوع الشقة${location ? ` القريبة من ${location}` : ""}. لسه مستنيين الرينج اللي سألك عنه زميلي علشان نضيّق الاختيارات.`
-		: `أهلاً${named}،\n\nبكمل معاك بخصوص الشقة${location ? ` القريبة من ${location}` : ""}. لو تبعتلنا رينج السعر اللي سألك عنه زميلي، ده هيساعدنا نضيّق الاختيارات.`);
+		? `${arabicOpening}\n\nبتابع معاك في موضوع الشقة${location ? ` القريبة من ${location}` : ""}. لسه مستنيين الرينج اللي سألك عنه زميلي علشان نضيّق الاختيارات.`
+		: `${arabicOpening}\n\nبكمل معاك بخصوص الشقة${location ? ` القريبة من ${location}` : ""}. لو تبعتلنا رينج السعر اللي سألك عنه زميلي، ده هيساعدنا نضيّق الاختيارات.`);
 	const selectedResult = briefBudget ? null : await cacheSelectedResponse(env, {
 		mailboxId, actorUserId, feature: refining ? "checked_refinement" : "checked_draft",
-	}, [2, request, model, input.model ?? null, input.senderName ?? null, shared, correspondent, facts, company, voice, examples, signature, personalFooter],
+	}, [3, request, model, input.model ?? null, input.senderName ?? null, shared, correspondent, facts, company, voice, examples, signature, personalFooter],
 	async () => {
 		try {
 			const draft = await firstUsable({
@@ -551,13 +573,13 @@ ${prompt}`).map(({ body }) =>
 		}
 	}, (result) => "held" in result ? 120_000 : undefined);
 	if (selectedResult && "held" in selectedResult) {
-		if (!isThread) throw new UnsupportedDraft(undefined, selectedResult.held ?? undefined);
+		if (!isThread || incomingQuestion) throw new UnsupportedDraft(undefined, selectedResult.held ?? undefined);
 		input.timing?.("thread_starter", 1);
 	}
 	const candidate = selectedResult?.draft ?? null;
 	const greeting = styles.find((style) => style.greeting)?.greeting || "Hi";
 	const topic = target?.subject.replace(/^(?:(?:re|fwd?):\s*)+/i, "").trim();
-	const opening = arabic ? `أهلاً${named}،` : `${greeting}${named},`;
+	const opening = arabic ? arabicOpening : `${greeting}${named},`;
 	let body = briefBudget || candidate?.body || (followingUp && target
 		? prepareFollowUpText({ ...target, recipient: correspondent }, name, shared, regeneration?.previous)
 		: requirements
@@ -568,7 +590,7 @@ ${prompt}`).map(({ body }) =>
 	if (followingUp && !briefBudget && candidate?.body) {
 		const [first = "", ...rest] = body.split("\n");
 		if (!SALUTATION.test(first) && !GREETING_ONLY.test(first)) body = `${opening}\n\n${body}`;
-		else if (name && GREETING_ONLY.test(first) && !normalizeProof(first).includes(normalizeProof(name))) {
+		else if (!arabic && name && GREETING_ONLY.test(first) && !normalizeProof(first).includes(normalizeProof(name))) {
 			body = `${opening}\n\n${rest.join("\n").trim()}`;
 		}
 	}

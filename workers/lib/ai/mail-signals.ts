@@ -13,10 +13,10 @@ export function readMessageHeaders(value: string | null | undefined): Header[] {
 
 const MACHINE_SENDER = /^(?:no[._-]?reply|do[._-]?not[._-]?reply|notifications?|notify|newsletters?|alerts?|mailer-daemon|postmaster|bounce|testflight|system|automation|receipts?|billing|grafana|upcoming[._-]invoice|failed[._-]payments)[+._-]?[^@]*@|@(?:accounts\.google\.com|facebookmail\.com|testflight\.apple\.com|workos-mail\.com|healthchecks\.io)$/i;
 const MACHINE_SUBJECT = /^(?:(?:re:\s*)?rate your (?:conversation|experience)\b|automatic reply\b|auto(?:matic)?[- ]?response\b|out of (?:the )?office\b|undeliver(?:able|ed)\b|delivery (?:status notification|failure)\b|mail delivery failed\b|your (?:sign[ -]?in|login|verification|security|one-time) code\b|sign in to\b|log in to\b|Verify your email\b|(?:sign[ -]?in|verification) code\b|payment receipt\b|receipt (?:for|from)\b|your\b.{0,45}\breceipt\b|testflight\b)/i;
-const ACCESS_CODE = /\b(?:verification|confirmation|security|login|sign[ -]?in|one[ -]time) (?:code|passcode|pin)\b|\bverify (?:your )?(?:email|account)\b/i;
-const SERVICE_INVITE = /^(?:you(?:'ve| have) been invited[!. ]*|you're invited to join|invitation to join)\b/i;
+const ACCESS_CODE = /\b(?:verification|confirmation|security|login|sign[ -]?in|one[ -]time) (?:code|passcode|pin)\b|\bverify (?:your )?(?:[\p{L}-]+ ){0,2}(?:email|account)\b/iu;
+const SERVICE_INVITE = /^[^\p{L}]*(?:you(?:'ve| have) been invited[!. ]*|you're invited to join|invitation to join|invite:)/iu;
 const SERVICE_VERIFICATION = /^(?:verify|confirm) (?:your )?(?:apple|posthog|email|account|sign[ -]?in)\b/i;
-const SERVICE_SENDER = /@(?:whispyrcrm\.com|whispyrai\.com|posthog\.com|apple\.com|cityscapeglobal\.com)$/i;
+const SERVICE_SENDER = /[@.](?:whispyrcrm\.com|whispyrai\.com|posthog\.com|apple\.com|cityscapeglobal\.com)$/i;
 const ARABIC_CODE = /(?:كود|رمز) (?:تسجيل|التحقق|الدخول|التأكيد).{0,40}\d{4,8}/u;
 const ENGINEERING_SUBJECT = /(?:\b(?:log (?:review|report|digest)|backend alert|server error|automated reminder|deployment report)\b|\bwhispyr-crm-(?:backend|frontend)\b)/i;
 const INTERNAL_TEST = /^(?:(?:re|fwd?):\s*)*(?:test(?: e-?mail| message)?[!.]?|are you receiving this\??)$/iu;
@@ -92,7 +92,7 @@ export function isMachineMail(mail: SignalMail): boolean {
 	});
 }
 
-const REQUEST = /[?؟]|\b(?:could you|can you|would you|please (?:send|confirm|share|let me know|reply|provide)|let me know|looking for)\b|(?:ممكن|محتاج|عايز|أبغى|ارجو|يرجى)/iu;
+export const REQUEST = /[?؟]|\b(?:could you|can you|would you|please (?:send|confirm|share|let me know|reply|provide)|let me know|looking for)\b|(?:ممكن|محتاج|عايز|أبغى|ارجو|يرجى)/iu;
 export function rulePeopleLabel(mail: SignalMail & { body: string }, outgoing: boolean) {
 	const text = `${mail.subject}\n${mail.body}`;
 	if (isMachineMail(mail) || /^(?:(?:legal|copyright|privacy) notice|إشعار (?:قانوني|حقوق)|إنذار قانوني)/iu.test(mail.subject)) return null;

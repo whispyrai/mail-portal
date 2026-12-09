@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import { isMailCategory, type ConversationListRow, type CrossMailboxRow, type MailCategory } from "../../shared/conversation.ts";
 import { signedByTeammate } from "../lib/imported-mail-handler.ts";
 import type { SessionClaims } from "../lib/auth.ts";
-import { getMailboxStub } from "../lib/email-helpers.ts";
+import { getMailboxStub, textToHtml } from "../lib/email-helpers.ts";
+import { prepareFollowUpText } from "../lib/ai/follow-up.ts";
+import { writingBody } from "../lib/ai/thread.ts";
 import { listStableLiveMailboxes } from "../lib/live-mailbox-authorization.ts";
 import type { MailboxDO } from "../durableObject/index.ts";
 import type { Env } from "../types.ts";
@@ -16,7 +18,7 @@ type ListContext = {
 const MAX_MAILBOXES = 50;
 
 /** Where a cross-mailbox page ended: the sort time, the mailbox and conversation of its last row, and for Later whether it was due. */
-export type Cursor = { at: string; m: string; c: string; d?: boolean; p?: 0 | 1 };
+export type Cursor = { at: string; m: string; c: string; d?: boolean };
 
 export const encodeCursor = (cursor: Cursor) => btoa(JSON.stringify(cursor)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -24,7 +26,7 @@ export function decodeCursor(value: string | undefined): Cursor | null {
 	if (!value) return null;
 	try {
 		const parsed = JSON.parse(atob(value.replace(/-/g, "+").replace(/_/g, "/")));
-		return typeof parsed.at === "string" && typeof parsed.m === "string" && typeof parsed.c === "string" && (parsed.d === undefined || typeof parsed.d === "boolean") && (parsed.p === undefined || parsed.p === 0 || parsed.p === 1) ? parsed : null;
+		return typeof parsed.at === "string" && typeof parsed.m === "string" && typeof parsed.c === "string" && (parsed.d === undefined || typeof parsed.d === "boolean") ? parsed : null;
 	} catch {
 		return null;
 	}
@@ -107,8 +109,6 @@ async function myMailboxes(env: Env, session: SessionClaims) {
 const newestFirst = (a: CrossMailboxRow, b: CrossMailboxRow) =>
 	b.latest_at.localeCompare(a.latest_at) || a.mailboxId.localeCompare(b.mailboxId) || a.conversation_id.localeCompare(b.conversation_id);
 
-const inboxPriority = (row: CrossMailboxRow) => row.ai_label === "needs_reply" ? 0 : 1;
-
 /** One message sent to several of the person's mailboxes (an invite to the team) shows once, where it sorts first. */
 export function onceEach(rows: CrossMailboxRow[]) {
 	const seen = new Set<string>();
@@ -123,13 +123,14 @@ export function onceEach(rows: CrossMailboxRow[]) {
 
 export const mailListRoutes = new Hono<ListContext>();
 
-/** All Inboxes: one paged list over the person's own mail, with the tab's counts. */
+/** All Inboxes: one paged list over the person's own mail, newest first, with the tabs' counts; `needsReply=1` keeps the mail waiting on an answer. */
 mailListRoutes.get("/api/v1/inbox", async (c) => {
 	const session = c.var.session;
 	if (!session) return c.json({ error: "Unauthorized" }, 401);
 	const rawCategory = c.req.query("category");
 	if (rawCategory !== undefined && !isMailCategory(rawCategory)) return c.json({ error: "Unknown category" }, 400);
 	const category: MailCategory | null = rawCategory ?? null;
+	const needsReply = c.req.query("needsReply") === "1";
 	const limit = pageLimit(c.req.query("limit"));
 	const cursor = decodeCursor(c.req.query("cursor"));
 	if (c.req.query("cursor") && !cursor) return c.json({ error: "Invalid cursor" }, 400);
@@ -140,8 +141,8 @@ mailListRoutes.get("/api/v1/inbox", async (c) => {
 			const [rows, counts] = await Promise.all([
 				stub.getInboxPage({
 					category,
+					needsReply,
 					at: cursor?.at ?? null,
-					priority: cursor?.p,
 					ties: !cursor || mailboxId >= cursor.m,
 					after: cursor && mailboxId === cursor.m ? cursor.c : "",
 					limit: limit + 1,
@@ -151,9 +152,11 @@ mailListRoutes.get("/api/v1/inbox", async (c) => {
 			return { rows: rows.map((row) => ({ ...(row as CrossMailboxRow), mailboxId })), counts };
 		}),
 	);
-	const merged = onceEach(pages.flatMap((page) => page.rows).sort((a, b) => inboxPriority(a) - inboxPriority(b) || newestFirst(a, b)));
-	const items = await withHandlerNames(c.env, merged.slice(0, limit));
-	const last = items.at(-1);
+	const merged = onceEach(pages.flatMap((page) => page.rows).sort(newestFirst));
+	const page = merged.slice(0, limit);
+	// Machine mail the model marked Needs Reply is shown without the mark, so it stays out of the Needs Reply list.
+	const items = await withHandlerNames(c.env, needsReply ? page.filter((row) => row.ai_label === "needs_reply") : page);
+	const last = page.at(-1);
 	const counts = { people: { conversations: 0, unread: 0 }, updates: { conversations: 0, unread: 0 } };
 	for (const { counts: mailbox } of pages) {
 		for (const tab of ["people", "updates"] as const) {
@@ -164,20 +167,23 @@ mailListRoutes.get("/api/v1/inbox", async (c) => {
 	return c.json({
 		items,
 		counts,
-		nextCursor: merged.length > limit && last ? encodeCursor({ at: last.latest_at, m: last.mailboxId, c: last.conversation_id, p: inboxPriority(last) }) : null,
+		nextCursor: merged.length > limit && last ? encodeCursor({ at: last.latest_at, m: last.mailboxId, c: last.conversation_id }) : null,
 	});
 });
 
 /** Follow Up across the person's own mail, newest first, one page at a time. */
+const PREPARED_FOLLOW_UP_ROWS = 10;
+
 mailListRoutes.get("/api/v1/follow-up", async (c) => {
 	const session = c.var.session;
 	if (!session) return c.json({ error: "Unauthorized" }, 401);
 	const limit = pageLimit(c.req.query("limit"));
 	const cursor = decodeCursor(c.req.query("cursor"));
 	if (c.req.query("cursor") && !cursor) return c.json({ error: "Invalid cursor" }, 400);
-	const mailboxes = await myMailboxes(c.env, session);
+	const mailboxes = (await listStableLiveMailboxes(c.env, session.sub, session.sessionVersion))
+		.filter((mailbox) => mailbox.mine).slice(0, MAX_MAILBOXES);
 	const lists = await Promise.all(
-		mailboxes.map(async (mailboxId) =>
+		mailboxes.map(async ({ id: mailboxId }) =>
 			(await getMailboxStub(c.env, mailboxId).listFollowUp({
 				at: cursor?.at ?? null,
 				ties: !cursor || mailboxId >= cursor.m,
@@ -188,6 +194,18 @@ mailListRoutes.get("/api/v1/follow-up", async (c) => {
 	);
 	const merged = lists.flat().sort(newestFirst);
 	const items = await withHandlerNames(c.env, merged.slice(0, limit));
+	if (!cursor) {
+		const shared = new Set(mailboxes.filter((mailbox) => mailbox.type === "SHARED").map((mailbox) => mailbox.id));
+		await Promise.allSettled(items.slice(0, PREPARED_FOLLOW_UP_ROWS).map(async (row) => {
+			const stub = getMailboxStub(c.env, row.mailboxId);
+			const sent = await stub.getEmail(row.id);
+			if (!sent || sent.folder_id !== "sent") return;
+			const text = prepareFollowUpText({
+				subject: sent.subject ?? "", body: await writingBody(c.env, stub, sent, 2000), recipient: sent.recipient ?? "",
+			}, row.follow_up_name?.split(/\s+/)[0], shared.has(row.mailboxId));
+			row.follow_up_draft = { text, body: textToHtml(text) };
+		}));
+	}
 	const last = items.at(-1);
 	return c.json({
 		items,

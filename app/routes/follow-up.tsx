@@ -12,13 +12,14 @@ import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { useUIStore } from "~/hooks/useUIStore";
 import { recipientOf } from "~/lib/mail-participants";
 import { useRowOverrides } from "~/queries/emails";
+import { followUpKey, type FollowUpPage } from "~/queries/ai";
 import { get } from "~/services/api-request";
 import { mailApi } from "../../shared/mail-api";
 import type { CrossMailboxRow as Row } from "../../shared/conversation";
 
-const key = ["follow-up"] as const;
+const key = followUpKey;
 const NONE = new Set<never>();
-type Page = { items: Row[]; nextCursor: string | null };
+type Page = FollowUpPage;
 
 export default function FollowUp() {
 	const query = useInfiniteQuery({

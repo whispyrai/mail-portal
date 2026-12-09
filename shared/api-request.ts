@@ -11,12 +11,13 @@ export class ApiError extends Error {
 }
 
 /** One same-origin JSON call with the session cookie. 204 resolves to undefined. */
-export async function apiRequest<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+export async function apiRequest<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
 	const response = await fetch(path, {
 		method,
 		credentials: "same-origin",
 		headers: body === undefined ? undefined : { "content-type": "application/json" },
 		body: body === undefined ? undefined : JSON.stringify(body),
+		signal,
 	});
 	if (!response.ok) {
 		const failure = (await response.json().catch(() => null)) as { error?: string; code?: string } | null;

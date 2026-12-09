@@ -5,6 +5,7 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import LazyLoadBoundary from "~/components/LazyLoadBoundary";
 import { useUIStore } from "~/hooks/useUIStore";
+import { ToastSlot } from "~/components/ui/ToastSlot";
 
 const EmailPanel = lazy(() => import("~/components/EmailPanel"));
 
@@ -72,6 +73,7 @@ export default function MailboxSplitView({ selectedEmailId, children }: MailboxS
 		<div className="relative flex h-full min-h-0 min-w-0 overflow-hidden">
 			<section aria-label="Message list" className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${isPanelOpen ? "invisible pointer-events-none absolute inset-0 xl:visible xl:pointer-events-auto xl:static xl:w-2/5 xl:shrink-0 xl:border-e xl:border-kumo-line" : "flex-1"}`}>
 				{children}
+				<ToastSlot rank={2} className="border-t border-kumo-line px-3 py-2 md:px-6 [&>*]:max-w-md" />
 			</section>
 			{isPanelOpen && selectedEmailId && (
 				<section

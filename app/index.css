@@ -111,107 +111,20 @@ iframe[aria-label="Email content"] {
   box-shadow: 0 0 0 0.625rem #ffffff;
 }
 
-/* Keep the notification strip the same size with or without a toast. The Send and phone action bars stay put. */
-:root {
-  --toast-edge: max(0.5rem, env(safe-area-inset-bottom));
-  --toast-room: calc(4.5rem + var(--toast-edge));
+/* A touch screen has no hover: a tooltip opened by a tap would stay over what it describes. */
+@media (hover: none) {
+  .kumo-tooltip-popup { display: none; }
 }
 
 body:has([data-mail-shell]) {
   background-color: var(--color-kumo-base);
 }
 
-[data-mail-shell] {
-  height: calc(100dvh - var(--toast-room));
-  /* Fixed parts of the app (the phone menu, compose) end with the shell, above the strip. */
-  contain: layout;
-}
-
-/* Kumo leaves dialog portals unlayered. Give the whole portal a stacking context above sticky app chrome, ending
-   above the toast strip so a dialog's own controls stay clear of a toast too. */
+/* Kumo leaves dialog portals unlayered. Give the whole portal a stacking context above sticky app chrome. */
 body > [data-base-ui-portal]:has(> [role="dialog"]),
 body > [data-base-ui-portal]:has(> [role="alertdialog"]) {
-  position: fixed;
-  inset: 0 0 var(--toast-room);
-  contain: layout;
-  z-index: 60;
-}
-
-/* Toast outcomes stay visible while a dialog is open. */
-body > [data-base-ui-portal]:has(> [role="region"][aria-label="Notifications"]) {
   position: relative;
-  z-index: 70;
-}
-
-body > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
-  inset-block: auto var(--toast-edge);
-  inset-inline: 0;
-  margin-inline: auto;
-  width: min(28rem, calc(100% - 1rem));
-}
-
-[role="region"][aria-label="Notifications"] > *,
-[role="region"][aria-label="Notifications"] > [data-expanded] {
-  inset-block: auto 0;
-  height: auto;
-  max-block-size: calc(var(--toast-room) - var(--toast-edge));
-  overflow: auto;
-  overscroll-behavior: contain;
-  overflow-wrap: anywhere;
-  transform-origin: bottom;
-  padding: 0.25rem 2.25rem 0.25rem 0.875rem;
-  transform: translateX(var(--toast-swipe-movement-x)) translateY(var(--toast-swipe-movement-y));
-}
-
-/* An older toast steps aside for the newest; nothing stacks above the strip. */
-[role="region"][aria-label="Notifications"] > * + * {
-  opacity: 0;
-  pointer-events: none;
-}
-
-/* With a mouse, only a toast's buttons take the pointer. A toast rises where the pointer often rests (under the Send
-   that was just clicked), and resting on its words would hold it on screen until the mouse moved. */
-@media (hover: hover) and (pointer: fine) {
-  [role="region"][aria-label="Notifications"] > :not(:has(p)) {
-    pointer-events: none;
-  }
-  [role="region"][aria-label="Notifications"] > :first-child button {
-    pointer-events: auto;
-  }
-}
-
-[role="region"][aria-label="Notifications"] > [data-starting-style],
-[role="region"][aria-label="Notifications"] > [data-ending-style]:not([data-limited]) {
-  transform: translateY(150%);
-}
-
-[role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) {
-  flex: 1 1 auto;
-  min-width: 0;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 0.75rem;
-  row-gap: 0;
-}
-
-[role="region"][aria-label="Notifications"] [data-toast-title] {
-  flex: 1 1 8rem;
-  padding-block: 0.375rem;
-}
-
-[role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) > div {
-  margin-top: 0;
-}
-
-[role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) > p {
-  order: 3;
-  flex-basis: 100%;
-  padding-block-end: 0.25rem;
-}
-
-[role="region"][aria-label="Notifications"] [data-toast-icon] {
-  margin-block-start: 0.375rem;
+  z-index: 60;
 }
 
 /* TipTap list styles */

@@ -58,7 +58,7 @@ export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, ...pr
 	const [local, domain] = box?.split("@") ?? [];
 	const where = (box || place) && <>
 		{box && <bdi dir="ltr" className="min-w-0 truncate">{local}{domain && <span className="hidden @xl:inline">@{domain}</span>}</bdi>}
-		{place && <span className={`shrink-0 font-medium ${folderId === "draft" ? "text-kumo-danger" : "text-kumo-strong"}`}>{box && "· "}{place}</span>}
+		{place && <span className={`min-w-0 truncate font-medium ${folderId === "draft" ? "text-kumo-danger" : "text-kumo-strong"}`}>{box && "· "}{place}</span>}
 	</>;
 	return <EmailRow {...props} email={email} mailboxId={mailboxId} folderId={folderId} shared={shared} current={opened.mailboxId === mailboxId && opened.conversationId === email.id} where={where || undefined} onOpen={() => openConversation(mailboxId, folderId, email)} />;
 }

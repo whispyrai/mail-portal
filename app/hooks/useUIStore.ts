@@ -24,6 +24,8 @@ export type PendingSend = {
 	canUndo: boolean;
 	/** How it was written, so Undo brings it back the same way. */
 	mode?: ComposeMode;
+	/** The conversation a reply answers: its sending line shows there, at the end of that conversation. */
+	conversationId?: string;
 };
 
 /** A reply or forward asked for from the list, answered once its thread loads. */

@@ -8,14 +8,20 @@ import { InstallGuidance } from "./InstallGuidance";
 import { installMailApp, useInstallPrompt } from "./install-prompt";
 import { Section } from "../SettingsFields";
 
-type Readiness = "checking" | "ready" | "foreground" | "blocked";
+type Readiness = "checking" | "ready" | "foreground";
 
 const status: Record<Readiness, string> = {
 	checking: "Checking notification permission on this device…",
 	ready: "This device can notify you even when Mail is closed.",
 	foreground: "You’ll see alerts while Mail is open on this device.",
-	blocked: "Browser notifications are blocked. Allow them in your browser’s site settings, then try again.",
 };
+
+/** How to lift a browser's block, in the words of the place the setting lives on this device. */
+const unblock = (ios: boolean) => ios
+	? "Your iPhone is blocking notifications from Mail. Open Settings, then Notifications, choose Mail and turn on Allow Notifications. Then turn this on."
+	: "Your browser is blocking notifications from Mail. Click the icon at the left of the address bar, open Site settings and set Notifications to Allow. Then turn this on.";
+
+const denied = () => "Notification" in window && Notification.permission === "denied";
 
 const standalone = () => window.matchMedia("(display-mode: standalone)").matches ||
 	"standalone" in navigator && navigator.standalone === true;
@@ -28,6 +34,22 @@ export function PushNotificationsSection({ mailboxId, email }: { mailboxId: stri
 	const [hint, setHint] = useState("");
 	const [readiness, setReadiness] = useState<Readiness>("checking");
 	const [installed, setInstalled] = useState(false);
+	// The switch shows what the browser really allows: while it blocks Mail, the switch is off and says how to allow it.
+	const [blocked, setBlocked] = useState(false);
+	useEffect(() => {
+		const read = () => setBlocked(denied());
+		read();
+		window.addEventListener("focus", read);
+		let permission: PermissionStatus | undefined;
+		void navigator.permissions?.query({ name: "notifications" }).then((status) => {
+			permission = status;
+			status.addEventListener("change", read);
+		}, () => undefined);
+		return () => {
+			window.removeEventListener("focus", read);
+			permission?.removeEventListener("change", read);
+		};
+	}, []);
 
 	useEffect(() => {
 		const update = () => setInstalled(standalone());
@@ -44,9 +66,9 @@ export function PushNotificationsSection({ mailboxId, email }: { mailboxId: stri
 				const registration = await waitForServiceWorkerReady();
 				if (await registration?.pushManager.getSubscription()) return "ready";
 			}
-			return "Notification" in window && Notification.permission === "denied" ? "blocked" : "foreground";
+			return "foreground";
 		}
-		void check().then((result) => { if (current) setReadiness(result); }, () => {
+		void check().then((result: Readiness) => { if (current) setReadiness(result); }, () => {
 			if (current) setReadiness("foreground");
 		});
 		return () => { current = false; };
@@ -68,7 +90,12 @@ export function PushNotificationsSection({ mailboxId, email }: { mailboxId: stri
 			const result = canSubscribe ? await enable() : (
 				"Notification" in window && await Notification.requestPermission() === "denied" ? "denied" : "failed"
 			);
-			setReadiness(result === "enabled" ? "ready" : result === "denied" ? "blocked" : "foreground");
+			if (result === "denied" || denied()) {
+				setBlocked(true);
+				return;
+			}
+			setBlocked(false);
+			setReadiness(result === "enabled" ? "ready" : "foreground");
 			setEnabled(true);
 		} catch {
 			setHint("Notifications couldn't be changed. Try again.");
@@ -89,13 +116,13 @@ export function PushNotificationsSection({ mailboxId, email }: { mailboxId: stri
 	}
 
 	const environment = detectPwaInstallEnvironment();
+	const on = enabled && !blocked;
 	return <>
 		<Section heading="Notifications">
-			<Switch label="Notify me about new mail from people" checked={enabled} disabled={busy} onCheckedChange={(next) => void change(next)} className={enabled ? undefined : "border-kumo-subtle bg-kumo-fill"} />
-			<p role="status" className="text-sm text-kumo-subtle">{busy ? status.checking : enabled ? status[readiness] : "Notifications are off on this device."}</p>
-			{enabled && readiness === "blocked" && <div><Button variant="secondary" disabled={busy} onClick={() => void change(true)}>Try again</Button></div>}
-			{enabled && readiness === "foreground" && canSubscribe && <div><Button variant="secondary" disabled={busy} onClick={() => void change(true)}>Enable browser notifications</Button></div>}
-			{enabled && readiness === "ready" && <div><Button variant="secondary" disabled={busy} onClick={() => void test()}>Send test notification</Button></div>}
+			<Switch label="Notify me about new mail from people" checked={on} disabled={busy} onCheckedChange={(next) => void change(next)} className={on ? undefined : "border-kumo-subtle bg-kumo-fill"} />
+			<p role="status" className={`text-sm ${blocked ? "text-kumo-warning" : "text-kumo-subtle"}`}>{busy ? status.checking : blocked ? unblock(environment.platform === "ios") : on ? status[readiness] : "Notifications are off on this device."}</p>
+			{on && readiness === "foreground" && canSubscribe && <div><Button variant="secondary" disabled={busy} onClick={() => void change(true)}>Enable browser notifications</Button></div>}
+			{on && readiness === "ready" && <div><Button variant="secondary" disabled={busy} onClick={() => void test()}>Send test notification</Button></div>}
 			{hint && <p role="status" className="text-sm text-kumo-subtle">{hint}</p>}
 		</Section>
 		<Section heading="Mail App">

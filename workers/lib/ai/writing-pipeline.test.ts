@@ -93,7 +93,7 @@ test("an unsupported number is never shown in a draft", async () => {
 test("an Arabic shared draft leaves the closing and company name out", async () => {
 	const f = fixture([reply("أهلاً يا محمود،\n\nشكرًا على رسالتك بخصوص الطلب.\n\nمع أطيب التحيات،\nWiserChat")]);
 	const result = await makeDraft(f.env, { ...draftInput, shared: true, signature: "",
-		thread: [{ ...thread[0]!, body: "هل تم قبول الطلب؟" }] });
+		thread: [{ ...thread[0]!, senderName: "محمود", body: "بعتلكم تفاصيل الطلب." }] });
 	assert.equal(result.text, "أهلاً يا محمود،\n\nشكرًا على رسالتك بخصوص الطلب.");
 });
 
@@ -490,7 +490,7 @@ test("a follow-up uses the sent ask and its recipient without waiting for a mode
 		{ id: "notice", sender: "mailer-daemon@example.com", subject: "Receipt", body: "Automatic notice" },
 	] });
 	assert.match(draft.text, /^Hello Sara,/);
-	assert.match(draft.text, /Brochure.+Can you send us the approved image/);
+	assert.match(draft.text, /about the brochure\. Do you have the approved image handy\?/);
 	assert.equal(f.calls(), 0);
 });
 
@@ -511,6 +511,27 @@ test("Arabic drafts retry if the claim check leaves only a greeting", async () =
 	});
 	assert.match(answer.text, /شرق التسعين ولا غربه/);
 	assert.doesNotMatch(answer.text, /هنكون على تواصل/);
+});
+
+test("an Arabic reply does not echo the recipient or use their Latin name", async () => {
+	const incoming = "أهلاً زياد، عندي اقتراح صغير للمشروع الجديد. عندكم وقت نتكلم عن تفاصيله؟";
+	const f = fixture([
+		reply(incoming),
+		reply("أهلاً Salma،\n\nممكن نتكلم عن تفاصيل المشروع. إيه الوقت اللي يناسبك؟"),
+	]);
+	const result = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, senderName: "Salma", body: incoming }] });
+	assert.equal(result.text, "أهلاً،\n\nممكن نتكلم عن تفاصيل المشروع. إيه الوقت اللي يناسبك؟");
+	assert.equal(f.calls(), 2);
+});
+
+test("an Arabic request to see routing across two WhatsApp lines gets a substantive first reply", async () => {
+	const f = fixture([]);
+	const result = await makeDraft(f.env, { ...draftInput, thread: [{
+		...thread[0]!, senderName: "Salma", body: "عندنا رقمين واتساب. ممكن أشوف إزاي الليد بيتوزع بينهم في الديمو؟",
+	}] });
+	assert.match(result.text, /^أهلاً،\n\n/);
+	assert.match(result.text, /في الديمو.*رقمي الواتساب/);
+	assert.equal(f.calls(), 0);
 });
 
 test("Regenerate bypasses the earlier draft cache and compares the new text", async () => {
@@ -658,32 +679,46 @@ test("a changed translation repairs Egyptian Arabic's future and the review it d
 	assert.match(result.text, /I will send the booking sheet after Finance reviews line nine/);
 });
 
-test("the newest Egyptian Arabic delivery dependency and an independently cited rota survive the Brief", async () => {
+test("the newest Egyptian Arabic promise reads in the English Brief's language, beside a rota from the same side", async () => {
 	const f = fixture([{
 		about: { text: "East approved, west on hold.", citations: ["2"] },
 		owedByUs: { text: "Send wording.", citations: ["2"] },
 		owedByThem: { text: "Send the sheet.", citations: ["1"] }, next: null,
 	}]);
+	const brief = f.env.AI.run.bind(f.env.AI);
+	const translation = "I have sent the booking sheet after Finance reviewed line nine.";
+	f.env.AI.run = (async (model: string, input: unknown) => JSON.stringify(input).includes("Translate to English")
+		? { response: translation, usage: { prompt_tokens: 40, completion_tokens: 20 } }
+		: brief(model as never, input as never)) as typeof f.env.AI.run;
 	const current = await conversationBrief(f.env, mailboxId, "handoff", [
 		{ ...thread[0]!, id: "rota", body: "That's right. We can send the west rota on Sunday." },
 		{ ...thread[0]!, id: "us", sender: mailboxId, folderId: "sent", body: "I'll send the Arabic copy and add consent date to the report." },
 		{ ...thread[0]!, id: "sheet", body: "تمام. هبعت شيت الحجوزات بعد ما فاينانس تراجع السطر التاسع." },
 	]);
-	assert.match(current?.owedByThem?.text ?? "", /بعد ما فاينانس تراجع السطر التاسع.*west rota on Sunday/);
+	assert.equal(current?.owedByThem?.text, "They will send the booking sheet after Finance reviews line nine. They can send the west rota on Sunday.");
 	assert.deepEqual(current?.owedByThem?.citations, ["sheet", "rota"]);
 	assert.equal(current?.owedByUs?.text, "Send wording.");
 });
 
-test("a short home search Brief attributes the outstanding budget question to our side", async () => {
-	const f = fixture([{ about: { text: "شقة غرفتين", citations: ["1"] }, owedByUs: null, owedByThem: null, next: null }]);
+test("a home search Brief keeps the buyer's details and leaves our own question off their side", async () => {
+	const f = fixture([{ about: { text: "شقة غرفتين", citations: ["1"] }, owedByUs: null, owedByThem: { text: "تحديد الرينج السعري للشقة", citations: ["2"] }, next: null }]);
 	const current = await conversationBrief(f.env, mailboxId, "housing", [
 		{ ...thread[0]!, id: "buyer", body: "بدور على شقة غرفتين في التجمع قريبة من شارع التسعين." },
 		{ ...thread[0]!, id: "us", sender: mailboxId, folderId: "sent", body: "ممكن تقولي الرينج اللي بتدور فيه؟" },
 	]);
 	assert.match(current?.about.text ?? "", /غرفتين.+شارع التسعين/);
+	assert.equal(current?.owedByThem?.text, "تحديد الرينج السعري للشقة");
 	assert.deepEqual(current?.owedByThem?.citations, ["us"]);
-	assert.match(current?.owedByThem?.text ?? "", /^سألنا/);
 	assert.equal(current?.next, null);
+});
+
+test("our own promise is never listed as theirs", async () => {
+	const f = fixture([{ about: { text: "Report wording.", citations: ["1"] }, owedByUs: null, owedByThem: { text: "Send the Arabic copy.", citations: ["2"] }, next: null }]);
+	const current = await conversationBrief(f.env, mailboxId, "report", [
+		{ ...thread[0]!, id: "them", body: "Could you share the final report wording when it is ready? We need it before the launch." },
+		{ ...thread[0]!, id: "us", sender: mailboxId, folderId: "sent", body: "I'll send the Arabic copy and add the consent date to the report." },
+	]);
+	assert.equal(current?.owedByThem, null);
 });
 
 test("the newest substantive support decision supersedes a refund discussion and a satisfaction survey", async () => {

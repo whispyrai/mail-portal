@@ -1,6 +1,6 @@
 import { Button, Textarea } from "@cloudflare/kumo";
 import { ArrowRightIcon } from "@phosphor-icons/react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { AiSurface } from "~/components/ui/AiSurface";
 import { Sheet } from "~/components/ui/Sheet";
 import { isolateLtrRuns } from "~/lib/bidi";
@@ -8,6 +8,14 @@ import { useConversationBrief, useCorrectBrief, type BriefLine, type BriefConten
 import { firstName } from "./conversation-facts";
 
 type Cited = { id: string; sender: string };
+
+/**
+ * A Brief line reads in the page's direction, unless it has no Latin letters at all; each sentence is isolated so an
+ * Arabic quote inside an English line (or the reverse) keeps its own order, and the source links stay at the end.
+ */
+const lineDir = (text: string) => /[A-Za-z]/.test(text) ? undefined : "auto";
+const sentences = (text: string) => text.split(/(?<=[.!?؟])\s+/u).map((sentence, index) =>
+	<Fragment key={index}>{index > 0 && " "}<bdi>{isolateLtrRuns(sentence)}</bdi></Fragment>);
 
 export default function ConversationBrief({ mailboxId, conversationId, latestMessageId, messages, onCite, onNextStep }: {
 	mailboxId: string;
@@ -17,15 +25,16 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 	onCite(messageId: string): void;
 	onNextStep(): void;
 }) {
-	const { data, isPending, isError, refetch } = useConversationBrief(mailboxId, conversationId, latestMessageId);
+	const { data, isError, refetch } = useConversationBrief(mailboxId, conversationId, latestMessageId);
 	const [fixing, setFixing] = useState(false);
 	const change = useCorrectBrief();
-	const card = "mx-4 mt-3 md:mx-6 h-44 md:h-36 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]";
+	const card = "mx-4 mt-3 md:mx-6";
 	const applyEdit = (edits: BriefEdits | null) =>
 		change.mutate({ mailboxId, conversationId, edits, latest: latestMessageId }, { onSuccess: () => setFixing(false) });
-	if (data?.state === "not_needed") return null;
+	if (data?.state === "not_needed" || data?.state === "timed_out") return null;
+	if (!data && !isError) return null;
 	if (data?.state !== "ready") return <AiSurface title="Brief" className={card}>
-		{isPending ? <p role="status">Reading the conversation…</p> : isError
+		{isError
 			? <Button type="button" variant="ghost" size="sm" onClick={() => void refetch()}>Retry Brief</Button>
 			: data?.message}
 	</AiSurface>;
@@ -44,7 +53,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 			<bdi dir="auto">{name}</bdi> <bdi dir="ltr">· {index + 1}</bdi>
 		</button>;
 	});
-	const line = (entry: BriefLine) => <p dir="auto" className="min-w-0 break-words">{isolateLtrRuns(entry.text)}{citations(entry)}</p>;
+	const line = (entry: BriefLine) => <p dir={lineDir(entry.text)} className="min-w-0 break-words">{sentences(entry.text)}{citations(entry)}</p>;
 	return (
 		<AiSurface
 			title="Brief"
@@ -60,9 +69,9 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 					{owedByUs && <div className="min-w-0"><span className="text-xs font-medium text-kumo-subtle">Our side</span>{line(owedByUs)}</div>}
 					{owedByThem && <div className="min-w-0"><span className="text-xs font-medium text-kumo-subtle">Their side</span>{line(owedByThem)}</div>}
 				</div>}
-				{next && <p dir="auto" className="min-w-0 break-words">
-					<button type="button" dir="auto" onClick={onNextStep} className="rounded-sm text-start font-medium text-ai hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
-						{isolateLtrRuns(next.text)} <ArrowRightIcon size={12} aria-hidden="true" className="inline rtl:-scale-x-100" />
+				{next && <p dir={lineDir(next.text)} className="min-w-0 break-words">
+					<button type="button" onClick={onNextStep} className="rounded-sm text-start font-medium text-ai hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
+						{sentences(next.text)} <ArrowRightIcon size={12} aria-hidden="true" className="inline rtl:-scale-x-100" />
 					</button>
 					{citations(next)}
 				</p>}

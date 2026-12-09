@@ -445,6 +445,18 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 		| undefined;
 	const stub = c.var.mailboxStub;
 
+	if (threaded && folder === Folders.INBOX && boolQuery(c, "needs_reply")) {
+		// Needs Reply is read whole, newest first (an Inbox row's date is its newest message): machine mail loses a stale mark on the way out, so the count is what shows.
+		const rows: ConversationListRow[] = [];
+		for (;;) {
+			const last = rows.at(-1);
+			const page = await stub.getInboxPage({ category: null, needsReply: true, at: last?.date ?? null, ties: true, after: last?.conversation_id ?? "", limit: 100 });
+			rows.push(...page);
+			if (page.length < 100) break;
+		}
+		const emails = rows.filter((row) => row.ai_label === "needs_reply");
+		return c.json({ emails: await withHandlerNames(c.env, emails, c.var.authorizedMailboxId), totalCount: emails.length });
+	}
 	if (threaded && folder) {
 		const rawCategory = c.req.query("category");
 		const category = isMailCategory(rawCategory) ? rawCategory : undefined;

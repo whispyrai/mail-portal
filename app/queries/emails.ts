@@ -44,7 +44,7 @@ const listKey = (mailboxId: string, params: Record<string, string>) =>
 /** A folder's conversations, newest first, endlessly scrolled, with this tab's optimistic changes laid over. The one change feed refreshes it; nothing polls. */
 export function useEmailList(
   mailboxId: string | undefined,
-  params: { folder: string; label_id?: string; category?: string },
+  params: { folder: string; label_id?: string; category?: string; needs_reply?: string },
 ) {
   const query = { ...params, threaded: "true", limit: String(LIST_PAGE_SIZE) };
   const version = useSyncExternalStore(
@@ -54,7 +54,7 @@ export function useEmailList(
   );
   const select = useCallback(
     (data: EmailListData) => applyOverrides(data, mailboxId, params),
-    [version, mailboxId, params.folder, params.category, params.label_id],
+    [version, mailboxId, params.folder, params.category, params.label_id, params.needs_reply],
   );
   return useInfiniteQuery({
     queryKey: mailboxId ? listKey(mailboxId, query) : ["emails", "_disabled"],
@@ -141,21 +141,38 @@ const bump = () => {
   for (const listener of overrideListeners) listener();
 };
 
+/** Conversations a send of ours is answering right now: they read as Waiting from Send on, as the server says while the reply sits in the Outbox. */
+const answering = new Set<string>();
+const answered = (email: Email): Email =>
+  email.ai_label === "needs_reply" && answering.has(email.conversation_id ?? email.thread_id ?? email.id) ? { ...email, ai_label: "waiting" } : email;
+
+/** Mark a conversation answered until the returned call: Undo or a failed send brings its label back as it was. */
+export function markAnswering(conversationId: string): () => void {
+  answering.add(conversationId);
+  bump();
+  return () => {
+    answering.delete(conversationId);
+    bump();
+  };
+}
+
 export function useRowOverrides() {
   useSyncExternalStore(subscribeOverrides, () => overrideVersion, () => 0);
   return (email: Email) => {
     const change = overrides.get(email.id);
-    return change ? change(email) : email;
+    const row = change ? change(email) : email;
+    return row && answered(row);
   };
 }
 
-function applyOverrides(data: EmailListData, mailboxId?: string, list?: { folder: string; label_id?: string; category?: string }): EmailListData {
-  if (overrides.size === 0) return data;
+function applyOverrides(data: EmailListData, mailboxId?: string, list?: { folder: string; label_id?: string; category?: string; needs_reply?: string }): EmailListData {
+  if (overrides.size === 0 && answering.size === 0) return data;
   const loaded = new Set(data.pages.flatMap((page) => page.emails.map((email) => email.id)));
   let goneElsewhere = 0;
   for (const [id, row] of leaving) {
     if (loaded.has(id) || row.mailboxId !== mailboxId || row.folderId !== list?.folder) continue;
     if (list.category && row.email?.category !== list.category) continue;
+    if (list.needs_reply && row.email?.ai_label !== "needs_reply") continue;
     if (list.label_id && !row.email?.labels?.some((label) => label.id === list.label_id)) continue;
     goneElsewhere++;
   }
@@ -163,7 +180,10 @@ function applyOverrides(data: EmailListData, mailboxId?: string, list?: { folder
     ...data,
     pages: projectEmailList(data.pages, (email) => {
       const change = overrides.get(email.id);
-      return change ? change(email) : email;
+      const row = change ? change(email) : email;
+      const shown = row && answered(row);
+      // The Needs Reply list keeps only what still needs one.
+      return shown && (!list?.needs_reply || shown.ai_label === "needs_reply") ? shown : null;
     }, goneElsewhere),
   };
 }

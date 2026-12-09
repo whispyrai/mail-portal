@@ -17,6 +17,7 @@ import { Moment } from "~/components/ui/Moment";
 import { Select } from "~/components/ui/Select";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { setThemePreference } from "~/lib/theme";
+import { writingVoiceSample } from "~/lib/writing-voice-sample";
 import { useMailbox, useMailboxes, useUpdateMailbox } from "~/queries/mailboxes";
 import { accountKey, useAccount, useCurrentActor } from "~/queries/shell";
 import { type VoiceCard, voiceFields, writingApi } from "~/queries/writing-settings";
@@ -110,7 +111,7 @@ function Appearance() {
 const emptyCard: VoiceCard = { greeting: "", length: "", formality: "", language: "", phrases: "" };
 
 function VoiceSample({ card }: { card: VoiceCard }) {
-	const lines = [card.greeting, "Thanks for your email. I’ll take a look and get back to you."];
+	const lines = writingVoiceSample(card);
 	return <div className="rounded-lg border border-kumo-line bg-kumo-recessed p-4">
 		<h3 className="text-sm font-semibold">Sample Reply</h3>
 		<div className="mt-2 grid gap-2 text-sm">{lines.map((line, index) => line && <p key={index} dir="auto" className="whitespace-pre-wrap">{line}</p>)}</div>

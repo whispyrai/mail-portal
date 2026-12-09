@@ -227,7 +227,8 @@ export default function EmailRow({
 							{company && <span dir="auto" className="text-kumo-subtle">· {company}</span>}
 							{handled && <span className="hidden text-xs text-kumo-subtle @xl:inline">· {handled}</span>}
 						</span>
-						{where && <span className="flex min-w-0 shrink-0 items-baseline gap-1 ps-2 text-xs text-kumo-subtle @xl:shrink">{where}</span>}
+						{/* Where the conversation lives gives its room up before the sender's name does. */}
+						{where && <span className="flex min-w-0 shrink-[100] items-baseline gap-1 overflow-hidden whitespace-nowrap ps-2 text-xs text-kumo-subtle">{where}</span>}
 					</span>
 				<button
 					type="button"

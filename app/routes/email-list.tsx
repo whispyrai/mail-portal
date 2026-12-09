@@ -2,6 +2,7 @@ import { mailboxPath } from "~/lib/mail-path";
 import { Button, Tabs, useKumoToastManager } from "@cloudflare/kumo";
 import {
 	ArchiveIcon,
+	ArrowBendUpLeftIcon,
 	EnvelopeSimpleIcon,
 	FileIcon,
 	PaperPlaneTiltIcon,
@@ -112,7 +113,8 @@ export default function EmailListRoute() {
 
 	const isInbox = folder === Folders.INBOX;
 	const isOutbox = folder === Folders.OUTBOX;
-	const tab = isInbox ? (searchParams.get("tab") === "updates" ? "updates" : "people") : undefined;
+	const tab = isInbox ? (searchParams.get("tab") === "updates" ? "updates" : searchParams.get("tab") === "needs-reply" ? "needs-reply" : "people") : undefined;
+	const tabQuery: Record<string, string> = tab === "needs-reply" ? { needs_reply: "true" } : tab ? { category: tab } : {};
 	const labelId = searchParams.get("label_id") ?? "";
 
 	const [cursorId, setCursorId] = useState<string | null>(null);
@@ -127,7 +129,7 @@ export default function EmailListRoute() {
 	const selectRun = useRef(0);
 	const toast = useKumoToastManager();
 
-	const list = useEmailList(mailboxId, { folder, ...(labelId ? { label_id: labelId } : {}), ...(tab ? { category: tab } : {}) });
+	const list = useEmailList(mailboxId, { folder, ...(labelId ? { label_id: labelId } : {}), ...tabQuery });
 	const rawEmails = useSteadyOrder(useMemo(() => list.data?.pages.flatMap((page) => page.emails) ?? [], [list.data]), emailId, `${mailboxId}:${folder}:${tab ?? ""}:${labelId}`);
 	const totalCount = list.data?.pages[0]?.totalCount ?? 0;
 	const { data: deliveries = [] } = useOutboundDeliveries(mailboxId, rawEmails, shouldLoadOutboundState(folder), folder === Folders.SENT);
@@ -292,7 +294,7 @@ export default function EmailListRoute() {
 		const run = ++selectRun.current;
 		setSelecting(true);
 		const signal = AbortSignal.timeout(6_000);
-		const page = (n: number) => api.listEmails(mailboxId, { folder, threaded: "true", limit: "100", page: String(n), ...(labelId ? { label_id: labelId } : {}), ...(tab ? { category: tab } : {}) }, { signal }) as Promise<{ emails: Email[]; totalCount: number }>;
+		const page = (n: number) => api.listEmails(mailboxId, { folder, threaded: "true", limit: "100", page: String(n), ...(labelId ? { label_id: labelId } : {}), ...tabQuery }, { signal }) as Promise<{ emails: Email[]; totalCount: number }>;
 		void page(1).then(async (first) => {
 			const results = [...first.emails];
 			const last = Math.ceil(first.totalCount / 100);
@@ -410,6 +412,7 @@ export default function EmailListRoute() {
 			}
 			return <InboxZero handled={handled} />;
 		}
+		if (tab === "needs-reply") return <EmptyState icon={<ArrowBendUpLeftIcon size={20} />} title="Nothing Needs a Reply" description="Mail waiting on your answer shows here, newest first." />;
 		if (isInbox) return <EmptyState icon={<TrayIcon size={20} />} title="Updates" description="Newsletters, notifications and receipts land here, away from your people." />;
 		const quiet = QUIET_LINES[folder] ?? { icon: <EnvelopeSimpleIcon size={20} />, title: folderName, description: `Conversations you move to ${folderName} show up here.` };
 		return (
@@ -431,7 +434,7 @@ export default function EmailListRoute() {
 
 	return (
 		<MailboxSplitView selectedEmailId={openId}>
-			{/* Every part keeps its place while the mailbox loads: the address has its room, and on a phone the tabs their own row. */}
+			{/* Every part keeps its place while the mailbox loads: the address has its room, and on a phone or beside an open conversation the tabs their own row. */}
 			<header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-3 pb-1 sm:px-4">
 				<h1 className="min-w-0 truncate text-lg font-semibold text-kumo-default">{folderName}</h1>
 				<bdi dir="ltr" className="min-h-5 min-w-0 flex-1 truncate text-sm text-kumo-subtle">{mailbox?.email ?? (mailboxId.includes("@") ? mailboxId : "")}</bdi>
@@ -444,15 +447,16 @@ export default function EmailListRoute() {
 				{isInbox && (
 					<Tabs
 						variant="underline"
-						className="max-sm:basis-full sm:ms-auto"
+						className={openId ? "basis-full" : "max-sm:basis-full sm:ms-auto"}
 						value={tab}
 						onValueChange={(value) => writeParams((params) => {
-							if (value === "updates") params.set("tab", "updates");
-							else params.delete("tab");
+							if (value === "people") params.delete("tab");
+							else params.set("tab", value);
 						}, true)}
 						tabs={[
 							{ value: "people", label: <span className="flex items-center gap-1.5"><UsersIcon size={14} />People</span> },
 							{ value: "updates", label: <span className="flex items-center gap-1.5"><TrayIcon size={14} />Updates</span> },
+							{ value: "needs-reply", label: <span className="flex items-center gap-1.5"><ArrowBendUpLeftIcon size={14} />Needs Reply</span> },
 						]}
 					/>
 				)}

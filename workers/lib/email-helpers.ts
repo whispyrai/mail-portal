@@ -15,6 +15,7 @@ export { buildThreadToken, extractThreadToken } from "./thread-token.ts";
 import { extractThreadTokens } from "./thread-token.ts";
 import type { Env } from "../types.ts";
 import { formatQuotedDate } from "../../shared/dates.ts";
+import { decodeHtmlEntities } from "../../shared/html-entities.ts";
 
 // ── DO Stub ────────────────────────────────────────────────────────
 
@@ -292,11 +293,16 @@ export function buildQuotedReplyBlock(original: {
 	const originalSender = escapeHtml(original.sender || "unknown");
 	const originalDate = escapeHtml(formatEmailDate(original.date || ""));
 
-	// Sanitize the body to plain text to prevent stored XSS.
-	// The original HTML renders safely in the sandboxed iframe, but quoted
-	// reply blocks are injected into the compose editor and outgoing emails
-	// where raw HTML would execute. Convert to escaped plain text instead.
-	const plainBody = stripHtmlToText(original.body);
+	// Quote the original as escaped plain text (raw HTML would execute in the editor and outgoing mail), keeping its
+	// line breaks and decoding its entities first so "&lt;" is quoted as "<", not as the literal "&lt;".
+	const plainBody = decodeHtmlEntities(original.body
+		.replace(/<(style|script|head)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+		.replace(/<br\s*\/?>|<\/(?:p|div|li|tr|h[1-6]|blockquote|pre)\s*>/gi, "\n")
+		.replace(/<[^>]+>/g, ""))
+		.replace(/[^\S\n]+/g, " ")
+		.replace(/ *\n */g, "\n")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
 	const bodyToQuote = escapeHtml(plainBody).replace(/\n/g, "<br>");
 
 	return `<br><blockquote style="border-left: 2px solid #ccc; margin: 0; padding-left: 1em; color: #666;">On ${originalDate}, ${originalSender} wrote:<br><br>${bodyToQuote}</blockquote>`;

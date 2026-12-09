@@ -200,7 +200,7 @@ export default function ComposeAi({
 			type="button"
 			variant="ghost"
 			size="sm"
-			className={`${purple} min-w-32 justify-start`}
+			className={`${purple} justify-start sm:min-w-32`}
 			aria-busy={busy}
 			disabled={busy || paused}
 			icon={<SparkleIcon size={16} weight="fill" />}
@@ -269,7 +269,8 @@ export default function ComposeAi({
 						setNotes([]);
 					}}
 				>
-					Undo
+					{/* On a phone the arrow alone, so Discard keeps its place on the same row. */}
+					<span className="max-sm:sr-only">Undo</span>
 				</Button>
 			)}
 			{notes.length > 0 && <>

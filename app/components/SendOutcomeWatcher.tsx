@@ -11,7 +11,7 @@ import { mailApi } from "../../shared/mail-api.ts";
 import api from "~/services/api";
 import { queryKeys } from "~/queries/keys";
 import type { Email } from "~/types";
-import { useCancelOutboundDelivery } from "~/queries/emails";
+import { markAnswering, useCancelOutboundDelivery } from "~/queries/emails";
 import { useUIStore, type ComposeMode, type PendingSend } from "~/hooks/useUIStore";
 import ComposeRecoveryOffer from "~/components/compose/ComposeRecoveryOffer";
 import {
@@ -107,11 +107,16 @@ function SendWatch({ send }: { send: PendingSend }) {
 		if (!toastIdRef.current) resolveSend(send.deliveryId);
 	};
 
-	// The Outbox, Sent and the conversation say what the toast says, in the same moment.
+	// The Outbox, Sent, All Inboxes and the conversation say what the toast says, in the same moment.
 	const refreshMailbox = () => {
 		void qc.invalidateQueries({ queryKey: ["emails", send.mailboxId] });
+		void qc.invalidateQueries({ queryKey: ["all-inboxes"] });
 		void qc.invalidateQueries({ queryKey: ["outbound", send.mailboxId] });
 	};
+
+	// The conversation stops needing a reply the moment it is sent, until Undo or a failure gives the label back.
+	const [answering, setAnswering] = useState(Boolean(send.conversationId));
+	useEffect(() => (answering && send.conversationId ? markAnswering(send.conversationId) : undefined), [answering]);
 
 	const show = (copy: SendToastCopy) => {
 		const content = {
@@ -139,7 +144,7 @@ function SendWatch({ send }: { send: PendingSend }) {
 				: undefined,
 		};
 		if (toastIdRef.current) toastManager.update(toastIdRef.current, content);
-		else toastIdRef.current = toastManager.add({ ...content, onClose: onToastClosed });
+		else toastIdRef.current = toastManager.add({ ...content, data: { place: send.conversationId }, onClose: onToastClosed });
 	};
 
 	// A toast closed by the person, or by its own timer, ends the watch only when there is nothing left to say.
@@ -155,6 +160,8 @@ function SendWatch({ send }: { send: PendingSend }) {
 		toastIdRef.current = toastManager.add({
 			title: pendingTitleRef.current,
 			timeout: pending.timeout,
+			// A reply's send is told at the end of its conversation while that is on screen, the toast foot otherwise.
+			data: { place: send.conversationId },
 			onClose: onToastClosed,
 			actions: send.canUndo
 				? [
@@ -167,6 +174,7 @@ function SendWatch({ send }: { send: PendingSend }) {
 									{ mailboxId: send.mailboxId, deliveryId: send.deliveryId },
 									{
 										onSuccess: (result) => {
+											setAnswering(false);
 											toastManager.add({ title: "Send canceled" });
 											if ("recoveredDraftId" in result && typeof result.recoveredDraftId === "string") reopenDraft(qc, send.mailboxId, result.recoveredDraftId, send.mode).catch(() => toastManager.add({ title: "Your message is back in Drafts." }));
 										},
@@ -222,6 +230,7 @@ function SendWatch({ send }: { send: PendingSend }) {
 			return () => clearTimeout(timer);
 		}
 		if (outcome === "cancelled") {
+			setAnswering(false);
 			// The Undo confirmation says it; the pending toast goes.
 			if (toastIdRef.current) toastManager.close(toastIdRef.current);
 			finish();
@@ -229,6 +238,7 @@ function SendWatch({ send }: { send: PendingSend }) {
 		}
 		if (outcome === "failed") {
 			failedRef.current = true;
+			setAnswering(false);
 			refreshMailbox();
 			finish();
 			// Said in the conversation's own words: who it missed and why.

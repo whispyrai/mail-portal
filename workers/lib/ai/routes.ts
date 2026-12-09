@@ -142,7 +142,8 @@ async function prepareDraft(
 	const threadRead = () => threadId ? threadFrom(getMailboxStub(env, threadMailboxId), threadId, env) : [];
 	const [company, history, thread, settings] = await Promise.all([
 		readCompanyNotes(env),
-		owner && request.kind !== "refine" ? personalHistory(env, stub, id, owner) : null,
+		owner && request.kind !== "refine" && !(request.kind === "follow-up" && !request.regeneration)
+			? personalHistory(env, stub, id, owner) : null,
 		threadMailboxId === id ? threadRead() : runLiveMailboxAuthorizedRead(env, {
 			mailboxId: threadMailboxId, userId: actor, sessionVersion,
 		}, async () => threadRead()),

@@ -1,7 +1,17 @@
+import { Folders } from "../../../shared/folders.ts";
 import type { Env } from "../../types.ts";
 import { classifyPeopleConversation } from "./conversation.ts";
 import { AiPaused } from "./usage.ts";
 import { mailWritingText } from "./writing.ts";
+
+/**
+ * The triage label of conversation `c` as it reads now: a reply of ours on its way out of the Outbox already answers it,
+ * so Needs Reply reads Waiting from Send on (what it becomes once the reply leaves); Undo or a failure takes it back.
+ */
+export const liveAiLabelSql = (conversation: string) => `CASE WHEN c.ai_label = 'needs_reply' AND EXISTS (
+	SELECT 1 FROM emails q JOIN outbound_deliveries d ON d.email_id = q.id
+	WHERE COALESCE(q.thread_id, q.id) = +${conversation} AND q.folder_id = '${Folders.OUTBOX}' AND d.status IN ('queued', 'sending', 'retrying')
+) THEN 'waiting' ELSE c.ai_label END`;
 
 const BATCH = 8;
 const MAX_ATTEMPTS = 3;

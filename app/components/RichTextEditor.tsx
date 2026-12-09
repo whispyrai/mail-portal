@@ -139,6 +139,9 @@ export default function RichTextEditor({
 		],
 		content: value,
 		editorProps: {
+			// An inline reply's Send row is pinned to the bottom of the conversation: the line being typed stays above it.
+			scrollMargin: compact ? { top: 16, right: 0, bottom: 140, left: 0 } : 16,
+			scrollThreshold: compact ? { top: 16, right: 0, bottom: 140, left: 0 } : 16,
 			handleDOMEvents: {
 				mousedown: (view, event) => {
 					const first = view.state.doc.firstChild;

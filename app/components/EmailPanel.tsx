@@ -58,6 +58,7 @@ import { useConversationPresence, useReportPresence } from "~/queries/presence";
 import api from "~/services/api";
 import { ApiError } from "~/services/api-request";
 import type { Email, Folder, Mailbox } from "~/types";
+import { ToastSlot } from "~/components/ui/ToastSlot";
 
 function EmailPanelSkeleton() {
 	return (
@@ -516,7 +517,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 			)}
 
 			{/* The inline reply's foot is sticky: the scroll padding keeps the line being typed above it. */}
-			<div ref={conversationScrollRef} className={`min-h-0 flex-1 overflow-y-auto ${isInlineComposing ? "scroll-pb-40" : ""}`}>
+			<div ref={conversationScrollRef} className={`flex min-h-0 flex-1 flex-col overflow-y-auto [&>*]:shrink-0 ${isInlineComposing ? "scroll-pb-40" : ""}`}>
 				<EmailPanelHeader
 					subject={email.subject}
 					labels={email.labels ?? []}
@@ -590,9 +591,13 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 						);
 					})}
 				</div>
-				{/* The one composer renders itself here, directly under the last message, when it answers this conversation. */}
-				<div id={INLINE_COMPOSE_HOST_ID} />
+				{/* A reply being sent says so here, where it will land, with its Undo. */}
+				{conversationId && <ToastSlot rank={10} place={conversationId} className="px-4 py-3 md:px-6" />}
+				{/* The one composer renders itself here, under the last message and never short of the pane's foot, so its
+				    Send row sits at the bottom whether the conversation is short or long. */}
+				<div id={INLINE_COMPOSE_HOST_ID} className="mt-auto" />
 			</div>
+			<ToastSlot rank={1} className="border-t border-kumo-line px-3 py-2 md:px-6 [&>*]:max-w-md" />
 			{showsReplyActions && (
 					<div className="flex shrink-0 gap-2 border-t border-kumo-line bg-kumo-base px-4 pt-3 pb-safe md:px-6">
 						<ReplyButton label="Reply" keyName="R" icon={<ArrowBendUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "reply")} disabled={latestTrust.unsafe} />

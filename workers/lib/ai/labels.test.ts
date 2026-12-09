@@ -6,7 +6,7 @@ import type { Env } from "../../types.ts";
 import { mailboxMigrations } from "../../durableObject/migrations.ts";
 import { applySqliteMigrations } from "../../testing/sqlite-migrations.test.ts";
 import { sqliteD1 } from "./sqlite-d1.mjs";
-import { processAiLabelQueue } from "./labels.ts";
+import { liveAiLabelSql, processAiLabelQueue } from "./labels.ts";
 
 async function world(responses: string[]) {
 	const mailbox = new DatabaseSync(":memory:");
@@ -28,7 +28,7 @@ async function world(responses: string[]) {
 	const insert = (row: Record<string, string>) =>
 		mailbox.prepare(`INSERT INTO emails (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`).run(...Object.values(row));
 	const label = (id: string) => mailbox.prepare("SELECT ai_label FROM conversations WHERE id = ?").get(id)?.ai_label ?? null;
-	return { sql, env, insert, label, calls: () => calls };
+	return { sql, env, insert, label, calls: () => calls, mailbox };
 }
 
 test("live People mail is labelled by the alarm; imports and Updates never pay for a label", async () => {
@@ -62,4 +62,27 @@ test("historical automation goes to Updates while imported buyer questions get N
 	assert.equal(w.sql.exec<{category: string}>("SELECT category FROM conversations WHERE id='reminder'").one().category, "updates");
 	assert.equal(w.label("buyer"), "needs_reply");
 	assert.equal(w.calls(), 0);
+});
+
+test("a reply on its way out of the Outbox answers Needs Reply at once; Undo and a failed send give it back", async () => {
+	const w = await world(["needs_reply\nThey asked for a meeting."]);
+	w.insert({ id: "in1", folder_id: "inbox", thread_id: "t1", sender: "lead@prospect.example", subject: "Demo", body: "Can we meet on Monday?", date: "2026-01-01", recipient_memory_origin: "live_inbound" });
+	await processAiLabelQueue(w.env, w.sql, "rep@whispyr.example");
+	const live = () => w.mailbox.prepare(`SELECT ${liveAiLabelSql("c.id")} AS label FROM conversations c WHERE c.id = 't1'`).get()?.label;
+	assert.equal(live(), "needs_reply");
+
+	w.insert({ id: "reply", folder_id: "outbox", thread_id: "t1", sender: "rep@whispyr.example", subject: "Re: Demo", body: "Monday works.", date: "2026-01-02" });
+	w.mailbox.prepare(`INSERT INTO outbound_deliveries (id, email_id, idempotency_key, kind, source, actor_kind, status, available_at, undo_until, created_at, updated_at)
+		VALUES ('d1', 'reply', 'k1', 'reply', 'compose', 'user', 'queued', '2026-01-02', '2026-01-02', '2026-01-02', '2026-01-02')`).run();
+	const status = (value: string) => w.mailbox.prepare("UPDATE outbound_deliveries SET status = ? WHERE id = 'd1'").run(value);
+	assert.equal(live(), "waiting");
+	assert.equal(w.label("t1"), "needs_reply", "the stored label waits for the reply to leave");
+	status("sending");
+	assert.equal(live(), "waiting");
+	status("failed");
+	assert.equal(live(), "needs_reply");
+	status("queued");
+	w.mailbox.prepare("UPDATE emails SET folder_id = '_cancelled_outbound' WHERE id = 'reply'").run();
+	status("cancelled");
+	assert.equal(live(), "needs_reply");
 });

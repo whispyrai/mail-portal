@@ -1,10 +1,13 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, apiRequest, mailboxPath } from "../../shared/api-request.ts";
+import type { CrossMailboxRow } from "../../shared/conversation.ts";
 
 /** The AI answers a paused budget or an ungrounded ask as HTTP 200 with its own words for the control it disables. */
 export type AiHeld = { state: "budget_paused" | "unsupported"; message: string };
 
 export type AiDraft = { state: "ready"; body: string; text: string; subject?: string; notes: { label: string; value: string }[] };
+export const followUpKey = ["follow-up"] as const;
+export type FollowUpPage = { items: CrossMailboxRow[]; nextCursor: string | null };
 type Regeneration = { regeneration?: { id: string; previous?: string } };
 export type AiDraftRequest =
 	| ({ kind: "reply" | "follow-up"; conversationId: string; messageId?: string; threadMailboxId?: string } & Regeneration)
@@ -33,8 +36,8 @@ export const aiApi = {
 		}
 		return response.json() as Promise<AiDraft | AiHeld>;
 	},
-	brief: (mailboxId: string, conversationId: string) =>
-		apiRequest<AiBrief>("GET", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief`),
+	brief: (mailboxId: string, conversationId: string, signal?: AbortSignal) =>
+		apiRequest<AiBrief>("GET", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief`, undefined, signal),
 	correctBrief: (mailboxId: string, conversationId: string, edits: BriefEdits | null, latest: string) =>
 		apiRequest<Extract<AiBrief, { state: "ready" }>>("PUT", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief/correction`, { edits, latest }),
 	translate: (mailboxId: string, messageId: string, target?: "ar" | "en") =>
@@ -52,9 +55,17 @@ const aiKeys = {
 export function useConversationBrief(mailboxId: string | undefined, conversationId: string | undefined, latestMessageId: string | undefined) {
 	return useQuery({
 		queryKey: [...aiKeys.brief(mailboxId ?? "", conversationId ?? ""), latestMessageId ?? ""],
-		queryFn: () => aiApi.brief(mailboxId!, conversationId!),
+		queryFn: async ({ signal }) => {
+			const deadline = AbortSignal.timeout(4_000);
+			try {
+				return await aiApi.brief(mailboxId!, conversationId!, AbortSignal.any([signal, deadline]));
+			} catch (error) {
+				if (deadline.aborted && !signal.aborted) return { state: "timed_out" } as const;
+				throw error;
+			}
+		},
 		enabled: Boolean(mailboxId && conversationId),
-		staleTime: Number.POSITIVE_INFINITY,
+		staleTime: (query) => query.state.data?.state === "timed_out" ? 0 : Number.POSITIVE_INFINITY,
 		retry: false,
 		placeholderData: (previous, query) => query?.queryKey[1] === mailboxId && query?.queryKey[3] === conversationId ? previous : undefined,
 	});
@@ -85,8 +96,16 @@ export function useTranslation(mailboxId: string | undefined, messageId: string,
 }
 
 export function useAiDraft() {
+	const cache = useQueryClient();
 	return useMutation({
-		mutationFn: ({ mailboxId, request, signal }: { mailboxId: string; request: AiDraftRequest; signal?: AbortSignal }) =>
-			aiApi.draft(mailboxId, request, signal),
+		mutationFn: async ({ mailboxId, request, signal }: { mailboxId: string; request: AiDraftRequest; signal?: AbortSignal }): Promise<AiDraft | AiHeld> => {
+			if (request.kind === "follow-up" && !request.regeneration && (request.threadMailboxId ?? mailboxId) === mailboxId) {
+				const page = cache.getQueryData<InfiniteData<FollowUpPage>>(followUpKey)?.pages[0];
+				const prepared = page?.items.find((row) =>
+					row.mailboxId === mailboxId && row.conversation_id === request.conversationId && row.id === request.messageId)?.follow_up_draft;
+				if (prepared) return { state: "ready", ...prepared, notes: [] };
+			}
+			return aiApi.draft(mailboxId, request, signal);
+		},
 	});
 }

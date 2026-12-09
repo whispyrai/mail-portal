@@ -1057,6 +1057,8 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
         title: enqueuePlan.title,
         canUndo: enqueuePlan.canUndo,
         mode: composeOptions.mode,
+        conversationId: composeOptions.mode === "new" || !composeOptions.originalEmail ? undefined
+          : composeOptions.originalEmail.conversation_id ?? composeOptions.originalEmail.thread_id ?? composeOptions.originalEmail.id,
       });
       finishClose();
     } catch (sendError) {

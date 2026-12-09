@@ -1,13 +1,14 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Link, Outlet, useLocation, useParams } from "react-router";
+import { Outlet, useLocation, useNavigate, useParams } from "react-router";
 import { useIsFetching } from "@tanstack/react-query";
 import { PencilSimpleIcon } from "@phosphor-icons/react";
-import { Button } from "@cloudflare/kumo";
-import { useCaptureInstallPrompt } from "~/components/settings/push-notifications/install-prompt";
+import { Button, useKumoToastManager } from "@cloudflare/kumo";
+import { installMailApp, useCaptureInstallPrompt } from "~/components/settings/push-notifications/install-prompt";
 import Header from "~/components/Header";
 import Sidebar from "~/components/Sidebar";
 import MailKeyboardController from "~/components/MailKeyboardController";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
+import { ToastSlot } from "~/components/ui/ToastSlot";
 import { useUIStore } from "~/hooks/useUIStore";
 import { useAccount, useCurrentActor } from "~/queries/shell";
 import { setThemePreference } from "~/lib/theme";
@@ -38,26 +39,40 @@ function useFirstReadsSettled() {
 	return settled;
 }
 
+/**
+ * A member's first sign-in on a device offers to install Mail and turn on notifications, once. It is a toast that
+ * waits for an answer, so it sits in the toast slot above the bottom bar and never pushes or covers the inbox.
+ */
 function NewDeviceOffer({ email }: { email: string }) {
-	const [open, setOpen] = useState(false);
-	const key = `mail-portal:app-setup-seen:${email}`;
+	const toasts = useKumoToastManager();
+	const navigate = useNavigate();
 	useEffect(() => {
-		if (!localStorage.getItem(key)) setOpen(true);
-	}, [key]);
-	const dismiss = () => {
-		localStorage.setItem(key, "yes");
-		setOpen(false);
-	};
-	if (!open) return null;
-	return (
-		<aside className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-kumo-line bg-kumo-recessed px-4 py-2 text-sm md:px-6">
-			<p>Keep Mail handy. Install the app and turn on new mail notifications.</p>
-			<div className="flex gap-2">
-				<Link to="/settings/notifications" onClick={dismiss} className="self-center font-medium text-kumo-brand hover:underline">Set up Mail</Link>
-				<Button size="sm" variant="ghost" onClick={dismiss}>Not now</Button>
-			</div>
-		</aside>
-	);
+		const key = `mail-portal:app-setup-seen:${email}`;
+		if (localStorage.getItem(key)) return;
+		let unmounted = false;
+		const answer = (setUp: boolean) => {
+			toasts.close(id);
+			if (!setUp) return;
+			installMailApp();
+			navigate("/settings/notifications");
+		};
+		const id: string = toasts.add({
+			title: "Get new mail as it arrives",
+			description: "Install Mail on this device and turn on notifications.",
+			timeout: 0,
+			// Answered or closed, it is not offered again on this device.
+			onClose: () => unmounted || localStorage.setItem(key, "yes"),
+			actions: [
+				{ children: "Set up", size: "sm", variant: "primary", onClick: () => answer(true) },
+				{ children: "Not now", size: "sm", variant: "ghost", onClick: () => answer(false) },
+			],
+		});
+		return () => {
+			unmounted = true;
+			toasts.close(id);
+		};
+	}, [email]);
+	return null;
 }
 
 export default function GlobalShell() {
@@ -93,11 +108,12 @@ export default function GlobalShell() {
 			</div>
 			<div className="flex min-w-0 flex-1 flex-col">
 				<Header />
-				{settled && actor?.role === "AGENT" && <NewDeviceOffer key={actor.email} email={actor.email} />}
+				{actor?.role === "AGENT" && <NewDeviceOffer key={actor.email} email={actor.email} />}
 				{settled && <Suspense><ShellBackground backgroundMailbox={mailboxId ?? actor?.mailbox} mailboxId={mailboxId} route={route} isAdmin={actor?.role === "ADMIN"} /></Suspense>}
 				<main className="min-h-0 min-w-0 flex-1 overflow-hidden">
 					<Outlet />
 				</main>
+				<ToastSlot rank={0} className="px-3 py-2 md:px-6 [&>*]:max-w-md" />
 				{phoneCompose && <div data-mail-compose-entry className="flex shrink-0 justify-end border-t border-kumo-line bg-kumo-base px-3 pt-2 pb-safe md:hidden">
 					<Button variant="primary" icon={<PencilSimpleIcon size={17} />} onClick={() => startCompose()}>Compose</Button>
 				</div>}
