@@ -399,6 +399,13 @@ test("a Whispyr lead reminder cannot become a draft to the notifier or to the le
 	assert.equal(f.calls(), 0);
 });
 
+test("calendar invitations are answered with RSVP, not a drafted reply", () => {
+	const invite = { sender: "Kholoud <kholoud@breadfast.com>", subject: "Updated invitation: Fresh fridge creative @ Tue Oct 6, 2026 5pm - 5:30pm (GMT+3) (rawan@marquista.co)", body: "Join with Google Meet" };
+	assert.equal(isReplyableDraftMail(invite), false);
+	assert.equal(isReplyableDraftMail({ ...invite, subject: "Fresh fridge creative", rawHeaders: JSON.stringify([{ key: "X-Google-Calendar-Notification", value: "Invitation" }]) }), false);
+	assert.equal(isReplyableDraftMail({ ...invite, subject: "Invitation to pitch for our campaign" }), true);
+});
+
 test("CRM notices are skipped without suppressing a human conversation from the same address", () => {
 	const from = { ...thread[0]!, sender: "hello@whispyrai.com" };
 	for (const subject of ["New leads assigned", "Your WhatsApp connection failed", "A colleague mentioned you"]) {

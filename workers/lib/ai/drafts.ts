@@ -128,7 +128,8 @@ export function isReplyableDraftMail(mail: MailEvidence) {
 	const headers = new Map(readMessageHeaders(mail.rawHeaders).map(({ key, value }) => [key.toLowerCase(), value]));
 	const replyTo = emailAddress(headers.get("reply-to") ?? "");
 	const bulkTransport = headers.has("x-mandrill-user") && headers.has("x-report-abuse");
-	if (!from || mail.folderId === Folders.SUSPICIOUS || mail.folderId === Folders.SPAM || NO_REPLY.test(replyTo) || isMachineMail({ ...mail, sender: from }) ||
+	const calendarInvite = headers.has("x-google-calendar-notification") || /^(?:(?:updated )?invitation|accepted|declined|tentatively accepted|cancell?ed event)(?: with note)?:.+ @ /i.test(mail.subject);
+	if (!from || calendarInvite || mail.folderId === Folders.SUSPICIOUS || mail.folderId === Folders.SPAM || NO_REPLY.test(replyTo) || isMachineMail({ ...mail, sender: from }) ||
 		(bulkTransport && (!replyTo || BULK_FOOTER.test(mail.body))) ||
 		NO_REPLY_SUBJECT.test(mail.subject) || SURVEY.test(`${mail.subject}\n${mail.body}`) ||
 		(CODE_MAIL.test(mail.body) && CODE_INSTRUCTIONS.test(mail.body))) return false;
