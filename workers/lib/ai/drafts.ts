@@ -390,8 +390,13 @@ ${body.slice(-180)}`)
 			const identities = [input.senderName ?? "", mailboxId.split("@")[0] ?? "", ...(safeCompanyClosing(company.howWeSignOff).split("\n").slice(1))];
 			const unsigned = refining ? cleaned : removeInventedFooter(cleaned, footer, identities);
 			const lastBreak = unsigned.lastIndexOf("\n");
-			const body = sentWithoutClosing && lastBreak > 0 && SIMPLE_CLOSING.test(unsigned.slice(lastBreak).trim())
+			const closed = sentWithoutClosing && lastBreak > 0 && SIMPLE_CLOSING.test(unsigned.slice(lastBreak).trim())
 				? unsigned.slice(0, lastBreak).trim() : unsigned;
+			const proofs = quotes.map(({ quote }) => quote);
+			// On the second try a thread reply keeps its grounded sentences instead of falling back to a bare acknowledgment.
+			const body = retry && isThread && !refining ? closed.split("\n")
+				.map((line) => line.split(/(?<=[.!?؟])\s+/).filter((sentence) => supportsOurClaims(sentence, proofs)).join(" "))
+				.join("\n").replace(/\n{3,}/g, "\n\n").trim() : closed;
 			const text = request.kind === "new" && candidate.subject ? `${candidate.subject}\n${body}` : body;
 			if (isThread && arabic && !arabicText(body)) return invalid("the whole email body must be in Arabic, not just the greeting");
 			if (regeneration?.previous && normalizeProof(body) === normalizeProof(withoutSignature(regeneration.previous, footer))) {
@@ -407,7 +412,7 @@ ${body.slice(-180)}`)
 				(!refining && (text.toLowerCase().match(TIME_WORD) ?? []).some((word) => !timeWords.has(word)))) {
 				return invalid("the draft introduced an unsupported number or date");
 			}
-			if (!refining && !supportsOurClaims(text, quotes.map(({ quote }) => quote))) {
+			if (!refining && !supportsOurClaims(text, proofs)) {
 				return invalid("a statement about our work, availability or commitments was not supported by its quotation");
 			}
 			if (!refining && (settingPasted(body, company, voice) || addressSelf(body, input.senderName, mailboxId, correspondent))) {

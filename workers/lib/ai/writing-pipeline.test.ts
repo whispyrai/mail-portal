@@ -76,6 +76,13 @@ test("a claim the check cannot place sends the draft back once, then to the safe
 	assert.equal(f.calls(), 2);
 });
 
+test("a second try keeps its grounded sentences and drops an unproven commitment", async () => {
+	const f = fixture([reply("Hi Sherif,\n\nWe will send a proposal tomorrow."),
+		reply("Hi Sherif,\n\nThanks for the brief for the anniversary film. We will send a proposal tomorrow.\n\nWhich running time do you have in mind?")]);
+	const result = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, body: "Attached is the brief for the anniversary film." }] });
+	assert.equal(result.text, "Hi Sherif,\n\nThanks for the brief for the anniversary film.\n\nWhich running time do you have in mind?");
+});
+
 test("after two invented prices, a reply keeps only a safe acknowledgment and its signature", async () => {
 	const f = fixture([reply("That will cost 500 EGP."), reply("We can offer 700 EGP.")]);
 	const input = { ...draftInput, signature: "Writer", thread };
