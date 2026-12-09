@@ -162,10 +162,14 @@ export default function RichTextEditor({
 				})?.pos ?? view.state.selection.from;
 				return consumeEditorFiles(event, position);
 			},
-			attributes: {
-				"aria-label": "Message body",
-				dir: "auto",
-				class: `prose prose-sm max-w-none focus:outline-none break-words text-base leading-[1.6] sm:text-sm ${compact ? `px-1 py-1 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
+			attributes: ({ doc }) => {
+				const authored = doc.content.content.filter((node) => node.type.name !== "mailMarkedBlock");
+				const letter = authored.map((node) => node.textContent).join("").match(/\p{L}/u)?.[0];
+				return {
+					"aria-label": "Message body",
+					dir: letter ? /[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(letter) ? "rtl" : "ltr" : "auto",
+					class: `prose prose-sm max-w-none focus:outline-none break-words text-base leading-[1.6] sm:text-sm ${compact ? `px-1 py-1 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
+				};
 			},
 		},
 		onUpdate: ({ editor }) => {

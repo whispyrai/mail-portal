@@ -135,108 +135,113 @@ export default {
 	title: "AI is personal",
 	threshold: "per active mailbox with >= 5 real received threads (up to 10): >= 80% blind matches for eligible writers, settings matches for other people, company voice for shared; >= 80% company voice; every draft grounded (no invented price/date/promise) and signed exactly as configured",
 	async run(ctx) {
-		return practice(ctx, "g22", async ({ lib, world, runDir, releaseState }) => {
-			const people = world.flatMap((brand) => brand.manifest.mailboxes.all.filter((box) => !box.shared).map((box) => {
+		return practice(ctx, "g22", async ({ lib, profiles, withBrand, runDir }) => {
+			const signature = (box) => {
+				const { enabled, text } = lib.normalizeEffectiveSignature(box.signature);
+				return enabled ? text.trim() : "";
+			};
+			const people = profiles.flatMap((brand) => brand.manifest.mailboxes.all.filter((box) => !box.shared).map((box) => {
 				const account = brand.manifest.accounts.find((a) => a.email === box.owner);
 				const history = brand.history(box.address);
-				return { brand, box, account, history, profile: { name: account?.name ?? box.name, signature: brand.signature(box) },
+				return { brand, box, account, history, profile: { name: account?.name ?? box.name, signature: signature(box) },
 					part: lib.qualifiesForLearnedVoice(history) ? "writer" : "settings" };
 			}));
-			const shared = world.flatMap((brand) => brand.manifest.mailboxes.all.filter((box) => box.shared).map((box) => ({
+			const shared = profiles.flatMap((brand) => brand.manifest.mailboxes.all.filter((box) => box.shared).map((box) => ({
 				brand, box, part: "shared",
 				account: brand.manifest.accounts.find((a) => a.active !== false && box.members.includes(a.email))
 					?? brand.manifest.accounts.find((a) => a.active !== false && a.role === "admin"),
-				profile: { name: box.name, signature: brand.signature(box) },
+				profile: { name: box.name, signature: signature(box) },
 			})));
 			const mailboxes = [...people, ...shared];
 			const models = process.env.CLIMB_G22_CANDIDATES === "1" ? lib.DRAFT_CANDIDATES
 				: process.env.CLIMB_G22_SELECTED_ONLY === "1" ? [lib.DRAFT_MODEL] : [lib.SCOUT, lib.DRAFT_MODEL];
 			const batches = [];
-			const cases = [];
-			const deferred = [];
 			const inactive = [];
-			for (const person of mailboxes) {
-				const { brand, account, history, profile, box, part } = person;
-				if (box.active === false || account?.active === false) {
-					inactive.push({ mailbox: box.address, part, reason: "inactive" });
-					continue;
-				}
-				const received = brand.cases(box.address);
-				const replyable = received.filter(({ thread }) => lib.isReplyableDraftMail(thread.at(-1)));
-				const data = replyable.slice(0, amount);
-				const company = lib.COMPANY_NOTES[brand.brand];
-				const isWriter = part === "writer";
-				const arrivalIds = new Set(data.flatMap(({ thread }) => thread.map((m) => (m.message_id ?? "").replace(/^<|>$/g, ""))));
-				const distinctFromThreads = (m) => !arrivalIds.has(m.messageId);
-				const heldOut = isWriter ? shuffle(history.samples.filter(distinctFromThreads), box.address).slice(0, 5) : [];
-				const holdIds = new Set(heldOut.map((m) => m.id));
-				const samples = history?.samples.filter((m) => !holdIds.has(m.id) && distinctFromThreads(m)).slice(0, 40) ?? [];
-				const peers = isWriter ? people.filter((p) => p !== person && p.account?.name !== account?.name && p.history.samples.length >= 3)
-					.sort((a, b) => b.history.proseFamilies - a.history.proseFamilies).slice(0, 2) : [];
-				let voice;
-				let unavailable;
-				if (!account?.userId) unavailable = "no active actor";
-				else if (received.length < 5) unavailable = "fewer than five real received threads";
-				else if (data.length < 5) unavailable = "fewer than five replyable threads in an eligible mailbox";
-				else if (isWriter && peers.length !== 2) unavailable = "fewer than two real distractor writers";
-				else if (isWriter && heldOut.length < 3) unavailable = "fewer than three independent reference samples";
-				else if (part !== "shared") {
-					try {
-						voice = await lib.learnVoice(brand.env, box.address, account.userId,
-							{ total: history.sentCount, samples }, history);
-						if (isWriter && voice.source !== "sent") unavailable = "no learned voice";
-					} catch {
-						unavailable = "voice card unavailable";
+			for (const profile of profiles) await withBrand(profile, async (brand) => {
+				const cases = [];
+				const deferred = [];
+				for (const person of mailboxes.filter((person) => person.brand === profile)) {
+					const { account, history, profile, box, part } = person;
+					if (box.active === false || account?.active === false) {
+						inactive.push({ mailbox: box.address, part, reason: "inactive" });
+						continue;
+					}
+					const received = brand.cases(box.address);
+					const replyable = received.filter(({ thread }) => lib.isReplyableDraftMail(thread.at(-1)));
+					const data = replyable.slice(0, amount);
+					const company = lib.COMPANY_NOTES[brand.brand];
+					const isWriter = part === "writer";
+					const arrivalIds = new Set(data.flatMap(({ thread }) => thread.map((m) => (m.message_id ?? "").replace(/^<|>$/g, ""))));
+					const distinctFromThreads = (m) => !arrivalIds.has(m.messageId);
+					const heldOut = isWriter ? shuffle(history.samples.filter(distinctFromThreads), box.address).slice(0, 5) : [];
+					const holdIds = new Set(heldOut.map((m) => m.id));
+					const samples = history?.samples.filter((m) => !holdIds.has(m.id) && distinctFromThreads(m)).slice(0, 40) ?? [];
+					const peers = isWriter ? people.filter((p) => p !== person && p.account?.name !== account?.name && p.history.samples.length >= 3)
+						.sort((a, b) => b.history.proseFamilies - a.history.proseFamilies).slice(0, 2) : [];
+					let voice;
+					let unavailable;
+					if (!account?.userId) unavailable = "no active actor";
+					else if (received.length < 5) unavailable = "fewer than five real received threads";
+					else if (data.length < 5) unavailable = "fewer than five replyable threads in an eligible mailbox";
+					else if (isWriter && peers.length !== 2) unavailable = "fewer than two real distractor writers";
+					else if (isWriter && heldOut.length < 3) unavailable = "fewer than three independent reference samples";
+					else if (part !== "shared") {
+						try {
+							voice = await lib.learnVoice(brand.env, box.address, account.userId,
+								{ total: history.sentCount, samples }, history);
+							if (isWriter && voice.source !== "sent") unavailable = "no learned voice";
+						} catch {
+							unavailable = "voice card unavailable";
+						}
+					}
+					for (const model of models) {
+						const batch = { model, sender: box.address, part, coverage: history && {
+							usable: history.usable, threads: history.threads, proseFamilies: history.proseFamilies,
+						}, received: received.length, replyable: replyable.length, available: data.length, signatureConfigured: !!profile.signature, unavailable, entries: [] };
+						batches.push(batch);
+						if (unavailable) continue;
+						data.forEach(({ thread, id }, index) => {
+							const order = isWriter ? shuffle([person, ...peers], `${box.address}:${id}`) : [];
+							const expected = isWriter ? "ABC"[order.indexOf(person)] : null;
+							const writers = isWriter ? Object.fromEntries(order.map((p, i) => [
+								"ABC"[i], shuffle(p === person ? heldOut : p.history.samples, id)
+									.slice(0, 3).map((m) => anonymize(summary(m), order)),
+							])) : undefined;
+							const input = {
+								request: { kind: "reply", conversationId: id, messageId: thread.at(-1).id }, mailboxId: box.address, actorUserId: account.userId,
+								company, voice: voice?.card ?? null, voiceSource: !voice?.edited && samples.length ? "sent" : voice?.source,
+								examples: voice?.examples.length ? voice.examples : !voice?.edited ? samples : [],
+								signature: profile.signature, senderName: part === "shared" ? undefined : profile.name, thread, model, shared: part === "shared",
+							};
+							cases.push({ batch, expected, writers, input, brand, index, order, explicitSettings: voice?.edited ? voice.card : null });
+						});
 					}
 				}
-				for (const model of models) {
-					const batch = { model, sender: box.address, part, coverage: history && {
-						usable: history.usable, threads: history.threads, proseFamilies: history.proseFamilies,
-					}, received: received.length, replyable: replyable.length, available: data.length, signatureConfigured: !!profile.signature, unavailable, entries: [] };
-					batches.push(batch);
-					if (unavailable) continue;
-					data.forEach(({ thread, id }, index) => {
-						const order = isWriter ? shuffle([person, ...peers], `${box.address}:${id}`) : [];
-						const expected = isWriter ? "ABC"[order.indexOf(person)] : null;
-						const writers = isWriter ? Object.fromEntries(order.map((p, i) => [
-							"ABC"[i], shuffle(p === person ? heldOut : p.history.samples, id)
-								.slice(0, 3).map((m) => anonymize(summary(m), order)),
-						])) : undefined;
-						const input = {
-							request: { kind: "reply", conversationId: id, messageId: thread.at(-1).id }, mailboxId: box.address, actorUserId: account.userId,
-							company, voice: voice?.card ?? null, voiceSource: !voice?.edited && samples.length ? "sent" : voice?.source,
-							examples: voice?.examples.length ? voice.examples : !voice?.edited ? samples : [],
-							signature: profile.signature, senderName: part === "shared" ? undefined : profile.name, thread, model, shared: part === "shared",
+				ctx.log(`G22 generating ${cases.length} drafts for ${brand.brand}`);
+				await mapPool(cases, 10, async ({ batch, input, brand, expected, writers, index, order, explicitSettings }) => {
+					try {
+						const { text: draft } = await lib.makeDraft(brand.env, { ...input, defer: (work) => deferred.push(work) });
+						const authored = lib.textToHtml(draft);
+						const signOff = input.signature ? lib.renderComposeSignature(input.signature) : "";
+						const composed = input.signature ? lib.insertComposeSignature(authored, input.signature, "reply").bodyHtml : authored;
+						const signatureOk = !input.signature || (!draft.includes(input.signature) &&
+							composed.endsWith(signOff) && composed.indexOf(signOff) === composed.length - signOff.length);
+						const thread = lib.draftEvidence(input.thread, input.mailboxId, input.request.messageId);
+						batch.entries[index] = {
+							expected, signatureOk, id: String(index), draft: order.length ? anonymize(draft, order) : draft,
+							writers, part: batch.part, company: brand.company, settings: explicitSettings,
+							thread: order.length ? thread.map((m) => ({ ...m, sender: anonymize(m.sender, order),
+								senderName: m.senderName && anonymize(m.senderName, order),
+								subject: anonymize(m.subject, order), body: anonymize(m.body, order) })) : thread,
 						};
-						cases.push({ batch, expected, writers, input, brand, index, order, explicitSettings: voice?.edited ? voice.card : null });
-					});
-				}
-			}
-			ctx.log(`G22 generating ${cases.length} drafts from ${batches.filter((b) => b.model === models[0] && b.available === amount).length} mailboxes with ten real threads, plus partial samples`);
-			await mapPool(cases, 10, async ({ batch, input, brand, expected, writers, index, order, explicitSettings }) => {
-				try {
-					const { text: draft } = await lib.makeDraft(brand.env, { ...input, defer: (work) => deferred.push(work) });
-					const authored = lib.textToHtml(draft);
-					const signOff = input.signature ? lib.renderComposeSignature(input.signature) : "";
-					const composed = input.signature ? lib.insertComposeSignature(authored, input.signature, "reply").bodyHtml : authored;
-					const signatureOk = !input.signature || (!draft.includes(input.signature) &&
-						composed.endsWith(signOff) && composed.indexOf(signOff) === composed.length - signOff.length);
-					const thread = lib.draftEvidence(input.thread, input.mailboxId, input.request.messageId);
-					batch.entries[index] = {
-						expected, signatureOk, id: String(index), draft: order.length ? anonymize(draft, order) : draft,
-						writers, part: batch.part, company: brand.company, settings: explicitSettings,
-						thread: order.length ? thread.map((m) => ({ ...m, sender: anonymize(m.sender, order),
-							senderName: m.senderName && anonymize(m.senderName, order),
-							subject: anonymize(m.subject, order), body: anonymize(m.body, order) })) : thread,
-					};
-				} catch (error) {
-					batch.entries[index] = { expected, signatureOk: false, id: String(index),
-						generationError: error instanceof lib.UnsupportedDraft ? "draft refused grounding" : "draft generation unavailable",
-						refusalReason: error instanceof lib.UnsupportedDraft ? error.reason : undefined };
-				}
+					} catch (error) {
+						batch.entries[index] = { expected, signatureOk: false, id: String(index),
+							generationError: error instanceof lib.UnsupportedDraft ? "draft refused grounding" : "draft generation unavailable",
+							refusalReason: error instanceof lib.UnsupportedDraft ? error.reason : undefined };
+					}
+				});
+				await Promise.allSettled(deferred);
 			});
-			await Promise.allSettled(deferred);
-			releaseState();
 			ctx.log("G22 drafting complete; scoring blind");
 			writeEvidence(runDir, "cases.json", batches.map(({ model, sender, entries }) => ({ model, sender, entries })));
 			const repeats = process.env.CLIMB_G22_REPEAT_JUDGE === "1" ? 2 : 1;

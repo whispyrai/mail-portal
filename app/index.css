@@ -111,15 +111,20 @@ iframe[aria-label="Email content"] {
   box-shadow: 0 0 0 0.625rem #ffffff;
 }
 
-/* Toasts have one place on every screen: a strip of their own at the bottom centre. While a toast shows, ToastRoom
-   sets --toast-room to the strip's height and the app, every dialog and every sheet end above it, so a toast never
-   covers a control, a name or a heading at any width. One toast shows at a time, the newest, and its words wrap
-   rather than being cut. */
+/* Keep the notification strip the same size with or without a toast. The Send and phone action bars stay put. */
+:root {
+  --toast-edge: max(0.5rem, env(safe-area-inset-bottom));
+  --toast-room: calc(4.5rem + var(--toast-edge));
+}
+
+body:has([data-mail-shell]) {
+  background-color: var(--color-kumo-base);
+}
+
 [data-mail-shell] {
-  height: calc(100dvh - var(--toast-room, 0px));
+  height: calc(100dvh - var(--toast-room));
   /* Fixed parts of the app (the phone menu, compose) end with the shell, above the strip. */
   contain: layout;
-  transition: height 0.15s ease-out;
 }
 
 /* Kumo leaves dialog portals unlayered. Give the whole portal a stacking context above sticky app chrome, ending
@@ -127,7 +132,7 @@ iframe[aria-label="Email content"] {
 body > [data-base-ui-portal]:has(> [role="dialog"]),
 body > [data-base-ui-portal]:has(> [role="alertdialog"]) {
   position: fixed;
-  inset: 0 0 var(--toast-room, 0px);
+  inset: 0 0 var(--toast-room);
   contain: layout;
   z-index: 60;
 }
@@ -139,7 +144,7 @@ body > [data-base-ui-portal]:has(> [role="region"][aria-label="Notifications"]) 
 }
 
 body > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
-  inset-block: auto calc(0.5rem + env(safe-area-inset-bottom));
+  inset-block: auto var(--toast-edge);
   inset-inline: 0;
   margin-inline: auto;
   width: min(28rem, calc(100% - 1rem));
@@ -149,6 +154,10 @@ body > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
 [role="region"][aria-label="Notifications"] > [data-expanded] {
   inset-block: auto 0;
   height: auto;
+  max-block-size: calc(var(--toast-room) - var(--toast-edge));
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   transform-origin: bottom;
   padding: 0.25rem 2.25rem 0.25rem 0.875rem;
   transform: translateX(var(--toast-swipe-movement-x)) translateY(var(--toast-swipe-movement-y));
@@ -163,7 +172,7 @@ body > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
 /* With a mouse, only a toast's buttons take the pointer. A toast rises where the pointer often rests (under the Send
    that was just clicked), and resting on its words would hold it on screen until the mouse moved. */
 @media (hover: hover) and (pointer: fine) {
-  [role="region"][aria-label="Notifications"] > * {
+  [role="region"][aria-label="Notifications"] > :not(:has(p)) {
     pointer-events: none;
   }
   [role="region"][aria-label="Notifications"] > :first-child button {

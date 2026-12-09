@@ -35,7 +35,7 @@ import { useLabels, useMutateLabels } from "~/queries/labels";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useCurrentActor } from "~/queries/shell";
 import { listScroll } from "~/components/global/list-conversation";
-import { keepSelection, useListSelection } from "~/components/global/cross-list";
+import { useListSelection } from "~/components/global/cross-list";
 import { similarKey, type SimilarScope } from "~/lib/similar-mail";
 import { ruleSelection } from "~/lib/rule-selection";
 import api from "~/services/api";
@@ -158,8 +158,8 @@ export default function EmailListRoute() {
 	useEffect(() => { document.title = folderName; }, [folderName]);
 	const listContainer = useRef<HTMLDivElement>(null);
 	const scrollKey = `${mailboxPath(mailboxId, folder)}:${tab ?? ""}:${labelId}`;
-	// The selection lives beside the list, not in its address: a rule preview and back, or an Undo, find it again.
-	const [selection, setSelection] = useListSelection(scrollKey);
+	// Keep the selection token in the URL while the picked IDs stay on this browser.
+	const [selection, setSelection, restoreSelection] = useListSelection(scrollKey);
 	useLayoutEffect(() => {
 		if (!conversationId && listContainer.current && list.data) listContainer.current.scrollTop = listScroll.get(scrollKey) ?? 0;
 	}, [conversationId, scrollKey, Boolean(list.data)]);
@@ -248,7 +248,7 @@ export default function EmailListRoute() {
 		const targets = rows.map((row) => triageTarget(row, folder));
 		if (action === "archive" || action === "trash") {
 			const before = selection;
-			void triage({ mailboxId, targets, kind: action, done: `${action === "archive" ? "Archived" : "Moved to Trash"}: ${rows.length} conversation${rows.length === 1 ? "" : "s"}`, onUndo: () => keepSelection(scrollKey, before) });
+			void triage({ mailboxId, targets, kind: action, done: `${action === "archive" ? "Archived" : "Moved to Trash"}: ${rows.length} conversation${rows.length === 1 ? "" : "s"}`, onUndo: () => restoreSelection(before) });
 			leave(rows);
 		} else if (action === "later") setLaterFor(rows);
 		else if (action === "star") for (const row of rows) updateEmail.mutate({ mailboxId, id: row.id, data: { starred: true } });
@@ -268,7 +268,7 @@ export default function EmailListRoute() {
 		if (!rows.length) return;
 		const name = folders.find((entry) => entry.id === toFolderId)?.name ?? toFolderId;
 		const before = selection;
-		void triage({ mailboxId, targets: rows.map((row) => triageTarget(row, folder)), kind: "move", toFolderId, done: `Moved to ${name}`, onUndo: () => keepSelection(scrollKey, before) });
+		void triage({ mailboxId, targets: rows.map((row) => triageTarget(row, folder)), kind: "move", toFolderId, done: `Moved to ${name}`, onUndo: () => restoreSelection(before) });
 		leave(rows);
 	};
 	const toggleLabel = (label: Label, selected: boolean) =>

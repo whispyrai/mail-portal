@@ -223,7 +223,7 @@ export default function ThreadMessage({
 
 				<div className="md:ms-10.5">
 					{failure}
-					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} messageId={email.id} onReported={onReported} />}
+					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} messageId={email.id} folderId={email.folder_id} onReported={onReported} />}
 					<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} onActivate={onActivate} linksOff={unsafe} />
 					{/* The translation sits under the message as written; the original never leaves the screen. */}
 					{shownTranslation !== null && (

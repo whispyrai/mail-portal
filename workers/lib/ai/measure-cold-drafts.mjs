@@ -11,7 +11,7 @@ const results = await practice({
 		mkdirSync(dir, { recursive: true });
 		return dir;
 	},
-}, "cold-drafts", async ({ lib, world: [wiser] }) => {
+}, "cold-drafts", async ({ lib, profiles: [profile], withBrand }) => withBrand(profile, async (wiser) => {
 	wiser.db.exec("DELETE FROM ai_response_cache WHERE feature IN ('checked_draft', 'writing_draft', 'draft_claim_check')");
 	const boxes = wiser.manifest.mailboxes.all.flatMap((box) => {
 		const actor = wiser.manifest.accounts.find((account) => account.active !== false &&
@@ -52,7 +52,7 @@ const results = await practice({
 		starters: measured.filter(({ timing }) => timing.thread_starter).length, measured,
 	};
 	return result;
-}, { brands: ["wiser"] });
+}), { brands: ["wiser"] });
 writeFileSync(join(evidence, "cold-drafts.json"), JSON.stringify(results, null, 2));
 const { measured: _measured, ...summary } = results;
 console.log(summary);

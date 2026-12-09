@@ -7,6 +7,13 @@ test("Meta is verified only with Cloudflare perimeter authentication and a Meta 
 	const pass = { key: "authentication-results", value: "mx.cloudflare.net; dkim=pass header.d=facebookmail.com; spf=pass smtp.mailfrom=notice@facebookmail.com; dmarc=pass header.from=facebookmail.com" };
 	const mail = { sender: "notice@facebookmail.com", subject: "Your WhatsApp Business account has been disabled" };
 	assert.equal(senderTrust({ ...mail, rawHeaders: JSON.stringify([start, pass]) }), "verified_meta");
+	const headers = JSON.stringify([start, pass]);
+	assert.equal(listSenderTrust({ ...mail, folder_id: "inbox" }, headers), "verified_meta_policy");
+	assert.equal(listSenderTrust({ ...mail, subject: "Your WhatsApp Business account is violating policy" }, headers), "verified_meta_policy");
+	assert.equal(listSenderTrust({ ...mail, subject: "تم تعطيل حساب واتساب للأعمال" }, headers), "verified_meta_policy");
+	assert.equal(listSenderTrust({ ...mail, subject: "What's new in WhatsApp for Business — September 2026" }, headers), "verified_meta");
+	assert.equal(listSenderTrust({ ...mail, folder_id: "suspicious" }, headers), "reported");
+	assert.equal(listSenderTrust({ ...mail, folder_id: "suspicious" }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, rawHeaders: JSON.stringify([pass]) }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, rawHeaders: JSON.stringify([start, { key: "received", value: "by attacker.invalid" }, pass]) }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, sender: "notice@facebookmail.com.attacker.invalid", rawHeaders: JSON.stringify([start, pass]) }), "suspected_phishing");

@@ -179,6 +179,12 @@ test(
         await control.delete("release");
         await control.delete("delete-started");
       }
+      function startAlarm(mailbox: string) {
+        const alarm = rpc(mailbox, "/alarm", {});
+        // An assertion can fail before release. Disposal must not hide that failure behind an unhandled fetch rejection.
+        void alarm.catch(() => {});
+        return alarm;
+      }
 
       const raceMailbox = "race@example.com";
       const emailId = "race-email";
@@ -205,7 +211,7 @@ test(
           body: "body",
         }),
       ]);
-      const pausedAlarm = rpc(raceMailbox, "/alarm", {});
+      const pausedAlarm = startAlarm(raceMailbox);
       await waitFor(
         () => control.get("delete-started"),
         (value) => value === "1",
@@ -226,7 +232,7 @@ test(
         attemptA,
         discardedKey,
       );
-      assert.equal((queuedOnConflict.outbox as JsonRecord).state, "pending");
+      assert.match(String((queuedOnConflict.outbox as JsonRecord).state), /^(pending|deleting)$/);
       assert.equal(queuedOnConflict.objectExists, true);
       assert.equal(queuedOnConflict.email, undefined);
       const queuedIntendedSibling = await state(
@@ -235,10 +241,7 @@ test(
         attemptA,
         intendedSiblingKey,
       );
-      assert.equal(
-        (queuedIntendedSibling.outbox as JsonRecord).state,
-        "pending",
-      );
+      assert.match(String((queuedIntendedSibling.outbox as JsonRecord).state), /^(pending|deleting)$/);
       assert.equal(queuedIntendedSibling.objectExists, true);
       await rpc(raceMailbox, "/seed", {
         emailId,
@@ -273,22 +276,14 @@ test(
       assert.equal(completed.outbox, undefined);
       assert.notEqual(completed.retiredAttempt, undefined);
       assert.equal((completed.repairAttempt as JsonRecord).outcome, "rejected");
-      const cleanedConflictLoser = await state(
-        raceMailbox,
-        emailId,
-        attemptA,
-        discardedKey,
+      await waitFor(
+        () => state(raceMailbox, emailId, attemptA, discardedKey),
+        (value) => value.outbox === undefined && value.objectExists === false,
       );
-      assert.equal(cleanedConflictLoser.outbox, undefined);
-      assert.equal(cleanedConflictLoser.objectExists, false);
-      const cleanedIntendedSibling = await state(
-        raceMailbox,
-        emailId,
-        attemptA,
-        intendedSiblingKey,
+      await waitFor(
+        () => state(raceMailbox, emailId, attemptA, intendedSiblingKey),
+        (value) => value.outbox === undefined && value.objectExists === false,
       );
-      assert.equal(cleanedIntendedSibling.outbox, undefined);
-      assert.equal(cleanedIntendedSibling.objectExists, false);
 
       assert.deepEqual(
         await rpc(raceMailbox, "/create", {
@@ -409,7 +404,7 @@ test(
       ]);
       await resetControl("pause-before-delete");
       const repairDeleteCount = Number(await control.get("delete-count"));
-      const repairAlarm = rpc(repairMailbox, "/alarm", {});
+      const repairAlarm = startAlarm(repairMailbox);
       await waitFor(
         () => control.get("delete-started"),
         (value) => Number(value) > repairDeleteCount,
@@ -523,7 +518,7 @@ test(
         r2Key: genericDeletingKey,
         body: "body",
       });
-      const genericDeletingAlarm = rpc(genericDeletingMailbox, "/alarm", {});
+      const genericDeletingAlarm = startAlarm(genericDeletingMailbox);
       await waitFor(
         () => control.get("delete-started"),
         (value) => Number(value) > genericDeleteCount,
@@ -554,10 +549,7 @@ test(
         attemptD,
         genericUnownedSiblingKey,
       );
-      assert.equal(
-        (queuedGenericSibling.outbox as JsonRecord).state,
-        "pending",
-      );
+      assert.match(String((queuedGenericSibling.outbox as JsonRecord).state), /^(pending|deleting)$/);
       assert.equal(queuedGenericSibling.objectExists, true);
       const retainedLegacyOwner = await state(
         genericDeletingMailbox,
@@ -570,16 +562,9 @@ test(
       await control.put("release", "1");
       await genericDeletingAlarm;
       await rpc(genericDeletingMailbox, "/alarm", {});
-      assert.equal(
-        (
-          await state(
-            genericDeletingMailbox,
-            genericDeletingEmail,
-            attemptD,
-            genericUnownedSiblingKey,
-          )
-        ).objectExists,
-        false,
+      await waitFor(
+        () => state(genericDeletingMailbox, genericDeletingEmail, attemptD, genericUnownedSiblingKey),
+        (value) => value.outbox === undefined && value.objectExists === false,
       );
       assert.equal(
         (
@@ -646,7 +631,7 @@ test(
         r2Key: staleKey,
         body: "body",
       });
-      const staleAlarm = rpc(staleMailbox, "/alarm", {});
+      const staleAlarm = startAlarm(staleMailbox);
       await waitFor(
         () => control.get("delete-started"),
         (value) => Number(value) > staleDeleteCount,

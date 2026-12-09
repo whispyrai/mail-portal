@@ -45,7 +45,7 @@ const SHORTCUT_GROUPS: ReadonlyArray<{
 export default function MailShortcutGuide({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) {
 	return (
 		<Dialog.Root open={open} onOpenChange={onOpenChange}>
-			<Dialog size="lg" className="min-w-0 max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] overflow-y-auto p-0 sm:min-w-[32rem] sm:w-auto">
+			<Dialog size="lg" className="min-w-0 max-h-[calc(100%-1rem)] w-[calc(100vw-1rem)] overflow-y-auto p-0 sm:min-w-[32rem] sm:w-auto">
 				<div className="flex items-center justify-between gap-3 border-b border-kumo-line px-4 py-4 sm:px-6 sm:py-5">
 					<div className="flex min-w-0 items-center gap-3">
 						<div className="shrink-0 rounded-lg bg-kumo-fill p-2 text-kumo-strong">

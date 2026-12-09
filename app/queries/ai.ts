@@ -19,15 +19,10 @@ export type AiBrief = { state: "ready"; brief: BriefContent } | { state: "not_ne
 
 export type AiTranslation = { state: "ready"; language: string; text: string; truncated: boolean } | AiHeld;
 
-export type SenderTrust = "verified_meta" | "suspected_phishing" | "reported" | null;
 
 const aiPath = (mailboxId: string) => `${mailboxPath(mailboxId)}/ai`;
 
 export const aiApi = {
-	trust: (mailboxId: string, messageId: string) =>
-		apiRequest<{ trust: SenderTrust }>("GET", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/trust`),
-	reportPhishing: (mailboxId: string, messageId: string) =>
-		apiRequest<{ state: "reported"; previousFolderId: string | null }>("POST", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/report-phishing`),
 	async draft(mailboxId: string, input: AiDraftRequest, signal?: AbortSignal): Promise<AiDraft | AiHeld> {
 		const response = await fetch(`${aiPath(mailboxId)}/draft`, {
 			method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(input), signal,

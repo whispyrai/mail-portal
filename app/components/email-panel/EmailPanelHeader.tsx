@@ -2,16 +2,11 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { AI_LABEL } from "~/components/EmailRow";
 import LabelChip from "~/components/labels/LabelChip";
 import { Moment } from "~/components/ui/Moment";
 import type { Label } from "~/types";
 import type { AiLabel } from "../../../shared/conversation";
-
-const aiLabels: Record<AiLabel, [string, string]> = {
-	needs_reply: ["Needs Reply", "bg-kumo-warning-tint text-kumo-warning"],
-	waiting: ["Waiting", "bg-kumo-brand/10 text-kumo-brand"],
-	fyi: ["FYI", "bg-kumo-fill text-kumo-strong"],
-};
 
 /** The subject, its labels, and on a shared mailbox who is on it now and who answered last. */
 export default function EmailPanelHeader({ subject, labels, aiLabel, presence, lastReply }: {
@@ -22,7 +17,7 @@ export default function EmailPanelHeader({ subject, labels, aiLabel, presence, l
 	lastReply: { name: string; at: Date; verb: string } | null;
 }) {
 	const handled = presence.length > 0 || lastReply;
-	const tag = aiLabel && aiLabels[aiLabel];
+	const tag = aiLabel && AI_LABEL[aiLabel];
 	return (
 		<div className="shrink-0 px-4 pt-3 pb-1 md:px-6">
 			<h2 dir="auto" className="text-start text-lg font-semibold text-kumo-default">{subject || "(no subject)"}</h2>

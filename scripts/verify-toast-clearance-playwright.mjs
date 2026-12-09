@@ -52,9 +52,9 @@ async function navigate(page, path) {
 }
 
 async function settle(page) {
-	for (let i = 0; i < 12; i++) {
+	for (let i = 0; i < 8; i++) {
 		await page.clock.runFor(16);
-		await page.waitForTimeout(150);
+		await page.waitForTimeout(100);
 	}
 }
 
@@ -64,7 +64,7 @@ for (const width of [1440, 390]) {
 	const phone = width < 500;
 	const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone, isMobile: phone });
 	const page = await context.newPage();
-	page.setDefaultTimeout(60_000);
+	page.setDefaultTimeout(15_000);
 	await page.goto(`${base}/login`);
 	await page.getByLabel("Email").fill(email);
 	await page.getByLabel("Password").fill(password);
@@ -76,11 +76,14 @@ for (const width of [1440, 390]) {
 	// From here time moves only when the walk moves it, so the toast raised next outlives the whole walk.
 	await page.clock.install();
 	await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
-	// One toast for the whole walk: star a conversation from its menu.
-	await rows.nth(1).getByRole("button", { name: "Conversation actions" }).click();
-	await settle(page);
-	await page.getByRole("menu").or(page.getByRole("dialog")).last().getByText(/^(Star|Unstar)$/).click();
-	await settle(page);
+	// A real star/unstar confirmation survives navigation while the clock is paused.
+	const showToast = async () => {
+		await rows.nth(1).getByRole("button", { name: "Conversation actions" }).click();
+		await settle(page);
+		await page.getByRole("menu").or(page.getByRole("dialog")).last().getByText(/^(Star|Unstar)$/).click();
+		await settle(page);
+	};
+	await showToast();
 
 	const screens = [
 		["All Inboxes", async () => navigate(page, "/inbox")],
@@ -106,6 +109,51 @@ for (const width of [1440, 390]) {
 		const line = `${width}px ${name}: ${result.missing ? "no toast showing" : `toast ${JSON.stringify(result.toast)} covers ${result.hits.length ? result.hits.join(", ") : "nothing"}${result.cut.length ? `; cut off: ${result.cut.join(" | ")}` : ""}`}`;
 		console.log(line);
 		if (result.missing || result.hits.length || result.cut.length) failures.push(line);
+	}
+
+	const compose = page.getByRole("button", { name: "Compose", exact: true }).last();
+	const reply = page.getByRole("button", { name: "Reply", exact: true }).last();
+	const send = page.locator("[data-compose-surface]").getByRole("button", { name: "Send", exact: true });
+	const controls = [
+		...(phone ? [["Phone action bar", async () => compose]] : []),
+		["Reply Send", async () => {
+			await rows.first().locator("[data-row-open]").click();
+			await reply.click();
+			return send;
+		}],
+		["Compose Send", async () => {
+			await compose.click();
+			return send;
+		}],
+	];
+	const toastTitle = page.locator('[role="region"][aria-label="Notifications"] > :not([data-ending-style]):not([data-limited]) [data-toast-title]').first();
+	for (const [name, open] of controls) {
+		try {
+			const closeMenu = page.getByRole("button", { name: "Close mail menu", exact: true }).last();
+			if (await closeMenu.isVisible()) await closeMenu.click();
+			if (await page.getByRole("button", { name: "Close compose", exact: true }).last().isVisible()) {
+				await page.getByRole("button", { name: "Close compose", exact: true }).last().click();
+			}
+			await navigate(page, "/inbox");
+			await rows.first().waitFor();
+			await showToast();
+			const control = await open();
+			await settle(page);
+			await control.waitFor();
+			await control.scrollIntoViewIfNeeded();
+			const withToast = await control.boundingBox();
+			await toastTitle.waitFor();
+			await page.mouse.move(0, 0);
+			await page.clock.fastForward(20_000);
+			await settle(page);
+			await toastTitle.waitFor({ state: "hidden" });
+			const withoutToast = await control.boundingBox();
+			const shift = withToast && withoutToast ? Math.abs(withToast.y - withoutToast.y) : Infinity;
+			console.log(`${width}px ${name}: moved ${shift}px with a toast`);
+			if (shift > 1) failures.push(`${width}px ${name}: moved ${shift}px with a toast`);
+		} catch (error) {
+			failures.push(`${width}px ${name}: could not compare positions (${String(error).split("\n")[0]})`);
+		}
 	}
 	await context.close();
 }

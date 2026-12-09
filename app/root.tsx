@@ -4,13 +4,11 @@
 
 import {
 	Button,
-	Empty,
 	LinkProvider,
 	Toasty,
 	TooltipProvider,
 } from "@cloudflare/kumo";
 import { WarningIcon } from "@phosphor-icons/react";
-import { ToastRoom } from "~/components/ui/ToastRoom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { forwardRef, useEffect, useState } from "react";
 import {
@@ -26,6 +24,7 @@ import { useBrand } from "~/hooks/useBrand";
 import { ServiceWorkerRegistrar } from "~/components/pwa/ServiceWorkerRegistrar";
 import PasskeySetupOffer from "~/components/PasskeySetupOffer";
 import { ConfirmProvider } from "~/components/ui/Confirm";
+import { EmptyState } from "~/components/ui/EmptyState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import SendOutcomeWatcher from "~/components/SendOutcomeWatcher";
 import { createMailQueryClient } from "~/lib/mail-query-client";
@@ -160,7 +159,6 @@ export default function App() {
 							{/* Above the Outlet so no in-app navigation can unmount a send
 							    watch: it needs only the toast manager, the query client and
 							    the store, all of which live here. */}
-							<ToastRoom />
 							<SendOutcomeWatcher />
 							<PasskeySetupOffer />
 							<Outlet />
@@ -190,11 +188,11 @@ export function ErrorBoundary({ error }: { error: unknown }) {
 
 	return (
 		<div className="flex items-center justify-center min-h-screen p-8">
-			<Empty
-				icon={<WarningIcon size={48} className="text-kumo-inactive" />}
+			<EmptyState
+				icon={<WarningIcon size={20} />}
 				title={title}
 				description={description}
-				contents={
+				action={
 					<Button
 						variant="primary"
 						onClick={() => {

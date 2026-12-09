@@ -6,13 +6,13 @@ const read = (path: string) =>
 	readFileSync(new URL(path, import.meta.url), "utf8");
 
 const hook = read("./useMailNotifications.ts");
-const mailboxRoute = read("../components/global/GlobalShell.tsx");
+const background = read("../components/global/ShellBackground.tsx");
 const folders = read("../queries/folders.ts");
 
 test("new-mail toasts ride the change feed instead of a second inbox poll", () => {
 	assert.doesNotMatch(hook, /refetchInterval/);
 	// Both are mounted on the same route, so the feed's invalidation of the
 	// emails root is what refreshes the inbox this hook watches.
-	assert.match(mailboxRoute, /useMailNotifications\(backgroundMailbox\)/);
-	assert.match(mailboxRoute, /useMailFeed\(/);
+	assert.match(background, /useMailNotifications\(backgroundMailbox\)/);
+	assert.match(background, /useMailFeed\(/);
 });

@@ -204,13 +204,16 @@ export default function EmailRow({
 				<Initials name={primaryName} className={unread ? "bg-kumo-brand/15 text-kumo-brand" : undefined} />
 				<div className="grid min-w-0 flex-1 gap-0.5">
 					<span className="flex w-full min-w-0 items-center gap-1.5">
-						{email.sender_trust === "suspected_phishing" && (
-							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-danger-tint px-1.5 py-px text-2xs font-medium text-kumo-danger"><ShieldWarningIcon size={12} />Suspected phishing</span>
+						{(email.sender_trust === "suspected_phishing" || (email.sender_trust === "reported" && folderId === Folders.SUSPICIOUS)) && (
+							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-danger-tint px-1.5 py-px text-2xs font-medium text-kumo-danger"><ShieldWarningIcon size={12} aria-hidden="true" />{email.sender_trust === "reported" ? "Reported phishing" : "Suspected phishing"}</span>
 						)}
 						{email.sender_trust === "verified_meta" && (
 							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-success/10 px-1.5 py-px text-2xs font-medium text-kumo-success"><ShieldCheckIcon size={12} />Verified</span>
 						)}
-						{email.sender_trust !== "suspected_phishing" && email.ai_label && (
+						{email.sender_trust === "verified_meta_policy" && (
+							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-warning-tint px-1.5 py-px text-2xs font-semibold text-kumo-warning"><ShieldCheckIcon size={12} aria-hidden="true" />Verified policy notice</span>
+						)}
+						{email.sender_trust !== "suspected_phishing" && email.sender_trust !== "reported" && email.ai_label && (
 							<span className={`shrink-0 rounded-sm px-1.5 py-px text-2xs font-semibold ${AI_LABEL[email.ai_label][1]}`}>{AI_LABEL[email.ai_label][0]}</span>
 						)}
 						{sentTo && !correspondent && <span className="shrink-0 text-sm text-kumo-subtle">To</span>}

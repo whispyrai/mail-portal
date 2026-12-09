@@ -20,6 +20,9 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 	sent("bounced", "invalid@example.org");
 	sent("report", "engineers@example.com", "Weekly log report");
 	sent("alert", "engineers@example.com", "Backend alert: repeated failures");
+	sent("self", "REP@example.com");
+	sent("connector", "dev@example.org", "Mail connector — live test");
+	sent("inbound-test", "dev@example.org", "Inbound test Alex 1790108870");
 	sent("support", "support@example.org", "A support question");
 	sent("legacy", "support@vendor.example", "Billing question");
 	const provider = "010b01a1979a54e9-c1438ee3-389c-4857-9b69-092a601a6aac-000000";
@@ -30,6 +33,8 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 	db.prepare("UPDATE emails SET in_reply_to = ? WHERE id = 'legacy-reply'").run(`${provider}@eu-west-2.amazonses.com`);
 	insert.run("duplicate", "duplicate", "sent", "2026-01-01T09:00:00Z", "rep@example.com", "amanda@example.org", "Sales outreach", "Hi Amanda,\nCan we talk?");
 	insert.run("draft", "waiting", "draft", later, "rep@example.com", "amanda@example.org", "Sales outreach", "Draft follow-up");
+	insert.run("vacation", "waiting", "inbox", later, "amanda@example.org", "rep@example.com", "On vacation", "I am away until Monday.");
+	db.prepare("UPDATE emails SET raw_headers = ? WHERE id = 'vacation'").run(JSON.stringify([{ key: "Auto-Submitted", value: "auto-replied" }]));
 	insert.run("unrelated", "other", "inbox", later, "ana@example.org", "rep@example.com", "Other project", "Different conversation.");
 	insert.run("reply", "responded", "archive", later, "prospect@example.org", "rep@example.com", "Re: Sales outreach", "Yes.");
 	insert.run("dsn", "dsn", "inbox", later, "mailer-daemon@example.com", "rep@example.com",

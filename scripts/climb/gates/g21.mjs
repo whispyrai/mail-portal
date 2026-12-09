@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { mapPool, practice } from "../../../workers/lib/ai/gate-practice.mjs";
+import { practice } from "../../../workers/lib/ai/gate-practice.mjs";
 
 const neuronMigration = new URL("../../../migrations/0018_add_ai_usage_neurons.sql", import.meta.url);
 
@@ -171,9 +171,10 @@ export default {
 	title: "AI cost",
 	threshold: "replay across four brands <= $2 per month after 10,000 free neurons/day and included Vectorize dimensions; all replayed features cached",
 	async run(ctx) {
-		return practice(ctx, "g21", async ({ lib, world, runDir }) => {
+		return practice(ctx, "g21", async ({ lib, profiles, withBrand, runDir }) => {
 			const models = [...new Set([lib.SCOUT, lib.DRAFT_MODEL, ...lib.DRAFT_CANDIDATES])];
-			const measured = await mapPool(world, 4, (brand) => calibrate(brand, lib, models));
+			const measured = [];
+			for (const profile of profiles) measured.push(await withBrand(profile, (brand) => calibrate(brand, lib, models)));
 			const replayed = models.map((model) => replay(measured, model, lib));
 			const compare = replayed.map(({ daily, detail, ...summary }) => summary.complete ? summary : { model: summary.model, complete: false });
 			const callLog = join(runDir, "ai-calls.jsonl");

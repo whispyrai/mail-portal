@@ -1,4 +1,4 @@
-import { AUTOMATION_RULE_LIMITS } from "../../shared/automation-rules.ts";
+import { MAX_RULE_TEST_SELECTION } from "../../shared/automation-rule-selection-limit.ts";
 import type { Email } from "~/types";
 
 /** What "Make a rule" carries from a selection to the rule editor: the conversations it tests, and each sender. */
@@ -16,7 +16,7 @@ export function ruleSelection(emails: readonly Email[]): RuleSelection {
 		else senders.set(address, { address, count: 1, subject: email.subject });
 	}
 	return {
-		ids: emails.slice(0, AUTOMATION_RULE_LIMITS.dryRunSelection).map((email) => email.id),
+		ids: emails.slice(0, MAX_RULE_TEST_SELECTION).map((email) => email.id),
 		senders: [...senders.values()].sort((left, right) => right.count - left.count),
 	};
 }

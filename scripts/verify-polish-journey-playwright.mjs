@@ -1855,7 +1855,10 @@ async function verifySweeps(page, baseUrl, name) {
 		await page.locator("[data-row-open]", { hasText: "Coffee next week" }).first().click();
 		await page.getByRole("button", { name: "Move to folder", exact: true }).click();
 		const menu = page.getByRole("group", { name: "Move To", exact: true });
-		await menu.getByRole("button", { name: "Archive", exact: true }).waitFor();
+		await menu.getByRole("button", { name: "Spam", exact: true }).waitFor();
+		if (await menu.getByRole("button", { name: /^(Archive|Trash)$/ }).count()) {
+			throw new Error("Move must not repeat the reader's Archive and Trash actions");
+		}
 		const geometry = await overflowGeometry(page);
 		const path = shot(name, item, "move");
 		await page.screenshot({ path });

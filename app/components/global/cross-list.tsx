@@ -16,7 +16,9 @@ import { listKey } from "./list-conversation";
 const LaterDialog = lazy(() => import("~/components/LaterDialog"));
 const SelectSimilarSheet = lazy(() => import("~/components/SelectSimilarSheet"));
 
-const kept = new Map<string, ReadonlySet<string>>();
+const SELECTION_STORAGE = "mail-portal:selections";
+type StoredSelection = { token: string; list: string; ids: string[] };
+const kept = new Map<string, { list: string; ids: ReadonlySet<string> }>();
 const listeners = new Set<() => void>();
 const NONE: ReadonlySet<string> = new Set();
 const subscribe = (listener: () => void) => {
@@ -24,19 +26,59 @@ const subscribe = (listener: () => void) => {
 	return () => void listeners.delete(listener);
 };
 
-/**
- * The rows picked in a list, kept by list outside the URL (hundreds of ids never go into an address): going to a rule
- * preview and back, or an Undo, finds them still picked.
- */
-export function keepSelection(list: string, ids: ReadonlySet<string>) {
-	if (ids.size) kept.set(list, ids);
-	else kept.delete(list);
+function storedSelections(): StoredSelection[] {
+	try { return JSON.parse(localStorage.getItem(SELECTION_STORAGE) ?? "[]"); }
+	catch { return []; }
+}
+
+function selectedByToken(list: string, token: string | null) {
+	if (!token) return NONE;
+	if (!kept.has(token)) {
+		const saved = storedSelections().find((entry) => entry.token === token);
+		if (saved) kept.set(token, { list: saved.list, ids: new Set(saved.ids) });
+	}
+	const selected = kept.get(token);
+	return selected?.list === list ? selected.ids : NONE;
+}
+
+function recordSelection(list: string, token: string, ids: ReadonlySet<string>) {
+	kept.set(token, { list, ids });
+	try {
+		const recent = [...storedSelections().filter((entry) => entry.token !== token), { token, list, ids: [...ids] }];
+		localStorage.setItem(SELECTION_STORAGE, JSON.stringify(recent.slice(-24)));
+	} catch { /* The open tab still keeps its selection if storage is unavailable. */ }
 	for (const listener of listeners) listener();
 }
 
+/** The address holds one selection token. The matching rows stay on this browser, even across a reload or Undo. */
 export function useListSelection(list: string) {
-	const selection = useSyncExternalStore(subscribe, () => kept.get(list) ?? NONE, () => NONE);
-	return [selection, (ids: ReadonlySet<string>) => keepSelection(list, ids)] as const;
+	const { key, pathname, search, state } = useLocation();
+	const { conversationId } = useParams();
+	const navigate = useNavigate();
+	const [pending, setPending] = useState<{ page: string; token: string }>();
+	const params = new URLSearchParams(search);
+	const token = params.get("sel") ?? (pending?.page === key ? pending.token : null);
+	useEffect(() => {
+		if (pending && key !== pending.page) setPending(undefined);
+	}, [key, pending]);
+	const selection = useSyncExternalStore(subscribe, () => selectedByToken(list, token), () => NONE);
+	const current = token && selection !== NONE ? token : null;
+	const set = (ids: ReadonlySet<string>) => {
+		if (current) recordSelection(list, current, ids);
+		else if (ids.size) {
+			const next = crypto.randomUUID();
+			recordSelection(list, next, ids);
+			setPending({ page: key, token: next });
+			params.set("sel", next);
+			navigate({ pathname, search: params.toString() }, {
+				replace: Boolean(conversationId), preventScrollReset: true,
+				state: conversationId ? { ...state, listEntry: false } : state,
+			});
+		}
+	};
+	return [selection, set, (ids: ReadonlySet<string>) => {
+		if (current) recordSelection(list, current, ids);
+	}] as const;
 }
 
 export type Hit = { mailboxId: string; email: Email };
@@ -55,7 +97,7 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh }: { bulk: Rea
 	const navigate = useNavigate();
 	const opened = useParams();
 	const list = listKey(pathname, search);
-	const [selection, setSelection] = useListSelection(list);
+	const [selection, setSelection, restoreSelection] = useListSelection(list);
 	const [cursor, setCursor] = useState<string | null>(null);
 	const anchor = useRef<string | null>(null);
 	const [laterFor, setLaterFor] = useState<Hit | null>(null);
@@ -98,7 +140,7 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh }: { bulk: Rea
 			targets: movable.map((hit) => ({ ...triageTarget(hit.email, folderOf(hit)), mailboxId: hit.mailboxId })),
 			kind,
 			done: `${kind === "archive" ? "Archived" : "Moved to Trash"}${movable.length > 1 ? `: ${movable.length} conversations` : ""}`,
-			onUndo: () => keepSelection(list, before),
+			onUndo: () => restoreSelection(before),
 		});
 		setSelection(new Set([...selection].filter((key) => !gone.has(key))));
 	};

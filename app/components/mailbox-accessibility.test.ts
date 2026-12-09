@@ -31,7 +31,7 @@ test("split view and shortcut guide expose named bounded regions", () => {
 	assert.match(split, /aria-label="Message list"/);
 	assert.match(split, /aria-label="Conversation"/);
 	assert.match(split, /min-h-0/);
-	assert.match(keyboard, /max-h-\[calc\(100dvh-1rem\)\]/);
+	assert.match(keyboard, /max-h-\[calc\(100%-1rem\)\]/);
 	assert.match(keyboard, /overflow-y-auto/);
 	assert.match(keyboard, /<Dialog\.Close[\s\S]*aria-label="Close keyboard shortcuts"/);
 });

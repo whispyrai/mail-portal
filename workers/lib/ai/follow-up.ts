@@ -56,6 +56,7 @@ export const followUpPageSql = `
 	JOIN conversations c ON c.id = f.conversation_id
 	WHERE f.folder_id = 'sent' AND f.latest_at <= ?1
 		AND outbound.category = 'people' AND instr(COALESCE(outbound.recipient, ''), '@') > 0
+		AND trim(outbound.recipient) <> trim(outbound.sender) COLLATE NOCASE
 		AND lower(outbound.recipient) NOT GLOB '*no-reply@*'
 		AND lower(outbound.recipient) NOT GLOB '*noreply@*'
 		AND lower(outbound.recipient) NOT GLOB '*mailer-daemon@*'
@@ -78,6 +79,9 @@ export const followUpPageSql = `
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*server error*'
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*deployment report*'
 		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*error report*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*deploy self-test*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB '*connector*live test*'
+		AND lower(COALESCE(outbound.subject, '')) NOT GLOB 'inbound test *'
 		AND NOT EXISTS (
 			SELECT 1 FROM emails duplicate
 			WHERE duplicate.folder_id = 'sent'
@@ -110,7 +114,16 @@ export const followUpPageSql = `
 				AND newer.folder_id NOT IN ('sent', 'draft', 'outbox', 'spam', 'suspicious', '_cancelled_outbound')
 				AND lower(COALESCE(newer.sender, '')) <> lower(outbound.sender)
 				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'automatic reply*'
+				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'auto-reply*'
 				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'out of office*'
+				AND lower(COALESCE(newer.subject, '')) NOT GLOB 'out of the office*'
+				AND lower(COALESCE(newer.sender, '')) NOT GLOB 'mailer-daemon@*'
+				AND NOT EXISTS (
+					SELECT 1 FROM json_each(CASE WHEN json_valid(newer.raw_headers) THEN newer.raw_headers ELSE '[]' END) AS header
+					WHERE CASE WHEN header.type = 'object' THEN
+						lower(json_extract(header.value, '$.key')) = 'auto-submitted'
+						AND lower(trim(json_extract(header.value, '$.value'))) GLOB 'auto-*' END
+				)
 		)
 		AND NOT EXISTS (
 			SELECT 1 FROM outbound_deliveries d

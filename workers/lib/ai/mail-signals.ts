@@ -31,6 +31,7 @@ const FREE_MAIL = /^(?:gmail|googlemail|outlook|hotmail|live|yahoo|icloud|proton
 const THROWAWAY_DOMAIN = /\.(?:site|sbs|win|xyz|top|click|online|icu|cfd|lat|shop|buzz)$|\.edu\.[a-z]{2}$/;
 const LEGAL_NOTICE = /(?:الملكية الفكرية|حقوق (?:الملكي|النشر|الطبع)|إشعار قانوني|\bviolat(?:ion|es|ed)\b.{0,40}\bpolic|\bcopyright\b|intellectual property|\bdmca\b|trademark infringement)/iu;
 const ACCOUNT_ALERT = /(?:التحقق من أمان الحساب|رفع القيود عن صفحة الإعلانات|توثيق.{0,40}صفحتك|account (?:security|suspension|restriction)|page (?:will be )?(?:deleted|unpublished|restricted))/iu;
+const POLICY_NOTICE = /^(?:(?:re|fwd?):\s*)*(?:(?:your |the )?(?:(?:meta|facebook|whatsapp)(?: business)? |(?:ad|business) )?(?:account|page|business portfolio|ad account)\b.{0,65}\b(?:has been (?:disabled|restricted|suspended)|is (?:disabled|restricted|suspended|violating (?:our |a )?policy)|(?:will be|was) (?:disabled|restricted|suspended)|violated (?:our |a )?policy)|(?:policy violation|violation notice)\b.{0,65}\b(?:your|account|page)\b)|(?:تم (?:تعطيل|تقييد|إيقاف) (?:حسابك|صفحتك|حساب (?:واتساب|الإعلانات))|(?:حسابك|صفحتك).{0,55}(?:ينتهك|تنتهك|مخالفة) (?:سياس|معايير))/iu;
 
 // A legal or account notice from free mail, or signed as a firm the sending domain does not belong to.
 function impersonatesNotice(mail: SignalMail, domain: string) {
@@ -115,7 +116,9 @@ export function listSenderTrust(
 	rawHeaders?: string | null,
 ) {
 	if (row.folder_id === Folders.SPAM) return "reported";
-	if (row.folder_id === Folders.SUSPICIOUS) return "suspected_phishing";
 	if (row.folder_id === Folders.SENT || row.folder_id === Folders.DRAFT || row.folder_id === Folders.OUTBOX) return null;
-	return senderTrust({ sender: row.sender ?? "", senderName: row.sender_name ?? undefined, subject: row.subject ?? "", rawHeaders });
+	const subject = row.subject ?? "";
+	const trust = senderTrust({ sender: row.sender ?? "", senderName: row.sender_name ?? undefined, subject, rawHeaders });
+	if (row.folder_id === Folders.SUSPICIOUS) return trust === "suspected_phishing" ? trust : "reported";
+	return trust === "verified_meta" && POLICY_NOTICE.test(subject) ? "verified_meta_policy" : trust;
 }

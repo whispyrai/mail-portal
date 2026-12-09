@@ -1,19 +1,22 @@
 import { Button } from "@cloudflare/kumo";
 import { ShieldCheckIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Folders } from "shared/folders";
 import { useConfirm } from "~/components/ui/Confirm";
 import { useNotice } from "~/components/ui/notice";
-import { aiApi } from "~/queries/ai";
 import api from "~/services/api";
+import { apiRequest, mailboxPath } from "../../../shared/api-request";
+import type { SenderTrust } from "../../../shared/conversation";
 
 const trustKey = (mailboxId: string, messageId: string) => ["ai", mailboxId, "trust", messageId] as const;
+const mailboxAiPath = (mailboxId: string) => `${mailboxPath(mailboxId)}/ai`;
 
 /** The sender trust of one received message; `unsafe` when it is suspected or reported phishing, `checked` once known. */
 export function useMessageTrust(mailboxId: string, messageId: string, enabled = true) {
 	const asks = enabled && mailboxId !== "" && messageId !== "";
 	const { data, isFetched } = useQuery({
 		queryKey: trustKey(mailboxId, messageId),
-		queryFn: () => aiApi.trust(mailboxId, messageId),
+		queryFn: () => apiRequest<{ trust: SenderTrust }>("GET", `${mailboxAiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/trust`),
 		staleTime: Infinity,
 		retry: false,
 		enabled: asks,
@@ -37,7 +40,7 @@ export function useReportPhishing(mailboxId: string, messageId: string, onReport
 		cache.invalidateQueries({ queryKey: ["all-inboxes"] }),
 	]);
 	const report = useMutation({
-		mutationFn: () => aiApi.reportPhishing(mailboxId, messageId),
+		mutationFn: () => apiRequest<{ previousFolderId: string | null }>("POST", `${mailboxAiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/report-phishing`),
 		onSuccess: ({ previousFolderId }) => {
 			const prior = cache.getQueryData(queryKey);
 			cache.setQueryData(queryKey, { trust: "reported" });
@@ -64,15 +67,19 @@ export function useReportPhishing(mailboxId: string, messageId: string, onReport
 	});
 }
 
-export default function MessageTrust({ mailboxId, messageId, onReported }: {
+export default function MessageTrust({ mailboxId, messageId, folderId, onReported }: {
 	mailboxId: string;
 	messageId: string;
+	folderId?: string | null;
 	onReported?(): void;
 }) {
 	const { trust } = useMessageTrust(mailboxId, messageId);
 	const report = useReportPhishing(mailboxId, messageId, onReported);
 	if (trust === "reported") return <p className="flex items-center gap-1.5 text-xs text-kumo-subtle">
-		<WarningCircleIcon size={16} aria-hidden="true" /> In Spam
+		<WarningCircleIcon size={16} aria-hidden="true" /> {folderId === Folders.SPAM ? "In Spam" : "Reported as phishing"}
+	</p>;
+	if (trust === "verified_meta_policy") return <p className="flex items-center gap-1.5 text-xs font-medium text-kumo-warning">
+		<ShieldCheckIcon size={16} aria-hidden="true" /> Verified Meta policy notice
 	</p>;
 	if (trust === "verified_meta") return <p className="flex items-center gap-1.5 text-xs text-kumo-success">
 		<ShieldCheckIcon size={16} aria-hidden="true" /> Verified Meta sender

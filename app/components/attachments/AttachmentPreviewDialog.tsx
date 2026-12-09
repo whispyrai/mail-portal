@@ -43,7 +43,7 @@ export default function AttachmentPreviewDialog({
 		<Dialog.Root open={attachment !== null} onOpenChange={(open) => !open && onClose()}>
 			<Dialog
 				className={previewable
-					? "flex h-dvh w-screen max-w-none min-w-0 flex-col rounded-none p-0 sm:h-[calc(100dvh-3rem)] sm:w-[min(72rem,calc(100vw-3rem))] sm:max-w-none sm:rounded-xl"
+					? "flex h-full w-screen max-w-none min-w-0 flex-col rounded-none p-0 sm:h-[calc(100%-3rem)] sm:w-[min(72rem,calc(100vw-3rem))] sm:max-w-none sm:rounded-xl"
 					: "w-[calc(100vw-2rem)] min-w-0 p-6 pt-10 sm:w-96"}
 			>
 				{shown && previewable && (

@@ -9,6 +9,7 @@ export function isMailCategory(value: unknown): value is MailCategory {
 /** What the AI says a conversation needs. The AI slice writes it; null until it has. */
 export const AI_LABELS = ["needs_reply", "waiting", "fyi"] as const;
 export type AiLabel = (typeof AI_LABELS)[number];
+export type SenderTrust = "verified_meta" | "verified_meta_policy" | "suspected_phishing" | "reported" | null;
 
 export interface ListLabel {
 	id: string;
@@ -43,7 +44,7 @@ export interface ConversationListRow {
 	needs_reply?: boolean;
 	has_draft?: boolean;
 	category?: MailCategory;
-	sender_trust?: "verified_meta" | "suspected_phishing" | null;
+	sender_trust?: SenderTrust;
 	follow_up_name?: string | null;
 	follow_up_company?: string | null;
 	ai_label?: AiLabel | null;

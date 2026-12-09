@@ -1,15 +1,15 @@
 import { installMailApp } from "~/components/settings/push-notifications/install-prompt";
-import { Button, Dialog, DropdownMenu, Input } from "@cloudflare/kumo";
+import { Button, DropdownMenu } from "@cloudflare/kumo";
 import {
 	ArchiveIcon, TrayArrowUpIcon, ShieldWarningIcon, BellRingingIcon, CaretDownIcon, CaretRightIcon, ClockIcon, FileTextIcon, FolderSimpleIcon, GearSixIcon, UsersIcon,
 	PaperPlaneTiltIcon, PencilSimpleIcon, PlusIcon, TagIcon, TrayIcon, TrashIcon, WarningCircleIcon, XIcon,
 } from "@phosphor-icons/react";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { Folders, getFolderDisplayName } from "shared/folders";
 import { useCurrentActor } from "~/queries/shell";
-import { useCreateFolder, useFolders } from "~/queries/folders";
+import { useFolders } from "~/queries/folders";
 import { useLabels } from "~/queries/labels";
 import { useMailbox, useMailboxes } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
@@ -17,9 +17,9 @@ import { mailboxPath } from "~/lib/mail-path";
 import BrandLogo from "./BrandLogo";
 import { Initials } from "./ui/PersonChip";
 import { useIsPhone } from "./ui/Sheet";
-import { ApiError } from "~/services/api-request";
 import type { Mailbox } from "~/types";
 
+const CreateFolderDialog = lazy(() => import("./CreateFolderDialog"));
 const ManageLabelsDialog = lazy(() => import("./labels/ManageLabelsDialog"));
 
 const folders = [
@@ -51,22 +51,10 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 	const labels = useLabels(expanded ? mailbox.id : undefined);
 	const [manageLabels, setManageLabels] = useState(false);
 	const [newFolder, setNewFolder] = useState(false);
-	const createFolder = useCreateFolder();
-	const [name, setName] = useState("");
-	const [operationId, setOperationId] = useState("");
 	const known = new Map(boxes.data?.map((row) => [row.id, row]));
 	const unread = known.get(Folders.INBOX)?.unreadCount;
 	const custom = (boxes.data ?? []).filter(({ id }) => !Object.values(Folders).some((folderId) => folderId === id));
 	const inFolder = folder ?? Folders.INBOX;
-	const folderError = createFolder.error;
-	const folderErrorMessage = folderError instanceof ApiError && folderError.status < 500
-		? folderError.message
-		: "Couldn’t confirm the folder was created. Choose Create folder again to recover it.";
-	function addFolder(event: FormEvent) {
-		event.preventDefault();
-		if (!name.trim()) return;
-		createFolder.mutate({ mailboxId: mailbox.id, name: name.trim(), operationId }, { onSuccess: () => setNewFolder(false) });
-	}
 
 	return <section className="grid gap-0.5">
 		{!single && <Button variant="ghost" className="w-full min-w-0 justify-start" aria-expanded={expanded} onClick={toggle}>
@@ -80,24 +68,12 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 			{labels.data?.map((row) => <NavRow key={row.id} to={`${mailboxPath(mailbox.id, inFolder)}?${new URLSearchParams({ label_id: row.id })}`} icon={<TagIcon size={15} />} name={row.name} active={labelId === row.id} />)}
 			{boxes.isError && <Button variant="ghost" size="sm" onClick={() => void boxes.refetch()}>Retry folders</Button>}
 			<div className="flex flex-wrap gap-1">
-				<Button variant="ghost" size="sm" icon={<PlusIcon size={13} />} onClick={() => { createFolder.reset(); setName(""); setOperationId(crypto.randomUUID()); setNewFolder(true); }}>Folder</Button>
+				<Button variant="ghost" size="sm" icon={<PlusIcon size={13} />} onClick={() => setNewFolder(true)}>Folder</Button>
 				<Button variant="ghost" size="sm" icon={<TagIcon size={13} />} onClick={() => setManageLabels(true)}>Labels</Button>
 			</div>
 		</div>}
 		{manageLabels && <Suspense><ManageLabelsDialog mailboxId={mailbox.id} open={manageLabels} onOpenChange={setManageLabels} /></Suspense>}
-		<Dialog.Root open={newFolder} onOpenChange={(open) => { if (!createFolder.isPending) setNewFolder(open); }}>
-			<Dialog className="p-5 sm:p-6">
-				<Dialog.Title>New Folder</Dialog.Title>
-				<form onSubmit={addFolder} className="mt-4 grid gap-3">
-					<Input label="Folder name" dir="auto" value={name} disabled={createFolder.isPending} onChange={(event) => { setName(event.target.value); setOperationId(crypto.randomUUID()); createFolder.reset(); }} required />
-					{folderError && <p role="alert" className="text-sm text-kumo-danger">{folderErrorMessage}</p>}
-					<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-						<Button type="button" variant="secondary" className="w-full justify-center sm:w-auto" disabled={createFolder.isPending} onClick={() => setNewFolder(false)}>Cancel</Button>
-						<Button type="submit" variant="primary" className="w-full justify-center sm:w-auto" loading={createFolder.isPending} disabled={createFolder.isPending}>Create folder</Button>
-					</div>
-				</form>
-			</Dialog>
-		</Dialog.Root>
+		{newFolder && <Suspense><CreateFolderDialog mailboxId={mailbox.id} close={() => setNewFolder(false)} /></Suspense>}
 	</section>;
 }
 
@@ -110,7 +86,7 @@ function AccountMenu({ email, name }: { email: string; name?: string }) {
 		if (!installMailApp()) navigate("/settings/notifications");
 	};
 	const signOut = () => document.querySelector<HTMLFormElement>("#mail-sign-out")?.requestSubmit();
-	const identity = <><Initials name={name || email} /><span className="min-w-0 flex-1 text-start">{name && <span dir="auto" className="block truncate font-medium">{name}</span>}<span dir="ltr" className="block truncate text-xs text-kumo-subtle">{email}</span></span><CaretDownIcon size={14} className="shrink-0" aria-hidden="true" /><span className="sr-only">Account menu</span></>;
+	const identity = <><span className="sr-only">Account menu for </span><Initials name={name || email} /><span className="min-w-0 flex-1 text-start">{name && <span dir="auto" className="block truncate font-medium">{name}</span>}<span dir="ltr" className="block truncate text-xs text-kumo-subtle">{email}</span></span><CaretDownIcon size={14} className="shrink-0" aria-hidden="true" /></>;
 	return <div className="shrink-0 border-t border-kumo-line p-2 pb-safe">
 		<form id="mail-sign-out" action="/logout" method="post" hidden />
 		{phone ? <>
@@ -118,9 +94,9 @@ function AccountMenu({ email, name }: { email: string; name?: string }) {
 				<Button variant="ghost" className="w-full justify-start" onClick={install}>Install app</Button>
 				<Button variant="ghost" className="w-full justify-start" onClick={signOut}>Sign out</Button>
 			</div>}
-			<Button variant="ghost" aria-label={`Account menu for ${email}`} aria-expanded={open} className="w-full justify-start" onClick={() => setOpen(!open)}>{identity}</Button>
+			<Button variant="ghost" aria-expanded={open} className="w-full justify-start" onClick={() => setOpen(!open)}>{identity}</Button>
 		</> : <DropdownMenu open={open} onOpenChange={setOpen}>
-			<DropdownMenu.Trigger render={<Button variant="ghost" aria-label={`Account menu for ${email}`} className="w-full justify-start">{identity}</Button>} />
+			<DropdownMenu.Trigger render={<Button variant="ghost" className="w-full justify-start">{identity}</Button>} />
 			<DropdownMenu.Content side="top" align="start">
 				<DropdownMenu.Item onClick={install}>Install app</DropdownMenu.Item>
 				<DropdownMenu.Item onClick={signOut}>Sign out</DropdownMenu.Item>

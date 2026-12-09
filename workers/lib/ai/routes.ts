@@ -234,8 +234,7 @@ mailboxRoutes.get("/messages/:id/trust", async (c) => {
 		if (!m) throw new AiRequestError(404, "Message was not found");
 		if (m.folder_id === Folders.SENT || m.folder_id === Folders.DRAFT) return null;
 		// A person's report lives in Suspicious with what the app caught itself (older reports in Spam still read as reported).
-		const detected = listSenderTrust(m, m.raw_headers);
-		return detected === "suspected_phishing" ? detected : m.folder_id === Folders.SUSPICIOUS || m.folder_id === Folders.SPAM ? "reported" : detected;
+		return listSenderTrust(m, m.raw_headers);
 	});
 	return c.json({ trust });
 });

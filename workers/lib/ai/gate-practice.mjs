@@ -60,11 +60,6 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 			return (await res.json()).result[0];
 		},
 	};
-	const world = [];
-	const releaseState = () => {
-		for (const brand of world.splice(0)) brand.close();
-		for (const brand of brands) rmSync(join(runDir, brand), { recursive: true, force: true });
-	};
 	try {
 		const outfile = join(runDir, "slice.mjs");
 		await build({
@@ -91,16 +86,28 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 		const lib = await import(pathToFileURL(outfile).href);
 		const snapshots = ctx.snapshot ?? join(mail, "snapshots/real-v0");
 		const realVoices = JSON.parse(readFileSync(process.env.CLIMB_REAL_VOICES ?? join(mail, "scratch/a1/real-voice/voices.json"), "utf8"));
-		for (const brand of brands) world.push(loadBrand(brand, snapshots, runDir, ai, lib, realVoices[brand]));
-		return await fn({ lib, world, runDir, releaseState });
+		const profiles = brands.map((brand) => ({
+			brand,
+			manifest: JSON.parse(readFileSync(join(snapshots, `${brand}.manifest.json`), "utf8")),
+			history: (email) => realVoices[brand].history[email] ?? { sentCount: 0, usable: 0, threads: 0, proseFamilies: 0, samples: [] },
+		}));
+		const withBrand = async (profile, measure) => {
+			let restored;
+			try {
+				restored = loadBrand(profile, snapshots, runDir, ai, lib);
+				return await measure(restored);
+			} finally {
+				restored?.close();
+				rmSync(join(runDir, profile.brand), { recursive: true, force: true });
+			}
+		};
+		return await fn({ lib, profiles, withBrand, runDir });
 	} finally {
-		try { await close(); }
-		finally { releaseState(); }
+		await close();
 	}
 }
 
-function loadBrand(brand, snapshots, runDir, ai, lib, realVoices) {
-	const manifest = JSON.parse(readFileSync(join(snapshots, `${brand}.manifest.json`), "utf8"));
+function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 	const root = join(runDir, brand);
 	mkdirSync(root);
 	const restored = spawnSync("tar", ["--zstd", "-xf", join(snapshots, `${brand}.tar.zst`), "-C", root], { encoding: "utf8" });
@@ -251,9 +258,7 @@ function loadBrand(brand, snapshots, runDir, ai, lib, realVoices) {
 			}
 			return null;
 		},
-		history(email) {
-			return realVoices.history[email] ?? { sentCount: 0, usable: 0, threads: 0, proseFamilies: 0, samples: [] };
-		},
+		history,
 		cases(email) {
 			const box = boxes.get(email);
 			if (!box) return [];
