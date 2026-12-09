@@ -102,7 +102,8 @@ function emailAddress(value: string) {
 		value.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? "").toLowerCase();
 }
 
-const NO_REPLY = /^(?:no[._-]?reply|do[._-]?not[._-]?reply|mailer-daemon|postmaster)(?:[+._-][^@]*)?@/i;
+const NO_REPLY = /^(?:no[._-]?reply|do[._-]?not[._-]?reply|notifications?|notify|mailer-daemon|postmaster)(?:[+._-][^@]*)?@/i;
+const BULK_FOOTER = /^\s*(?:unsubscribe\b|manage (?:your )?(?:email |subscription )?preferences\b)/im;
 const NO_REPLY_SUBJECT = /^(?:(?:please |let['’]s )?(?:verify|confirm) (?:your )?.{0,55}\b(?:email|account|login|sign[ -]?in)\b|reset (?:your )?password\b|your secure link\b|(?:web analytics|weekly error) (?:weekly )?digest\b|your\b.{0,80}\b(?:receipt|(?:sign[ -]?in|verification|one[ -]time) code)\b|welcome to\b.{0,45}\byour code:|\[facebook\]|facebook notification:)/i;
 const CODE_MAIL = /\b(?:verification|login|sign[ -]?in|security|one[ -]time) code\s*(?:is\s+|:\s*)\d{4,8}\b/i;
 const CODE_INSTRUCTIONS = /\b(?:this code expires|use this code to|if you (?:did not|didn't) request)\b/i;
@@ -112,8 +113,11 @@ const SURVEY = /(?:rate (?:our|your) (?:conversation|support|experience)|how (?:
 
 export function isReplyableDraftMail(mail: MailEvidence) {
 	const from = emailAddress(mail.sender);
-	const replyTo = readMessageHeaders(mail.rawHeaders).find(({ key }) => key.toLowerCase() === "reply-to")?.value;
-	if (!from || NO_REPLY.test(emailAddress(replyTo ?? from)) || isMachineMail({ ...mail, sender: from }) ||
+	const headers = new Map(readMessageHeaders(mail.rawHeaders).map(({ key, value }) => [key.toLowerCase(), value]));
+	const replyTo = emailAddress(headers.get("reply-to") ?? "");
+	const bulkTransport = headers.has("x-mandrill-user") && headers.has("x-report-abuse");
+	if (!from || NO_REPLY.test(replyTo) || isMachineMail({ ...mail, sender: from }) ||
+		(bulkTransport && (!replyTo || BULK_FOOTER.test(mail.body))) ||
 		NO_REPLY_SUBJECT.test(mail.subject) || SURVEY.test(`${mail.subject}\n${mail.body}`) ||
 		(CODE_MAIL.test(mail.body) && CODE_INSTRUCTIONS.test(mail.body))) return false;
 	if (/@(?:gmail\.com|outlook\.com|hotmail\.com|yahoo\.com)$/i.test(from) && FREE_MAIL_ALERT.test(mail.subject)) return false;

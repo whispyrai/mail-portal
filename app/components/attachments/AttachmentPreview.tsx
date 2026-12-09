@@ -117,7 +117,7 @@ export function AttachmentView({
 		<iframe
 			key={`${attachment.id}:${attempt}`}
 			src={url}
-			title={attachment.filename}
+			aria-label={attachment.filename}
 			onLoad={(event) => {
 				// A missing file answers with an error page instead of the PDF.
 				const type = event.currentTarget.contentDocument?.contentType;

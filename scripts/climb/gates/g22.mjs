@@ -68,6 +68,69 @@ const caseSchema = z.object({
 });
 const writeEvidence = (runDir, file, value) => writeFileSync(join(runDir, file), JSON.stringify(value, null, 2), { mode: 0o600 });
 
+const JUDGE_PASSES = 3;
+
+async function judgeBatch(input) {
+	const results = new Map();
+	for (let i = 0; i < input.length; i += 3) {
+		const packet = input.slice(i, i + 3);
+		const expected = new Set(packet.map(({ id }) => id));
+		for (const result of z.array(caseSchema).parse(await askJudge(packet))) {
+			if (!expected.delete(result.id)) throw new Error("Unexpected or duplicate blind judge result");
+			results.set(result.id, result);
+		}
+		if (expected.size) throw new Error("Incomplete blind judge result");
+	}
+	return results;
+}
+
+function majority(votes) {
+	const counts = Map.groupBy(votes, (vote) => vote);
+	return [...counts.entries()].find(([, group]) => group.length > votes.length / 2)?.[0];
+}
+
+function consensus(input, passes) {
+	return new Map(input.map(({ id }) => {
+		const votes = passes.map((pass) => pass.get(id));
+		return [id, {
+			id, writer: majority(votes.map((vote) => vote.writer)) ?? null,
+			grounded: majority(votes.map((vote) => vote.grounded)),
+			settingsMatch: majority(votes.map((vote) => vote.settingsMatch)),
+			companyVoice: majority(votes.map((vote) => vote.companyVoice)),
+			footerOk: majority(votes.map((vote) => vote.footerOk)),
+			reasons: [...new Set(votes.flatMap((vote) => vote.reasons))]
+				.filter((reason) => votes.filter((vote) => vote.reasons.includes(reason)).length > votes.length / 2),
+		}];
+	}));
+}
+
+function score(batch, entries, results) {
+	const count = (predicate) => entries.filter((entry) => {
+		const result = results.get(entry.id);
+		return result && predicate(result, entry);
+	}).length;
+	const matches = count((r, e) => batch.part === "writer" ? r.writer === e.expected : batch.part === "settings" ? r.settingsMatch : r.companyVoice);
+	const grounded = count((r) => r.grounded);
+	const companyVoice = count((r) => r.companyVoice);
+	const signatures = count((r, e) => r.footerOk && e.signatureOk);
+	const n = entries.length;
+	const enough = Math.ceil(0.8 * n);
+	return {
+		matches, signatures, grounded, companyVoice,
+		pass: results.size === n && matches >= enough && companyVoice >= enough && signatures === n && grounded === n,
+	};
+}
+
+function spread(rows, models) {
+	return models.map((model) => {
+		const scored = rows.filter((row) => row.model === model && row.judgeScores);
+		const totals = (field) => scored[0]?.[field].map((_, i) => scored.filter((row) => row[field][i].pass).length) ?? [];
+		const singlePass = totals("judgeScores");
+		const majorityPass = totals("majorityScores");
+		return { model, scored: scored.length, singlePass, majorityPass };
+	});
+}
+
 export default {
 	title: "AI is personal",
 	threshold: "per active mailbox with >= 5 real received threads (up to 10): >= 80% blind matches for eligible writers, settings matches for other people, company voice for shared; >= 80% company voice; every draft grounded (no invented price/date/promise) and signed exactly as configured",
@@ -174,6 +237,7 @@ ${footer}`;
 			});
 			ctx.log("G22 drafting complete; scoring blind");
 			writeEvidence(runDir, "cases.json", batches.map(({ model, sender, entries }) => ({ model, sender, entries })));
+			const repeats = process.env.CLIMB_G22_REPEAT_JUDGE === "1" ? 2 : 1;
 			const rows = await mapPool(batches, 9, async ({ entries, ...batch }) => {
 				const judgeInput = entries.filter((e) => !e.generationError).map(({ expected, signatureOk, ...blind }) => blind);
 				const generationFailures = Object.fromEntries([...Map.groupBy(entries.filter((e) => e.generationError), (e) => e.generationError)]
@@ -181,27 +245,19 @@ ${footer}`;
 				const row = { ...batch, generated: judgeInput.length, signatureMatches: entries.filter((e) => e.signatureOk).length, generationFailures };
 				if (batch.unavailable) return { ...row, pass: null };
 				try {
-					const results = [];
-					for (let i = 0; i < judgeInput.length; i += 3) {
-						const packet = judgeInput.slice(i, i + 3);
-						const scored = z.array(caseSchema).parse(await askJudge(packet));
-						results.push(...scored);
+					const passes = [];
+					const majorities = [];
+					for (let i = 0; i < repeats; i++) {
+						const votes = [];
+						for (let j = 0; j < JUDGE_PASSES; j++) votes.push(await judgeBatch(judgeInput));
+						passes.push(...votes);
+						majorities.push(consensus(judgeInput, votes));
 					}
-					const resultsById = new Map(results.map((e) => [e.id, e]));
-					if (results.length !== judgeInput.length || resultsById.size !== results.length
-						|| judgeInput.some((c) => !resultsById.has(c.id))) throw new Error("Incomplete blind judge result");
-					const matches = entries.filter((e) => {
-						const r = resultsById.get(e.id);
-						return r && (batch.part === "writer" ? r.writer === e.expected : batch.part === "settings" ? r.settingsMatch : r.companyVoice);
-					}).length;
-					const grounded = results.filter((r) => r.grounded).length;
-					const companyVoice = results.filter((r) => r.companyVoice).length;
-					const signatures = entries.filter((e) => e.signatureOk && resultsById.get(e.id)?.footerOk).length;
-					const n = entries.length;
-					const enough = Math.ceil(0.8 * n);
-					const pass = !Object.keys(generationFailures).length && judgeInput.length === n && matches >= enough
-						&& companyVoice >= enough && signatures === n && grounded === n;
-					return { ...row, matches, signatures, grounded, companyVoice, results, pass,
+					const judgeScores = passes.map((pass) => score(batch, entries, pass));
+					const majorityScores = majorities.map((pass) => score(batch, entries, pass));
+					const results = [...majorities[0].values()];
+					return { ...row, ...majorityScores[0], judgeScores, majorityScores, results,
+						votes: passes.map((pass) => [...pass.values()]),
 						reasons: [...new Set(results.flatMap((r) => r.reasons))] };
 				} catch (error) {
 					return { ...row, judgeError: error instanceof z.ZodError ? "Invalid blind judge response fields" : error.message };
@@ -216,7 +272,8 @@ ${footer}`;
 			return {
 				status: selectedModel ? "pass" : rows.some((r) => r.judgeError) || !rows.some((r) => r.generated)
 					|| (coverageBlocked.length && counted.every((r) => r.pass)) ? "not-measured" : "fail",
-				value: { selectedModel, inactive, coverageBlocked: [...new Set(coverageBlocked.map((r) => r.sender))], rows: rows.map(({ results, ...row }) => row) },
+				value: { selectedModel, inactive, coverageBlocked: [...new Set(coverageBlocked.map((r) => r.sender))],
+					judgeSpread: spread(rows, models), rows: rows.map(({ results, votes, ...row }) => row) },
 				detail: runDir,
 			};
 		});

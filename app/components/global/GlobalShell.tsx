@@ -14,7 +14,7 @@ import { useUIStore } from "~/hooks/useUIStore";
 import { useAccount, useCurrentActor } from "~/queries/shell";
 import { useMailFeed } from "~/queries/mail-feed";
 import { exitRevokedMailbox, resolveMailboxChangeFeedStorage } from "~/queries/mailbox-change-feed";
-import { useRebindExistingPushSubscription } from "~/hooks/pwa/usePushSubscription";
+import { ExistingPushRegistration } from "~/hooks/pwa/ExistingPushRegistration";
 import { setThemePreference } from "~/lib/theme";
 import { teamApi } from "../../../shared/team-api";
 
@@ -91,12 +91,12 @@ export default function GlobalShell() {
 		onSessionLost: () => window.location.assign(`/login?${new URLSearchParams({ returnTo: pathname + search })}`),
 	}, settled);
 	const backgroundMailbox = settled ? mailboxId ?? actor?.mailbox : undefined;
-	useRebindExistingPushSubscription(backgroundMailbox, onMailboxGone);
 	useMailNotifications(backgroundMailbox);
 
 	return (
 		<div className="flex h-dvh min-w-0 overflow-hidden bg-kumo-base">
 			<MailKeyboardController />
+			<ExistingPushRegistration mailboxId={backgroundMailbox} onAccessRevoked={onMailboxGone} />
 			{open && <button type="button" aria-label="Close mail menu" onClick={close} className="fixed inset-0 z-30 bg-kumo-contrast/30 md:hidden" />}
 			<div id="mail-navigation" className={`${open ? "flex" : "hidden"} fixed inset-y-0 start-0 z-40 w-64 max-w-[85vw] flex-col border-e border-kumo-line bg-kumo-recessed md:static md:z-auto md:flex md:shrink-0`}>
 				<Sidebar backgroundReady={settled} />

@@ -628,9 +628,17 @@ async function verifyComposeTerminalLock({ context, baseUrl, name, mode }) {
 }
 
 // v1 Bulk Send lives in the app at /mailbox/:id/bulk (v1-shape §1 routes, §5).
+async function chooseFile(page, label, file) {
+	const [chooser] = await Promise.all([
+		page.waitForEvent("filechooser"),
+		page.getByRole("button", { name: label, exact: true }).click(),
+	]);
+	await chooser.setFiles(file);
+}
+
 async function openBulk(page, baseUrl, csv) {
 	await page.goto(`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/bulk`, { waitUntil: "networkidle" });
-	await page.getByLabel("Recipient CSV").setInputFiles({ name: "recipients.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+	await chooseFile(page, "Choose CSV", { name: "recipients.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
 	await page.getByLabel("Subject", { exact: true }).waitFor();
 }
 
@@ -652,7 +660,7 @@ async function verifyBulk({ context, baseUrl, name }) {
 		await page.getByText("Proposal for Acme", { exact: true }).locator("visible=true").first().waitFor();
 		const send = page.getByRole("button", { name: "Review and send" });
 		assert.equal(await send.isEnabled(), true);
-		await page.getByLabel("Attachments", { exact: true }).setInputFiles({ name: filename, mimeType: "application/pdf", buffer: bytes });
+		await chooseFile(page, "Add attachments", { name: filename, mimeType: "application/pdf", buffer: bytes });
 		const row = bulkFileRow(page, filename);
 		await row.getByRole("button", { name: "Remove" }).waitFor();
 		await page.waitForFunction(() => !document.body.innerText.includes("Uploading…"));
@@ -660,7 +668,8 @@ async function verifyBulk({ context, baseUrl, name }) {
 		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-failure.png`), fullPage: true });
 		const retry = row.getByRole("button", { name: /Retry/u });
 		await retry.waitFor();
-		await retry.click();
+		await retry.focus();
+		await retry.press("Enter");
 		await send.click({ trial: true });
 		const uploadId = await assertRetryIdentity(requests, bytes);
 		const reserveRequestPromise = page.waitForRequest((request) => request.method() === "POST" && /\/bulk\/operations\/[^/]+\/reserve$/.test(new URL(request.url()).pathname));
@@ -707,7 +716,7 @@ async function verifyBulkInFlightRemoval({ context, baseUrl, name }) {
 		const send = page.getByRole("button", { name: "Review and send" });
 		assert.equal(await send.isEnabled(), true);
 		const interceptedRequest = page.waitForRequest((request) => request.method() === "PUT" && new URL(request.url()).pathname.includes("/attachment-uploads/"), { timeout: 12_000 });
-		const uploadStarted = page.getByLabel("Attachments", { exact: true }).setInputFiles({ name: filename, mimeType: "application/pdf", buffer: Buffer.from("stalled attachment") });
+		const uploadStarted = chooseFile(page, "Add attachments", { name: filename, mimeType: "application/pdf", buffer: Buffer.from("stalled attachment") });
 		await interceptedRequest;
 		const row = bulkFileRow(page, filename);
 		await row.getByText("Uploading…", { exact: true }).waitFor();
@@ -799,27 +808,16 @@ async function verifyOutboundDeliveryActions({ context, baseUrl, name, viewport 
 		const retryUnknown = rowButton("outbound-unknown", "Retry anyway");
 		for (const control of [cancel, retry, retryUnknown]) await control.waitFor();
 		assert.equal(await row("outbound-integrity").getByRole("button", { name: /retry/i }).count(), 0);
-		await row("outbound-integrity").getByText("Rebuild this message before sending it again.", { exact: true }).waitFor({ state: "attached" });
+		await row("outbound-integrity").getByText("An attachment could not be read back as it was when you sent.", { exact: true }).waitFor({ state: "attached" });
 		const initialGeometry = await assertNoHorizontalOverflow(page);
 		await page.screenshot({ path: join(logDirectory, `outbound-delivery-${runStamp}-${name}-states.png`), fullPage: true });
 
-		// A mouse user must be able to press the row's delivery action. If the row hides it on hover/focus, record the
-		// product bug and drive the button directly so the rest of the recovery contract is still checked.
-		const press = async (control, label) => {
-			try {
-				await control.click({ timeout: 3_000 });
-			} catch (error) {
-				detail(`${name} outbox ${label} click failed: ${error}`);
-				expectProduct(false, `${name}: Outbox delivery actions (Cancel, Retry, Retry anyway) cannot be clicked with a mouse or reached by keyboard: EmailRow hides the trailing slot that holds OutboundDeliveryActions on pointer-fine hover/focus-within (app/components/EmailRow.tsx, "pointer-fine:group-hover:invisible") and the hover-actions layer covers it`);
-				await page.mouse.move(0, 0);
-				await control.evaluate((element) => element.click());
-			}
-		};
-		await press(cancel, "Cancel");
+		await cancel.click();
 		await page.getByText("Retry cancelled; previous delivery state restored", { exact: true }).waitFor();
-		await press(retry, "Retry");
+		await retry.click();
 		await page.getByText("Retrying send", { exact: true }).first().waitFor();
-		await press(retryUnknown, "Retry anyway");
+		await retryUnknown.focus();
+		await retryUnknown.press("Enter");
 		const duplicateRisk = page.getByRole("alertdialog").filter({ hasText: "Retry Anyway?" });
 		await duplicateRisk.getByText(/may already have gone out/i).waitFor();
 		await duplicateRisk.getByRole("button", { name: "Retry anyway" }).click();

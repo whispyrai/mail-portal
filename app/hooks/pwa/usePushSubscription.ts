@@ -2,26 +2,15 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { decodeBase64Url } from "../../../shared/base64url";
 import {
 	useAppConfig,
-	useCurrentActor,
 	useRegisterPushDevice,
 } from "~/queries/push";
 import { ApiError } from "~/services/api-request";
-import { rebindExistingPushSubscription } from "./push-rebind";
 
-const SW_READY_TIMEOUT_MS = 10_000;
-
-// navigator.serviceWorker.ready never rejects, so race it against a timeout.
-async function waitForServiceWorkerReady(): Promise<ServiceWorkerRegistration | null> {
-	if (!("serviceWorker" in navigator)) return null;
-	return Promise.race([
-		navigator.serviceWorker.ready,
-		new Promise<null>((resolve) => setTimeout(() => resolve(null), SW_READY_TIMEOUT_MS)),
-	]);
-}
+import { waitForServiceWorkerReady } from "./service-worker-ready";
 
 /**
  * Subscribe this device to Web Push for `mailboxId` (WISER-240). `enable()`
@@ -111,57 +100,4 @@ export function usePushSubscription(
 		pushSupported,
 		hasVapidKey: !!vapidKey,
 	};
-}
-
-/**
- * Bind a pre-migration browser subscription to the live mailbox user on the
- * next authenticated mailbox visit. No permission prompt is shown.
- */
-export function useRebindExistingPushSubscription(
-	mailboxId: string | undefined,
-	onAccessRevoked?: (mailboxId: string) => void,
-) {
-	const { data: config } = useAppConfig(Boolean(mailboxId));
-	const actorQuery = useCurrentActor();
-	const register = useRegisterPushDevice(mailboxId, actorQuery.data?.email);
-	const registerRef = useRef(register.mutateAsync);
-	registerRef.current = register.mutateAsync;
-	const vapidKey = config?.vapidPublicKey ?? null;
-
-	useEffect(() => {
-		// Deliberately not gated on Notification.permission: iOS misreports it as
-		// "denied", and getSubscription() below already answers the only question
-		// this path cares about — whether a subscription exists to rebind.
-		if (
-			!mailboxId ||
-			!actorQuery.data?.email ||
-			!vapidKey ||
-			typeof window === "undefined" ||
-			!("serviceWorker" in navigator) ||
-			!("PushManager" in window)
-		) {
-			return;
-		}
-
-		let cancelled = false;
-		void waitForServiceWorkerReady()
-			.then(async (registration) => {
-				if (!registration || cancelled) return;
-				await rebindExistingPushSubscription(
-					registration,
-					(payload) => registerRef.current(payload),
-				);
-			})
-			.catch((error) => {
-				if (cancelled) return;
-				if (error instanceof ApiError && error.status === 403 && mailboxId) {
-					onAccessRevoked?.(mailboxId);
-					return;
-				}
-				console.error("[pwa] push rebind failed", error);
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, [actorQuery.data?.email, mailboxId, onAccessRevoked, vapidKey]);
 }

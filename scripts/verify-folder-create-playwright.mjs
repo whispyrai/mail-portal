@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { constants, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { chromium } from "playwright";
+import { delay, freePort, localEnvironment, runSetupCommand, stopServer, waitForServer } from "./playwright-folder-runtime.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const logDirectory = join(root, "script-logs");
@@ -31,141 +31,12 @@ function detail(message) {
 	logLine("DETAIL", message);
 }
 
-function delay(milliseconds) {
-	return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
-}
-
-function localEnvironment(overrides = {}) {
-	const inheritedNames = [
-		"PATH",
-		"HOME",
-		"TMPDIR",
-		"TMP",
-		"TEMP",
-		"USER",
-		"LOGNAME",
-		"SHELL",
-		"LANG",
-		"LC_ALL",
-		"TERM",
-		"NO_COLOR",
-	];
-	const environment = {};
-	for (const name of inheritedNames) {
-		if (process.env[name]) environment[name] = process.env[name];
-	}
-	return { ...environment, ...overrides };
-}
-
-async function freePort() {
-	const server = createServer();
-	await new Promise((resolveListen, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", resolveListen);
-	});
-	const address = server.address();
-	assert.ok(address && typeof address === "object");
-	await new Promise((resolveClose, reject) =>
-		server.close((error) => (error ? reject(error) : resolveClose())),
-	);
-	return address.port;
-}
-
-async function waitForServer(baseUrl, serverProcess) {
-	const deadline = Date.now() + 45_000;
-	while (Date.now() < deadline) {
-		if (serverProcess.exitCode !== null || serverProcess.signalCode !== null) {
-			throw new Error(
-				`Wiser test server exited with ${serverProcess.exitCode ?? serverProcess.signalCode}`,
-			);
-		}
-		try {
-			const remaining = deadline - Date.now();
-			const response = await fetch(`${baseUrl}/login`, {
-				signal: AbortSignal.timeout(Math.max(1, Math.min(1_000, remaining))),
-			});
-			if (response.ok) return;
-		} catch {
-			// The server has not bound its port yet.
-		}
-		await delay(250);
-	}
-	throw new Error("Wiser test server did not become ready within 45 seconds");
-}
-
-async function runSetupCommand(command, args, environment, onProcess) {
-	const child = spawn(command, args, {
-		cwd: root,
-		env: environment,
-		stdio: ["ignore", "pipe", "pipe"],
-		detached: true,
-	});
-	onProcess(child);
-	child.stdout.on("data", (chunk) => detail(`setup stdout ${chunk}`));
-	child.stderr.on("data", (chunk) => detail(`setup stderr ${chunk}`));
-	try {
-		const { exitCode, signalCode } = await new Promise((resolveExit, reject) => {
-			child.once("error", reject);
-			child.once("exit", (code, signal) =>
-				resolveExit({ exitCode: code, signalCode: signal }),
-			);
-		});
-		if (exitCode !== 0) {
-			throw new Error(
-				`${command} ${args.join(" ")} exited with ${exitCode ?? signalCode}`,
-      );
-    }
-  } finally {
-    onProcess(undefined);
-  }
-}
-
 function deferred() {
   let release;
   const promise = new Promise((resolvePromise) => {
     release = resolvePromise;
   });
   return { promise, release: (value) => release(value) };
-}
-
-function processGroupExists(processGroupId) {
-  try {
-    process.kill(-processGroupId, 0);
-    return true;
-  } catch (error) {
-    if (error && typeof error === "object" && error.code === "ESRCH")
-      return false;
-    throw error;
-  }
-}
-
-function signalProcessGroup(processGroupId, signal) {
-  try {
-    process.kill(-processGroupId, signal);
-  } catch (error) {
-    if (error && typeof error === "object" && error.code === "ESRCH") return;
-    throw error;
-  }
-}
-
-async function waitForProcessGroupExit(processGroupId, timeoutMilliseconds) {
-  const deadline = Date.now() + timeoutMilliseconds;
-  while (Date.now() < deadline) {
-    if (!processGroupExists(processGroupId)) return true;
-    await delay(50);
-  }
-  return !processGroupExists(processGroupId);
-}
-
-async function stopServer(serverProcess) {
-  if (!serverProcess.pid || !processGroupExists(serverProcess.pid)) return;
-  signalProcessGroup(serverProcess.pid, "SIGTERM");
-  if (await waitForProcessGroupExit(serverProcess.pid, 5_000)) return;
-  signalProcessGroup(serverProcess.pid, "SIGKILL");
-  if (!(await waitForProcessGroupExit(serverProcess.pid, 5_000))) {
-    throw new Error(
-      `Wiser test server process group ${serverProcess.pid} did not stop`);
-	}
 }
 
 async function authenticate(browser, baseUrl) {
@@ -605,9 +476,8 @@ async function verifyAutomationDryRunReplay(page, viewportName) {
 	};
 	await page.route(routePattern, handler);
 	try {
-		// v1: Automations live under Settings → Rules.
 		await page.goto(`${origin}/settings/rules`, { waitUntil: "networkidle" });
-		await page.getByRole("heading", { name: "Automations" }).waitFor();
+		await page.getByRole("tablist", { name: "Automation views" }).waitFor();
 		const ruleRow = page.locator("li").filter({ hasText: ruleName }).first();
 		await ruleRow.getByRole("button", { name: "Edit" }).click();
 		const editor = page.getByLabel(`Edit ${ruleName}`);
@@ -829,6 +699,7 @@ async function main() {
 			(process) => {
 				setupProcess = process;
 			},
+			{ root, detail },
 		);
 		throwIfInterrupted();
 		progress("[2/5] Starting an isolated Wiser runtime");

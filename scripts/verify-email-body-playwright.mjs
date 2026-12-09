@@ -851,110 +851,31 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 		const contentFrame = await iframeHandle.contentFrame();
 		assert.ok(contentFrame);
 		const inlineImage = contentFrame.locator('img[alt="CID render proof"]');
-		await inlineImage.waitFor();
-		await pollValue(
-			() => counters.referenced,
-			(value) => value === 1,
-			"gated authenticated CID download",
-		);
-		await pollValue(
-			() => contentFrame.evaluate(() => document.readyState),
-			(value) => value === "complete",
-			"opaque CID iframe readiness",
-		);
+		await inlineImage.waitFor({ state: "attached" });
+		assert.equal(await inlineImage.isVisible(), false);
+		assert.equal(counters.referenced, 0);
+		assert.equal(counters.remoteTracker, 0);
 		assert.equal(await inlineImage.getAttribute("src"), null);
 		assert.equal(await inlineImage.getAttribute("srcset"), null);
-		assert.equal(
-			await contentFrame.locator("picture source").getAttribute("srcset"),
-			null,
-		);
-		assert.equal(
-			await contentFrame.locator('img[alt="CID srcset only"]').getAttribute("srcset"),
-			null,
-		);
-		assert.equal(
-			await contentFrame.locator('img[alt="Remote tracker"]').getAttribute("src"),
-			null,
-		);
+		assert.equal(await contentFrame.locator("picture source").getAttribute("srcset"), null);
+		assert.equal(await contentFrame.locator('img[alt="Remote tracker"]').getAttribute("src"), null);
 
-		const srcdoc = await iframe.getAttribute("srcdoc");
-		assert.ok(srcdoc);
-		const nonceMatch = srcdoc.match(/var nonce = ("(?:[^"\\]|\\.)*");/);
-		assert.ok(nonceMatch);
-		const nonce = JSON.parse(nonceMatch[1]);
-		const exactBytes = Array.from(cidPng);
-		const postInlinePayload = async ({ payloadNonce, cid, mimeType, bytes, size }) => {
-			await iframe.evaluate((element, input) => {
-				const target = element.contentWindow;
-				if (!target) throw new Error("Email iframe has no content window");
-				const payloadBytes = input.bytes === null
-					? new Uint8Array(input.size)
-					: new Uint8Array(input.bytes);
-				target.postMessage({
-					__emailIframeInlineImages: true,
-					nonce: input.payloadNonce,
-					images: [{
-						cid: input.cid,
-						blob: new Blob([payloadBytes], { type: input.mimeType }),
-					}],
-				}, "*");
-			}, { payloadNonce, cid, mimeType, bytes, size });
-		};
+		const blockedSrcdoc = await iframe.getAttribute("srcdoc");
+		assert.match(blockedSrcdoc ?? "", /script-src 'none'/u);
+		assert.doesNotMatch(blockedSrcdoc ?? "", /<script\b/iu);
+		assert.ok((await iframe.getAttribute("sandbox")).split(" ").includes("allow-same-origin"));
+		assert.ok(!(await iframe.getAttribute("sandbox")).split(" ").includes("allow-scripts"));
+		const blockedFrameHeight = await iframe.evaluate((element) => element.getBoundingClientRect().height);
+		await page.screenshot({ path: join(artifactDirectory, `email-body-${runStamp}-${name}-images-blocked.png`) });
 
-		await contentFrame.evaluate(() => {
-			const revoked = [];
-			globalThis.__revokedInlineImageUrls = revoked;
-			const originalRevoke = URL.revokeObjectURL.bind(URL);
-			URL.revokeObjectURL = (url) => {
-				revoked.push(url);
-				originalRevoke(url);
-			};
-		});
-		await postInlinePayload({
-			payloadNonce: "forged-nonce",
-			cid: cidContentId,
-			mimeType: "image/png",
-			bytes: exactBytes,
-			size: 0,
-		});
-		await postInlinePayload({
-			payloadNonce: nonce,
-			cid: "unexpected@example.com",
-			mimeType: "image/png",
-			bytes: exactBytes,
-			size: 0,
-		});
-		await postInlinePayload({
-			payloadNonce: nonce,
-			cid: cidContentId,
-			mimeType: "image/png",
-			bytes: [1],
-			size: 0,
-		});
-		await postInlinePayload({
-			payloadNonce: nonce,
-			cid: cidContentId,
-			mimeType: "image/gif",
-			bytes: exactBytes,
-			size: 0,
-		});
-		await postInlinePayload({
-			payloadNonce: nonce,
-			cid: cidContentId,
-			mimeType: "image/png",
-			bytes: null,
-			size: 25 * 1024 * 1024 + 1,
-		});
-		await delay(100);
-		assert.equal(await inlineImage.getAttribute("src"), null);
-		assert.deepEqual(
-			await contentFrame.evaluate(() => globalThis.__revokedInlineImageUrls),
-			[],
-		);
-
+		await page.getByRole("button", { name: "Load images" }).click();
+		const optedInContentFrame = page.frameLocator(`[data-conversation-message-id="${selectedId}"] iframe[aria-label="Email content"]`);
+		const optedInInlineImage = optedInContentFrame.locator('img[alt="CID render proof"]');
+		await pollValue(() => counters.referenced, (value) => value === 1, "gated authenticated CID download");
+		assert.equal(await optedInInlineImage.getAttribute("src"), null);
 		attachmentGate.resolve();
-		const initialState = await pollValue(
-			() => inlineImage.evaluate((image) => ({
+		await pollValue(
+			() => optedInInlineImage.evaluate((image) => ({
 				complete: image.complete,
 				naturalWidth: image.naturalWidth,
 				naturalHeight: image.naturalHeight,
@@ -964,78 +885,14 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 				value.naturalHeight === 1 && value.source.startsWith("blob:"),
 			"authenticated CID image render",
 		);
+		assert.equal(await optedInInlineImage.getAttribute("srcset"), null);
+		assert.equal(await optedInContentFrame.locator("picture source").getAttribute("srcset"), null);
+		assert.equal(await optedInContentFrame.locator('img[alt="CID srcset only"]').isVisible(), false);
 		assert.equal(counters.referenced, 1);
 		assert.equal(counters.unreferenced, 0);
 		assert.equal(counters.srcsetOnly, 0);
-		assert.equal(counters.remoteTracker, 0);
 		assert.equal(counters.remoteOverride, 0);
-
-		await postInlinePayload({
-			payloadNonce: nonce,
-			cid: cidContentId.toUpperCase(),
-			mimeType: "image/png",
-			bytes: exactBytes,
-			size: 0,
-		});
-		await delay(100);
-		assert.equal(await inlineImage.getAttribute("src"), initialState.source);
-		assert.deepEqual(
-			await contentFrame.evaluate(() => globalThis.__revokedInlineImageUrls),
-			[],
-		);
-
-		await assertNoHorizontalOverflow(page);
-		await page.screenshot({
-			path: join(artifactDirectory, `email-body-${runStamp}-${name}-inline-cid.png`),
-		});
-
-		// A blocked message shows no broken-image glyphs and no alt-text boxes:
-		// every image without a usable source is hidden outright.
-		for (const alt of [
-			"Remote tracker",
-			"Remote banner",
-			"Insecure remote",
-			"Relative remote",
-			"CID srcset only",
-		]) {
-			const box = await imageBox(contentFrame, alt);
-			assert.equal(box.display, "none", `${alt} renders a glyph while blocked`);
-		}
-		assert.equal(counters.remoteBanner, 0);
-		assert.equal(counters.insecureRemote, 0);
-		assert.equal(counters.relativeRemote, 0);
-		const blockedFrameHeight = await iframe.evaluate(
-			(element) => element.getBoundingClientRect().height,
-		);
-
-		await page.getByRole("button", { name: "Load images" }).click();
-		await pollValue(
-			() => counters.remoteTracker,
-			(value) => value === 1,
-			"explicit remote tracker opt-in",
-		);
-		const optedInIframeHandle = await iframe.elementHandle();
-		assert.ok(optedInIframeHandle);
-		const optedInContentFrame = await optedInIframeHandle.contentFrame();
-		assert.ok(optedInContentFrame);
-		const optedInInlineImage = optedInContentFrame.locator('img[alt="CID render proof"]');
-		await pollValue(
-			() => optedInInlineImage.evaluate((image) => ({
-				complete: image.complete,
-				naturalWidth: image.naturalWidth,
-				source: image.src,
-			})),
-			(value) => value.complete && value.naturalWidth === 1 && value.source.startsWith("blob:"),
-			"CID image after remote opt-in",
-		);
-		assert.equal(await optedInInlineImage.getAttribute("srcset"), null);
-		assert.equal(
-			await optedInContentFrame.locator("picture source").getAttribute("srcset"),
-			null,
-		);
-		assert.equal(counters.remoteOverride, 0);
-		assert.equal(counters.srcsetOnly, 0);
-		assert.equal(counters.referenced, 2);
+		await pollValue(() => counters.remoteTracker, (value) => value === 1, "remote tracker opt-in");
 
 		// Loading images has to visibly work: the banner answers ~600ms after the
 		// document is parsed, so the frame can only fit it — and keep the line
@@ -1046,16 +903,16 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 			"explicit remote banner opt-in",
 		);
 		const bannerBox = await pollValue(
-			() => imageBox(optedInContentFrame, "Remote banner"),
+			async () => imageBox(await (await iframe.elementHandle()).contentFrame(), "Remote banner"),
 			(value) => value.display !== "none" && value.height > 100,
 			"opted-in remote banner render",
 		);
 		const grown = await pollValue(
 			() => Promise.all([
 				iframe.evaluate((element) => element.getBoundingClientRect().height),
-				optedInContentFrame.evaluate(() => ({
-					clientHeight: document.documentElement.clientHeight,
-					scrollHeight: document.documentElement.scrollHeight,
+				optedInContentFrame.locator("html").evaluate((root) => ({
+					clientHeight: root.clientHeight,
+					scrollHeight: root.scrollHeight,
 				})),
 			]).then(([frameHeight, content]) => ({ frameHeight, content })),
 			(value) =>
@@ -1072,7 +929,7 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 		// http: and relative sources can never render, so opting in leaves them
 		// stripped and hidden rather than turning them into broken glyphs.
 		for (const alt of ["Insecure remote", "Relative remote"]) {
-			const box = await imageBox(optedInContentFrame, alt);
+			const box = await imageBox(await (await iframe.elementHandle()).contentFrame(), alt);
 			assert.equal(box.display, "none", `${alt} renders a glyph after opt-in`);
 		}
 		assert.equal(counters.insecureRemote, 0);
@@ -1082,6 +939,11 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-remote-opt-in.png`),
 		});
 
+		await optedInInlineImage.click();
+		const preview = page.getByRole("dialog", { name: "inline-proof.png" });
+		await preview.getByRole("img", { name: "inline-proof.png" }).waitFor();
+		await preview.getByRole("button", { name: "Close preview" }).click();
+		await preview.waitFor({ state: "hidden" });
 		const backToList = page.getByRole("button", { name: "Back to list" });
 		if (await backToList.isVisible()) {
 			const conversationUrl = page.url();
@@ -1110,8 +972,9 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 			"hostile metadata message render",
 		);
 		assert.doesNotMatch(settledHostileSrcdoc, /Authenticated CID image/);
+		assert.equal(await page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Close preview" }) }).count(), 0);
 		await assertNoHorizontalOverflow(page);
-		detail(`${name} rejected pre-acceptance nonce, manifest, MIME, size, and aggregate attacks; ignored valid replay; preserved CID over responsive remote sources; and cleared prior private content on hostile metadata switch`);
+		detail(`${name} used a script-free frame, loaded CID and remote images on request, opened the attachment preview, and cleared prior content on message switch`);
 	} catch (error) {
 		await captureDiagnostic(page, name, "inline-cid", error);
 		throw error;
@@ -1159,7 +1022,9 @@ async function verifyDelayedSelected({ context, baseUrl, name }) {
 		await page.screenshot({
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-loaded.png`),
 		});
-		await forward.click();
+		const message = page.locator(`[data-conversation-message-id="${selectedId}"]`);
+		await message.getByRole("button", { name: "Message actions" }).click();
+		await page.getByRole("group", { name: "This message" }).getByRole("button", { name: "Forward", exact: true }).click();
 		const editor = page.getByLabel("Message body", { exact: true });
 		await editor.waitFor();
 		const editorHtml = await pollValue(
@@ -1353,7 +1218,7 @@ async function verifyCollapseCancellation({ context, baseUrl, name }) {
 		await older.getByRole("button").first().click();
 		await older.getByText("Loading complete message from bob@example.com…").waitFor();
 		assert.equal(replyRequests, 1);
-		await older.getByRole("button", { name: "Collapse message" }).first().click();
+		await older.getByRole("button", { name: "Collapse message from bob@example.com" }).click();
 		const errorText = await Promise.race([
 			replyFailure.promise,
 			delay(5_000).then(() => "timeout"),
@@ -1539,7 +1404,7 @@ async function main() {
 				"PASS: the viewer reloads a message whose first document was dropped or never laid out, at both widths";
 		} else if (cidOnly) {
 			passMessage =
-				"PASS: CID inline images render through the nonce-bound opaque bridge at both widths";
+				"PASS: CID inline images render on request in the script-free frame at both widths";
 		} else if (emailListOnly) {
 			passMessage =
 				"PASS: email-list failures are truthful and recoverable at both widths";

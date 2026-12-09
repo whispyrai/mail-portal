@@ -10,20 +10,40 @@ import { defineConfig, type Plugin } from "vite";
 import { fakeSes } from "./scripts/climb/lib/practice-ses.mjs";
 import tsconfigPaths from "vite-tsconfig-paths";
 
-/**
- * Phosphor ships six drawings of every icon and keeps all six in the bundle. The app draws only regular, bold,
- * fill and duotone, so thin and light are dropped from the icon files, and asking for one fails the build.
- */
-const UNUSED_ICON_WEIGHT = /\[\s*"(?:thin|light)",[\s\S]*?\n {2}\],?\n/g;
-const ASKS_FOR_UNUSED_WEIGHT = /weight(?:=\{?|:)\s*["'](?:thin|light)["']/;
+// Phosphor keeps all six drawings in each icon module. Keep regular and the variants the app draws.
+const iconVariants: Record<string, readonly string[]> = {
+  Bell: ["duotone"],
+  Check: ["bold"],
+  CheckCircle: ["fill"],
+  ClockCountdown: ["fill"],
+  DotsThree: ["bold"],
+  EnvelopeSimple: ["duotone"],
+  Lightning: ["duotone"],
+  Plugs: ["duotone"],
+  Sparkle: ["fill"],
+  Star: ["fill"],
+  WarningCircle: ["fill"],
+  Wrench: ["bold"],
+  X: ["bold"],
+};
+const ICON_DRAWING = /\[\s*"(thin|light|bold|duotone|fill|regular)",[\s\S]*?\n {2}\],?/g;
+const ICON_WEIGHT = /<(\w+)Icon\b[^<>]*?\bweight=(?:"(\w+)"|\{([^{}]*)\})/g;
+
 function houseIconWeights(): Plugin {
+  const hasWeight = (icon: string, weight: string) => weight === "regular" || Boolean(iconVariants[icon]?.includes(weight));
   return {
     name: "house-icon-weights",
     enforce: "pre",
     transform(code, id) {
-      if (id.includes("/@phosphor-icons/react/dist/defs/")) return code.replace(UNUSED_ICON_WEIGHT, "");
-      if (id.includes("/app/") && !id.includes("/node_modules/") && ASKS_FOR_UNUSED_WEIGHT.test(code)) {
-        this.error(`${id} draws a thin or light icon; add the weight back in houseIconWeights first.`);
+      const icon = /\/@phosphor-icons\/react\/dist\/defs\/(\w+)\.es\.js$/.exec(id)?.[1];
+      if (icon) return code.replace(ICON_DRAWING, (drawing, weight) => hasWeight(icon, weight) ? drawing : "");
+      if (id.includes("/app/") && !id.includes("/node_modules/")) {
+        for (const [, name, literal, expression] of code.matchAll(ICON_WEIGHT)) {
+          const weights = literal ? [literal] : [...expression.matchAll(/["'](\w+)["']/g)].map(([, weight]) => weight);
+          if (!weights.length || weights.some((weight) => !hasWeight(name, weight))) {
+            this.error(`Add the ${name} drawing to iconVariants before using this weight.`);
+          }
+        }
       }
       return null;
     },

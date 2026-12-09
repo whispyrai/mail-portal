@@ -13,7 +13,7 @@ export default function MessageTrust({ mailboxId, messageId, onReported }: {
 	const queryKey = ["ai", mailboxId, "trust", messageId] as const;
 	const { data } = useQuery({ queryKey, queryFn: () => aiApi.trust(mailboxId, messageId), staleTime: Infinity, retry: false });
 	const cache = useQueryClient();
-	const confirm = useConfirm();
+	const ask = useConfirm();
 	const notice = useNotice();
 	const report = useMutation({
 		mutationFn: () => aiApi.reportPhishing(mailboxId, messageId),
@@ -32,7 +32,7 @@ export default function MessageTrust({ mailboxId, messageId, onReported }: {
 		{suspected && <p className="flex items-center gap-1.5 text-sm font-medium text-kumo-danger">
 			<WarningCircleIcon size={16} aria-hidden="true" /> Suspected phishing
 		</p>}
-		<Button type="button" size="sm" variant="ghost" onClick={() => confirm({
+		<Button type="button" size="sm" variant="ghost" onClick={() => ask({
 			title: "Report Phishing?",
 			description: "Move this message to Spam.",
 			confirmLabel: "Report phishing",

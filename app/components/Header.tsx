@@ -36,7 +36,7 @@ export default function Header() {
 	return (
 		<header className="z-10 flex min-w-0 shrink-0 items-center gap-2 border-b border-kumo-line bg-kumo-base px-3 py-2 md:px-6">
 			<Button className="md:hidden" shape="square" variant="ghost" icon={<ListIcon size={20} />} aria-label="Mail menu" aria-expanded={open} aria-controls="mail-navigation" onClick={toggleSidebar} />
-			<form role="search" className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-kumo-recessed px-2 focus-within:ring-2 focus-within:ring-kumo-ring md:max-w-xl" onSubmit={(event) => {
+			<form role="search" className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-kumo-recessed px-2 md:max-w-xl" onSubmit={(event) => {
 				event.preventDefault();
 				const value = input.current?.value.trim();
 				if (value) {
@@ -45,7 +45,7 @@ export default function Header() {
 				}
 			}}>
 				<MagnifyingGlassIcon size={17} className="shrink-0 text-kumo-subtle" aria-hidden="true" />
-				<input ref={input} role="searchbox" name="q" dir="auto" defaultValue={query} aria-label="Search mail" placeholder="Search mail" className="min-w-0 flex-1 bg-transparent rounded-sm py-2 text-base outline-none md:text-sm" />
+				<input ref={input} role="searchbox" name="q" dir="auto" defaultValue={query} aria-label="Search mail" placeholder="Search mail" className="min-w-0 flex-1 bg-transparent rounded-sm py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:text-sm" />
 				{query && <Button variant="ghost" shape="square" size="sm" type="button" aria-label="Clear search" icon={<XIcon size={14} />} onMouseDown={(event) => event.preventDefault()} onClick={() => { clearInProgress.current = true; if (input.current) input.current.value = ""; input.current?.focus(); navigate("/search"); }} />}
 				<kbd aria-hidden="true" className="hidden shrink-0 text-xs text-kumo-subtle md:block">⌘ K</kbd>
 			</form>

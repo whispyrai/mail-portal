@@ -500,13 +500,16 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 								isDraft={isDraft}
 								isSending={isDraft && isSending}
 								isExpanded={expandedMessages.has(message.id)}
-								onToggleExpand={() =>
+								onToggleExpand={() => {
+									if (expandedMessages.has(message.id)) {
+										setReadingId((current) => current === message.id ? null : current);
+									}
 									setExpandedMessages((previous) => {
 										const next = new Set(previous);
 										if (!next.delete(message.id)) next.add(message.id);
 										return next;
-									})
-								}
+									});
+								}}
 								onSendDraft={isDraft ? () => void handleSendDraft(message) : undefined}
 								onEditDraft={isDraft ? () => handleEditDraft(message) : undefined}
 								onDeleteDraft={isDraft ? () => handleDeleteDraft(message) : undefined}

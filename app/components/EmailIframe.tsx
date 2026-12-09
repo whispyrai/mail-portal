@@ -56,7 +56,6 @@ type PreparedBody = {
 	hasImages: boolean;
 	plannedImages: PlannedInlineImage[];
 	/** cid references with no attachment behind them: they can only ever be missing. */
-	unresolvedCids: boolean;
 };
 
 const LINK_HINT = /https?:\/\/|www\.|@/i;
@@ -98,7 +97,12 @@ function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: At
 	const source = isPlainTextBody(body) ? plainTextToHtml(body) : body;
 	// The sender's <style> blocks stay: mail is laid out by them, and FORCE_BODY keeps the ones in <head>.
 	const template = document.createElement("template");
-	template.innerHTML = DOMPurify.sanitize(source, { USE_PROFILES: { html: true }, ADD_ATTR: ["target"], FORCE_BODY: true });
+	template.innerHTML = DOMPurify.sanitize(source, {
+		USE_PROFILES: { html: true },
+		ADD_ATTR: ["target"],
+		FORBID_ATTR: ["data-mail-cid", "data-attachment-id"],
+		FORCE_BODY: true,
+	});
 	const content = template.content;
 
 	// A frame sized to its content has the content as its viewport; a 100vh box would pin it screen-tall.
@@ -124,11 +128,18 @@ function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: At
 		if (cid) {
 			referencedCids.push(cid);
 			image.removeAttribute("src");
+			image.removeAttribute("srcset");
+			for (const source of image.closest("picture")?.querySelectorAll("source") ?? []) source.removeAttribute("srcset");
 			image.setAttribute("data-mail-cid", cid);
+		} else if (src && !/^(?:https:\/\/|data:image\/)/i.test(src)) {
+			image.removeAttribute("src");
 		}
 	}
+	for (const element of content.querySelectorAll("[srcset]")) {
+		const srcset = element.getAttribute("srcset") ?? "";
+		if (!imagesAllowed || !/^https:\/\//i.test(srcset.trim()) || /,\s*(?!https:\/\/)[^\s,]/i.test(srcset)) element.removeAttribute("srcset");
+	}
 	if (!imagesAllowed) {
-		for (const element of content.querySelectorAll("source[srcset]")) element.removeAttribute("srcset");
 		for (const element of content.querySelectorAll("[background]")) element.removeAttribute("background");
 	}
 
@@ -140,13 +151,12 @@ function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: At
 		textLength: readable.textContent?.trim().length ?? 0,
 		hasImages,
 		plannedImages,
-		unresolvedCids: referencedCids.some((cid) => !plannedImages.some((planned) => planned.cid === cid)),
 	};
 }
 
 function frameDocument(html: string, imagesAllowed: boolean): string {
 	// No script runs in this document: the sandbox withholds allow-scripts, and the policy says so again.
-	const policy = `default-src 'none'; style-src 'unsafe-inline'; img-src ${imagesAllowed ? "data: blob: https:" : "'none'"}`;
+	const policy = `default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src ${imagesAllowed ? "data: blob: https:" : "'none'"}`;
 	return `<!DOCTYPE html>
 <html>
 <head>
@@ -268,7 +278,7 @@ export default function EmailIframe({
 	const [height, setHeight] = useState(0);
 	const [imagesForMessageId, setImagesForMessageId] = useState<string | null>(null);
 	const [previewingId, setPreviewingId] = useState<string | null>(null);
-	const previewing = inlineAttachments?.find((attachment) => attachment.id === previewingId);
+	const previewing = previewingId === null ? undefined : inlineAttachments?.find((attachment) => attachment.id === previewingId);
 	const imagesAllowed = imagesForMessageId === messageId;
 	const onActivateRef = useRef(onActivate);
 	onActivateRef.current = onActivate;

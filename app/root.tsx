@@ -23,7 +23,7 @@ import {
 } from "react-router";
 import { useBrand } from "~/hooks/useBrand";
 import { ServiceWorkerRegistrar } from "~/components/pwa/ServiceWorkerRegistrar";
-import PasskeySetupDialog from "~/components/PasskeySetupDialog";
+import PasskeySetupOffer from "~/components/PasskeySetupOffer";
 import { ConfirmProvider } from "~/components/ui/Confirm";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import SendOutcomeWatcher from "~/components/SendOutcomeWatcher";
@@ -163,7 +163,7 @@ export default function App() {
 							    watch: it needs only the toast manager, the query client and
 							    the store, all of which live here. */}
 							<SendOutcomeWatcher />
-							<PasskeySetupDialog />
+							<PasskeySetupOffer />
 							<Outlet />
 						</ConfirmProvider>
 					</Toasty>

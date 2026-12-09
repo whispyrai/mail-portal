@@ -395,6 +395,20 @@ test("CRM notices are skipped without suppressing a human conversation from the 
 	assert.equal(isReplyableDraftMail({ ...from, subject: "Re: Demo" }), true);
 });
 
+test("list, bulk, notification and transactional broadcasts are not reply cases", () => {
+	const mail = { ...thread[0]!, sender: "events@example.com", subject: "Application update", body: "Thanks for applying." };
+	const withHeaders = (...pairs: [string, string][]) =>
+		({ ...mail, rawHeaders: JSON.stringify(pairs.map(([key, value]) => ({ key, value }))) });
+	assert.equal(isReplyableDraftMail(withHeaders(["List-Unsubscribe", "<mailto:leave@example.com>"])), false);
+	assert.equal(isReplyableDraftMail(withHeaders(["Precedence", " BULK "])), false);
+	assert.equal(isReplyableDraftMail(withHeaders(["Reply-To", "Notifications <notifications+events@example.com>"])), false);
+	const transport = withHeaders(["X-Mandrill-User", "provider"], ["X-Report-Abuse", "abuse@example.com"]);
+	assert.equal(isReplyableDraftMail(transport), false);
+	const humanReplyTo = withHeaders(["X-Mandrill-User", "provider"], ["X-Report-Abuse", "abuse@example.com"], ["Reply-To", "Taylor <taylor@example.com>"]);
+	assert.equal(isReplyableDraftMail({ ...humanReplyTo, body: mail.body + "\nUnsubscribe" }), false);
+	assert.equal(isReplyableDraftMail(humanReplyTo), true);
+});
+
 test("a no-reply receipt does not displace the real correspondent", async () => {
 	const f = fixture([reply("Thanks for flagging this. Which address appears on your invoice?")]);
 	await makeDraft(f.env, { ...draftInput, thread: [thread[0]!, {

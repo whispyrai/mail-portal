@@ -18,6 +18,10 @@ const pushHook = readFileSync(
 	new URL("../../../../hooks/pwa/usePushSubscription.ts", import.meta.url),
 	"utf8",
 );
+const pushRebind = readFileSync(
+	new URL("../../../../hooks/pwa/RebindPushDevice.tsx", import.meta.url),
+	"utf8",
+);
 const service = readFileSync(
 	new URL("../../../../services/push-health.ts", import.meta.url),
 	"utf8",
@@ -40,9 +44,9 @@ test("push health uses the shared parser and renders semantic accessible status"
 });
 
 test("background push rebind immediately suppresses a revoked Mailbox", () => {
-	assert.match(pushHook, /error instanceof ApiError && error\.status === 403/);
-	assert.match(pushHook, /onAccessRevoked\?\.\(mailboxId\)/);
-	assert.match(mailboxRoute, /useRebindExistingPushSubscription\(backgroundMailbox, onMailboxGone\)/);
+	assert.match(pushRebind, /error instanceof ApiError && error\.status === 403/);
+	assert.match(pushRebind, /onAccessRevoked\(mailboxId\)/);
+	assert.match(mailboxRoute, /<ExistingPushRegistration mailboxId=\{backgroundMailbox\} onAccessRevoked=\{onMailboxGone\}/);
 	assert.match(mailboxRoute, /exitRevokedMailbox\(/);
 	assert.match(settings, /onAccessRevoked/);
 });

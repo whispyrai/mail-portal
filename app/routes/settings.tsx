@@ -6,7 +6,7 @@ import type { AccountResponse, NotificationScope, Theme, UpdatePreferencesReques
 import { accountApi } from "../../shared/account-api";
 import { MailPage } from "~/components/global/MailPage";
 import MCPPanel from "~/components/MCPPanel";
-import { PASSKEY_SETUP_OPEN_EVENT, usePasskeyDevice } from "~/components/PasskeySetupDialog";
+import { PASSKEY_SETUP_OPEN_EVENT, usePasskeyDevice } from "~/components/PasskeySetupOffer";
 import { SignatureSettingsCard } from "~/components/settings/SignatureSettingsCard";
 import { fieldsFrom, Section, SubmitForm, TextFields } from "~/components/settings/SettingsFields";
 import { PushNotificationsSection } from "~/components/settings/push-notifications/PushNotificationsSection";

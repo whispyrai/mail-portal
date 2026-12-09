@@ -123,8 +123,8 @@ body > [data-base-ui-portal]:has(> [role="region"][aria-label="Notifications"]) 
   z-index: 70;
 }
 
-/* Keep the compose footer and the open mail menu clear of toasts. */
-body:has([data-compose-surface], #mail-navigation:not(.hidden)) > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
+/* Keep the compose and dialog footers and mail menu clear of toasts. */
+body:has([data-compose-surface], #mail-navigation:not(.hidden), [role="dialog"][data-open]) > [data-base-ui-portal] > [role="region"][aria-label="Notifications"] {
   inset-block-end: max(7rem, var(--spacing-inset-bottom));
 }
 
