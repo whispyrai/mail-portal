@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { ensureBuild, portBase, sessionCookie, startApp } from "./runtime.mjs";
+import { ensureBuild, portBase, sessionCookie, startApp, work } from "./runtime.mjs";
 import { fixtureState, largeState, snapshotState } from "./state.mjs";
 
 /** Lazily started shared resources; each gate asks only for what it measures. */
@@ -25,7 +25,10 @@ export function createContext({ evidence, snapshot, log }) {
 
 	const browser = once(async () => {
 		const { chromium } = await import("playwright");
-		const instance = await chromium.launch({ headless: true });
+		// Chromium keeps its shared memory in TMPDIR; a nearly full /tmp tmpfs crashes pages mid-run.
+		const tmp = join(work, "browser-tmp");
+		mkdirSync(tmp, { recursive: true });
+		const instance = await chromium.launch({ headless: true, env: { ...process.env, TMPDIR: tmp } });
 		started.push({ stop: () => instance.close() });
 		return instance;
 	});
