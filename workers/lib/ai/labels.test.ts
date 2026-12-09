@@ -43,7 +43,10 @@ test("live People mail is labelled by the alarm; imports and Updates never pay f
 	assert.equal(w.label("t3"), null);
 	assert.equal(w.calls(), 1);
 
-	w.insert({ id: "out1", folder_id: "sent", thread_id: "t1", sender: "rep@whispyr.example", subject: "Re: Demo?", body: "Does Tuesday work?", date: "2026-01-02", recipient_memory_origin: "accepted_outbound" });
+	w.insert({ id: "draft", folder_id: "draft", thread_id: "t1", sender: "rep@whispyr.example", subject: "Re: Demo?", body: "Does Tuesday work?", date: "2026-01-02" });
+	assert.equal(w.label("t1"), "needs_reply");
+	w.insert({ id: "out1", folder_id: "sent", thread_id: "t1", sender: "rep@whispyr.example", subject: "Re: Demo?", body: "Does Tuesday work?", date: "2026-01-03", recipient_memory_origin: "accepted_outbound" });
+	assert.equal(w.label("t1"), "waiting");
 	assert.equal(await processAiLabelQueue(w.env, w.sql, "rep@whispyr.example"), false);
 	assert.equal(w.label("t1"), "waiting");
 	assert.equal(w.calls(), 1);

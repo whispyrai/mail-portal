@@ -5,7 +5,8 @@ import { asEmail, CrossMailboxRow } from "~/components/global/CrossMailboxRow";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { handledToday, useRowOverrides } from "~/queries/emails";
-import { mailApi } from "../../shared/mail-api";
+import { get } from "~/services/api-request";
+import type { mailApi } from "../../shared/mail-api";
 import { InboxZero } from "./inbox-zero";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { useMailboxes } from "~/queries/mailboxes";
@@ -22,7 +23,11 @@ export default function AllInboxes() {
 	const query = useInfiniteQuery({
 		enabled: !single,
 		queryKey: ["all-inboxes", tab],
-		queryFn: ({ pageParam }) => mailApi.allInboxes({ category: tab, cursor: pageParam }),
+		retry: false,
+		queryFn: ({ pageParam, signal }) => get<Awaited<ReturnType<typeof mailApi.allInboxes>>>("/api/v1/inbox", {
+			params: { category: tab, ...(pageParam ? { cursor: pageParam } : {}) },
+			signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+		}),
 		initialPageParam: null as string | null,
 		getNextPageParam: (last) => last.nextCursor,
 	});
@@ -32,7 +37,7 @@ export default function AllInboxes() {
 		return email ? [{ row, email }] : [];
 	});
 	const counts = query.data?.pages[0]?.counts;
-	if (single) return <Navigate to={mailboxPath(single.id)} replace />;
+	if (single) return <Navigate to={tab === "updates" ? `${mailboxPath(single.id)}?tab=updates` : mailboxPath(single.id)} replace />;
 	return <MailListPage title="All Inboxes" tabs={tabs.map((item) => {
 		const unread = counts?.[item.value === "updates" ? "updates" : "people"].unread;
 		return { ...item, label: unread ? `${item.label} · ${unread} unread` : item.label };

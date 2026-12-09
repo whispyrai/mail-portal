@@ -285,3 +285,14 @@ test("Arabic search folds letter forms and finds a word behind its article and p
 	assert.deepEqual(ids('"العاصمة الإدارية"'), ["admin"]);
 	assert.deepEqual(ids("subject:الإدارية"), ["admin"]);
 });
+
+test("conversation search groups before paginating and excludes Spam from its default scope", () => {
+	const db = database();
+	db.exec(`INSERT INTO emails (id, thread_id, subject, folder_id, date, sender, recipient) VALUES
+		('in', 'one', 'Teams / WhatsApp leads', 'inbox', '2026-07-10T10:00:00Z', 'lead@example.com', 'team@example.com'),
+		('out', 'one', 'Re: Teams / WhatsApp leads', 'sent', '2026-07-11T10:00:00Z', 'team@example.com', 'lead@example.com'),
+		('spam', 'spam', 'Teams / WhatsApp leads', 'spam', '2026-07-12T10:00:00Z', 'other@example.com', 'team@example.com');`);
+	const plan = buildMailSearchPlan({ query: "Teams / WhatsApp leads", groupByConversation: true, excludeSpam: true, limit: 1 });
+	assert.equal(db.prepare(plan.countSql).get(...plan.countParams)?.total, 1);
+	assert.equal(db.prepare(plan.dataSql).all(...plan.dataParams).length, 1);
+});

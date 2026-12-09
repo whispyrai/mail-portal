@@ -9,7 +9,7 @@ import { invalidateMailboxChangeQueries } from "./mailbox-change-feed.ts";
 import { queryKeys } from "./keys.ts";
 
 /** How often the one feed asks while someone is looking, and while every tab is hidden. */
-export const FEED_VISIBLE_MS = 15_000;
+export const FEED_VISIBLE_MS = 5_000;
 export const FEED_HIDDEN_MS = 60_000;
 const FOLLOWER_VISIBLE_PING_MS = 20_000;
 
@@ -72,6 +72,11 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 	let followerVisibleUntil = 0;
 	let followerHeartbeat: PresenceHeartbeat | null = null;
 	let wake: (() => void) | null = null;
+	let refreshRequested = false;
+	const refresh = () => {
+		if (wake) wake();
+		else refreshRequested = true;
+	};
 	const releaseLock = new AbortController();
 
 	const accept = (result: FeedResult) => {
@@ -90,7 +95,7 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 			const wasLooking = anyoneLooking();
 			followerVisibleUntil = Date.now() + FOLLOWER_VISIBLE_PING_MS * 2;
 			followerHeartbeat = message.heartbeat;
-			if (!wasLooking || message.replyChanged) wake?.();
+			if (!wasLooking || message.replyChanged) refresh();
 		}
 	};
 
@@ -106,12 +111,13 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 	async function lead() {
 		let failures = 0;
 		const onVisible = () => {
-			if (document.visibilityState === "visible" && Date.now() >= followerVisibleUntil) wake?.();
+			if (document.visibilityState === "visible" && Date.now() >= followerVisibleUntil) refresh();
 		};
 		document.addEventListener("visibilitychange", onVisible);
 		window.addEventListener("online", onVisible);
 		try {
 			while (!stopped) {
+				refreshRequested = false;
 				try {
 					const answer = await mailApi.changes({ cursors, presence: heartbeat() });
 					const result: FeedResult = {
@@ -130,6 +136,7 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 					}
 					failures++;
 				}
+				if (stopped || (refreshRequested && !failures)) continue;
 				const base = anyoneLooking() ? FEED_VISIBLE_MS : FEED_HIDDEN_MS;
 				await new Promise<void>((done) => {
 					const timer = window.setTimeout(done, Math.min(base * 2 ** failures, 5 * 60_000));
@@ -156,7 +163,7 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 		pulse = window.setTimeout(() => {
 			if (document.visibilityState !== "visible") return;
 			channel.postMessage({ type: "visible", heartbeat: currentHeartbeat(), replyChanged: true } satisfies Message);
-			wake?.();
+			refresh();
 		}, 150);
 	};
 	window.addEventListener(REPLY_PRESENCE_CHANGE, onReply);
@@ -164,9 +171,11 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 	document.addEventListener("visibilitychange", ping);
 	ping();
 
-	void navigator.locks
-		.request("mail-feed:leader", { signal: releaseLock.signal }, () => (stopped ? undefined : lead()))
-		.catch(() => {});
+	if (navigator.locks) {
+		void navigator.locks.request("mail-feed:leader", { signal: releaseLock.signal }, () => (stopped ? undefined : lead())).catch(() => {});
+	} else {
+		void lead();
+	}
 
 	return () => {
 		stopped = true;

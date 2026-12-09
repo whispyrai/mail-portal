@@ -51,7 +51,7 @@ export default function EmailPanelToolbar({ onClose, outbox, triage, composing }
 }) {
 	return (
 		// On a phone the actions sit at the bottom, under the thumb.
-		<div className={`flex shrink-0 items-center gap-0.5 border-kumo-line px-2 py-1.5 max-md:order-last max-md:border-t max-md:pb-safe md:border-b md:px-4 ${composing ? "max-md:hidden" : ""}`}>
+		<div data-thread-toolbar={composing ? undefined : ""} className={`flex shrink-0 items-center gap-0.5 border-kumo-line px-2 py-1.5 max-md:order-last max-md:border-t max-md:pb-safe md:border-b md:px-4 ${composing ? "max-md:hidden" : ""}`}>
 			<Button variant="ghost" shape="square" size="sm" icon={<ArrowLeftIcon size={18} className="rtl:-scale-x-100" />} onClick={onClose} aria-label="Back to list" className="shrink-0 md:hidden" />
 			{outbox && <span className="px-2 text-sm font-medium text-kumo-subtle">Delivery Details</span>}
 			{triage && (

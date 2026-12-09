@@ -1,5 +1,5 @@
 import { Button, Dialog, Input, useKumoToastManager } from "@cloudflare/kumo";
-import { BellIcon, UsersIcon } from "@phosphor-icons/react";
+import { BellIcon, ClockCounterClockwiseIcon, UsersIcon } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
@@ -21,7 +21,7 @@ import { teamSettings } from "~/queries/team-settings";
 
 const tabs = [
 	{ value: "people", label: "People" }, { value: "shared-mailboxes", label: "Shared Mailboxes" },
-	{ value: "company", label: "Company" }, { value: "ai-usage", label: "AI Usage" }, { value: "alerts", label: "Alerts" },
+	{ value: "company", label: "Company" }, { value: "ai-usage", label: "AI Usage" }, { value: "alerts", label: "Alerts" }, { value: "activity", label: "Activity" },
 ];
 
 const peopleKey = ["team", "people"] as const;
@@ -61,6 +61,7 @@ function People({ actorEmail }: { actorEmail: string }) {
 	const people = useQuery({ queryKey: peopleKey, queryFn: teamApi.people });
 	const cache = useQueryClient();
 	const ask = useConfirm();
+	const toast = useKumoToastManager();
 	const [status, setStatus] = useState("");
 	useEffect(() => {
 		if (!status) return;
@@ -71,6 +72,7 @@ function People({ actorEmail }: { actorEmail: string }) {
 	const [password, setPassword] = useState<Person | null>(null);
 	const refresh = () => {
 		void cache.invalidateQueries({ queryKey: peopleKey });
+		void cache.invalidateQueries({ queryKey: ["team", "activity"] });
 		void cache.invalidateQueries({ queryKey: ["mailboxes"] });
 	};
 	const rows = people.data?.people ?? [];
@@ -89,7 +91,7 @@ function People({ actorEmail }: { actorEmail: string }) {
 							await (row.isActive ? teamApi.deactivate(row.id) : teamApi.reactivate(row.id));
 							refresh();
 							cache.setQueryData<{ people: Person[] }>(peopleKey, (previous) => previous && ({ people: previous.people.map((person) => person.id === row.id ? { ...person, isActive: !row.isActive } : person) }));
-							setStatus(row.isActive ? "Teammate deactivated. Signed out on every device. Notifications are off." : "Teammate reactivated.");
+							toast.add({ title: row.isActive ? "Teammate deactivated" : "Teammate reactivated", description: row.isActive ? "Signed out on every device. Notifications are off." : undefined });
 						},
 					})}>{row.isActive ? "Deactivate" : "Reactivate"}</Button>
 				</div> },
@@ -117,7 +119,7 @@ function People({ actorEmail }: { actorEmail: string }) {
 	</>;
 }
 
-function Members({ mailboxId }: { mailboxId: string }) {
+function Members({ mailboxId, address }: { mailboxId: string; address: string }) {
 	const key = ["team", "members", mailboxId] as const;
 	const query = useQuery({ queryKey: key, queryFn: () => teamSettings.members(mailboxId) });
 	const people = useQuery({ queryKey: peopleKey, queryFn: teamApi.people });
@@ -134,7 +136,7 @@ function Members({ mailboxId }: { mailboxId: string }) {
 	const available = (people.data?.people ?? []).filter((person) => person.isActive && !members.some((row) => row.id === person.id));
 	if (query.isError) return <ErrorState title="Members Could Not Load" onRetry={() => void query.refetch()} />;
 	if (!query.data) return <SkeletonRows count={3} />;
-	return <Section heading="Members">
+	return <Section heading={`Members of ${address}`}>
 		{available.length > 0 && <div><Button variant="secondary" onClick={() => { setMember(available[0].id); setAdding(true); }}>Add member</Button></div>}
 		<RecordTable label="Mailbox members" rows={members} rowKey={(row) => row.id} columns={[
 			{ label: "Email", render: (row) => <bdi dir="ltr" className="break-all">{row.email}</bdi> },
@@ -172,7 +174,7 @@ function SharedMailboxes() {
 				{ label: "Members", render: (row) => row.memberCount },
 				{ label: "Actions", render: (row) => <Button variant="ghost" size="sm" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? "" : row.id)}>{selected === row.id ? "Hide members" : "View members"}</Button> },
 			]} />}
-		{selected && <Members key={selected} mailboxId={selected} />}
+		{rows.map((row) => row.id === selected && <Members key={row.id} mailboxId={row.id} address={row.address} />)}
 		{create && <AdminDialog title="Add Shared Mailbox">
 			<SubmitForm label="Add mailbox" saved="Shared mailbox added" cancel={() => setCreate(false)} submit={async (data) => {
 				const box = await teamApi.createSharedMailbox(String(data.get("address")));
@@ -187,6 +189,7 @@ function SharedMailboxes() {
 
 const companyFields = [
 	["whatWeDo", "What we do", 800], ["whoWeWriteTo", "Who we write to", 800], ["neverSay", "Never say", 800],
+	["rulesForFirstReplies", "What to offer in a first reply", 1200], ["tone", "Writing tone", 1200],
 	["howWeSignOff", "How we sign off", 800], ["facts", "Facts the AI may use", 1200],
 ] as const;
 
@@ -255,17 +258,31 @@ function Alerts() {
 	</>;
 }
 
+function Activity() {
+	const activity = useQuery({ queryKey: ["team", "activity"], queryFn: teamApi.activity });
+	if (activity.isError) return <ErrorState title="Activity Could Not Load" onRetry={() => void activity.refetch()} />;
+	if (!activity.data) return <SkeletonRows count={4} />;
+	const { entries } = activity.data;
+	if (!entries.length) return <EmptyState title="Team Activity" description="Teammate deactivations appear here with the admin who made the change." icon={<ClockCounterClockwiseIcon size={20} />} />;
+	return <RecordTable label="Team activity" rows={entries} rowKey={(row) => row.id} columns={[
+		{ label: "Action", render: (row) => row.action },
+		{ label: "Admin", render: (row) => <bdi dir="ltr">{row.actorEmail}</bdi> },
+		{ label: "Mailbox", render: (row) => <bdi dir="ltr">{row.mailbox}</bdi> },
+		{ label: "When", render: (row) => <Moment date={new Date(row.at)} /> },
+	]} />;
+}
+
 export default function Team() {
 	const actor = useCurrentActor();
 	const { tab } = useParams();
 	const navigate = useNavigate();
-	if (actor.isSuccess && actor.data.role !== "ADMIN") return <Navigate to="/inbox" replace />;
 	if (!tab || !tabs.some((item) => item.value === tab)) return <Navigate to="/team/people" replace />;
 	return <MailPage title="Team" tabs={actor.data?.role === "ADMIN" ? tabs : undefined} active={tab} onTab={(next) => navigate(`/team/${next}`)}>
 		<div className="mx-auto w-full max-w-5xl px-4 py-4 md:px-6">
 			{actor.isPending ? <SkeletonRows count={4} /> : actor.isError ? <ErrorState title="Team Could Not Load" onRetry={() => void actor.refetch()} /> :
+				actor.data.role !== "ADMIN" ? <EmptyState title="Admins Only" description="Team settings are available to mailbox admins." icon={<UsersIcon size={20} />} action={<Link to="/inbox" className="text-sm font-medium text-kumo-brand hover:underline">Back to All Inboxes</Link>} /> :
 				tab === "people" ? <People actorEmail={actor.data.email} /> : tab === "shared-mailboxes" ? <SharedMailboxes /> :
-				tab === "company" ? <Company /> : tab === "ai-usage" ? <Usage /> : <Alerts />}
+				tab === "company" ? <Company /> : tab === "ai-usage" ? <Usage /> : tab === "activity" ? <Activity /> : <Alerts />}
 		</div>
 	</MailPage>;
 }

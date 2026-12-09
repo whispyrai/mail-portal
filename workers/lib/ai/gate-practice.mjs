@@ -66,7 +66,7 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 			stdin: {
 				resolveDir: repo,
 				contents: [
-					...["drafts", "writing", "conversation", "usage", "projection", "mail-signals", "model-rates"].map((name) =>
+					...["drafts", "writing", "conversation", "usage", "projection", "mail-signals", "model-rates", "follow-up"].map((name) =>
 						`export * from "./workers/lib/ai/${name}.ts";`),
 					'export { stripHtmlToText } from "./workers/lib/email-helpers.ts";',
 					'export { COMPANY_NOTES } from "./workers/lib/prompts.ts";',
@@ -217,7 +217,7 @@ function loadBrand(brand, snapshots, runDir, ai, lib, realVoices) {
 	};
 
 	return {
-		manifest, brand, env, db, company, activity,
+		manifest, brand, env, db, company, activity, activeMailboxCount: activeMailboxes.size,
 		close() { for (const sql of [...dbs, ...r2]) sql.close(); db.close(); },
 		signature(box) {
 			const { enabled, text } = lib.normalizeEffectiveSignature(box.signature);

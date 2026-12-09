@@ -30,11 +30,13 @@ const SECONDARY_READS_AFTER_MS = 1_000;
  */
 function useFirstReadsSettled() {
 	const fetching = useIsFetching();
-	const started = useRef(false);
 	const [settled, setSettled] = useState(false);
 	useEffect(() => {
-		if (fetching > 0) started.current = true;
-		if (settled || fetching > 0 || !started.current) return;
+		const timer = window.setTimeout(() => setSettled(true), 4_000);
+		return () => window.clearTimeout(timer);
+	}, []);
+	useEffect(() => {
+		if (settled || fetching > 0) return;
 		const timer = window.setTimeout(() => setSettled(true), SECONDARY_READS_AFTER_MS);
 		return () => window.clearTimeout(timer);
 	}, [fetching, settled]);
@@ -108,7 +110,7 @@ export default function GlobalShell() {
 				<main className="min-h-0 min-w-0 flex-1 overflow-hidden">
 					<Outlet />
 				</main>
-				{phoneCompose && <div className="flex shrink-0 justify-end border-t border-kumo-line bg-kumo-base px-3 pt-2 pb-safe md:hidden">
+				{phoneCompose && <div data-mail-compose-entry className="flex shrink-0 justify-end border-t border-kumo-line bg-kumo-base px-3 pt-2 pb-safe md:hidden">
 					<Button variant="primary" icon={<PencilSimpleIcon size={17} />} onClick={() => startCompose()}>Compose</Button>
 				</div>}
 			</div>

@@ -1,7 +1,9 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { Folders } from "../../../shared/folders.ts";
-import { senderTrust } from "./mail-signals.ts";
+import { FOLLOW_UP_PREWARM_PER_WEEK } from "./follow-up.ts";
+import { listSenderTrust } from "./mail-signals.ts";
+import type { CrossMailboxRow } from "../../../shared/conversation.ts";
 import type { Env } from "../../types.ts";
 import type { SessionClaims } from "../auth.ts";
 import { getFullEmail, getFullThread, getMailboxStub, textToHtml } from "../email-helpers.ts";
@@ -14,7 +16,7 @@ import { SearchQueryError } from "../../../shared/mail-search.ts";
 import { conversationBrief, translateMessage } from "./conversation.ts";
 import { draftSchema, makeDraft, UnsupportedDraft } from "./drafts.ts";
 import { readAiUsage } from "./projection.ts";
-import { AiPaused } from "./usage.ts";
+import { AiPaused, AiTimedOut, aiDeadline } from "./usage.ts";
 import {
 	companySchema, extractSentSignature, learnVoice, mailWritingText, readCompanyNotes, voiceSchema, writeBriefCorrection, writeCompanyNotes,
 	writeVoiceCard, type SentWritingHistory,
@@ -61,6 +63,7 @@ function adminAccess(c: AiContext) {
 }
 
 const errors = (error: Error, c: AiContext) => {
+	if (error instanceof AiTimedOut) return c.json({ error: "Draft took too long. Regenerate to try again." }, 504);
 	if (error instanceof AiPaused) return c.json({ state: "budget_paused", message: error.message }, 200);
 	if (error instanceof UnsupportedDraft) return c.json({ state: "unsupported", message: error.message }, 200);
 	if (error instanceof SearchQueryError) return c.json({ error: error.message, code: error.code }, 400);
@@ -142,30 +145,67 @@ export async function threadFrom(stub: MailStub, id: string, env?: Env) {
 	return Promise.all(list.filter((mail) => ![Folders.DRAFT, Folders.OUTBOX].some((folder) => folder === mail.folder_id)).map(evidence));
 }
 
+type DraftScope = { id: string; actor: string; owner: string | null; shared: boolean; stub: MailStub };
+
+async function prepareDraft(
+	env: Env, scope: DraftScope, request: z.output<typeof draftSchema>, sessionVersion: number | undefined,
+) {
+	const { id, actor, owner, shared, stub } = scope;
+	const threadId = "conversationId" in request ? request.conversationId : undefined;
+	const threadMailboxId = "threadMailboxId" in request ? request.threadMailboxId?.toLowerCase() ?? id : id;
+	const threadRead = () => threadId ? threadFrom(getMailboxStub(env, threadMailboxId), threadId, env) : [];
+	const [company, history, thread, settings] = await Promise.all([
+		readCompanyNotes(env),
+		owner && request.kind !== "refine" ? personalHistory(env, stub, id, owner) : null,
+		threadMailboxId === id ? threadRead() : runLiveMailboxAuthorizedRead(env, {
+			mailboxId: threadMailboxId, userId: actor, sessionVersion,
+		}, async () => threadRead()),
+		env.BUCKET.get(`mailboxes/${id}.json`).then((object) => object?.json<{ signature?: unknown; fromName?: string }>()),
+	]);
+	const signature = normalizeEffectiveSignature(settings?.signature);
+	const voice = history && owner ? await learnVoice(env, id, owner, history, company) : null;
+	const sourced = history?.samples.map((sample) => ({ ...sample, body: mailWritingText(sample.body) }))
+		.filter(({ body }) => body.length >= 15) ?? [];
+	const extracted = owner && !signature.text ? extractSentSignature(sourced, id) : "";
+	const senderName = settings?.fromName?.trim() || thread.find((mail) => mail.sender.toLowerCase() === id)?.senderName ||
+		(!shared ? id.split("@")[0]?.replace(/[._-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()) : undefined);
+	return makeDraft(env, { request, mailboxId: id, actorUserId: actor, shared, company, senderName,
+		voice: voice?.card ?? null, voiceSource: !voice?.edited && sourced.length ? "sent" : voice?.source,
+		examples: voice?.examples.length ? voice.examples : !voice?.edited ? sourced : [],
+		signature: signature.enabled ? signature.text : extracted, thread, threadMailboxId });
+}
+
+/** Cache the highest candidates on the first Follow Up visit each week. No compose or send state is created. */
+export async function prewarmFollowUpDrafts(env: Env, session: SessionClaims, rows: CrossMailboxRow[]) {
+	if (!env.AI) return;
+	const byMailbox = new Map<string, CrossMailboxRow[]>();
+	for (const row of rows) {
+		const candidates = byMailbox.get(row.mailboxId) ?? [];
+		candidates.push(row);
+		byMailbox.set(row.mailboxId, candidates);
+	}
+	await Promise.allSettled([...byMailbox].map(async ([id, candidates]) => {
+		await runLiveMailboxAuthorizedRead(env, { mailboxId: id, userId: session.sub, sessionVersion: session.sessionVersion }, async () => {
+			const box = await env.DB.prepare("SELECT type, owner_user_id FROM mailboxes WHERE id = ? AND is_active = 1")
+				.bind(id).first<{ type: string; owner_user_id: string | null }>();
+			if (!box || (box.type !== "SHARED" && box.owner_user_id !== session.sub)) return;
+			const cutoff = Math.floor(Date.now() / (7 * 86_400_000));
+			const key = `ai/follow-up-warm/${id}.json`;
+			const prior = await env.BUCKET.get(key);
+			if (await prior?.json<number>() === cutoff) return;
+			const claimed = await env.BUCKET.put(key, JSON.stringify(cutoff),
+				{ onlyIf: prior ? { etagMatches: prior.etag } : { etagDoesNotMatch: "*" } });
+			if (!claimed) return;
+			const scope = { id, actor: session.sub, owner: box.owner_user_id, shared: box.type === "SHARED", stub: getMailboxStub(env, id) };
+			await Promise.allSettled(candidates.slice(0, FOLLOW_UP_PREWARM_PER_WEEK).map(({ conversation_id }) =>
+				prepareDraft(env, scope, { kind: "follow-up", conversationId: conversation_id }, session.sessionVersion)));
+		});
+	}));
+}
+
 mailboxRoutes.post("/draft", async (c) => {
 	const request = await jsonInput(c, draftSchema);
-	const result = await mailbox(c, async ({ id, actor, owner, shared, stub }) => {
-		const threadId = "conversationId" in request ? request.conversationId : undefined;
-		const threadMailboxId = "threadMailboxId" in request ? request.threadMailboxId?.toLowerCase() ?? id : id;
-		const threadRead = () => threadId ? threadFrom(getMailboxStub(c.env, threadMailboxId), threadId, c.env) : [];
-		const [company, history, thread, settings] = await Promise.all([
-			readCompanyNotes(c.env),
-			owner && request.kind !== "refine" ? personalHistory(c.env, stub, id, owner) : null,
-			threadMailboxId === id ? threadRead() : runLiveMailboxAuthorizedRead(c.env, {
-				mailboxId: threadMailboxId, userId: actor, sessionVersion: c.var.session?.sessionVersion,
-			}, async () => threadRead()),
-			c.env.BUCKET.get(`mailboxes/${id}.json`).then((object) => object?.json<{ signature?: unknown }>()),
-		]);
-		const signature = normalizeEffectiveSignature(settings?.signature);
-		const voice = history && owner ? await learnVoice(c.env, id, owner, history, company) : null;
-		const sourced = history?.samples.map((sample) => ({ ...sample, body: mailWritingText(sample.body) }))
-			.filter(({ body }) => body.length >= 15) ?? [];
-		const extracted = settings?.signature === undefined ? extractSentSignature(sourced, id) : "";
-		return makeDraft(c.env, { request, mailboxId: id, actorUserId: actor, shared, company, senderName: thread.find((mail) => mail.sender.toLowerCase() === id)?.senderName,
-			voice: voice?.card ?? null, voiceSource: !voice?.edited && sourced.length ? "sent" : voice?.source,
-			examples: voice?.examples.length ? voice.examples : !voice?.edited ? sourced : [],
-			signature: signature.enabled ? signature.text : extracted, thread, threadMailboxId });
-	});
+	const result = await aiDeadline(mailbox(c, (scope) => prepareDraft(c.env, scope, request, c.var.session?.sessionVersion)), 15_000);
 	return c.json({ state: "ready", ...result, body: textToHtml(result.text) });
 });
 
@@ -223,22 +263,23 @@ mailboxRoutes.get("/messages/:id/trust", async (c) => {
 		const m = await stub.getEmail(c.req.param("id"));
 		if (!m) throw new AiRequestError(404, "Message was not found");
 		if (m.folder_id === Folders.SENT || m.folder_id === Folders.DRAFT) return null;
-		return senderTrust({ subject: m.subject ?? "", sender: m.sender ?? "", senderName: m.sender_name ?? undefined, rawHeaders: m.raw_headers });
+		return m.folder_id === Folders.SPAM ? "reported" : listSenderTrust(m, m.raw_headers);
 	});
 	return c.json({ trust });
 });
 mailboxRoutes.post("/messages/:id/report-phishing", async (c) => {
-	await mailbox(c, async ({ stub, actor }) => {
+	const previousFolderId = await mailbox(c, async ({ stub, actor }) => {
 		const id = c.req.param("id");
 		const message = await stub.getEmail(id);
-		if (!message || message.folder_id === Folders.SENT || message.folder_id === Folders.DRAFT) {
+		if (!message || !message.folder_id || message.folder_id === Folders.SENT || message.folder_id === Folders.DRAFT) {
 			throw new AiRequestError(404, "Message was not found");
 		}
-		if (await stub.moveEmail(id, Folders.SPAM, { kind: "user", id: actor }) !== true) {
+		if (message.folder_id !== Folders.SPAM && await stub.moveEmail(id, Folders.SPAM, { kind: "user", id: actor }) !== true) {
 			throw new AiRequestError(400, "Move the message out of Later before reporting it");
 		}
+		return message.folder_id === Folders.SPAM ? null : message.folder_id;
 	});
-	return c.json({ state: "reported" });
+	return c.json({ state: "reported", previousFolderId });
 });
 
 mailboxRoutes.post("/search", async (c) => {

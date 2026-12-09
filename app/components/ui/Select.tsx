@@ -16,6 +16,8 @@ type SelectProps<V extends string> = {
 	disabled?: boolean;
 	className?: string;
 	empty?: string;
+	/** Where the desktop list opens; it still flips when there is no room. */
+	side?: "top" | "bottom";
 };
 
 /**
@@ -32,7 +34,7 @@ export function Select<V extends string>(props: SelectProps<V>) {
 	);
 }
 
-function DesktopSelect<V extends string>({ value, onChange, options, label, "aria-label": ariaLabel, size = "base", disabled, empty = "Nothing matches" }: SelectProps<V>) {
+function DesktopSelect<V extends string>({ value, onChange, options, label, "aria-label": ariaLabel, size = "base", disabled, empty = "Nothing matches", side }: SelectProps<V>) {
 	const selected = options.find((option) => option.value === value) ?? null;
 	return (
 		<Combobox
@@ -46,7 +48,7 @@ function DesktopSelect<V extends string>({ value, onChange, options, label, "ari
 			disabled={disabled}
 		>
 			<Combobox.TriggerValue className="w-full min-w-0 text-start" />
-			<Combobox.Content>
+			<Combobox.Content side={side}>
 				{options.length > 7 && <Combobox.Input placeholder="Search" aria-label="Search options" />}
 				<Combobox.Empty>{empty}</Combobox.Empty>
 				<Combobox.List>

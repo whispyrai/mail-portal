@@ -1,0 +1,37 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { mailboxMigrations } from "../../durableObject/migrations.ts";
+import { applySqliteMigrations } from "../../testing/sqlite-migrations.test.ts";
+import { describeFollowUp, followUpPageSql } from "./follow-up.ts";
+
+test("Follow Up uses the latest sent message and leaves out replies, bounces and machine reports", () => {
+	const db = new DatabaseSync(":memory:");
+	applySqliteMigrations(db, mailboxMigrations);
+	const earlier = "2026-01-01T10:00:00Z";
+	const later = "2026-01-02T10:00:00Z";
+	const insert = db.prepare(`INSERT INTO emails (id, thread_id, folder_id, date, sender, recipient, subject, body)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+	const sent = (id: string, address: string, subject = "Sales outreach") =>
+		insert.run(id, id, "sent", earlier, "rep@example.com", address, subject, "Hi Amanda,\nCan we talk?");
+	sent("waiting", "amanda@example.org");
+	sent("responded", "prospect@example.org");
+	sent("bounced", "invalid@example.org");
+	sent("report", "engineers@example.com", "Weekly log report");
+	insert.run("draft", "waiting", "draft", later, "rep@example.com", "amanda@example.org", "Sales outreach", "Draft follow-up");
+	insert.run("unrelated", "other", "inbox", later, "amanda@example.org", "rep@example.com", "Other project", "Different conversation.");
+	insert.run("reply", "responded", "archive", later, "prospect@example.org", "rep@example.com", "Re: Sales outreach", "Yes.");
+	insert.run("dsn", "dsn", "inbox", later, "mailer-daemon@example.com", "rep@example.com",
+		"Delivery Status Notification (Failure)", "An error occurred while trying to deliver the mail to the following recipients:\ninvalid@example.org\n");
+	assert.deepEqual(db.prepare(followUpPageSql).all(later, null, 0, "", 10).map((row) => row.conversation_id), ["waiting"]);
+	db.close();
+});
+
+test("Follow Up derives the correspondent from To or the greeting, not the sender", () => {
+	assert.deepEqual(describeFollowUp("Amanda Lee <amanda@brokerage.example>", "Hi Amanda,"), {
+		follow_up_name: "Amanda Lee", follow_up_company: "Brokerage",
+	});
+	assert.deepEqual(describeFollowUp("sales@example.org", "Hi Rocky Real Estate team,\n\nI'm reaching out"), {
+		follow_up_name: null, follow_up_company: "Rocky Real Estate",
+	});
+});

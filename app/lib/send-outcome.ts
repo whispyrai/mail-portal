@@ -91,13 +91,19 @@ export function countDeliveriesNeedingAttention(deliveries: Array<{ status: Outb
 	return deliveries.filter((delivery) => deliveryNeedsAttention(delivery.status)).length;
 }
 
-export function sendPendingToast(scheduledFor?: string): SendToastCopy {
+export function sendPendingToast(scheduledFor?: string, undoUntil?: string, now = Date.now()): SendToastCopy {
 	return scheduledFor
 		? {
 				title: `Scheduled for ${formatWallTime(new Date(scheduledFor))}`,
 				timeout: 15_000,
-							}
-		: { title: "Sending…", timeout: 0 };
+			}
+		: { title: sendingTitle(undoUntil, now), timeout: 0 };
+}
+
+/** While Undo still holds the message it says how long; once it leaves, "Sending…" until the provider answers. */
+export function sendingTitle(undoUntil: string | undefined, now: number): string {
+	const left = undoUntil ? Math.ceil((Date.parse(undoUntil) - now) / 1000) : 0;
+	return left > 0 ? `Sending in ${left} s` : "Sending…";
 }
 
 /** What the toast says once the delivery settles without a failure. */

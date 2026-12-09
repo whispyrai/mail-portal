@@ -1,4 +1,4 @@
-import { InternalFolders } from "../../shared/folders.ts";
+import { Folders, InternalFolders } from "../../shared/folders.ts";
 import { hasAttachmentsSql, snippetSourceSql } from "./list-projection.ts";
 import { htmlToSnippet } from "../../shared/html-text.ts";
 import { foldArabic, foldArabicTerm } from "../../shared/arabic-search.ts";
@@ -36,6 +36,8 @@ export interface MailSearchOptions {
 	sortDirection?: unknown;
 	page?: number;
 	limit?: number;
+	groupByConversation?: boolean;
+	excludeSpam?: boolean;
 }
 
 export interface MailSearchPlan {
@@ -86,6 +88,7 @@ function boundedValues(
 function ftsPhrase(value: string, prefix: boolean): string | null {
 	if (!/[\p{L}\p{N}]/u.test(value)) return null;
 	const indexed = prefix ? foldArabicTerm(value) : foldArabic(value);
+	if (prefix && /^(?:disablement|disabled|disabling)$/i.test(indexed)) return '"disabl" *';
 	return `"${indexed.replaceAll('"', '""')}"${prefix ? " *" : ""}`;
 }
 
@@ -110,6 +113,7 @@ interface NormalizedSearch {
 	isRead?: boolean;
 	isStarred?: boolean;
 	hasAttachment: boolean;
+	excludeSpam: boolean;
 }
 
 function mergeParsed(options: MailSearchOptions): NormalizedSearch {
@@ -118,7 +122,7 @@ function mergeParsed(options: MailSearchOptions): NormalizedSearch {
 	const needles = [
 		...new Set(
 			[
-				...(parsed?.terms ?? []),
+				...(parsed?.terms ?? []).filter((term, _, all) => all.length === 1 || /[\p{L}\p{N}]/u.test(term)),
 				...(parsed?.phrases ?? []),
 				...boundedValues(
 					options.terms,
@@ -168,6 +172,7 @@ function mergeParsed(options: MailSearchOptions): NormalizedSearch {
 		isRead: options.is_read ?? parsed?.is_read,
 		isStarred: options.is_starred ?? parsed?.is_starred,
 		hasAttachment: Boolean(options.has_attachment ?? parsed?.has_attachment),
+		excludeSpam: options.excludeSpam ?? false,
 	};
 }
 
@@ -198,6 +203,7 @@ function fragments(search: NormalizedSearch, params: Parameters) {
 	// The search index never holds retired outbound copies.
 	const conditions = fts ? [] : [`e.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}'`];
 	if (fts === false) conditions.push("0");
+	if (search.excludeSpam && !search.folder.length) conditions.push(`e.folder_id <> '${Folders.SPAM}'`);
 	if (search.folder.length) {
 		const folderClauses = search.folder.map((folder) => {
 			const parameter = params.add(folder);
@@ -300,13 +306,29 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 	const matchName = [...search.needles, ...search.subject, ...search.from, ...search.filename]
 		.map((needle) => ftsPhrase(needle, !search.phrases.has(needle))).filter(Boolean).join(" OR ");
 	const ranked = byRelevance && !!data.fts && !!matchName;
-	const bound = ranked ? dataParams.add(page * limit) : null;
+	const bound = ranked && !options.groupByConversation ? dataParams.add(page * limit) : null;
 	const strongMatch = ranked
 		? data.where.replace(data.match!, `emails_fts MATCH ${dataParams.add(`(${data.fts}) AND {subject sender files}: (${matchName})`)}`)
 		: "";
 	// Keep two index-ordered windows. A subject, sender or file match outranks
 	// a body-only match even if it is older. Each window can stop at the page boundary.
-	const candidates = ranked ? `
+	const group = "COALESCE(e.thread_id, e.id)";
+	const candidates = options.groupByConversation ? `
+		matches AS MATERIALIZED (
+			SELECT e.id, ${group} AS conversation, ${data.indexed ? "emails_fts.rowid" : "NULL"} AS doc,
+				${ranked ? "1" : "0"} AS relevance
+			FROM ${data.indexed ? indexFrom : data.from} ${data.where}
+			${ranked ? `UNION ALL SELECT e.id, ${group}, emails_fts.rowid, 0
+				FROM ${indexFrom} ${strongMatch}` : ""}
+		), hits AS MATERIALIZED (
+			SELECT e.id, doc, relevance FROM (
+				SELECT m.*, ROW_NUMBER() OVER (PARTITION BY conversation ORDER BY
+					${ranked ? "m.relevance, m.doc DESC" : byRelevance ? "m.doc DESC" : order}) AS pick
+				FROM matches m JOIN emails e ON e.id = m.id
+			) JOIN emails e USING (id)
+			WHERE pick = 1 ORDER BY ${ranked ? "relevance, doc DESC" : byRelevance ? "doc DESC" : order}
+			LIMIT ${limitParameter} OFFSET ${offsetParameter}
+		)` : ranked ? `
 		strong AS MATERIALIZED (
 			SELECT d.email_id AS id, emails_fts.rowid AS doc, 0 AS relevance FROM ${indexFrom}
 			${strongMatch} ORDER BY emails_fts.rowid DESC LIMIT ${bound}
@@ -334,7 +356,7 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 		SELECT e.id, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date,
 			e.read, e.starred, e.in_reply_to, e.email_references,
 			${hasAttachmentsSql("e")} AS has_attachments,
-			e.thread_id, e.folder_id, e.snooze_source_folder_id, e.snoozed_until,
+			e.thread_id, e.folder_id, e.raw_headers, e.snooze_source_folder_id, e.snoozed_until,
 			EXISTS(SELECT 1 FROM email_body_objects body_object
 			       WHERE body_object.email_id = e.id) AS body_external,
 			${snippetSourceSql("e")} AS snippet,
@@ -345,7 +367,7 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 
 	const countParams = new Parameters();
 	const count = fragments(search, countParams);
-	const countSql = `SELECT COUNT(*) AS total FROM ${count.from} ${count.where}`;
+	const countSql = `SELECT COUNT(${options.groupByConversation ? `DISTINCT ${group}` : "*"}) AS total FROM ${options.groupByConversation && count.indexed ? indexFrom : count.from} ${count.where}`;
 	if (
 		dataParams.values.length > MAX_DO_SQL_BOUND_PARAMETERS ||
 		countParams.values.length > MAX_DO_SQL_BOUND_PARAMETERS

@@ -1,4 +1,4 @@
-import type { AiLabel, MailCategory } from "../../shared/conversation.ts";
+import type { AiLabel, ConversationListRow, MailCategory } from "../../shared/conversation.ts";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
@@ -23,6 +23,7 @@ export interface Mailbox {
 }
 
 export interface Email {
+	sender_trust?: ConversationListRow["sender_trust"];
 	id: string;
 	/** Stable grouping key returned by threaded folder lists. */
 	conversation_id?: string | null;

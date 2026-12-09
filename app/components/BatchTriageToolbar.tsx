@@ -45,6 +45,7 @@ export default function BatchTriageToolbar({
 		<div className="flex min-h-10 min-w-0 items-center gap-1 border-b border-kumo-line px-2 py-1 sm:px-3" role="toolbar" aria-label="Bulk message actions">
 			<Checkbox
 				checked={allSelected}
+				disabled={selecting}
 				indeterminate={some && !allSelected}
 				onCheckedChange={some ? onClear : onToggleAll}
 				aria-label={some ? "Clear visible selection" : "Select all visible conversations"}

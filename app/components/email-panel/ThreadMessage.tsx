@@ -13,6 +13,7 @@ import {
 	PaperPlaneTiltIcon,
 	PencilSimpleIcon,
 	TranslateIcon,
+	WarningOctagonIcon,
 	TrashIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
@@ -28,7 +29,7 @@ import { htmlToSnippet } from "../../../shared/html-text.ts";
 import { needsTranslation, readerLanguage } from "./conversation-facts";
 import DeliveryFailureNotice from "./DeliveryFailureNotice";
 import EmailMessageBody, { type EmailBodyLoadState } from "./EmailMessageBody";
-import MessageTrust from "./MessageTrust";
+import MessageTrust, { useReportPhishing } from "./MessageTrust";
 import PanelMenu, { type PanelMenuItem } from "./PanelMenu";
 
 export type MessageAction = "reply" | "reply-all" | "forward";
@@ -98,6 +99,8 @@ export default function ThreadMessage({
 	const readerLanguageName = reader === "ar" ? "Arabic" : "English";
 	const translation = useTranslation(mailboxId, email.id, translated, reader);
 	const notice = useNotice();
+	// Suspicious mail says so above its body; any other message can still be reported from its menu.
+	const reportPhishing = useReportPhishing(mailboxId ?? "", email.id, onReported);
 	useEffect(() => {
 		if (!translation.isError) return;
 		notice.failed("Couldn't translate this message", translation.error);
@@ -106,7 +109,7 @@ export default function ThreadMessage({
 	const containerClassName = `${FOCUS_RING} ${isLast ? "" : "border-b border-kumo-line"} ${isDraft ? "border-s-2 border-s-kumo-warning" : ""}`;
 	// A shared mailbox signs our sends "Youssef Tarek | WiserChat"; the person is the part before the bar.
 	const senderName = email.sender_name?.trim().replace(/^"(.*)"$/, "$1").split(" | ")[0]!.trim();
-	const senderLabel = isDraft ? "Draft reply" : email.sent_by_you ? "You" : email.sent_by_name || senderName || email.sender;
+	const senderLabel = isDraft ? (email.in_reply_to ? "Draft reply" : "Draft") : email.sent_by_you ? "You" : email.sent_by_name || senderName || email.sender;
 	const showsSenderAddress = !isDraft && senderLabel !== email.sender;
 	const text = htmlToSnippet(email.body || email.snippet || "", 400);
 	const anchor = {
@@ -152,6 +155,7 @@ export default function ThreadMessage({
 				]
 			: []),
 		...(onViewSource ? [{ key: "source", label: "View source", icon: <CodeIcon size={16} />, onSelect: onViewSource }] : []),
+		...(mailboxId && !isSelf && !isDraft ? [{ key: "phishing", label: "Report phishing", icon: <WarningOctagonIcon size={16} />, onSelect: reportPhishing }] : []),
 	];
 
 	return (
@@ -186,7 +190,7 @@ export default function ThreadMessage({
 						)}
 						<MessageTime date={email.date} />
 						{actions.length > 0 && (
-							<PanelMenu label="Message actions" hint="Reply, forward or view source" icon={<DotsThreeIcon size={16} weight="bold" />} title="This message" items={actions} />
+							<PanelMenu label="Message actions" hint="More for this message" icon={<DotsThreeIcon size={16} weight="bold" />} title="This message" items={actions} />
 						)}
 						{!isSoleMessage && (
 							<Tooltip content="Collapse" side="bottom" asChild>

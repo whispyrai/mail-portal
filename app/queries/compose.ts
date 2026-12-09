@@ -1,6 +1,6 @@
 import { composeApi } from "~/services/compose-api";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { AttachmentRef } from "~/types";
+import type { AttachmentRef, Email } from "~/types";
 import { queryKeys } from "./keys";
 
 export type DraftSave = {
@@ -28,10 +28,15 @@ function useRefreshAfterSend() {
 		]);
 }
 
-/** Autosave runs every few hundred milliseconds while typing, so it refreshes nothing; the change feed brings the Drafts list along. */
+/** Autosave runs every few hundred milliseconds while typing, so it fetches nothing: the saved draft it returns replaces the open copy, and the change feed brings the Drafts list along. */
 export function useSaveDraft() {
+	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: ({ mailboxId, draft }: { mailboxId: string; draft: DraftSave }) => composeApi.saveDraft(mailboxId, draft),
+		onSuccess: (saved, { mailboxId }) => {
+			qc.setQueryData<Email>(queryKeys.emails.detail(mailboxId, saved.id), (open) => open && { ...open, ...saved });
+			if (saved.thread_id) qc.setQueryData<Email[]>(queryKeys.emails.thread(mailboxId, saved.thread_id), (thread) => thread?.map((message) => message.id === saved.id ? { ...message, ...saved } : message));
+		},
 	});
 }
 

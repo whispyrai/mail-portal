@@ -299,12 +299,12 @@ export function PushNotificationsSection({
 	return (
 		<NotificationCard>
 			<div className="space-y-4">
-				{!isStandalone() && <InstallGuidance
+				{!isStandalone() && <div id="install-mail"><InstallGuidance
 					environment={environment}
 					forNotifications={setupState === "install" && !effectiveNotConfigured}
 					installPromptAvailable={Boolean(installPrompt)}
 					onInstall={() => void installMailApp()}
-				/>}
+				/></div>}
 
 				{overall && !effectiveNotConfigured ? (
 					<div className="flex items-start gap-2.5" role="status">
@@ -342,8 +342,8 @@ export function PushNotificationsSection({
 				) : null}
 
 				{effectiveNotConfigured ? (
-					<Guidance title="Notifications temporarily unavailable">
-						Mail notifications are unavailable on this portal. You can still install the app for quick access to your inbox.
+					<Guidance title="Background Notifications">
+						Use In-App Alerts above for new mail while Mail is open.
 					</Guidance>
 				) : setupState === "unsupported" ? (
 					<Guidance title="Notifications unavailable">

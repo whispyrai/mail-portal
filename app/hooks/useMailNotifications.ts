@@ -5,6 +5,8 @@
 import { useKumoToastManager } from "@cloudflare/kumo";
 import { useEffect, useRef } from "react";
 import { Folders } from "shared/folders";
+import { useForegroundMailAlerts } from "./useForegroundMailAlerts";
+import { useCurrentActor } from "~/queries/shell";
 import { useEmails } from "~/queries/emails";
 
 /**
@@ -15,7 +17,10 @@ import { useEmails } from "~/queries/emails";
  *   feed already polls and invalidates the emails cache, so this reads that
  *   cache rather than running a second poll of its own.
  */
-export function useMailNotifications(mailboxId: string | undefined) {
+export function useMailNotifications(activeMailbox: string | undefined) {
+	const { data: actor } = useCurrentActor();
+	const { enabled } = useForegroundMailAlerts(actor?.email);
+	const mailboxId = enabled ? activeMailbox : undefined;
 	const toast = useKumoToastManager();
 	const { data: inbox } = useEmails(
 		mailboxId,

@@ -249,3 +249,25 @@ test("an admin cannot deactivate themselves and unknown people are 404", async (
 	const missing = await request(deps(), "/api/v1/admin/people/usr_nobody/reactivate", { method: "POST" });
 	assert.equal(missing.status, 404);
 });
+
+test("Team activity shows the acting admin and affected mailbox, only to admins", async () => {
+	const database = migratedDatabase();
+	database.exec(`
+		INSERT INTO users (id, email, password_hash, password_salt, session_version, role, is_active, mailbox_address, created_at, updated_at)
+		VALUES ('usr_admin', 'admin@wiserchat.ai', 'test', 'test', 1, 'ADMIN', 1, 'admin@wiserchat.ai', 1, 1),
+		       ('usr_agent', 'agent@wiserchat.ai', 'test', 'test', 1, 'AGENT', 0, 'agent@wiserchat.ai', 1, 1);
+		INSERT INTO credential_recovery_audit (id, user_id, event_type, actor_user_id, created_at)
+		VALUES ('deactivated', 'usr_agent', 'account_deactivated', 'usr_admin', 1000),
+		       ('recovery', 'usr_agent', 'credentials_recovered', 'usr_admin', 2000);
+	`);
+	const env = { ...baseEnv, DB: d1(database) } as Env;
+	const endpoint = "/api/v1/admin/activity";
+	const result = await request(deps(), endpoint, {}, { env });
+	assert.equal(result.status, 200);
+	assert.deepEqual(await result.json(), { entries: [{
+		id: "deactivated", action: "Deactivated teammate", actorEmail: "admin@wiserchat.ai",
+		mailbox: "agent@wiserchat.ai", at: "1970-01-01T00:00:01.000Z",
+	}] });
+	const member = await request(deps(), endpoint, {}, { env, session: { ...adminSession, role: "AGENT" } });
+	assert.equal(member.status, 403);
+});

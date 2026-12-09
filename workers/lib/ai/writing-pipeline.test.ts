@@ -72,24 +72,24 @@ test("a claim the check cannot place sends the draft back once, then to the safe
 		{ unsupported: [{ sentence: "We are visiting.", rewrite: "Should we visit?" }] },
 	]);
 	const result = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, body: "You are invited." }] });
-	assert.equal(result.text, "Thanks for your message. Would you like me to look into this?");
+	assert.equal(result.text, "Thanks for your message.");
 	assert.equal(f.calls(), 2);
 });
 
-test("after two invented prices, a reply still offers a next step and keeps its signature", async () => {
+test("after two invented prices, a reply keeps only a safe acknowledgment and its signature", async () => {
 	const f = fixture([reply("That will cost 500 EGP."), reply("We can offer 700 EGP.")]);
 	const input = { ...draftInput, signature: "Writer", thread };
 	const result = await makeDraft(f.env, input);
-	assert.equal(result.text, "Thanks for your message. Would you like me to look into this?\n\nWriter");
+	assert.equal(result.text, "Thanks for your message.\n\nWriter");
 	assert.deepEqual(await makeDraft(f.env, input), result);
 	assert.equal(f.calls(), 2);
 });
 
-test("an unsupported Arabic thread reply uses a shared, unsigned-body offer to check", async () => {
+test("an unsupported Arabic thread reply uses an Arabic acknowledgment and the shared closing", async () => {
 	const f = fixture([reply(""), reply("", ["missing"])]);
 	const result = await makeDraft(f.env, { ...draftInput, shared: true, signature: "The team",
 		thread: [{ ...thread[0]!, body: "هل تم قبول الطلب؟" }] });
-	assert.equal(result.text, "شكرًا على رسالتك. تحب نراجع الموضوع؟\n\nThe team");
+	assert.equal(result.text, "تمام، شكرًا على رسالتك.\n\nThe team");
 	assert.equal(result.signature, "The team");
 });
 
@@ -340,7 +340,8 @@ test("reply to the client after our own message and remove a generated subject h
 	assert.equal(result.text, "Hi Mohamed,\n\nWould a demo work?\n\nZeyad");
 	const data = (f.prompts[0] as { messages: { content: string }[] }).messages[1]!.content;
 	assert.match(data, /"to":\{"address":"mohamed@example.com","name":"Mohamed"\}/);
-	assert.match(data, /"replyTo":"one"/);
+	assert.match(data, /"operation":"follow-up"/);
+	assert.match(data, /"replyTo":"two"/);
 	assert.equal(result.notes[0]?.label, "Rules for first replies");
 });
 
@@ -472,4 +473,66 @@ test("Outlook inline quotes cannot become evidence from the current sender", asy
 	assert.equal(mailWritingText(
 		"Could you confirm the date?\n\nFrom: Rep <rep@example.com>\nSent: Thursday\nTo: Buyer <buyer@example.com>\nWe can visit Friday.",
 	), "Could you confirm the date?");
+});
+
+test("Arabic drafts retry if the claim check leaves only a greeting", async () => {
+	const f = fixture([
+		reply("صباح النور يا أستاذ محمود،\n\nهنكون على تواصل قريب."),
+		reply("صباح النور يا أستاذ محمود،\n\nقصدك شرق التسعين ولا غربه؟"),
+	], [{ unsupported: [{ sentence: "هنكون على تواصل قريب.", rewrite: "" }] }]);
+	const answer = await makeDraft(f.env, { ...draftInput, signature: "", shared: true, company: COMPANY_NOTES.wiser,
+		thread: [{ ...thread[0]!, body: "محتاج شقة في التجمع قريبة من شارع التسعين." }],
+	});
+	assert.match(answer.text, /شرق التسعين ولا غربه/);
+	assert.doesNotMatch(answer.text, /هنكون على تواصل/);
+});
+
+test("Regenerate bypasses the earlier draft cache and compares the new text", async () => {
+	const f = fixture([reply("Thanks for sharing this. Would Thursday suit you?"), reply("Could we talk on Thursday? Thanks for the details.")]);
+	const args = { ...draftInput, thread: [{ ...thread[0]!, body: "Can we discuss the CRM on Thursday?" }] };
+	const first = await makeDraft(f.env, args);
+	const next = await makeDraft(f.env, { ...args, request: {
+		...args.request, regeneration: { id: crypto.randomUUID(), previous: first.text },
+	} });
+	assert.notEqual(next.text, first.text);
+	assert.equal(f.calls(), 2);
+});
+
+test("a draft waiting on a provider returns a deadline error", async () => {
+	const { aiDeadline, AiTimedOut } = await import("./usage.ts");
+	await assert.rejects(aiDeadline(new Promise<never>(() => {}), 10), AiTimedOut);
+});
+
+test("Brief keeps a concrete split decision and drops a repeated action", async () => {
+	const f = fixture([{ about: { text: "Two workstreams", citations: ["1"] },
+		owedByUs: { text: "Send the checklist", citations: ["3"] },
+		next: { text: "Send the checklist tomorrow", citations: ["3"] } }]);
+	const brief = await conversationBrief(f.env, mailboxId, "split", [
+		{ ...thread[0]!, id: "1", body: "We have two workstreams to discuss." },
+		{ ...thread[0]!, id: "2", body: "The test track is approved, and the rollout is on hold until July." },
+		{ ...thread[0]!, id: "3", sender: mailboxId, folderId: "sent", body: "I'll send the checklist tomorrow." },
+	]);
+	assert.match(brief?.about.text ?? "", /test track is approved.*rollout is on hold/);
+	assert.deepEqual(brief?.about.citations, ["2"]);
+	assert.equal(brief?.next, null);
+});
+
+test("an authored footer appears once even when the model repeats it with different casing", async () => {
+	const f = fixture([reply("Thanks for asking. Would a demo help?\n\nBest Regards,\nWriter\nSales\n\nbest regards\n\nwriter\nsales")]);
+	const result = await makeDraft(f.env, { ...draftInput, signature: "Best regards,\nWriter\nSales", thread });
+	assert.equal(result.text, "Thanks for asking. Would a demo help?\n\nBest regards,\nWriter\nSales");
+});
+
+test("Brief keeps our quote and drops a payment suggestion with no cited invoice", async () => {
+	const f = fixture([{ about: { text: "Payment of EGP 465,000", citations: ["2"] },
+		owedByThem: { text: "Pay EGP 465,000", citations: ["1"] },
+		next: { text: "Follow up on payment", citations: ["2"] } }]);
+	const brief = await conversationBrief(f.env, mailboxId, "quote", [
+		{ ...thread[0]!, id: "1", body: "Could you send a quotation?" },
+		{ ...thread[0]!, id: "2", sender: mailboxId, folderId: "sent", subject: "Production quotation", body: "Our quote is EGP 465,000." },
+		{ ...thread[0]!, id: "3", body: "Thanks, received." },
+	]);
+	assert.deepEqual(brief?.about, { text: "We quoted EGP 465,000.", citations: ["2"] });
+	assert.equal(brief?.owedByThem, null);
+	assert.equal(brief?.next, null);
 });

@@ -1,5 +1,7 @@
 import { Button } from "@cloudflare/kumo";
 import { FileIcon, MagnifyingGlassIcon, XIcon } from "@phosphor-icons/react";
+import { lazy, Suspense, useState } from "react";
+import type { MailboxAttachmentItem } from "~/types";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
@@ -15,6 +17,8 @@ import { searchFilterTokens, searchMailbox, searchMailboxFiles } from "~/lib/uni
 import { useMailboxes } from "~/queries/mailboxes";
 import { formatBytes } from "~/lib/utils";
 
+const AttachmentPreviewDialog = lazy(() => import("~/components/attachments/AttachmentPreviewDialog"));
+
 const tabs = [{ label: "Conversations", value: "conversations" }, { label: "Files", value: "files" }];
 const pageSize = 25;
 const bulkActions = new Set<BulkAction>(["archive", "trash", "read", "unread", "star"]);
@@ -29,6 +33,7 @@ export default function Search() {
 	const override = useRowOverrides();
 	const conversation = useListConversation();
 	const opened = useParams();
+	const [preview, setPreview] = useState<{ id: string; item: MailboxAttachmentItem } | null>(null);
 	const selection = new Set(params.getAll("sel"));
 	function select(keys: Set<string>) {
 		const next = new URLSearchParams(params);
@@ -45,11 +50,12 @@ export default function Search() {
 		queryKey: ["unified-search", q, ids],
 		enabled: q.length > 0 && mailboxes.isSuccess,
 		initialPageParam: 1,
-		queryFn: async ({ pageParam }) => {
-			const results = await Promise.all(ids.map((id) => searchMailbox(id, q, zone, pageParam, pageSize)));
+		retry: false,
+		queryFn: async ({ pageParam, signal }) => {
+			const readSignal = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
+			const results = await Promise.all(ids.map((id) => searchMailbox(id, q, zone, pageParam, pageSize, readSignal)));
 			return {
 				items: results.flatMap((result) => result.items).sort((a, b) => a.rank - b.rank || b.email.date.localeCompare(a.email.date)),
-				count: results.reduce((sum, page) => sum + page.totalCount, 0),
 				filters: results.find((result) => result.filters)?.filters,
 				hasMore: results.some((result) => result.totalCount > pageParam * pageSize),
 			};
@@ -60,8 +66,10 @@ export default function Search() {
 		queryKey: ["search-files", q, ids],
 		enabled: q.length > 0 && mailboxes.isSuccess,
 		initialPageParam: 1,
-		queryFn: async ({ pageParam }) => {
-			const results = await Promise.all(ids.map(async (id) => ({ id, result: await searchMailboxFiles(id, q, zone, pageParam, pageSize) })));
+		retry: false,
+		queryFn: async ({ pageParam, signal }) => {
+			const readSignal = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
+			const results = await Promise.all(ids.map(async (id) => ({ id, result: await searchMailboxFiles(id, q, zone, pageParam, pageSize, readSignal) })));
 			return {
 				items: results.flatMap(({ id, result }) => result.files.map((item) => ({ id, item }))),
 				hasMore: results.some(({ result }) => result.totalCount > pageParam * pageSize),
@@ -129,13 +137,13 @@ export default function Search() {
 		</div>}
 		{!q ? <EmptyState title="Search Your Mail" description="Try a name, a subject, or a filename." icon={<MagnifyingGlassIcon size={20} />} /> :
 			mailboxes.isError ? <ErrorState title="Mailboxes Could Not Load" onRetry={() => void mailboxes.refetch()} /> :
-			active.isPending ? <SkeletonRows /> :
 			active.isError && !active.data ? <ErrorState title="Search Could Not Load" onRetry={() => void active.refetch()} retrying={active.isFetching} /> :
+			active.isPending ? <SkeletonRows /> :
 			!activeCount ? <EmptyState title={`No matching ${tab}`} description={otherCount > 0 ? `Matches are in ${tab === "files" ? "Conversations" : "Files"}.` : undefined} icon={<MagnifyingGlassIcon size={20} />} onClear={chips.length ? () => apply("") : undefined} /> :
 			<>
-				<p aria-live="polite" className="px-4 py-2 text-sm text-kumo-subtle md:px-6">{activeCount} {activeCount === 1 ? tab.slice(0, -1) : tab} found</p>
+				{tab === "files" && <p aria-live="polite" className="px-4 py-2 text-sm text-kumo-subtle md:px-6">{activeCount} {activeCount === 1 ? "file" : "files"}</p>}
 				{tab === "conversations" ? <>
-					<BatchTriageToolbar loadedCount={hits.length} totalCount={conversations.data?.pages[0]?.count ?? hits.length} selectedCount={picked.length} allowed={bulkActions}
+					<BatchTriageToolbar loadedCount={hits.length} totalCount={hits.length} selectedCount={picked.length} allowed={bulkActions}
 						onToggleAll={() => select(new Set(hits.map(({ mailboxId, email }) => hitKey(mailboxId, email.id))))} onClear={() => select(new Set())} onAction={runBulk}
 						moveTargets={[]} onMove={() => {}} onMakeRule={makeRule} />
 					<div role="list" aria-label="Matching conversations">
@@ -149,11 +157,13 @@ export default function Search() {
 						}} note={reason && <span dir="auto" className="w-full truncate text-xs text-kumo-subtle">{reason}</span>} />;
 					})}
 					</div>
-				</> : <ul>{fileRows.map(({ id, item }) => <li key={`${id}/${item.id}`} className={`border-b border-kumo-line ${opened.mailboxId === id && opened.conversationId === item.emailId ? "bg-kumo-tint" : ""}`}>
-					<button type="button" className="flex w-full min-w-0 items-center gap-3 px-4 py-2 text-start hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:px-6" onClick={() => conversation.open(id, item.message.folderId, item.emailId)}>
+				</> : <ul>{fileRows.map(({ id, item }) => <li key={`${id}/${item.id}`} className={`flex items-center border-b border-kumo-line ${opened.mailboxId === id && opened.conversationId === item.emailId ? "bg-kumo-tint" : ""}`}>
+					<button type="button" className="flex w-full min-w-0 items-center gap-3 px-4 py-2 text-start hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:px-6" onClick={() => setPreview({ id, item })}>
 						<FileIcon size={19} className="shrink-0 text-kumo-subtle" /><span className="min-w-0 flex-1"><span dir="auto" className="block truncate text-sm font-medium">{item.filename}</span><span dir="auto" className="block truncate text-xs text-kumo-subtle">{item.message.subject}</span></span><span className="shrink-0 text-xs text-kumo-subtle">{formatBytes(item.size)}</span>
 					</button>
+					<Button variant="ghost" size="sm" className="me-2 shrink-0" onClick={() => conversation.open(id, item.message.folderId, item.emailId)}>Open mail</Button>
 				</li>)}</ul>}
+				{preview && <Suspense><AttachmentPreviewDialog mailboxId={preview.id} attachment={preview.item} onClose={() => setPreview(null)} /></Suspense>}
 			</>}
 		{active.isFetchNextPageError && <ErrorState title="More Results Could Not Load" onRetry={() => void active.fetchNextPage()} />}
 		{active.isFetchingNextPage && <SkeletonRows count={3} />}

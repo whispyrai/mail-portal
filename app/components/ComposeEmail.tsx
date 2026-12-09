@@ -785,7 +785,7 @@ function FromPicker({ mailboxes, value, onChange, disabled }: {
     <div className="flex min-w-0 items-center gap-2">
       <span className="w-10 shrink-0 text-sm text-kumo-subtle">From</span>
       {/* The house select keeps a row for its hidden label; taking it out of the flow lines the select up with "From". */}
-      <Select aria-label="From" value={value} onChange={onChange} options={options} size="sm" className="min-w-0 flex-1 [&_label]:absolute" disabled={disabled} />
+      <Select aria-label="From" value={value} onChange={onChange} options={options} size="sm" side="top" className="min-w-0 flex-1 [&_label]:absolute" disabled={disabled} />
       {chosen?.detail && (
         <span dir="ltr" className="min-w-0 shrink truncate text-xs text-kumo-subtle max-sm:hidden">
           {chosen.detail}

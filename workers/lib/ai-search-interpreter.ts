@@ -64,7 +64,7 @@ export function interpretDatedFileQuery(query: string, localDate: string): AiSea
 	const year = statedYear ? Number(statedYear) : currentYear - Number(monthIndex + 1 > currentMonth);
 	const end = new Date(Date.UTC(year, monthIndex + (part?.toLowerCase() === "early" ? 0 : 1), part?.toLowerCase() === "early" ? 11 : 1));
 	return parseAiSearchFilters({
-		terms: [...new Set(text!.normalize("NFC").match(/[\p{L}\p{N}]+/gu) ?? [])].slice(0, AI_SEARCH_INTERPRETER_LIMITS.modelValuesPerField), phrases: [], from: [], to: [], subject: [],
+		terms: [...new Set((text!.normalize("NFC").match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => !/^(?:a|an|the|of|for|and|to)$/i.test(word)))].slice(0, AI_SEARCH_INTERPRETER_LIMITS.modelValuesPerField), phrases: [], from: [], to: [], subject: [],
 		filename: [`.${extension!.toLowerCase()}`], folders: [], isRead: null, isStarred: null, hasAttachment: true,
 		after: new Date(Date.UTC(year, monthIndex, part?.toLowerCase() === "late" ? 21 : 1)).toISOString().slice(0, 10),
 		before: end.toISOString().slice(0, 10),

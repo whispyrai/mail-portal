@@ -16,10 +16,14 @@ export type PendingSend = {
 	/** The message the delivery places in Sent; scopes the outcome poll. */
 	emailId: string;
 	mailboxId: string;
+	/** When the message leaves: Undo holds until then. */
+	undoUntil?: string;
 	scheduledFor?: string;
 	/** Replay copy from the enqueue policy, when it supersedes "Sending…". */
 	title?: string;
 	canUndo: boolean;
+	/** How it was written, so Undo brings it back the same way. */
+	mode?: ComposeMode;
 };
 
 /** A reply or forward asked for from the list, answered once its thread loads. */

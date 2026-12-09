@@ -12,7 +12,7 @@ import api from "~/services/api";
 import { queryKeys } from "~/queries/keys";
 import type { Email } from "~/types";
 import { useCancelOutboundDelivery } from "~/queries/emails";
-import { useUIStore, type PendingSend } from "~/hooks/useUIStore";
+import { useUIStore, type ComposeMode, type PendingSend } from "~/hooks/useUIStore";
 import ComposeRecoveryOffer from "~/components/compose/ComposeRecoveryOffer";
 import {
 	BOUNCE_WATCH_MS,
@@ -21,6 +21,7 @@ import {
 	resolveSendOutcome,
 	SEND_OUTCOME_WATCH_MS,
 	sendFailureToast,
+	sendingTitle,
 	sendOutcomeToast,
 	sendPendingToast,
 	type SendToastCopy,
@@ -45,13 +46,13 @@ export default function SendOutcomeWatcher() {
 }
 
 /** The canceled message comes back as a draft in the composer: inline under its conversation when that is open. */
-async function reopenDraft(qc: QueryClient, mailboxId: string, draftId: string) {
+async function reopenDraft(qc: QueryClient, mailboxId: string, draftId: string, mode?: ComposeMode) {
 	const draft = await api.getEmail(mailboxId, draftId);
 	const { selectedEmailId, startCompose } = useUIStore.getState();
 	const open = selectedEmailId ? qc.getQueryData<Email>(queryKeys.emails.detail(mailboxId, selectedEmailId)) : undefined;
 	const conversation = open && (open.thread_id ?? open.id) === draft.thread_id ? qc.getQueryData<Email[]>(queryKeys.emails.thread(mailboxId, draft.thread_id)) : undefined;
 	const original = conversation?.find((message) => message.id === draft.in_reply_to || message.message_id === draft.in_reply_to);
-	startCompose({ mode: draft.in_reply_to ? "reply" : "new", originalEmail: original, draftEmail: draft });
+	startCompose({ mode: mode ?? (draft.in_reply_to ? "reply" : "new"), originalEmail: original, draftEmail: draft });
 }
 
 /**
@@ -74,7 +75,8 @@ function SendWatch({ send }: { send: PendingSend }) {
 	const [, setTick] = useState(0);
 
 	const { data: delivery } = useQuery({
-		queryKey: ["send-outcome", send.mailboxId, send.deliveryId],
+		// Under "outbound", so the change feed's word that a delivery moved refreshes it at once.
+		queryKey: ["outbound", send.mailboxId, "send", send.deliveryId],
 		queryFn: async () =>
 			(await api.listOutboundDeliveries(send.mailboxId, [send.emailId])).deliveries.find(
 				(candidate) => candidate.id === send.deliveryId,
@@ -85,11 +87,26 @@ function SendWatch({ send }: { send: PendingSend }) {
 		refetchIntervalInBackground: true,
 	});
 	const status = delivery?.status;
+	const undoUntil = delivery?.undoUntil ?? send.undoUntil;
+	const pendingTitleRef = useRef<string | null>(null);
+
+	// Fix and resend is the answer to a failure: its toast leaves the editor clear.
+	const failedRef = useRef(false);
+	const fixing = useUIStore((state) => state.isComposing && Boolean(state.composeOptions.highlightRecipient));
+	useEffect(() => {
+		if (fixing && failedRef.current && toastIdRef.current) toastManager.close(toastIdRef.current);
+	}, [fixing]);
 
 	const finish = () => {
 		finishedRef.current = true;
 		setFinished(true);
 		if (!toastIdRef.current) resolveSend(send.deliveryId);
+	};
+
+	// The Outbox, Sent and the conversation say what the toast says, in the same moment.
+	const refreshMailbox = () => {
+		void qc.invalidateQueries({ queryKey: ["emails", send.mailboxId] });
+		void qc.invalidateQueries({ queryKey: ["outbound", send.mailboxId] });
 	};
 
 	const show = (copy: SendToastCopy) => {
@@ -104,12 +121,15 @@ function SendWatch({ send }: { send: PendingSend }) {
 							children: copy.open === "outbox" ? "Open Outbox" : "Open Message",
 							variant: "secondary" as const,
 							size: "sm" as const,
-							onClick: () =>
+							onClick: () => {
+								// Acting on the toast is the answer to it: it goes.
+								if (toastIdRef.current) toastManager.close(toastIdRef.current);
 								navigate(
 									copy.open === "outbox"
 										? `/mailbox/${encodeURIComponent(send.mailboxId)}/emails/${Folders.OUTBOX}`
 										: `/mailbox/${encodeURIComponent(send.mailboxId)}/open/${encodeURIComponent(send.emailId)}`,
-								),
+								);
+							},
 						},
 					]
 				: undefined,
@@ -126,9 +146,10 @@ function SendWatch({ send }: { send: PendingSend }) {
 
 	useEffect(() => {
 		if (toastIdRef.current) return;
-		const pending = sendPendingToast(send.scheduledFor);
+		const pending = sendPendingToast(send.scheduledFor, send.undoUntil);
+		pendingTitleRef.current = send.title ?? pending.title;
 		toastIdRef.current = toastManager.add({
-			title: send.title ?? pending.title,
+			title: pendingTitleRef.current,
 			timeout: pending.timeout,
 			onClose: onToastClosed,
 			actions: send.canUndo
@@ -143,7 +164,7 @@ function SendWatch({ send }: { send: PendingSend }) {
 									{
 										onSuccess: (result) => {
 											toastManager.add({ title: "Send canceled" });
-											if ("recoveredDraftId" in result && typeof result.recoveredDraftId === "string") reopenDraft(qc, send.mailboxId, result.recoveredDraftId).catch(() => toastManager.add({ title: "Your message is back in Drafts." }));
+											if ("recoveredDraftId" in result && typeof result.recoveredDraftId === "string") reopenDraft(qc, send.mailboxId, result.recoveredDraftId, send.mode).catch(() => toastManager.add({ title: "Your message is back in Drafts." }));
 										},
 										onError: (error) =>
 											toastManager.add({
@@ -168,14 +189,22 @@ function SendWatch({ send }: { send: PendingSend }) {
 				toastManager.update(toastIdRef.current, { actions: undefined });
 				setShowsUndo(false);
 			}
-			// Wake once the watch runs out, in case no answer ever comes.
-			const timer = setTimeout(() => setTick((tick) => tick + 1), Math.max(0, SEND_OUTCOME_WATCH_MS - elapsed));
+			// The seconds left to Undo count down on the toast, so the wait is never a mystery.
+			const title = send.title || send.scheduledFor ? null : sendingTitle(undoUntil, Date.now());
+			if (title && title !== pendingTitleRef.current && toastIdRef.current) {
+				pendingTitleRef.current = title;
+				toastManager.update(toastIdRef.current, { title });
+			}
+			const nextSecond = title && title !== "Sending…" ? 1000 - ((Date.parse(undoUntil!) - Date.now()) % 1000) + 5 : Number.POSITIVE_INFINITY;
+			// Wake for the next second of the countdown, or once the watch runs out in case no answer ever comes.
+			const timer = setTimeout(() => setTick((tick) => tick + 1), Math.max(0, Math.min(nextSecond, SEND_OUTCOME_WATCH_MS - elapsed)));
 			return () => clearTimeout(timer);
 		}
 		if (outcome === "sent") {
 			if (sentAtRef.current === null) {
 				sentAtRef.current = Date.now();
 				show(sendOutcomeToast("sent"));
+				refreshMailbox();
 			}
 			// A bounce that has not come back within the minute is no longer waited for here.
 			const left = sentAtRef.current + BOUNCE_WATCH_MS - Date.now();
@@ -193,6 +222,8 @@ function SendWatch({ send }: { send: PendingSend }) {
 			return;
 		}
 		if (outcome === "failed") {
+			failedRef.current = true;
+			refreshMailbox();
 			finish();
 			// Said in the conversation's own words: who it missed and why.
 			void mailApi

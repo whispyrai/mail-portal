@@ -6,6 +6,7 @@ import {
 	type Person,
 	type SetPersonPasswordRequest,
 	type TeamErrorCode,
+	type TeamActivity,
 } from "../../shared/team.ts";
 import { accountLifecycle } from "../lib/account-lifecycle-runtime.ts";
 import {
@@ -31,6 +32,7 @@ export type TeamContext = { Bindings: Env; Variables: { session?: SessionClaims 
 
 export type TeamDependencies = {
 	adminId: (c: Context<TeamContext>) => Promise<string | null>;
+	activity?: (env: Env) => Promise<TeamActivity[]>;
 	listUsers: (env: Env) => Promise<User[]>;
 	getUserById: (env: Env, id: string) => Promise<User | undefined>;
 	mailboxName: (env: Env, address: string) => Promise<string | null>;
@@ -96,6 +98,13 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 		await next();
 	});
 
+	app.get("/api/v1/admin/activity", async (c) => {
+		if (!(await deps.adminId(c))) return fail(c, 403, "FORBIDDEN", "Forbidden");
+		const entries = await (deps.activity ?? listTeamActivity)(c.env);
+		if (!(await deps.adminId(c))) return fail(c, 403, "FORBIDDEN", "Forbidden");
+		return c.json({ entries });
+	});
+
 	app.get("/api/v1/admin/people", async (c) => {
 		const users = await deps.listUsers(c.env);
 		const names = await Promise.all(
@@ -159,6 +168,18 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 	});
 
 	return app;
+}
+
+async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
+	const { results } = await env.DB.prepare(
+		`SELECT audit.id, actor.email AS actorEmail, teammate.mailbox_address AS mailbox, audit.created_at AS timestamp
+		 FROM credential_recovery_audit audit
+		 JOIN users actor ON actor.id = audit.actor_user_id
+		 JOIN users teammate ON teammate.id = audit.user_id
+		 WHERE audit.event_type = 'account_deactivated' AND audit.actor_user_id <> audit.user_id
+		 ORDER BY audit.created_at DESC, audit.id DESC LIMIT 100`,
+	).all<Omit<TeamActivity, "action" | "at"> & { timestamp: number }>();
+	return results.map(({ timestamp, ...entry }) => ({ ...entry, action: "Deactivated teammate", at: new Date(timestamp).toISOString() }));
 }
 
 export const teamRoutes = createTeamRoutes();

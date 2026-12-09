@@ -42,6 +42,9 @@ export interface ConversationListRow {
 	needs_reply?: boolean;
 	has_draft?: boolean;
 	category?: MailCategory;
+	sender_trust?: "verified_meta" | "suspected_phishing" | null;
+	follow_up_name?: string | null;
+	follow_up_company?: string | null;
 	ai_label?: AiLabel | null;
 	/** The person who last replied in this conversation, and when; the name is filled in by the API. */
 	last_handled_by?: string | null;

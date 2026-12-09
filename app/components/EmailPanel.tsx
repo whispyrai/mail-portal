@@ -8,6 +8,7 @@ import {
 	ArrowBendUpLeftIcon,
 	ArrowBendUpRightIcon,
 	FolderSimpleIcon,
+	ArrowsVerticalIcon,
 } from "@phosphor-icons/react";
 import { useQueries } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -129,6 +130,8 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	// in), else the newest one.
 	const [readingId, setReadingId] = useState<string | null>(null);
 	const latestMessage = answerable.find((message) => message.id === readingId) ?? answerable.at(-1) ?? email;
+	// The Brief reads the whole conversation: it follows the newest message, never the one being read.
+	const newestAnswerableId = answerable.at(-1)?.id ?? email?.id ?? "";
 
 	// Forward quotes the message being read, so its body is fetched even while collapsed.
 	const latestBodyId = latestMessage?.body_external ? latestMessage.id : undefined;
@@ -188,12 +191,17 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const currentEmailId = email?.id;
 	const newestMessageId = allMessages.at(-1)?.id;
 	const seededSelectionRef = useRef<string | null>(null);
+	// A conversation opens at its subject and Brief; only a citation or a closed reply scrolls to a message.
+	const openingRef = useRef(false);
+	const [unfolded, setUnfolded] = useState(false);
 	// The opened message and the newest one start open, once per selection, so a later reply never re-collapses what the reader opened.
 	useEffect(() => {
 		if (!currentEmailId) return;
 		pendingMessageFocusRef.current = currentEmailId;
+		openingRef.current = true;
 		seededSelectionRef.current = null;
 		setReadingId(null);
+		setUnfolded(false);
 		setExpandedMessages(new Set([currentEmailId]));
 	}, [currentEmailId]);
 	useEffect(() => {
@@ -215,10 +223,12 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-message-id]"));
 		const target = messages.find((element) => element.dataset.conversationMessageId === pendingId);
 		if (!target) return;
-		// The first message keeps the subject above it in view.
-		if (target === messages[0]) container.scrollTop = 0;
-		else target.scrollIntoView({ block: "start" });
+		// Only this pane scrolls: scrollIntoView would also scroll the clipped frames around it and strand the reader mid-screen.
+		container.scrollTop = openingRef.current
+			? 0
+			: container.scrollTop + target.getBoundingClientRect().top - container.getBoundingClientRect().top;
 		target.focus({ preventScroll: true });
+		openingRef.current = false;
 		pendingMessageFocusRef.current = null;
 	}, [currentEmailId, allMessages.length, expandedMessages, email?.thread_id, threadRepliesFetched, isInlineComposing]);
 
@@ -231,8 +241,14 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		return firstName(own?.name || address);
 	};
 
+	// A draft that is gone was sent or discarded on purpose: the list is where the writer goes next.
+	const gone = emailQuery.error instanceof ApiError && emailQuery.error.status === 404;
+	useEffect(() => {
+		if (gone && isDraftFolder) closePanel();
+	}, [gone, isDraftFolder, closePanel]);
+
 	if (emailQuery.isError) {
-		if (emailQuery.error instanceof ApiError && emailQuery.error.status === 404) {
+		if (gone) {
 			return (
 				<PanelFrame onClose={closePanel}>
 					<EmptyState
@@ -267,7 +283,9 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const latestOutbound = [...allMessages].reverse().find((message) => isSelf(message) && !draftMessageIds.has(message.id) && message.folder_id !== Folders.OUTBOX);
 	const lastReplyAt = latestOutbound && toIsoDate(latestOutbound.date);
 	const lastReplier = latestOutbound?.sent_by_you ? "You" : latestOutbound?.sent_by_name && firstName(latestOutbound.sent_by_name);
-	const lastReply = isShared && lastReplier && lastReplyAt ? { name: lastReplier, at: new Date(lastReplyAt) } : null;
+	// Mail we started, with nothing back yet, was sent, not replied to.
+	const answered = latestOutbound && allMessages.slice(0, allMessages.indexOf(latestOutbound)).some((message) => !isSelf(message));
+	const lastReply = isShared && lastReplier && lastReplyAt ? { name: lastReplier, at: new Date(lastReplyAt), verb: answered ? "replied" : "sent" } : null;
 
 	const answer = (message: Email, action: MessageAction) => {
 		setReadingId(message.id);
@@ -418,6 +436,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				deliveryId: result.deliveryId,
 				emailId: result.id,
 				mailboxId,
+				undoUntil: result.undoUntil,
 				scheduledFor: result.scheduledFor ?? undefined,
 				title: enqueuePlan.title,
 				canUndo: enqueuePlan.canUndo,
@@ -431,6 +450,13 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	};
 
 	const hasThread = allMessages.length > 1;
+	// A long conversation shows its first message and its last three; the ones between fold into one row until asked for.
+	const folded = new Set(
+		unfolded
+			? []
+			: shownMessages.slice(1, -3).filter((message) => !expandedMessages.has(message.id) && !draftMessageIds.has(message.id)).map((message) => message.id),
+	);
+	if (folded.size < 2) folded.clear();
 	const moveTargets = folders
 		.filter((candidate) => candidate.id !== folderId && candidate.id !== Folders.SNOOZED && candidate.id !== Folders.DRAFT && candidate.id !== Folders.OUTBOX && candidate.id !== Folders.SENT)
 		.map((candidate) => ({ key: candidate.id, label: candidate.name, onSelect: () => moveTo(candidate) }));
@@ -475,7 +501,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 					<ConversationBrief
 						mailboxId={mailboxId}
 						conversationId={conversationId}
-						latestMessageId={latest.id}
+						latestMessageId={newestAnswerableId}
 						messages={allMessages.map((message) => ({ id: message.id, sender: message.sender_name || message.sender }))}
 						onCite={(messageId) => {
 							pendingMessageFocusRef.current = messageId;
@@ -486,6 +512,19 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				)}
 				<div className="mt-2 border-t border-kumo-line">
 					{shownMessages.map((message, index) => {
+						if (folded.has(message.id)) {
+							return folded.values().next().value === message.id && (
+								<button
+									key="earlier"
+									type="button"
+									onClick={() => setUnfolded(true)}
+									className="flex w-full items-center gap-3 border-b border-kumo-line py-2.5 ps-4 text-start text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:ps-6"
+								>
+									<span className="grid size-8 shrink-0 place-items-center rounded-full border border-kumo-line text-kumo-subtle"><ArrowsVerticalIcon size={16} /></span>
+									{folded.size} earlier messages
+								</button>
+							);
+						}
 						const isDraft = draftMessageIds.has(message.id);
 						const canAnswer = !isDraftFolder && !isOutboxFolder && answerable.includes(message);
 						const sentByUs = isSelf(message) && !isDraft;

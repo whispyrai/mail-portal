@@ -1,5 +1,5 @@
 import { Button, useKumoToastManager } from "@cloudflare/kumo";
-import { ArrowBendUpLeftIcon, SparkleIcon, XIcon } from "@phosphor-icons/react";
+import { ClockCountdownIcon, SparkleIcon, XIcon } from "@phosphor-icons/react";
 import { type InfiniteData, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useListConversation } from "~/components/global/list-conversation";
 import { asEmail, CrossMailboxRow } from "~/components/global/CrossMailboxRow";
@@ -10,6 +10,7 @@ import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { useUIStore } from "~/hooks/useUIStore";
 import { recipientOf } from "~/lib/mail-participants";
 import { useRowOverrides } from "~/queries/emails";
+import { get } from "~/services/api-request";
 import { mailApi } from "../../shared/mail-api";
 import type { CrossMailboxRow as Row } from "../../shared/conversation";
 
@@ -19,7 +20,11 @@ type Page = { items: Row[]; nextCursor: string | null };
 export default function FollowUp() {
 	const query = useInfiniteQuery({
 		queryKey: key,
-		queryFn: ({ pageParam }) => mailApi.followUp(pageParam),
+		retry: false,
+		queryFn: ({ pageParam, signal }) => get<Page>("/api/v1/follow-up", {
+			params: pageParam ? { cursor: pageParam } : undefined,
+			signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+		}),
 		initialPageParam: null as string | null,
 		getNextPageParam: (last) => last.nextCursor,
 	});
@@ -40,18 +45,21 @@ export default function FollowUp() {
 		const email = override(asEmail(row));
 		return email ? [{ row, email }] : [];
 	});
-	return <MailListPage title="Follow Up">
+	return <MailListPage title="Follow Up" description="Mail you sent at least three days ago that’s still waiting for a reply.">
 		{query.isPending ? <SkeletonRows /> : query.isError && !query.data ? <ErrorState title="Follow Up Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} />
-			: !rows.length ? <EmptyState title="You Are Caught Up" description="Mail waiting three days for a reply lands here." icon={<ArrowBendUpLeftIcon size={20} />} />
-			: <div role="list" aria-label="Conversations waiting for a reply">{rows.map(({ row, email }) => <CrossMailboxRow key={`${row.mailboxId}:${row.conversation_id}`} email={email} mailboxId={row.mailboxId} folderId={row.folder_id}
-				correspondent={recipientOf(email.recipient)}
-				note={recipientOf(email.recipient).company && <span dir="ltr" className="truncate text-xs text-kumo-subtle">{recipientOf(email.recipient).company}</span>}
-				action={<Button variant="ghost" size="sm" className="shrink-0 text-ai" aria-label="Draft follow-up" icon={<SparkleIcon size={15} />} onClick={(event) => {
-					event.stopPropagation();
-					conversation.open(row.mailboxId, row.folder_id, row.id);
-					startCompose({ mode: "reply", originalEmail: asEmail(row), aiDraft: "follow-up" });
-				}}><span className="hidden sm:inline">Draft follow-up</span></Button>}
-				menuExtra={[{ key: "dismiss", label: "Dismiss", icon: <XIcon size={16} />, run: () => { if (!dismiss.isPending) dismiss.mutate(row); } }]} />)}</div>}
+			: !rows.length ? <EmptyState title="You Are Caught Up" icon={<ClockCountdownIcon size={20} />} />
+			: <div role="list" aria-label="Conversations waiting for a reply">{rows.map(({ row, email }) => {
+				const recipient = recipientOf(email.recipient);
+				const company = row.follow_up_company || recipient.company;
+				return <CrossMailboxRow key={`${row.mailboxId}:${row.conversation_id}`} email={email} mailboxId={row.mailboxId} folderId={row.folder_id}
+					correspondent={{ address: recipient.address, name: row.follow_up_name || recipient.name }}
+					note={company && <span dir="auto" className="truncate text-xs text-kumo-subtle">{company}</span>}
+					action={<Button variant="ghost" size="sm" className="shrink-0 text-ai" aria-label="Draft follow-up" icon={<SparkleIcon size={15} />} onClick={() => {
+						conversation.open(row.mailboxId, row.folder_id, row.id);
+						startCompose({ mode: "reply", originalEmail: email, aiDraft: "follow-up" });
+					}}><span className="hidden sm:inline">Draft follow-up</span></Button>}
+					menuExtra={[{ key: "dismiss", label: "Dismiss", icon: <XIcon size={16} />, run: () => { if (!dismiss.isPending) dismiss.mutate(row); } }]} />;
+			})}</div>}
 		{query.isFetchNextPageError && <ErrorState title="More Conversations Could Not Load" onRetry={() => void query.fetchNextPage()} />}
 		{query.isFetchingNextPage && <SkeletonRows count={3} label="Loading more conversations" />}
 		<MoreRows enabled={query.hasNextPage && !query.isFetching && !query.isFetchNextPageError} load={() => void query.fetchNextPage()} />

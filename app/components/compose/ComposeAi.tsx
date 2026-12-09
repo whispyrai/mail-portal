@@ -55,6 +55,8 @@ export default function ComposeAi({
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [undo, setUndo] = useState<{ before: string; after: string } | null>(null);
 	const requestId = useRef(0);
+	const previousDraft = useRef<string>(undefined);
+	const [hasDrafted, setHasDrafted] = useState(false);
 	const asksPrompt = request !== null && request("").kind === "new";
 
 	useEffect(() => {
@@ -93,7 +95,10 @@ export default function ComposeAi({
 			}
 			const before = body;
 			apply(result.body, result.subject);
-			if (input.kind !== "refine") setNotes(result.notes);
+			if (input.kind !== "refine") {
+				previousDraft.current = result.text;
+				setNotes(result.notes);
+			}
 			// The editor reports the new body on its next update; remember what it was before.
 			window.requestAnimationFrame(() => setUndo({ before, after: editor?.getHTML() ?? result.body }));
 		} catch (error) {
@@ -105,9 +110,13 @@ export default function ComposeAi({
 	const draftWhole = (text: string) => {
 		if (!request) return;
 		setAsking(false);
-		void run(request(text), (html, subject) => {
+		const input = request(text);
+		if (input.kind === "refine") return;
+		setHasDrafted(true);
+		void run(hasDrafted ? { ...input, regeneration: { id: crypto.randomUUID(), previous: previousDraft.current?.slice(0, 2200) } } : input, (html, subject) => {
 			applyDraft(html);
 			if (subject) setSubject?.(subject);
+			editor?.commands.scrollIntoView();
 		});
 	};
 
@@ -131,7 +140,7 @@ export default function ComposeAi({
 	if (!request && !selection && !undo && !held) return null;
 
 	const busy = draft.isPending;
-	const label = busy ? "Drafting…" : selection ? "Rewrite with AI" : "Draft with AI";
+	const label = busy ? "Drafting…" : selection ? "Rewrite with AI" : hasDrafted ? "Regenerate" : "Draft with AI";
 	const trigger = (
 		<Button
 			type="button"

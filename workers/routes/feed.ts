@@ -24,9 +24,9 @@ feedRoutes.post("/api/v1/changes", async (c) => {
 	const mailboxes = await listStableLiveMailboxes(c.env, session.sub, session.sessionVersion);
 	const heartbeat = body.presence ?? null;
 	const entries = await Promise.all(
-		mailboxes.map(async ({ id }): Promise<[string, MailboxFeed]> => {
+		mailboxes.map(async ({ id, type }): Promise<[string, MailboxFeed]> => {
 			const cursor = body.cursors[id];
-			const here = heartbeat?.mailboxId === id ? heartbeat : null;
+			const here = type === "SHARED" && heartbeat?.mailboxId === id && typeof heartbeat.conversationId === "string" && heartbeat.conversationId.length <= 700 ? heartbeat : null;
 			return [
 				id,
 				await getMailboxStub(c.env, id).feed(typeof cursor === "string" ? cursor : null, {

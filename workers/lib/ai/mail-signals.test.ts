@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isMachineMail, qualifiesForBrief, senderTrust } from "./mail-signals.ts";
+import { isMachineMail, listSenderTrust, qualifiesForBrief, senderTrust } from "./mail-signals.ts";
 
 test("Meta is verified only with Cloudflare perimeter authentication and a Meta domain", () => {
 	const start = { key: "received", value: "from mail.example by cloudflare-email.net with ESMTP" };
@@ -23,4 +23,12 @@ test("the observed work-mail login and receipt senders go to Updates", () => {
 	assert.equal(isMachineMail({ sender: "access@workos-mail.com", subject: "Sign in to Axiom" }), true);
 	assert.equal(isMachineMail({ sender: "upcoming-invoice@wispr.ai", subject: "Your upcoming invoice" }), true);
 	assert.equal(isMachineMail({ sender: "hello@whispyrai.com", subject: "Don't forget your tasks" }), true);
+});
+
+test("an off-domain Blue Badge alert is visible as Suspicious and cannot create an action Brief", () => {
+	const mail = { sender: "notice@unrelated.example", subject: "Facebook Notification: Protect Your Business",
+		body: "Activate Meta Verified Blue Badge. ".repeat(100) };
+	assert.equal(senderTrust(mail), "suspected_phishing");
+	assert.equal(listSenderTrust({ ...mail, folder_id: "suspicious" }), "suspected_phishing");
+	assert.equal(qualifiesForBrief([mail, { ...mail, subject: "Hello" }, { ...mail, subject: "Re: Hello" }]), false);
 });

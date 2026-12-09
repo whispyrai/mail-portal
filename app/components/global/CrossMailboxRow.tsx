@@ -2,6 +2,7 @@ import { useParams } from "react-router";
 import { useListConversation } from "./list-conversation";
 import EmailRow, { isUnread } from "~/components/EmailRow";
 import { useSetConversationRead, useUpdateEmail } from "~/queries/emails";
+import { useCurrentActor } from "~/queries/shell";
 import { useMailboxes } from "~/queries/mailboxes";
 import type { Email, LabelColor } from "~/types";
 import type { ConversationListRow } from "../../../shared/conversation";
@@ -22,6 +23,7 @@ export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, ...pr
 	const conversation = useListConversation();
 	const opened = useParams();
 	const { data } = useMailboxes();
+	const { data: actor } = useCurrentActor();
 	const shared = data?.some((box) => box.id === mailboxId && box.type === "SHARED");
 	const mark = useSetConversationRead();
 	const update = useUpdateEmail();
@@ -29,7 +31,7 @@ export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, ...pr
 		const conversationId = email.conversation_id ?? email.thread_id ?? email.id;
 		const direct = folderId === "draft" || folderId === "outbox";
 		conversation.open(mailboxId, folderId, email.id);
-		if (isUnread(email) && !direct && folderId !== "sent") {
+		if ((shared || actor?.mailbox === mailboxId) && isUnread(email) && !direct && folderId !== "sent") {
 			if (email.thread_count && email.thread_count > 1) mark.mutate({ mailboxId, emailId: email.id, conversationId, folderId, read: true });
 			else update.mutate({ mailboxId, id: email.id, data: { read: true } });
 		}

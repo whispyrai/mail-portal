@@ -1,6 +1,6 @@
 import { Button, Dialog, DropdownMenu, Input } from "@cloudflare/kumo";
 import {
-	ArchiveIcon, ArrowBendUpLeftIcon, CaretDownIcon, CaretRightIcon, ClockIcon, FileTextIcon, FolderSimpleIcon, GearSixIcon, UsersIcon,
+	ArchiveIcon, ClockCountdownIcon, CaretDownIcon, CaretRightIcon, ClockIcon, FileTextIcon, FolderSimpleIcon, GearSixIcon, UsersIcon,
 	PaperPlaneTiltIcon, PencilSimpleIcon, PlusIcon, TagIcon, TrayIcon, TrashIcon, WarningCircleIcon, XIcon,
 } from "@phosphor-icons/react";
 import { skipToken, useQuery } from "@tanstack/react-query";
@@ -15,7 +15,7 @@ import { useUIStore } from "~/hooks/useUIStore";
 import { mailboxPath } from "~/lib/mail-path";
 import BrandLogo from "./BrandLogo";
 import { Initials } from "./ui/PersonChip";
-import { Sheet, useIsPhone } from "./ui/Sheet";
+import { useIsPhone } from "./ui/Sheet";
 import { ApiError } from "~/services/api-request";
 import type { Mailbox } from "~/types";
 
@@ -24,7 +24,7 @@ const ManageLabelsDialog = lazy(() => import("./labels/ManageLabelsDialog"));
 const folders = [
 	[Folders.INBOX, TrayIcon], [Folders.SENT, PaperPlaneTiltIcon], [Folders.DRAFT, FileTextIcon],
 	[Folders.OUTBOX, TrayIcon], [Folders.ARCHIVE, ArchiveIcon], [Folders.TRASH, TrashIcon],
-	[Folders.SPAM, WarningCircleIcon],
+	[Folders.SUSPICIOUS, WarningCircleIcon], [Folders.SPAM, WarningCircleIcon],
 ] as const;
 
 const navClass = (active: boolean) => `flex min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-kumo-ring ${active ? "bg-kumo-fill font-semibold text-kumo-default" : "text-kumo-strong hover:bg-kumo-tint"}`;
@@ -54,6 +54,7 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 	const unread = known.get(Folders.INBOX)?.unreadCount;
 	const custom = (boxes.data ?? []).filter(({ id }) => !Object.values(Folders).some((folderId) => folderId === id));
 	const inFolder = folder ?? Folders.INBOX;
+	const { mailboxId } = useParams();
 	const folderError = createFolder.error;
 	const folderErrorMessage = folderError instanceof ApiError && folderError.status < 500
 		? folderError.message
@@ -65,13 +66,15 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 	}
 
 	return <section className="grid gap-0.5">
-		{!single && <button type="button" className={navClass(false) + " w-full text-start"} aria-expanded={expanded} onClick={toggle}>
-			{expanded ? <CaretDownIcon size={15} /> : <CaretRightIcon className="rtl:rotate-180" size={15} />}
-			<span dir="ltr" className="min-w-0 flex-1 truncate text-start">{mailbox.email}</span>
-			{!expanded && Boolean(unread) && <span className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread messages`}>{unread}</span>}
-		</button>}
+		{!single && <div className="flex min-w-0 items-center gap-0.5">
+			<NavLink to={mailboxPath(mailbox.id, Folders.INBOX)} end className={({ isActive }) => navClass(isActive) + " flex-1"}>
+				<span dir="ltr" className="min-w-0 flex-1 truncate text-start">{mailbox.email}</span>
+				{!expanded && Boolean(unread) && <span className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread messages`}>{unread}</span>}
+			</NavLink>
+			<Button variant="ghost" shape="square" size="sm" icon={expanded ? <CaretDownIcon size={15} /> : <CaretRightIcon className="rtl:rotate-180" size={15} />} aria-label={`Folders for ${mailbox.email}`} aria-expanded={expanded} onClick={toggle} />
+		</div>}
 		{expanded && <div className={`grid gap-0.5 ${single ? "" : "ps-2"}`}>
-			{folders.map(([id, Icon]) => <NavRow key={id} to={mailboxPath(mailbox.id, id)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} unread={id === Folders.OUTBOX ? undefined : known.get(id)?.unreadCount} attentionCount={id === Folders.OUTBOX ? outbox?.failed : undefined} />)}
+			{folders.filter(([id]) => id !== Folders.OUTBOX || Boolean(outbox?.pending || outbox?.failed || (mailboxId === mailbox.id && folder === Folders.OUTBOX))).map(([id, Icon]) => <NavRow key={id} to={mailboxPath(mailbox.id, id)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} unread={id === Folders.OUTBOX ? undefined : known.get(id)?.unreadCount} attentionCount={id === Folders.OUTBOX ? outbox?.failed : undefined} />)}
 			{custom.map((row) => <NavRow key={row.id} to={mailboxPath(mailbox.id, row.id)} icon={<FolderSimpleIcon size={15} />} name={row.name} unread={row.unreadCount} />)}
 			{labels.data?.map((row) => <NavRow key={row.id} to={`${mailboxPath(mailbox.id, inFolder)}?${new URLSearchParams({ label_id: row.id })}`} icon={<TagIcon size={15} />} name={row.name} active={labelId === row.id} />)}
 			{boxes.isError && <Button variant="ghost" size="sm" onClick={() => void boxes.refetch()}>Retry folders</Button>}
@@ -82,7 +85,7 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 		</div>}
 		{manageLabels && <Suspense><ManageLabelsDialog mailboxId={mailbox.id} open={manageLabels} onOpenChange={setManageLabels} /></Suspense>}
 		<Dialog.Root open={newFolder} onOpenChange={(open) => { if (!createFolder.isPending) setNewFolder(open); }}>
-			<Dialog>
+			<Dialog className="p-5 sm:p-6">
 				<Dialog.Title>New Folder</Dialog.Title>
 				<form onSubmit={addFolder} className="mt-4 grid gap-3">
 					<Input label="Folder name" dir="auto" value={name} disabled={createFolder.isPending} onChange={(event) => { setName(event.target.value); setOperationId(crypto.randomUUID()); createFolder.reset(); }} required />
@@ -106,39 +109,18 @@ function AccountMenu({ email, name }: { email: string; name?: string }) {
 		<form id="mail-sign-out" action="/logout" method="post" hidden />
 		{phone ? <>
 			{open && <div className="grid gap-1 pb-1">
-				<Link to="/settings/notifications?setup=install" className={navClass(false)}>Install app</Link>
+				<Link to="/settings/notifications#install-mail" className={navClass(false)}>Install app</Link>
 				<Button variant="ghost" className="w-full justify-start" onClick={signOut}>Sign out</Button>
 			</div>}
 			<Button variant="ghost" aria-expanded={open} className="w-full justify-start" onClick={() => setOpen(!open)}>{identity}</Button>
 		</> : <DropdownMenu open={open} onOpenChange={setOpen}>
 			<DropdownMenu.Trigger render={<Button variant="ghost" className="w-full justify-start">{identity}</Button>} />
 			<DropdownMenu.Content side="top" align="start">
-				<DropdownMenu.LinkItem render={<Link to="/settings/notifications?setup=install" />} onClick={() => setOpen(false)}>Install app</DropdownMenu.LinkItem>
+				<DropdownMenu.LinkItem render={<Link to="/settings/notifications#install-mail" />} onClick={() => setOpen(false)}>Install app</DropdownMenu.LinkItem>
 				<DropdownMenu.Item onClick={signOut}>Sign out</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu>}
 	</div>;
-}
-
-function ComposeMenu({ mailboxId, onCompose }: { mailboxId?: string; onCompose(): void }) {
-	const phone = useIsPhone();
-	const [open, setOpen] = useState(false);
-	const bulkPath = mailboxId ? mailboxPath(mailboxId, "bulk") : null;
-	const trigger = <Button variant="primary" shape="square" icon={<CaretDownIcon size={15} />} aria-label="Compose options" className="rounded-s-none" disabled={!mailboxId} onClick={phone ? () => setOpen(true) : undefined} />;
-	if (phone) return <>
-		{trigger}
-		<Sheet open={open} onOpenChange={setOpen} title="Compose Options">
-			<Button variant="ghost" className="w-full justify-start" onClick={() => { setOpen(false); onCompose(); }}>New email</Button>
-			{bulkPath && <Link to={bulkPath} onClick={() => setOpen(false)} className={navClass(false)}>Bulk send</Link>}
-		</Sheet>
-	</>;
-	return <DropdownMenu open={open} onOpenChange={setOpen}>
-		<DropdownMenu.Trigger render={trigger} />
-		<DropdownMenu.Content align="end">
-			<DropdownMenu.Item onClick={() => { setOpen(false); onCompose(); }}>New email</DropdownMenu.Item>
-			{bulkPath && <DropdownMenu.LinkItem render={<Link to={bulkPath} />} onClick={() => setOpen(false)}>Bulk send</DropdownMenu.LinkItem>}
-		</DropdownMenu.Content>
-	</DropdownMenu>;
 }
 
 export default function Sidebar({ backgroundReady }: { backgroundReady: boolean }) {
@@ -158,13 +140,13 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 			<Button variant="ghost" shape="square" icon={<XIcon size={17} />} aria-label="Close mail menu" onClick={close} className="md:hidden" />
 		</div>
 		<nav aria-label="Mail" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
-			<div className="mb-4 flex gap-px">
-				<Button variant="primary" icon={<PencilSimpleIcon size={16} />} className="min-w-0 flex-1 justify-start rounded-e-none" disabled={!selected} onClick={() => startCompose()}>Compose</Button>
-				<ComposeMenu key={pathname + search} mailboxId={selected} onCompose={() => startCompose()} />
+			<div className="mb-4 grid gap-1">
+				<Button variant="primary" icon={<PencilSimpleIcon size={16} />} className="min-w-0 flex-1 justify-start" disabled={!selected} onClick={() => { startCompose(); close(); }}>Compose</Button>
+				{selected && <NavRow to={mailboxPath(selected, "bulk")} name="Bulk Send" icon={<PaperPlaneTiltIcon size={16} />} />}
 			</div>
 			<div className="grid gap-0.5">
 				{ordered.length > 1 && <NavRow to="/inbox" name="All Inboxes" icon={<TrayIcon size={17} />} />}
-				<NavRow to="/follow-up" name="Follow Up" icon={<ArrowBendUpLeftIcon size={17} />} />
+				<NavRow to="/follow-up" name="Follow Up" icon={<ClockCountdownIcon size={17} />} />
 				<NavRow to="/later" name="Later" icon={<ClockIcon size={17} />} />
 			</div>
 			<div className="mt-4 grid gap-1 border-t border-kumo-line pt-3">

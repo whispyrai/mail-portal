@@ -40,3 +40,11 @@ export interface TeamError {
 	error: string;
 	code: TeamErrorCode;
 }
+
+export type TeamActivity = {
+	id: string;
+	action: string;
+	actorEmail: string;
+	mailbox: string;
+	at: string;
+};

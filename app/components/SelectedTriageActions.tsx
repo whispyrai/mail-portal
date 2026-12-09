@@ -14,6 +14,7 @@ import {
 import { useState, type ReactNode } from "react";
 import { Sheet } from "~/components/ui/Sheet";
 
+import { Folders } from "shared/folders";
 import type { BulkAction } from "./BatchTriageToolbar";
 
 const ACTIONS: { action: BulkAction; label: string; icon: ReactNode }[] = [
@@ -36,6 +37,7 @@ export default function SelectedTriageActions({ allowed, onClear, onAction, move
 }) {
 	const [moreOpen, setMoreOpen] = useState(false);
 	const actions = ACTIONS.filter((entry) => allowed.has(entry.action));
+	const destinations = moveTargets.filter(({ id }) => !(id === Folders.ARCHIVE && allowed.has("archive")) && !(id === Folders.TRASH && allowed.has("trash")));
 	return (<>
 			<div className="ms-auto flex items-center gap-1 lg:hidden">
 				{allowed.has("archive") && <Button variant="ghost" shape="square" icon={<ArchiveIcon size={16} />} aria-label="Archive" onClick={() => onAction("archive")} />}
@@ -44,7 +46,7 @@ export default function SelectedTriageActions({ allowed, onClear, onAction, move
 				<Sheet open={moreOpen} onOpenChange={setMoreOpen} title="Bulk Actions">
 					<div className="grid gap-1">
 						{actions.filter(({ action }) => action !== "archive").map(({ action, icon, label }) => <Button key={action} variant="ghost" icon={icon} className="justify-start" onClick={() => { setMoreOpen(false); onAction(action); }}>{label}</Button>)}
-						{moveTargets.map(({ id, name }) => <Button key={id} variant="ghost" icon={<FolderSimpleIcon size={16} />} className="justify-start" onClick={() => { setMoreOpen(false); onMove(id); }}>Move to {name}</Button>)}
+						{destinations.map(({ id, name }) => <Button key={id} variant="ghost" icon={<FolderSimpleIcon size={16} />} className="justify-start" onClick={() => { setMoreOpen(false); onMove(id); }}>Move to {name}</Button>)}
 						{labelControl}
 						{onMakeRule && <Button variant="ghost" icon={<FlowArrowIcon size={16} />} className="justify-start" onClick={() => { setMoreOpen(false); onMakeRule(); }}>Make a rule from this…</Button>}
 					</div>
@@ -56,11 +58,11 @@ export default function SelectedTriageActions({ allowed, onClear, onAction, move
 							<Button variant="ghost" shape="square" size="sm" icon={entry.icon} aria-label={entry.label} onClick={() => onAction(entry.action)} />
 						</Tooltip>
 					))}
-					{moveTargets.length > 0 && (
+					{destinations.length > 0 && (
 						<DropdownMenu>
 							<DropdownMenu.Trigger render={<Button variant="ghost" shape="square" size="sm" icon={<FolderSimpleIcon size={16} />} aria-label="Move selected to folder" />} />
 							<DropdownMenu.Content align="start">
-								{moveTargets.map((folder) => (
+								{destinations.map((folder) => (
 									<DropdownMenu.Item key={folder.id} onClick={() => onMove(folder.id)}>
 										{folder.name}
 									</DropdownMenu.Item>

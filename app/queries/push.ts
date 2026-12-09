@@ -39,7 +39,8 @@ export function useAppConfig(enabled = true) {
 export function useCurrentActor() {
 	return useQuery({
 		queryKey: queryKeys.currentActor,
-		queryFn: () => api.getCurrentActor(),
+		queryFn: ({ signal }) => api.getCurrentActor({ signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]) }),
+		retry: false,
 		staleTime: 5 * 60_000,
 		refetchOnWindowFocus: true,
 	});

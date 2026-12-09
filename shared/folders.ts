@@ -19,6 +19,7 @@ export const Folders = {
 	ARCHIVE: "archive",
 	TRASH: "trash",
 	SPAM: "spam",
+	SUSPICIOUS: "suspicious",
 } as const;
 
 /** Persistence-only folders that must never be addressable as mail UI state. */
@@ -59,6 +60,7 @@ export const FOLDER_DISPLAY_NAMES: Record<string, string> = {
 	[Folders.ARCHIVE]: "Archive",
 	[Folders.TRASH]: "Trash",
 	[Folders.SPAM]: "Spam",
+	[Folders.SUSPICIOUS]: "Suspicious",
 };
 
 /** Formatted string for tool parameter descriptions (agent + MCP). */

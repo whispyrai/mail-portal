@@ -11,7 +11,7 @@ export default function EmailPanelHeader({ subject, labels, presence, lastReply 
 	subject: string;
 	labels: Label[];
 	presence: string[];
-	lastReply: { name: string; at: Date } | null;
+	lastReply: { name: string; at: Date; verb: string } | null;
 }) {
 	const handled = presence.length > 0 || lastReply;
 	return (
@@ -33,7 +33,7 @@ export default function EmailPanelHeader({ subject, labels, presence, lastReply 
 					{presence.length > 0 && lastReply && <span aria-hidden="true">·</span>}
 					{lastReply && (
 						<span>
-							{lastReply.name} replied <Moment date={lastReply.at} />
+							{lastReply.name} {lastReply.verb} <Moment date={lastReply.at} />
 						</span>
 					)}
 				</p>

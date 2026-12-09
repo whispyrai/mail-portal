@@ -1,14 +1,16 @@
 import type { AiSearchFilters } from "../../shared/ai-search-interpreter.ts";
 import type { SemanticSearchResult } from "../../shared/semantic-search.ts";
-import { apiRequest, mailboxPath } from "../../shared/api-request.ts";
+import { mailboxPath } from "../../shared/api-request.ts";
 import type { Email, MailboxAttachmentItem } from "../types/index.ts";
+
+import { post } from "../services/api-request.ts";
 
 type SemanticHit = SemanticSearchResult & { conversationId: string };
 type Hit = { lexical?: Email; semantic?: SemanticHit };
 export type SearchHit = { mailboxId: string; email: Email; reason?: string; rank: number };
 
-export async function searchMailbox(mailboxId: string, query: string, timezone: string, page: number, limit: number) {
-	const answer = await apiRequest<{ results: Hit[]; totalCount: number; filters: AiSearchFilters | null }>("POST", `${mailboxPath(mailboxId)}/ai/search`, { query, timezone, page, limit });
+export async function searchMailbox(mailboxId: string, query: string, timezone: string, page: number, limit: number, signal: AbortSignal) {
+	const answer = await post<{ results: Hit[]; totalCount: number; filters: AiSearchFilters | null }>(`${mailboxPath(mailboxId)}/ai/search`, { query, timezone, page, limit }, { signal });
 	const items = answer.results.flatMap(({ lexical, semantic }, index): SearchHit[] => {
 		const email = lexical ?? (semantic && {
 			id: semantic.messageId, conversation_id: semantic.conversationId, folder_id: semantic.folderId,
@@ -23,9 +25,9 @@ export async function searchMailbox(mailboxId: string, query: string, timezone: 
 	return { ...answer, items };
 }
 
-export function searchMailboxFiles(mailboxId: string, query: string, timezone: string, page: number, limit: number) {
-	return apiRequest<{ files: MailboxAttachmentItem[]; totalCount: number; filters: AiSearchFilters | null }>(
-		"POST", `${mailboxPath(mailboxId)}/ai/search`, { query, timezone, page, limit, files: true },
+export function searchMailboxFiles(mailboxId: string, query: string, timezone: string, page: number, limit: number, signal: AbortSignal) {
+	return post<{ files: MailboxAttachmentItem[]; totalCount: number; filters: AiSearchFilters | null }>(
+		`${mailboxPath(mailboxId)}/ai/search`, { query, timezone, page, limit, files: true }, { signal },
 	);
 }
 

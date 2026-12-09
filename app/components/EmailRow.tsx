@@ -1,4 +1,4 @@
-import { Button, Checkbox, DropdownMenu, Tooltip } from "@cloudflare/kumo";
+import { Button, Checkbox, DropdownMenu, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
 import {
 	ArchiveIcon,
 	ArrowCounterClockwiseIcon,
@@ -7,6 +7,7 @@ import {
 	EnvelopeOpenIcon,
 	EnvelopeSimpleIcon,
 	PaperclipIcon,
+	ShieldWarningIcon,
 	StarIcon,
 	TrashIcon,
 } from "@phosphor-icons/react";
@@ -76,14 +77,7 @@ type RowProps = {
 	onLeave?(): void;
 };
 
-export default memo(EmailRow, sameRow);
-
-/** Function props are ignored: callers pass callbacks that read their state at call time. */
-function sameRow(a: RowProps, b: RowProps) {
-	return (Object.keys({ ...a, ...b }) as (keyof RowProps)[]).every((key) => typeof a[key] === "function" || key === "menuExtra" || a[key] === b[key]);
-}
-
-function EmailRow({
+export default function EmailRow({
 	email,
 	mailboxId,
 	folderId,
@@ -106,9 +100,10 @@ function EmailRow({
 	const updateEmail = useUpdateEmail();
 	const setConversationRead = useSetConversationRead();
 	const restore = useRestoreEmail();
+	const toast = useKumoToastManager();
 	const [laterOpen, setLaterOpen] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
-	const presence = useConversationPresence(shared ? mailboxId : undefined, email.conversation_id);
+	const presence = useConversationPresence(shared ? mailboxId : undefined, email.conversation_id ?? email.thread_id ?? email.id);
 	const actions = rowActions(folderId);
 	const unread = isUnread(email);
 	const sentTo = correspondent ?? (folderId === Folders.OUTBOX || folderId === Folders.SENT ? recipientOf(email.recipient) : undefined);
@@ -119,7 +114,8 @@ function EmailRow({
 	const nameParts = participants.length > 1 ? participants.map((name, index) => <Fragment key={index}>
 		{index > 0 && ", "}<bdi dir="auto">{name}</bdi>
 	</Fragment>) : undefined;
-	const snippet = getSnippetText(email.snippet, 160);
+	const excerpt = getSnippetText(email.snippet, 160);
+	const snippet = excerpt.trim() === email.subject.trim() ? "" : excerpt;
 	const count = email.thread_count ?? 1;
 	const target = triageTarget(email, folderId);
 
@@ -135,7 +131,9 @@ function EmailRow({
 		if (target.conversationId) setConversationRead.mutate({ mailboxId, emailId: email.id, conversationId: target.conversationId, folderId, read: unread });
 		else updateEmail.mutate({ mailboxId, id: email.id, data: { read: unread } });
 	};
-	const toggleStar = () => updateEmail.mutate({ mailboxId, id: email.id, data: { starred: !email.starred } });
+	const toggleStar = () => updateEmail.mutate({ mailboxId, id: email.id, data: { starred: !email.starred } }, {
+		onSuccess: () => toast.add({ title: email.starred ? "Star removed" : "Conversation starred" }),
+	});
 
 	const swipe = useSwipe({ enabled: phone && (actions.archive || actions.later), onStartToEnd: actions.archive ? archive : undefined, onEndToStart: actions.later ? () => setLaterOpen(true) : undefined });
 
@@ -146,10 +144,11 @@ function EmailRow({
 		actions.read && { key: "read", label: unread ? "Mark read" : "Mark unread", hint: "U", icon: unread ? <EnvelopeOpenIcon size={16} /> : <EnvelopeSimpleIcon size={16} />, run: toggleRead },
 		actions.star && { key: "star", label: email.starred ? "Unstar" : "Star", hint: "S", icon: <StarIcon size={16} weight={email.starred ? "fill" : "regular"} />, run: toggleStar },
 		actions.trash && { key: "trash", label: "Move to Trash", hint: "#", icon: <TrashIcon size={16} />, run: trash },
+		folderId === Folders.ARCHIVE && { key: "inbox", label: "Move to Inbox", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => { void triage({ mailboxId, targets: [target], kind: "move", toFolderId: Folders.INBOX, done: "Moved to Inbox" }); onLeave?.(); } },
 		actions.restore && { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => restore.mutate({ mailboxId, id: email.id }) },
 	].filter(Boolean) as RowAction[];
 	const menu = [...quick, ...(menuExtra ?? [])];
-	const hoverActions = trailing || phone ? [] : quick.filter(({ key }) => key !== "trash" && key !== "restore");
+	const hoverActions = trailing || phone ? [] : quick.filter(({ key }) => ["archive", "later", "read", "star"].includes(key));
 
 	return (
 		<div
@@ -178,10 +177,13 @@ function EmailRow({
 				<Initials name={primaryName} className={unread ? "bg-kumo-brand/15 text-kumo-brand" : undefined} />
 				<div className="grid min-w-0 flex-1 gap-0.5">
 					<span className="flex w-full min-w-0 items-center gap-1.5">
-						{email.ai_label && (
+						{email.sender_trust === "suspected_phishing" && (
+							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-danger-tint px-1.5 py-px text-2xs font-medium text-kumo-danger"><ShieldWarningIcon size={12} />Suspected phishing</span>
+						)}
+						{email.sender_trust !== "suspected_phishing" && email.ai_label && (
 							<span className="shrink-0 rounded-sm bg-ai/10 px-1.5 py-px text-2xs font-semibold text-ai">{AI_LABEL[email.ai_label]}</span>
 						)}
-						{sentTo && <span className="shrink-0 text-sm text-kumo-subtle">To</span>}
+						{sentTo && !correspondent && <span className="shrink-0 text-sm text-kumo-subtle">To</span>}
 						{senderAddress
 							? <PersonChip name={primaryName} displayName={nameParts} address={senderAddress} mailboxId={mailboxId} withInitials={false} className={`text-sm ${unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} />
 							: <span dir="auto" className="truncate text-sm text-kumo-strong">{highlight(sender.text)}</span>}
@@ -214,14 +216,14 @@ function EmailRow({
 				</button>
 				</div>
 				{action}
-				<div className="relative flex shrink-0 flex-col items-end gap-1 self-stretch justify-center bg-inherit">
-					<span className={`flex items-center gap-1.5 text-xs text-kumo-subtle ${hoverActions.length ? "pointer-fine:group-hover:hidden" : ""}`}>
+				<div className={`relative flex shrink-0 flex-col items-end justify-center ${hoverActions.length ? "lg:min-w-30" : ""}`}>
+					<span className={`flex items-center gap-1.5 text-xs text-kumo-subtle ${hoverActions.length ? "lg:pointer-fine:group-hover:invisible" : ""}`}>
 						{email.has_attachments && <PaperclipIcon size={14} role="img" aria-label="Has attachments" />}
 						{email.starred && <StarIcon size={14} weight="fill" className="text-kumo-warning" aria-label="Starred" />}
 						{trailing ?? <Moment date={new Date(email.date)} short={formatListDate(email.date)} className={unread ? "font-semibold text-kumo-default" : ""} />}
 					</span>
 					{hoverActions.length > 0 && (
-						<div className="hidden items-center gap-0.5 bg-inherit ps-1 pointer-fine:group-hover:flex">
+						<div className="absolute end-0 hidden items-center gap-0.5 lg:pointer-fine:group-hover:flex">
 							{hoverActions.map((action) => (
 								<Tooltip key={action.key} content={action.hint ? `${action.label} (${action.hint})` : action.label} asChild>
 									<Button variant="ghost" shape="square" size="sm" tabIndex={-1} icon={action.icon} aria-label={action.label} onClick={action.run} />
@@ -270,6 +272,12 @@ function EmailRow({
 		</div>
 	);
 }
+
+/** Folder rows call through the current route's handlers without rebuilding every row. */
+export const StableFolderRow = memo(EmailRow, (before, after) =>
+	(Object.keys({ ...before, ...after }) as (keyof RowProps)[]).every((key) =>
+		key === "menuExtra" || typeof before[key] === "function" || before[key] === after[key]),
+);
 
 export type RowAction = { key: string; label: string; hint?: string; icon: ReactNode; run(): void };
 

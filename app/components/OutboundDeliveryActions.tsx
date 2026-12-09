@@ -102,13 +102,18 @@ export default function OutboundDeliveryActions({
 				Delivery state: {deliveryStateLabel(delivery)}
 				{isPending ? `; ${action?.label ?? "Action"} in progress` : ""}
 			</span>
-			<div className={`min-w-0 ${compact ? "max-w-40 max-sm:hidden" : "flex-1"}`}>
+			<div className={`min-w-0 ${compact ? "max-w-40 text-end" : "flex-1"}`}>
 				<span className={compact ? "sr-only" : "text-sm font-medium text-kumo-default"}>
 					Delivery state: {deliveryStateLabel(delivery)}
 				</span>
+				{compact && !failure && (
+					<p aria-hidden="true" className="truncate text-xs text-kumo-subtle">
+						{delivery.status === "queued" && delivery.scheduledFor ? "Scheduled" : delivery.status === "retrying" ? "Trying again" : "Sending"}
+					</p>
+				)}
 				{failure && (
 					<Tooltip content={failure} asChild>
-						<p className={`${compact ? "sr-only sm:not-sr-only sm:block" : ""} truncate text-xs text-kumo-danger`}>
+						<p className="truncate text-xs text-kumo-danger">
 							{failure}
 						</p>
 					</Tooltip>

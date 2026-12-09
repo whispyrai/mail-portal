@@ -4,6 +4,25 @@
 
 import { foldArabicSql } from "../../shared/arabic-search.ts";
 
+const latestForTriage = (conversation: string) => `SELECT e.id FROM emails e
+	WHERE COALESCE(e.thread_id, e.id) = +${conversation}
+		AND e.folder_id NOT IN ('draft', 'outbox', 'trash', 'spam', 'suspicious', '_cancelled_outbound')
+	ORDER BY e.date DESC, e.id DESC LIMIT 1`;
+
+const reconcileTriage = (conversation: string) => `
+	UPDATE conversations SET
+		ai_label_email_id = (${latestForTriage(conversation)}),
+		ai_label = (
+			SELECT CASE
+				WHEN e.category = 'updates' THEN NULL
+				WHEN e.folder_id = 'sent' THEN 'waiting'
+				WHEN e.recipient_memory_origin = 'live_inbound' THEN NULL
+				ELSE ${HISTORICAL_PEOPLE_LABEL_SQL("e")}
+			END FROM emails e WHERE e.id = (${latestForTriage(conversation)})
+		)
+	WHERE id = ${conversation} AND ai_label_email_id IS NOT (${latestForTriage(conversation)});
+`;
+
 export interface Migration {
 	name: string;
 	sql: string;
@@ -2888,6 +2907,54 @@ export const mailboxMigrations: Migration[] = [
 				) WHERE latest_email_id = NEW.id AND
 					(NEW.recipient_memory_origin = 'admin_import' OR category = 'updates');
 			END;
+		`),
+	},
+
+	{
+		name: "49_reconcile_triage_and_quarantine_suspicious",
+		sql: txn(`
+			INSERT OR IGNORE INTO folders (id, name, is_deletable) VALUES ('suspicious', 'Suspicious', 0);
+			UPDATE emails SET folder_id = 'suspicious', category = 'updates'
+			WHERE folder_id = 'inbox'
+				AND (
+					lower(COALESCE(subject, '')) GLOB 'facebook notification:*'
+					OR lower(COALESCE(subject, '')) GLOB 'review update for your whatsapp*'
+					OR lower(COALESCE(subject, '')) GLOB '*meta verified*blue badge*'
+				)
+				AND NOT EXISTS (
+					SELECT 1 FROM (SELECT lower(substr(emails.sender, instr(emails.sender, '@') + 1)) AS domain)
+					WHERE domain IN ('facebookmail.com', 'facebook.com', 'meta.com', 'whatsapp.com', 'whatsapp.net')
+						OR domain GLOB '*.facebookmail.com' OR domain GLOB '*.facebook.com'
+						OR domain GLOB '*.meta.com' OR domain GLOB '*.whatsapp.com' OR domain GLOB '*.whatsapp.net'
+				);
+			UPDATE emails SET category = 'updates'
+			WHERE category = 'people' AND folder_id NOT IN ('sent', 'draft', 'outbox', '_cancelled_outbound')
+				AND (
+					lower(COALESCE(subject, '')) GLOB 'please verify your *'
+					OR lower(COALESCE(sender, '')) GLOB '*@grafana.com'
+					OR lower(COALESCE(subject, '')) GLOB 'legal notice*'
+					OR COALESCE(subject, '') LIKE 'إشعار قانوني%'
+					OR COALESCE(subject, '') LIKE 'إنذار قانوني%'
+				);
+			ALTER TABLE conversations ADD COLUMN ai_label_email_id TEXT;
+			DROP TRIGGER conversation_label_changes;
+			UPDATE conversations AS c SET ai_label_email_id = (${latestForTriage("c.id")});
+			UPDATE conversations AS c SET ai_label = (
+				SELECT ${HISTORICAL_PEOPLE_LABEL_SQL("e")} FROM emails e WHERE e.id = c.ai_label_email_id
+			);
+			CREATE TRIGGER conversation_label_changes AFTER UPDATE OF ai_label, follow_up_dismissed_at ON conversations
+			WHEN NEW.ai_label IS NOT OLD.ai_label OR NEW.follow_up_dismissed_at IS NOT OLD.follow_up_dismissed_at BEGIN
+				INSERT INTO mailbox_changes(schema_version, committed_at, resource, entity_id, parent_id, operation)
+				VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'message', NEW.latest_email_id, NULL, 'updated');
+			END;
+			CREATE TRIGGER conversation_triage_insert AFTER INSERT ON conversations BEGIN
+				${reconcileTriage("NEW.id")}
+			END;
+			CREATE TRIGGER conversation_triage_update AFTER UPDATE OF latest_email_id, latest_folder_id, category, message_count ON conversations BEGIN
+				${reconcileTriage("NEW.id")}
+			END;
+			CREATE INDEX idx_follow_up_sent ON conversation_folders(latest_at DESC, conversation_id) WHERE folder_id = 'sent';
+			CREATE INDEX idx_follow_up_sender_identity ON emails(sender COLLATE NOCASE, date DESC) WHERE sender_name IS NOT NULL;
 		`),
 	},
 

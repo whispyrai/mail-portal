@@ -3,6 +3,8 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
+import { describeFollowUp, followUpPageSql } from "../lib/ai/follow-up.ts";
+import { listSenderTrust } from "../lib/ai/mail-signals.ts";
 import { processAiLabelQueue } from "../lib/ai/labels.ts";
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
@@ -353,7 +355,7 @@ const FOLLOW_UP_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
 
 const CONVERSATION_ROW_COLUMNS = `
 	e.id, e.subject, e.sender, e.sender_name, e.recipient, e.date,
-	e.read, e.starred, e.thread_id, e.folder_id,
+	e.read, e.starred, e.thread_id, e.folder_id, e.raw_headers,
 	e.snooze_source_folder_id, e.snoozed_until,
 	page.conversation_id, e.in_reply_to, e.email_references,
 	${snippetSourceSql("e")} AS snippet,
@@ -1051,35 +1053,16 @@ export class MailboxDO extends DurableObject<Env> {
   async listFollowUp(page: { at: string | null; ties: boolean; after: string; limit: number }, now = Date.now()): Promise<ConversationListRow[]> {
     return this.#conversationRows([
       ...this.ctx.storage.sql.exec(
-        `WITH page AS MATERIALIZED (
-				SELECT c.id AS conversation_id, c.latest_at, c.latest_email_id
-				FROM conversations c JOIN emails outbound ON outbound.id = c.latest_email_id
-				WHERE c.latest_folder_id = ?1 AND c.latest_at < ?2
-				  AND c.category <> 'updates'
-				  AND lower(outbound.recipient) NOT LIKE '%no-reply@%'
-				  AND lower(outbound.recipient) NOT LIKE '%noreply@%'
-				  AND lower(outbound.recipient) NOT LIKE '%mailer-daemon@%'
-				  AND lower(COALESCE(outbound.subject, '')) NOT LIKE 'fwd:%invoice%'
-				  AND lower(COALESCE(outbound.subject, '')) NOT LIKE 'fwd:%فاتورة%'
-				  AND lower(COALESCE(outbound.subject, '')) NOT LIKE 'fwd:%alert%'
-				  AND NOT EXISTS (
-					SELECT 1 FROM emails newer
-					WHERE newer.date > c.latest_at AND newer.sender = outbound.recipient COLLATE NOCASE
-					  AND newer.folder_id IN ('inbox', 'archive') AND newer.category <> 'updates'
-				  )
-				  AND (c.follow_up_dismissed_at IS NULL OR c.follow_up_dismissed_at < c.latest_at)
-				  AND NOT EXISTS (SELECT 1 FROM conversation_folders f WHERE f.conversation_id = c.id AND f.folder_id IN (?3, ?4, ?5))
-				  AND NOT EXISTS (SELECT 1 FROM later l WHERE l.conversation_id = c.id)
-				  AND (?6 IS NULL OR c.latest_at < ?6 OR (?7 = 1 AND c.latest_at = ?6 AND c.id > ?8))
-				ORDER BY c.latest_at DESC, c.id ASC LIMIT ?9)
-			SELECT ${CONVERSATION_ROW_COLUMNS}, page.latest_at
+        `WITH page AS MATERIALIZED (${followUpPageSql})
+			SELECT ${CONVERSATION_ROW_COLUMNS}, page.latest_at,
+				substr(COALESCE(e.body, ''), 1, 2000) AS follow_up_opening,
+				(SELECT related.sender_name FROM emails related
+					WHERE related.sender = e.recipient COLLATE NOCASE AND related.sender_name IS NOT NULL
+						AND trim(related.sender_name) <> '' AND related.folder_id NOT IN ('sent', 'spam', 'suspicious')
+					ORDER BY related.date DESC LIMIT 1) AS follow_up_contact
 			FROM page JOIN emails e ON e.id = page.latest_email_id JOIN conversations c ON c.id = page.conversation_id
 			ORDER BY page.latest_at DESC, page.conversation_id ASC`,
-        Folders.SENT,
         new Date(now - FOLLOW_UP_AFTER_MS).toISOString(),
-        Folders.ARCHIVE,
-        Folders.TRASH,
-        Folders.SPAM,
         page.at,
         page.ties ? 1 : 0,
         page.after,
@@ -1108,8 +1091,10 @@ export class MailboxDO extends DurableObject<Env> {
     const labelsByEmail = this.#labelsForEmailIds(
       rows.map((row) => String(row.id)),
     );
-    return rows.map((row: any) => ({
+    return rows.map(({ raw_headers, follow_up_opening, follow_up_contact, ...row }: any) => ({
       ...row,
+      ...(follow_up_opening !== undefined ? describeFollowUp(row.recipient ?? "", follow_up_opening, follow_up_contact) : {}),
+      sender_trust: listSenderTrust(row, raw_headers),
       read: !!row.read,
       starred: !!row.starred,
       thread_count: row.thread_count || 1,
@@ -1307,9 +1292,14 @@ export class MailboxDO extends DurableObject<Env> {
     await this.#selfHealSnoozes();
     const emailRows = [
       ...this.ctx.storage.sql.exec(
-        `SELECT e.*, (SELECT d.actor_id FROM outbound_deliveries d WHERE d.email_id = e.id AND d.actor_kind = 'user') AS sent_by
-				 FROM emails e
-				 WHERE (e.thread_id = ?1 OR (e.id = ?1 AND e.thread_id IS NULL)) AND e.folder_id <> ?2
+        // A link may name one message of the conversation instead of the conversation; it opens the whole conversation.
+        `WITH conversation(id) AS (
+				   SELECT CASE WHEN EXISTS (SELECT 1 FROM emails WHERE thread_id = ?1) THEN ?1
+				          ELSE COALESCE((SELECT COALESCE(thread_id, id) FROM emails WHERE id = ?1), ?1) END
+				 )
+				 SELECT e.*, (SELECT d.actor_id FROM outbound_deliveries d WHERE d.email_id = e.id AND d.actor_kind = 'user') AS sent_by
+				 FROM emails e, conversation c
+				 WHERE (e.thread_id = c.id OR (e.id = c.id AND e.thread_id IS NULL)) AND e.folder_id <> ?2
 				 ORDER BY e.date ASC`,
         threadId,
         InternalFolders.RETIRED_OUTBOUND,
@@ -7184,8 +7174,9 @@ export class MailboxDO extends DurableObject<Env> {
     const labelsByEmail = this.#labelsForEmailIds(
       rows.map((row) => String(row.id)),
     );
-    return rows.map((row: any) => ({
+    return rows.map(({ raw_headers, ...row }: any) => ({
       ...row,
+      sender_trust: listSenderTrust(row, raw_headers),
       snippet: searchSnippet(String(row.snippet ?? ""), plan.needles),
       read: !!row.read,
       starred: !!row.starred,
@@ -7484,6 +7475,10 @@ export class MailboxDO extends DurableObject<Env> {
     ) {
       throw new Error("Admin import requires a sealed promotion intent");
     }
+    const suspicious = folder === Folders.INBOX && listSenderTrust({
+      folder_id: folder, sender: email.sender, sender_name: email.sender_name, subject: email.subject,
+    }, email.raw_headers) === "suspected_phishing";
+    if (suspicious) folder = Folders.SUSPICIOUS;
     // Resolve folder name or ID to the actual folder ID.
     const folderRow = this.db
       .select({ id: schema.folders.id })
@@ -7503,7 +7498,7 @@ export class MailboxDO extends DurableObject<Env> {
     const isSent = folderId === Folders.SENT;
     let pushTargetCount: number | null = null;
     let automationCaptureError: unknown = null;
-    if (email.automation_trigger !== undefined) {
+    if (!suspicious && email.automation_trigger !== undefined) {
       if (
         email.automation_trigger !== "live_inbound" ||
         folderId !== Folders.INBOX ||
@@ -8109,7 +8104,7 @@ export class MailboxDO extends DurableObject<Env> {
             this.db.insert(schema.emailBodyObjects).values(chunk).run();
           });
         }
-        if (email.automation_trigger !== undefined) {
+        if (!suspicious && email.automation_trigger !== undefined) {
           const captured = this.#automationRules().captureLiveInbound(
             email.id,
             email.date,
@@ -8171,7 +8166,7 @@ export class MailboxDO extends DurableObject<Env> {
             email.date,
           );
         }
-        if (email.push_notification !== undefined) {
+        if (!suspicious && email.push_notification !== undefined) {
           if (
             folderId !== Folders.INBOX ||
             email.recipient_memory_origin !==

@@ -451,6 +451,8 @@ export default function RecipientCombobox({
 						setSelectedChip(-1);
 					}}
 					onKeyDown={handleKeyDown}
+					// An address being edited takes the room it needs, a row of its own if it must, so its start never scrolls away.
+					style={draft ? { minWidth: `min(100%, ${draft.length + 2}ch)` } : undefined}
 					// Narrow while idle so chips never leave an empty row behind them.
 					className={`min-h-8 flex-1 bg-transparent px-1 text-base text-kumo-default sm:text-sm outline-none placeholder:text-kumo-subtle disabled:cursor-not-allowed ${
 						focused || draft || chips.length === 0 ? "min-w-[8rem]" : "min-w-8"

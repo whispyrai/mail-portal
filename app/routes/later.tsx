@@ -10,6 +10,7 @@ import { formatClock, wallTime } from "~/lib/zoned-time";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { usePendingLater } from "~/queries/emails";
 import { useMailboxes } from "~/queries/mailboxes";
+import { get } from "~/services/api-request";
 import { mailApi } from "../../shared/mail-api";
 import type { LaterItem } from "../../shared/conversation";
 
@@ -34,7 +35,11 @@ export default function Later() {
 function LaterList({ mailboxIds }: { mailboxIds: string[] }) {
 	const query = useInfiniteQuery({
 		queryKey: key,
-		queryFn: ({ pageParam }) => mailApi.later(pageParam),
+		retry: false,
+		queryFn: ({ pageParam, signal }) => get<Page>("/api/v1/later", {
+			params: pageParam ? { cursor: pageParam } : undefined,
+			signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+		}),
 		initialPageParam: null as string | null,
 		getNextPageParam: (last) => last.nextCursor,
 	});
@@ -63,7 +68,7 @@ function LaterList({ mailboxIds }: { mailboxIds: string[] }) {
 		return [{ mailboxId, conversationId, latestEmailId: row.id, folderId: row.folder_id ?? "", subject: row.subject, sender: row.sender, senderName: row.sender_name ?? null, snippet: row.snippet ?? "", date: row.date, until, onlyIfNoReply: Boolean(onlyIfNoReply), state: "waiting", setBy: null, setAt: new Date().toISOString() }];
 	}));
 	const rows = pending.length ? [...fetched, ...pending].sort((a, b) => Number(b.state === "due") - Number(a.state === "due") || a.until.localeCompare(b.until)) : fetched;
-	return <MailListPage title="Later">
+	return <MailListPage title="Later" description="Mail you set aside and reminders you’ve scheduled.">
 		{query.isPending ? <SkeletonRows /> : query.isError && !query.data ? <ErrorState title="Later Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} />
 			: !rows.length ? <EmptyState title="Later Is Clear" description="Mail you set aside returns to your inbox at the time you choose." icon={<ClockIcon size={20} />} />
 			: <div role="list" aria-label="Conversations for later">{rows.map((row) => <CrossMailboxRow key={`${row.mailboxId}:${row.conversationId}`}

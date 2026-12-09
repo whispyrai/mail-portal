@@ -153,7 +153,13 @@ export async function handleSendEmail(c: AppContext) {
 	}
 
 	const { messageId } = generateMessageId(fromDomain);
-	const storedThreadId = thread_id || in_reply_to || messageId;
+	// A reply sent without its conversation's id joins the conversation that holds the message it answers.
+	const storedThreadId =
+		thread_id ||
+		(in_reply_to || references?.length
+			? await stub.resolveCanonicalThreadId([...(references ?? []), ...(in_reply_to ? [in_reply_to] : [])])
+			: null) ||
+		messageId;
 	const rateLimitError = await stub.checkSendRateLimit();
 	if (rateLimitError) return c.json({ error: rateLimitError }, 429);
 

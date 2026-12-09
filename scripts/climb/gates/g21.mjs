@@ -98,14 +98,14 @@ async function calibrate(brand, lib, models) {
 		request: { kind: "refine", action: "shorter", text: "Thanks for getting in touch. Would you have time for a short conversation to talk through what you need?" },
 	}), (x) => !!x?.text && !x.signature);
 	return { brand: brand.brand, ledger: rows().slice(started), draftCosts, repeats, misses, rejected, activity: brand.activity(),
-		people: accounts.length, learnedWriters: datasets.filter((d) => lib.qualifiesForLearnedVoice(d.history)).length, counts: brand.month(), storedVectors: Object.values(brand.manifest.counts).reduce((a, b) => a + b, 0) + brand.attachmentCount(),
+		activeMailboxCount: brand.activeMailboxCount, people: accounts.length, learnedWriters: datasets.filter((d) => lib.qualifiesForLearnedVoice(d.history)).length, counts: brand.month(), storedVectors: Object.values(brand.manifest.counts).reduce((a, b) => a + b, 0) + brand.attachmentCount(),
 		attachments: brand.attachmentCount(), usage: await lib.readAiUsage(brand.env) };
 }
 
 const assumptions = {
 	window: "Busiest rolling 30-day window per brand by human sends plus People arrivals. Active human-owned mailboxes and shared mailboxes with an active member; real mail only. Windows are aligned for a conservative shared daily credit.",
 	headroom: 3,
-	drafts: "One draft, one claim check and one rewrite per human sent message, before headroom.",
+	drafts: "One draft, one claim check and one rewrite per human sent message, before headroom, plus the enforced cap of two warmed Follow Up drafts per active mailbox per week.",
 	labels: "Paid only for messages the runtime rules cannot classify.",
 	briefs: "One first open for every qualifying incoming People message, even if nobody opens it.",
 	translations: "One translation per predominantly Arabic People message.",
@@ -140,7 +140,7 @@ function replay(brands, model, lib) {
 				people_label: ambiguous, semantic_message_index: inbound + sent,
 				semantic_attachment_index: files, semantic_document_markdown: files,
 				writing_voice: Number(brand.learnedWriters > 0) * (sent / 25 + (day === 0 ? brand.learnedWriters : 0)),
-				writing_draft: sent, draft_refinement: sent, conversation_brief: briefs, message_translation: translations,
+				writing_draft: sent + (day % 7 === 0 ? brand.activeMailboxCount * lib.FOLLOW_UP_PREWARM_PER_WEEK / assumptions.headroom : 0), draft_refinement: sent, conversation_brief: briefs, message_translation: translations,
 				search_interpreter: searchCount * boxes, semantic_query_embedding: searchCount,
 			};
 		});

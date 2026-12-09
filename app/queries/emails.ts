@@ -11,6 +11,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { projectEmailList } from "~/lib/email-list-projection";
 import { holdFolderCounts } from "~/lib/folder-counts";
 import { Folders } from "../../shared/folders.ts";
 import { mailApi } from "../../shared/mail-api.ts";
@@ -62,7 +63,7 @@ export function useEmailList(
       const data = (await api.listEmails(
         mailboxId!,
         { ...query, page: String(pageParam) },
-        { signal },
+        { signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]) },
       )) as EmailListPage;
       return { emails: data.emails ?? [], totalCount: data.totalCount ?? 0 };
     },
@@ -73,6 +74,7 @@ export function useEmailList(
         : undefined,
     enabled: Boolean(mailboxId),
     select,
+    retry: false,
     structuralSharing: shareRowsById,
   });
 }
@@ -151,17 +153,9 @@ function applyOverrides(data: EmailListData): EmailListData {
   if (overrides.size === 0) return data;
   return {
     ...data,
-    pages: data.pages.map((page) => {
-      let hidden = 0;
-      const emails = page.emails.flatMap((email) => {
-        const change = overrides.get(email.id);
-        if (!change) return [email];
-        const next = change(email);
-        if (next) return [next];
-        hidden++;
-        return [];
-      });
-      return { emails, totalCount: page.totalCount - hidden };
+    pages: projectEmailList(data.pages, (email) => {
+      const change = overrides.get(email.id);
+      return change ? change(email) : email;
     }),
   };
 }
@@ -491,8 +485,12 @@ export function usePendingLater(mailboxId: string | undefined): PendingLater[] {
       target.row ? [{ row: target.row, until: request.until, onlyIfNoReply: request.onlyIfNoReply }] : []));
 }
 if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", () => {
+  const flushAll = () => {
     for (const flush of [...held]) flush();
+  };
+  window.addEventListener("pagehide", flushAll);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushAll();
   });
 }
 
@@ -610,10 +608,11 @@ export function useTriage() {
     const settleLater = () => { if (pendingLater.delete(request)) bump(); };
     const rollback = () => { rollbackRows(); restoreCounts(); };
     let toastId = "";
+    // The write goes out when the Undo toast goes away (its own timer, its close, or the page leaving), never
+    // while it is still on screen: a toast held open by a hover still means nothing has been written.
     const flush = () => {
-      window.clearTimeout(timer);
-      held.delete(flush);
-      toastManager.close(toastId);
+      if (!held.delete(flush)) return;
+      if (toastId) toastManager.close(toastId);
       writeTriage(request).then(
         () => {
           countHandled(request.targets.length);
@@ -632,7 +631,6 @@ export function useTriage() {
         },
       );
     };
-    const timer = window.setTimeout(flush, UNDO_MS);
     held.add(flush);
     // The toast mounts after the first paint so the row leaves at once.
     requestAnimationFrame(() =>
@@ -641,14 +639,14 @@ export function useTriage() {
         toastId = toastManager.add({
           title: request.done,
           timeout: UNDO_MS,
+          onClose: flush,
           actions: [
             {
               children: "Undo",
               variant: "secondary" as const,
               size: "sm" as const,
               onClick: () => {
-                window.clearTimeout(timer);
-                held.delete(flush);
+                if (!held.delete(flush)) return;
                 rollback();
                 settleLater();
                 for (const id of request.targets.flatMap((target) => target.unreadBeforeOpen ?? []))

@@ -9,7 +9,7 @@ import { resolveBrand } from "../routes/brand.ts";
 import type { MailSearchOptions } from "./mail-search.ts";
 import { mergeSearchRanks } from "./semantic-merge.ts";
 
-type SearchRow = { id: string; thread_id?: string | null };
+type SearchRow = { id: string; thread_id?: string | null; folder_id?: string | null };
 type SearchRpc = {
 	searchEmails(options: MailSearchOptions): Promise<SearchRow[]>;
 	countSearchResults(options: MailSearchOptions): Promise<number>;
@@ -38,6 +38,8 @@ export async function searchWithAi(env: Env, input: {
 	if (ready?.labelId) url.searchParams.set("label_id", ready.labelId);
 	const options = searchOptionsFromUrl(url);
 	if (input.files) options.has_attachment = true;
+	else options.groupByConversation = true;
+	options.excludeSpam = true;
 	return {
 		...await rankMailboxSearchPage(stub as SearchRpc, options, { mailboxId, page, limit }, async () => {
 			if (input.files || !isSemanticSearchEnabled(env.FEATURES, resolveBrand(env.BRAND).id) || !env.SEMANTIC_INDEX) return [];
@@ -72,13 +74,13 @@ export async function rankMailboxSearchPage<S extends { mailboxId: string; messa
 			const verified = results.filter((r) => r.mailboxId === mailboxId && (!isConstrained || lexicalIds.has(r.messageId)));
 			return (await Promise.all(verified.map(async (result) => {
 				const row = await search.getEmail(result.messageId);
-				return row ? { ...result, conversationId: row.thread_id ?? row.id } : null;
+				return row && (!options.excludeSpam || options.folder?.length || row.folder_id !== "spam") ? { ...result, conversationId: row.thread_id ?? row.id } : null;
 			}))).filter((r) => r !== null);
 		} catch {
 			return [];
 		}
 	})();
-	const ranked = mergeSearchRanks(rows, semantic, {
+	const ranked = mergeSearchRanks(rows, totalCount > 0 && options.groupByConversation ? semantic.filter((r) => rows.some((row) => (row.thread_id ?? row.id) === r.conversationId)) : semantic, {
 		lexical: (row) => row.thread_id ?? row.id, semantic: (row) => row.conversationId,
 	});
 	const offset = totalCount === 0 ? (page - 1) * limit : 0;

@@ -5,9 +5,10 @@ import { apiRequest, mailboxPath } from "../../shared/api-request.ts";
 export type AiHeld = { state: "budget_paused" | "unsupported"; message: string };
 
 export type AiDraft = { state: "ready"; body: string; text: string; signature: string; subject?: string; notes: { label: string; value: string }[] };
+type Regeneration = { regeneration?: { id: string; previous?: string } };
 export type AiDraftRequest =
-	| { kind: "reply" | "follow-up"; conversationId: string; messageId?: string; threadMailboxId?: string }
-	| { kind: "new"; prompt: string; recipient?: string }
+	| ({ kind: "reply" | "follow-up"; conversationId: string; messageId?: string; threadMailboxId?: string } & Regeneration)
+	| ({ kind: "new"; prompt: string; recipient?: string } & Regeneration)
 	| { kind: "refine"; action: AiRefineAction; text: string };
 export type AiRefineAction = "shorter" | "warmer" | "more-formal" | "arabic" | "english";
 
@@ -24,7 +25,7 @@ export const aiApi = {
 	trust: (mailboxId: string, messageId: string) =>
 		apiRequest<{ trust: SenderTrust }>("GET", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/trust`),
 	reportPhishing: (mailboxId: string, messageId: string) =>
-		apiRequest<{ state: "reported" }>("POST", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/report-phishing`),
+		apiRequest<{ state: "reported"; previousFolderId: string | null }>("POST", `${aiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/report-phishing`),
 	draft: (mailboxId: string, input: AiDraftRequest) => apiRequest<AiDraft | AiHeld>("POST", `${aiPath(mailboxId)}/draft`, input),
 	brief: (mailboxId: string, conversationId: string) =>
 		apiRequest<AiBrief>("GET", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief`),

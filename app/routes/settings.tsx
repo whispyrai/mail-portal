@@ -1,4 +1,4 @@
-import { Button, Input, useKumoToastManager } from "@cloudflare/kumo";
+import { Button, Input, Switch, useKumoToastManager } from "@cloudflare/kumo";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
@@ -6,7 +6,7 @@ import type { AccountResponse, NotificationScope, Theme, UpdatePreferencesReques
 import { accountApi } from "../../shared/account-api";
 import { MailPage } from "~/components/global/MailPage";
 import MCPPanel from "~/components/MCPPanel";
-import { PASSKEY_SETUP_OPEN_EVENT, usePasskeyDevice } from "~/components/PasskeySetupOffer";
+import { PASSKEY_SETUP_OPEN_EVENT } from "~/components/PasskeySetupOffer";
 import { SignatureSettingsCard } from "~/components/settings/SignatureSettingsCard";
 import { fieldsFrom, Section, SubmitForm, TextFields } from "~/components/settings/SettingsFields";
 import { PushNotificationsSection } from "~/components/settings/push-notifications/PushNotificationsSection";
@@ -15,6 +15,7 @@ import { ErrorState } from "~/components/ui/ErrorState";
 import { Moment } from "~/components/ui/Moment";
 import { Select } from "~/components/ui/Select";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
+import { useForegroundMailAlerts } from "~/hooks/useForegroundMailAlerts";
 import { setThemePreference } from "~/lib/theme";
 import { useMailbox, useMailboxes, useUpdateMailbox } from "~/queries/mailboxes";
 import { usePushHealth } from "~/queries/push";
@@ -49,15 +50,12 @@ function Account({ own, email }: { own: string; email: string }) {
 	const cache = useQueryClient();
 	const ask = useConfirm();
 	const toast = useKumoToastManager();
-	const passkey = usePasskeyDevice();
 	const [editing, setEditing] = useState<"name" | "password" | null>(null);
 	const refresh = () => { void cache.invalidateQueries({ queryKey: accountKey }); };
-	if (account.isError || box.isError) return <ErrorState title="Account Could Not Load" description={box.isError ? "Your mailbox details could not be opened." : "Your account preferences and passkeys could not be opened."} onRetry={() => { void account.refetch(); void box.refetch(); }} />;
-	if (!account.data || !box.data) return <SkeletonRows count={4} />;
-	const name = box.data.settings?.fromName;
+	const name = box.data?.settings?.fromName;
 	return <>
 		<Section heading="Name">
-			{editing === "name" ? <SubmitForm cancel={() => setEditing(null)} saved="Name saved" submit={async (data) => {
+			{box.isError ? <ErrorState title="Name Could Not Load" onRetry={() => void box.refetch()} /> : !box.data ? <SkeletonRows count={1} label="Loading your name" /> : editing === "name" ? <SubmitForm cancel={() => setEditing(null)} saved="Name saved" submit={async (data) => {
 				await update.mutateAsync({ mailboxId: own, settings: { fromName: String(data.get("name")).trim() } });
 				setEditing(null);
 			}}><Input name="name" label="Name on your email" defaultValue={name} dir="auto" required maxLength={100} /></SubmitForm> :
@@ -74,11 +72,12 @@ function Account({ own, email }: { own: string; email: string }) {
 			</SubmitForm> : <div><Button variant="secondary" onClick={() => setEditing("password")}>Change password</Button></div>}
 		</Section>
 		<Section heading="Passkeys" description="Sign in with your face, fingerprint, or device PIN.">
-			{account.data.passkeys.map(({ id, createdAt }) => <div key={id} className="flex items-center justify-between gap-2">
+			{account.isError && <ErrorState title="Saved Passkeys Could Not Load" onRetry={() => void account.refetch()} />}
+			{account.data?.passkeys.map(({ id, createdAt }) => <div key={id} className="flex items-center justify-between gap-2">
 				<div className="text-sm">Added <Moment date={new Date(createdAt)} /></div>
 				<Button variant="ghost" onClick={() => ask({ title: "Remove Passkey?", description: "You can still sign in with your password.", confirmLabel: "Remove", destructive: true, action: async () => { await accountApi.removePasskey(id); refresh(); toast.add({ title: "Passkey removed" }); } })}>Remove</Button>
 			</div>)}
-			{passkey && <div><Button variant="secondary" onClick={() => window.dispatchEvent(new Event(PASSKEY_SETUP_OPEN_EVENT))}>Add passkey</Button></div>}
+			<div><Button variant="secondary" onClick={() => window.dispatchEvent(new Event(PASSKEY_SETUP_OPEN_EVENT))}>Add passkey</Button></div>
 		</Section>
 		<Section heading="Devices">
 			<div><Button variant="secondary" onClick={() => ask({ title: "Sign Out of Other Devices?", description: "You will stay signed in on this device.", confirmLabel: "Sign out", destructive: true, action: async () => { await accountApi.signOutOthers(); toast.add({ title: "Other devices signed out" }); } })}>Sign out of other devices</Button></div>
@@ -177,6 +176,7 @@ function NotificationDevice({ id, mailboxId, label, onScope }: { id: string; mai
 
 function Notifications({ mailboxId, email }: { mailboxId: string; email: string }) {
 	const health = usePushHealth(mailboxId, email);
+	const foreground = useForegroundMailAlerts(email);
 	const account = useAccount();
 	const save = useSavePreferences();
 	const [modes, setModes] = useState<Record<string, NotificationScope>>({});
@@ -187,6 +187,9 @@ function Notifications({ mailboxId, email }: { mailboxId: string; email: string 
 	}, []);
 	const navigate = useNavigate();
 	return <>
+		<Section heading="In-App Alerts" description={foreground.enabled ? "New mail shows an alert while Mail is open on this device." : "Turn on alerts for new mail while Mail is open on this device."}>
+			<Switch label="Show in-app alerts" checked={foreground.enabled} onCheckedChange={foreground.setEnabled} />
+		</Section>
 		{health.data?.devices.length ? <Section heading="Mail on Each Device">
 			{health.data.devices.map((device) => <NotificationDevice key={device.id} id={device.id} mailboxId={mailboxId} label={device.label} onScope={onScope} />)}
 		</Section> : null}

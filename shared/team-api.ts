@@ -1,6 +1,6 @@
 import type { AdminAlert } from "./admin-alerts.ts";
 import { ApiError, apiRequest } from "./api-request.ts";
-import type { CreatePersonRequest, PeopleResponse, Person } from "./team.ts";
+import type { CreatePersonRequest, PeopleResponse, Person, TeamActivity } from "./team.ts";
 
 /** The Team page's calls (admins only). Shared mailbox members stay on /api/v1/admin/shared-mailboxes. */
 export const teamApi = {
@@ -9,6 +9,8 @@ export const teamApi = {
 	setPassword: (id: string, password: string) => apiRequest<void>("PUT", `/api/v1/admin/people/${encodeURIComponent(id)}/password`, { password }),
 	deactivate: (id: string) => apiRequest<void>("POST", `/api/v1/admin/people/${encodeURIComponent(id)}/deactivate`),
 	reactivate: (id: string) => apiRequest<void>("POST", `/api/v1/admin/people/${encodeURIComponent(id)}/reactivate`),
+
+	activity: () => apiRequest<{ entries: TeamActivity[] }>("GET", "/api/v1/admin/activity"),
 
 	mailboxes: () => apiRequest<{ mailboxes: { id: string; address: string; type: "PERSONAL" | "SHARED"; isActive: boolean; ownerUserId: string | null; memberCount: number }[] }>("GET", "/api/v1/admin/mailboxes"),
 	createSharedMailbox: (address: string) => apiRequest<{ id: string; address: string; type: "SHARED"; isActive: boolean; ownerUserId: null }>("POST", "/api/v1/admin/shared-mailboxes", { address }),

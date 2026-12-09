@@ -81,15 +81,30 @@ export async function costedCached<T>(env: Env, input: RunParams<T>): Promise<T>
 	finally { pending.delete(cacheKey); }
 }
 
+export class AiTimedOut extends Error {
+	constructor() { super("AI took too long"); }
+}
+
+export async function aiDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([work, new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new AiTimedOut()), ms);
+		})]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export function runTextModel<T>(
 	env: Env, identity: AiIdentity,
-	input: { model?: string; messages: ModelMessage[]; cacheVersion?: unknown; maxTokens: number; decode(raw: unknown): T },
+	input: { model?: string; messages: ModelMessage[]; cacheVersion?: unknown; maxTokens: number; temperature?: number; decode(raw: unknown): T },
 ) {
 	const model = input.model ?? SCOUT;
 	return costedCached(env, {
 		...identity, model, key: input.cacheVersion ?? input.messages, inputTokens: new TextEncoder().encode(JSON.stringify(input.messages)).length,
 		maxOutputTokens: input.maxTokens, decode: input.decode,
-		run: () => runChatModel(env.AI, model, { messages: input.messages, max_tokens: input.maxTokens, temperature: 0 }),
+		run: () => runChatModel(env.AI, model, { messages: input.messages, max_tokens: input.maxTokens, temperature: input.temperature ?? 0 }),
 	});
 }
 

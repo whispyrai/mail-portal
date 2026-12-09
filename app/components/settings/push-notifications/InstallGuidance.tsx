@@ -79,8 +79,7 @@ export function InstallGuidance({
 	) {
 		return (
 			<Guidance title={forNotifications ? "Install to enable notifications" : "Install Mail"}>
-				Open the browser menu and choose &quot;Install app&quot; or &quot;Add to Home
-				screen&quot;. Then open the installed app and return here.
+				Open the browser menu and look for &quot;Install app&quot; or &quot;Add to Home Screen&quot;. If you see it, install Mail and open it from your home screen or app list.
 			</Guidance>
 		);
 	}

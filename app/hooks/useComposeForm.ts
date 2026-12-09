@@ -25,7 +25,8 @@ import { useMailbox } from "~/queries/mailboxes";
 import { useMailboxSignatureSettings } from "~/queries/mailbox-signature-settings";
 import { useUIStore } from "~/hooks/useUIStore";
 import { useAttachments } from "~/hooks/useAttachments";
-import type { AttachmentRef, OutboundEnqueueResponse } from "~/types";
+import type { AttachmentRef, Mailbox, OutboundEnqueueResponse } from "~/types";
+import { queryKeys } from "~/queries/keys";
 import { LogicalSendIdentity } from "~/lib/compose-send-identity";
 import { planComposeEnqueueResult } from "~/lib/outbound-enqueue-outcome";
 import {
@@ -96,16 +97,23 @@ type PendingMissingAttachment = {
 /** Every change reaches the server draft this soon; edits made while a save runs follow as soon as it returns. */
 const AUTOSAVE_MS = 150;
 
-export function useComposeForm(mailboxId?: string, _folder?: string) {
+export function useComposeForm(routeMailboxId?: string, _folder?: string) {
+  // The mailbox the composer opened in. Closing the conversation behind a reply changes the route, never this.
+  const [openedIn] = useState(routeMailboxId);
+  const mailboxId = openedIn ?? routeMailboxId;
   const toastManager = useKumoToastManager();
   const queryClient = useQueryClient();
   const { composeOptions, closeCompose, trackSend } = useUIStore();
   const recoveryAtMountRef = useRef(peekComposeRecovery());
   // The mailbox this message is written in and sent from. It starts where the
   // composer opened and moves only when the writer picks another From.
-  const [composeMailboxState, setComposeMailboxState] = useState(
-		recoveryAtMountRef.current?.mailboxId ?? mailboxId,
-	);
+  // In a teammate's personal mailbox the message goes out as you unless you pick their address.
+  const [composeMailboxState, setComposeMailboxState] = useState(() => {
+    const own = queryClient.getQueryData<{ mailbox?: string }>(queryKeys.currentActor)?.mailbox;
+    const opened = queryClient.getQueryData<Mailbox[]>(queryKeys.mailboxes.all)?.find((box) => box.id === mailboxId);
+    const sendsAsSelf = !composeOptions.draftEmail?.id && opened?.type === "PERSONAL" && own && own !== mailboxId;
+    return recoveryAtMountRef.current?.mailboxId ?? (sendsAsSelf ? own : mailboxId);
+  });
   const composeMailboxId = composeMailboxState ?? mailboxId;
   const leftOriginMailbox = Boolean(
     composeMailboxId && mailboxId && composeMailboxId !== mailboxId,
@@ -1004,9 +1012,11 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
         deliveryId: result.deliveryId,
         emailId: result.id,
         mailboxId: composeMailboxId,
+        undoUntil: result.undoUntil,
         scheduledFor: result.scheduledFor ?? undefined,
         title: enqueuePlan.title,
         canUndo: enqueuePlan.canUndo,
+        mode: composeOptions.mode,
       });
       finishClose();
     } catch (sendError) {
