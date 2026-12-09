@@ -121,6 +121,8 @@ const NO_REPLY_SUBJECT = /^(?:(?:please |let['’]s )?(?:verify|confirm) (?:your
 const CODE_MAIL = /\b(?:verification|login|sign[ -]?in|security|one[ -]time) code\s*(?:is\s+|:\s*)\d{4,8}\b/i;
 const CODE_INSTRUCTIONS = /\b(?:this code expires|use this code to|if you (?:did not|didn't) request)\b/i;
 const WHISPYR_NOTICE = /^(?:you have been invited!|(?:missed )?reminder:|a quick reminder for your meeting\b|whispyr ai (?:set|moved) (?:a|your) reminder\b|new leads? (?:assigned|notification)\b|your whatsapp connection (?:failed|was disconnected)\b)|\bmentioned you$/i;
+const ADVANCE_FEE = /\b(?:next of kin|beneficiary of|unclaimed (?:funds|inheritance)|consignment box|(?:receive|transfer)(?: and manage)? (?:the|this) (?:sum|funds?)|fund manager)\b/i;
+const FREE_SENDER = /@(?:gmail|googlemail|outlook|hotmail|live|yahoo|icloud|proton(?:mail)?|aol)\.(?:com|me)$/i;
 const SURVEY = /(?:rate (?:our|your) (?:conversation|support|experience)|how (?:did we do|would you rate)|customer satisfaction (?:survey|rating))/i;
 
 export function isReplyableDraftMail(mail: MailEvidence) {
@@ -131,7 +133,7 @@ export function isReplyableDraftMail(mail: MailEvidence) {
 	const calendarInvite = headers.has("x-google-calendar-notification") || /^(?:(?:updated )?invitation|accepted|declined|tentatively accepted|cancell?ed event)(?: with note)?:.+ @ /i.test(mail.subject);
 	if (!from || calendarInvite || mail.folderId === Folders.SUSPICIOUS || mail.folderId === Folders.SPAM || NO_REPLY.test(replyTo) || isMachineMail({ ...mail, sender: from }) ||
 		(bulkTransport && (!replyTo || BULK_FOOTER.test(mail.body))) ||
-		NO_REPLY_SUBJECT.test(mail.subject) || SURVEY.test(`${mail.subject}\n${mail.body}`) ||
+		NO_REPLY_SUBJECT.test(mail.subject) || (FREE_SENDER.test(from) && ADVANCE_FEE.test(mail.body)) || SURVEY.test(`${mail.subject}\n${mail.body}`) ||
 		(CODE_MAIL.test(mail.body) && CODE_INSTRUCTIONS.test(mail.body))) return false;
 	return !/@(?:whispyrcrm|whispyrai)\.com$/i.test(from) ||
 		!(WHISPYR_NOTICE.test(mail.subject) || /Questions\?\s+hello@whispyrai\.com\s+©\s+\d{4}\s+Whispyr AI/i.test(mail.body));

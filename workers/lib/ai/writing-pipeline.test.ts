@@ -413,6 +413,12 @@ test("calendar invitations are answered with RSVP, not a drafted reply", () => {
 	assert.equal(isReplyableDraftMail({ ...invite, subject: "Invitation to pitch for our campaign" }), true);
 });
 
+test("an advance-fee offer from free mail gets no reply draft; a client's budget does", () => {
+	const scam = { sender: "schneiderwilliams1@gmail.com", subject: "Private Investment Proposition", body: "A top VIP needs a fund manager to receive the sum of US$700M (Seven Hundred Million Dollars Only)." };
+	assert.equal(isReplyableDraftMail(scam), false);
+	assert.equal(isReplyableDraftMail({ ...scam, sender: "buyer@gmail.com", body: "Our budget is $2 million for the compound launch." }), true);
+});
+
 test("CRM notices are skipped without suppressing a human conversation from the same address", () => {
 	const from = { ...thread[0]!, sender: "hello@whispyrai.com" };
 	for (const subject of ["New leads assigned", "Your WhatsApp connection failed", "A colleague mentioned you"]) {
