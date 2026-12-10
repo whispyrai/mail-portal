@@ -48,7 +48,8 @@ function NewDeviceOffer({ email }: { email: string }) {
 	const navigate = useNavigate();
 	useEffect(() => {
 		const key = `mail-portal:app-setup-seen:${email}`;
-		if (localStorage.getItem(key) || useUIStore.getState().isComposing) return;
+		// A device that already lets Mail notify has nothing to set up.
+		if (localStorage.getItem(key) || useUIStore.getState().isComposing || ("Notification" in window && Notification.permission === "granted")) return;
 		let unmounted = false;
 		const answer = (setUp: boolean) => {
 			toasts.close(id);

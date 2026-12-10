@@ -16,6 +16,8 @@ export type PendingSend = {
 	/** The message the delivery places in Sent; scopes the outcome poll. */
 	emailId: string;
 	mailboxId: string;
+	/** Where the answered conversation lives, when it was sent from another mailbox. */
+	threadMailboxId?: string;
 	/** When the message leaves: Undo holds until then. */
 	undoUntil?: string;
 	scheduledFor?: string;
@@ -26,6 +28,8 @@ export type PendingSend = {
 	mode?: ComposeMode;
 	/** The conversation a reply answers: its sending line shows there, at the end of that conversation. */
 	conversationId?: string;
+	/** The message a reply answers, so Undo reopens it answering the same one. */
+	originalEmailId?: string;
 	/** Who it goes to, named while it can still be undone. */
 	to?: string;
 };
@@ -45,6 +49,8 @@ export interface ComposeOptions {
 	originalEmail?: Email | null;
 	/** When editing a draft, this holds the draft email to pre-fill the composer */
 	draftEmail?: Email | null;
+	/** The mailbox that draft lives in and sends from, when it is not the conversation's (Undo of a reply sent as yourself). */
+	draftMailboxId?: string;
 	/** Start the composer with Draft with AI already running (the brief's next step, Draft follow-up). */
 	aiDraft?: "reply" | "follow-up";
 	/** Fix and resend: the address that bounced, selected in the recipients so it can be corrected. */
@@ -97,6 +103,8 @@ interface UIState {
 	selectEmail: (id: string | null) => void;
 	startCompose: (options?: ComposeOptions) => void;
 	closePanel: () => void;
+	/** Counts every request to close the open conversation, so the route closes it whatever the selection says. */
+	panelCloses: number;
 	closeCompose: (restorePreviousSelection?: boolean) => void;
 
 	// Compose options
@@ -131,6 +139,7 @@ export const useUIStore = create<UIState>((set, get) => ({
 	selectedEmailId: null,
 	isComposing: false,
 	_previousEmailId: null,
+	panelCloses: 0,
 	composeOptions: { mode: "new", originalEmail: null },
 	queuedCompose: null,
 	pendingThreadAction: null,
@@ -187,7 +196,7 @@ export const useUIStore = create<UIState>((set, get) => ({
 			),
 		})),
 
-	closePanel: () => set({ selectedEmailId: null, pendingThreadAction: null }),
+	closePanel: () => set((state) => ({ selectedEmailId: null, pendingThreadAction: null, panelCloses: state.panelCloses + 1 })),
 
 	closeCompose: (restorePreviousSelection = true) =>
 		set((state) => {

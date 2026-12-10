@@ -46,14 +46,20 @@ export default function SendOutcomeWatcher() {
 	);
 }
 
-/** The canceled message comes back as a draft in the composer: inline under its conversation when that is open. */
-async function reopenDraft(qc: QueryClient, mailboxId: string, draftId: string, mode?: ComposeMode) {
-	const draft = await api.getEmail(mailboxId, draftId);
+/**
+ * The canceled message comes back as a draft in the composer: inline under its conversation when that is open, and
+ * from the mailbox it was sent from, which a reply sent as yourself from a teammate's conversation keeps.
+ */
+async function reopenDraft(qc: QueryClient, send: PendingSend, draftId: string) {
+	const draft = await api.getEmail(send.mailboxId, draftId);
+	const threadMailboxId = send.threadMailboxId ?? send.mailboxId;
 	const { selectedEmailId, startCompose } = useUIStore.getState();
-	const open = selectedEmailId ? qc.getQueryData<Email>(queryKeys.emails.detail(mailboxId, selectedEmailId)) : undefined;
-	const conversation = open && (open.thread_id ?? open.id) === draft.thread_id ? qc.getQueryData<Email[]>(queryKeys.emails.thread(mailboxId, draft.thread_id)) : undefined;
-	const original = conversation?.find((message) => message.id === draft.in_reply_to || message.message_id === draft.in_reply_to);
-	startCompose({ mode: mode ?? (draft.in_reply_to ? "reply" : "new"), originalEmail: original, draftEmail: draft });
+	const open = selectedEmailId ? qc.getQueryData<Email>(queryKeys.emails.detail(threadMailboxId, selectedEmailId)) : undefined;
+	const threadId = open && (open.thread_id ?? open.id);
+	const conversation = threadId && (threadId === send.conversationId || threadId === draft.thread_id) ? qc.getQueryData<Email[]>(queryKeys.emails.thread(threadMailboxId, threadId)) : undefined;
+	const answers = draft.in_reply_to ?? send.originalEmailId;
+	const original = conversation?.find((message) => message.id === answers || message.message_id === answers);
+	startCompose({ mode: send.mode ?? (draft.in_reply_to ? "reply" : "new"), originalEmail: original, draftEmail: draft, draftMailboxId: send.mailboxId });
 }
 
 /**
@@ -110,6 +116,7 @@ function SendWatch({ send }: { send: PendingSend }) {
 	// The Outbox, Sent, All Inboxes and the conversation say what the toast says, in the same moment.
 	const refreshMailbox = () => {
 		void qc.invalidateQueries({ queryKey: ["emails", send.mailboxId] });
+		if (send.threadMailboxId) void qc.invalidateQueries({ queryKey: ["emails", send.threadMailboxId] });
 		void qc.invalidateQueries({ queryKey: ["all-inboxes"] });
 		void qc.invalidateQueries({ queryKey: ["outbound", send.mailboxId] });
 	};
@@ -175,8 +182,9 @@ function SendWatch({ send }: { send: PendingSend }) {
 									{
 										onSuccess: (result) => {
 											setAnswering(false);
+											refreshMailbox();
 											toastManager.add({ title: "Send canceled" });
-											if ("recoveredDraftId" in result && typeof result.recoveredDraftId === "string") reopenDraft(qc, send.mailboxId, result.recoveredDraftId, send.mode).catch(() => toastManager.add({ title: "Your message is back in Drafts." }));
+											if ("recoveredDraftId" in result && typeof result.recoveredDraftId === "string") reopenDraft(qc, send, result.recoveredDraftId).catch(() => toastManager.add({ title: "Your message is back in Drafts." }));
 										},
 										onError: (error) =>
 											toastManager.add({

@@ -167,9 +167,9 @@ test("a bounce names who it missed and why, in the words the conversation uses",
 
 test("the pending toast counts down to the moment the message leaves, then says Sending…", () => {
 	const now = Date.parse("2026-12-09T10:00:00.000Z");
-	assert.equal(sendingTitle("2026-12-09T10:00:10.000Z", now), "Sending in 10 s");
-	assert.equal(sendingTitle("2026-12-09T10:00:00.400Z", now), "Sending in 1 s");
+	assert.equal(sendingTitle("2026-12-09T10:00:10.000Z", now), "Sending in\u00a010\u00a0s");
+	assert.equal(sendingTitle("2026-12-09T10:00:00.400Z", now), "Sending in\u00a01\u00a0s");
 	assert.equal(sendingTitle("2026-12-09T10:00:00.000Z", now), "Sending…");
 	assert.equal(sendingTitle(undefined, now), "Sending…");
-	assert.equal(sendPendingToast(undefined, "2026-12-09T10:00:04.000Z", now).title, "Sending in 4 s");
+	assert.equal(sendPendingToast(undefined, "2026-12-09T10:00:04.000Z", now).title, "Sending in\u00a04\u00a0s");
 });

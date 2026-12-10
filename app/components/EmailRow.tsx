@@ -182,7 +182,9 @@ export default function EmailRow({
 				if (swipe.swiped() || !event.currentTarget.contains(target) || target.closest(OWN_CLICK) || !window.getSelection()?.isCollapsed) return;
 				onOpen();
 			}}
-			className={`group @container relative isolate cursor-pointer overflow-hidden border-b border-kumo-line ${current ? "bg-kumo-tint" : checked ? "bg-kumo-brand/10" : "bg-kumo-base hover:bg-kumo-tint/60"}`}
+			// Each tint is opaque: the row's inner layer and its menu button inherit it, and a see-through one would stack
+			// darker on each and show the swipe's colour through.
+			className={`group @container relative isolate cursor-pointer overflow-hidden border-b border-kumo-line ${current ? "bg-kumo-tint" : checked ? "bg-[color-mix(in_oklab,var(--color-kumo-brand)_10%,var(--color-kumo-base))]" : "bg-kumo-base hover:bg-[color-mix(in_oklab,var(--color-kumo-tint)_60%,var(--color-kumo-base))]"}`}
 		>
 			{swipe.offset !== 0 && <SwipeReveal offset={swipe.offset} />}
 			<div
@@ -235,8 +237,9 @@ export default function EmailRow({
 				<button
 					type="button"
 					data-row-open
-					// One ring at a time: this button's own while it has focus, the row's for j and k otherwise.
-					className="flex min-w-0 w-full flex-col gap-0.5 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+					// One ring at a time: this button's own while it has focus, the row's for j and k otherwise. Its ring is an
+					// outline drawn inside its edge, so the row's clipping and the preview's text never cut it.
+					className="flex min-w-0 w-full flex-col gap-0.5 rounded-sm text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-kumo-ring"
 				>
 					<span className="flex w-full min-w-0 items-baseline gap-1.5 text-sm">
 						<span dir={subjectDir(email.subject ?? "")} className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "@xl:max-w-[60%]" : ""}`}>

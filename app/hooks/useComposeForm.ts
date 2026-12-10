@@ -114,7 +114,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
     const own = queryClient.getQueryData<{ mailbox?: string }>(queryKeys.currentActor)?.mailbox;
     const opened = queryClient.getQueryData<Mailbox[]>(queryKeys.mailboxes.all)?.find((box) => box.id === mailboxId);
     const sendsAsSelf = !composeOptions.draftEmail?.id && opened?.type === "PERSONAL" && own && own !== mailboxId;
-    return recoveryAtMountRef.current?.mailboxId ?? (sendsAsSelf ? own : mailboxId);
+    return recoveryAtMountRef.current?.mailboxId ?? composeOptions.draftMailboxId ?? (sendsAsSelf ? own : mailboxId);
   });
   const composeMailboxId = composeMailboxState ?? mailboxId;
   const leftOriginMailbox = Boolean(
@@ -520,7 +520,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
     signatureFollowsFromRef.current = false;
     signatureSnapshotRef.current = { ...signature };
     if (!signature.enabled) return;
-    setBodyState(insertComposeSignature(snapshotRef.current.body, signature.text, composeOptions.mode, signature.logo).bodyHtml);
+    setBodyState(localizeComposeSignature(insertComposeSignature(snapshotRef.current.body, signature.text, composeOptions.mode, signature.logo).bodyHtml, signatureContext));
   }, [composeOptions.mode, signatureSettings?.signature]);
 
 	const removeAttachment = useCallback((localId: string) => {
@@ -1006,7 +1006,8 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
 					const original = mode === "reply" || mode === "reply-all" ? composeOptions.originalEmail : null;
 					return sendEmailMutation.mutateAsync({
 						mailboxId: composeMailboxId,
-						email: { ...emailData, ...(original ? replyHeaders(original) : {}) },
+						threadMailboxId: mailboxId,
+						email: { ...emailData, ...(original ? { ...replyHeaders(original), thread_mailbox_id: mailboxId } : {}) },
 					});
 				}
 				if ((mode === "reply" || mode === "reply-all") && originalId) {
@@ -1049,11 +1050,13 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
         deliveryId: result.deliveryId,
         emailId: result.id,
         mailboxId: composeMailboxId,
+        ...(leftOriginMailbox && mailboxId ? { threadMailboxId: mailboxId } : {}),
         undoUntil: result.undoUntil,
         scheduledFor: result.scheduledFor ?? undefined,
         title: enqueuePlan.title,
         canUndo: enqueuePlan.canUndo,
         mode: composeOptions.mode,
+        originalEmailId: composeOptions.originalEmail?.id,
         conversationId: composeOptions.mode === "new" || !composeOptions.originalEmail ? undefined
           : composeOptions.originalEmail.conversation_id ?? composeOptions.originalEmail.thread_id ?? composeOptions.originalEmail.id,
         to: sendingTo(composeOptions.mode !== "forward" ? composeOptions.originalEmail : undefined, to, cc, bcc),

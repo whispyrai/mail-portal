@@ -33,7 +33,7 @@ export async function threadEvidence(stub: BodyReader, rows: MailEvidenceRow[], 
 		result.push(...await Promise.all(ordered.slice(i, i + 12).map(async (m, j) => ({
 			id: m.id, sender: m.sender ?? "", senderName: m.sender_name ?? undefined, subject: m.subject ?? "",
 			recipient: m.recipient ?? "", folderId: m.folder_id ?? undefined, authored: Boolean(m.sent_by),
-			rawHeaders: m.raw_headers, body: env
+			date: m.date ?? undefined, rawHeaders: m.raw_headers, body: env
 				? await writingBody(env, stub, m, ordered.length > 12 && i + j < ordered.length - 8 ? 1800 : 14_000)
 				: mailWritingText(m.body ?? ""),
 		}))));

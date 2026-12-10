@@ -212,7 +212,7 @@ export default function EmailListRoute() {
 		useUIStore.getState().selectEmail(openId);
 	}, [openId]);
 	useEffect(() => useUIStore.subscribe((next, previous) => {
-		if (openId && previous.selectedEmailId === openId && !next.selectedEmailId && next.isComposing === previous.isComposing && next.composeOptions === previous.composeOptions) closeConversation();
+		if (openId && next.panelCloses !== previous.panelCloses) closeConversation();
 	}), [openId, mailboxId, folder, searchParams, navigate, location.state]);
 	useEffect(() => () => clearThreadAction(), [clearThreadAction, folder, mailboxId]);
 

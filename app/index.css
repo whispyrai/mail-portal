@@ -145,13 +145,11 @@ body > [data-base-ui-portal]:has(> [role="alertdialog"]) {
   margin-bottom: 0.5em;
 }
 
-/* Each paragraph reads in the direction of what is typed in it, and lines up with the message: an English
-   sign-off under Arabic sits on the right with the paragraphs above it. */
+/* Each line reads in the direction of what is typed in it and aligns to its own start, as the reader shows it:
+   an Arabic line sits on the right as it is typed. The sign-off carries its own alignment. */
 .ProseMirror > * {
   unicode-bidi: plaintext;
-  /* Chromium and Safari know only the prefixed name. */
-  text-align: -webkit-match-parent;
-  text-align: match-parent;
+  text-align: start;
 }
 
 .ProseMirror li {

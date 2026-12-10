@@ -38,7 +38,8 @@ export function linkPieces(text: string): TextPiece[] {
 }
 
 // An Arabic or Hebrew run, with the punctuation and digits inside it.
-const RTL_RUN = /[\u0590-\u08FF](?:[\u0590-\u08FF\d\s.,:;!?()'"-]*[\u0590-\u08FF])?/g;
+// A clause takes the sentence mark that closes it, so "…الموسيقى." keeps its full stop at its own end, on the left.
+const RTL_RUN = /[\u0590-\u08FF](?:[\u0590-\u08FF\d\s.,:;!?()'"-]*[\u0590-\u08FF])?[.!?:;,\u2026]*/g;
 const isClause = (run: string) => run.trim().split(/\s+/).length >= 3;
 /** The line reads left to right: its first letter is not Arabic or Hebrew. */
 export const startsLtr = (line: string) => !/^[^A-Za-z\u00C0-\u024F\u0590-\u08FF]*[\u0590-\u08FF]/.test(line);

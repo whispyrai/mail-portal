@@ -209,6 +209,12 @@ export default function ThreadMessage({
 				</div>
 
 				<dl className="mt-1 mb-3 grid grid-cols-[auto_1fr] gap-x-1.5 text-xs text-kumo-subtle md:ms-10.5">
+					{showsSenderAddress && (
+						<>
+							<dt className="sm:hidden">From:</dt>
+							<dd dir="ltr" className="min-w-0 text-start sm:hidden"><Address address={email.sender} /></dd>
+						</>
+					)}
 					{email.recipient && (
 						<>
 							<dt>To:</dt>
@@ -278,8 +284,8 @@ function Sender({ label, address, mailboxId, showAddress, isSelf, isDraft }: { l
 			) : (
 				<span dir="auto" className="truncate text-sm font-medium text-kumo-default">{label}</span>
 			)}
-			{/* Shown whole, wrapping where it must: the domain is what tells a lookalike apart, so it is never cut. */}
-			{showAddress && address && <Address address={address} className="min-w-0 max-w-full text-xs text-kumo-subtle" />}
+			{/* Shown whole: the domain is what tells a lookalike apart, so it is never cut. A phone gives it its own "From" line below. */}
+			{showAddress && address && <Address address={address} className="min-w-0 max-w-full text-xs text-kumo-subtle max-sm:hidden" />}
 			{isDraft && <Badge variant="outline">Draft</Badge>}
 		</span>
 	);

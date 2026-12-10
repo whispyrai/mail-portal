@@ -71,7 +71,7 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 					'export { stripHtmlToText, textToHtml } from "./workers/lib/email-helpers.ts";',
 					'export { insertComposeSignature, renderComposeSignature } from "./app/lib/compose-signature.ts";',
 					'export { COMPANY_NOTES } from "./workers/lib/prompts.ts";',
-					'export { normalizeEffectiveSignature, learnMailboxSignature } from "./workers/lib/mailbox-signature-settings.ts";',
+					'export { normalizeEffectiveSignature, learnMailboxSignature, signatureSamplesSql } from "./workers/lib/mailbox-signature-settings.ts";',
 					'export { createSemanticEmbeddingRunner, createSemanticIndexProvider } from "./workers/lib/semantic-provider.ts";',
 					'export { createWorkersAiSemanticRichDocumentConverter } from "./workers/lib/semantic-attachment-converter.ts";',
 					...[
@@ -228,12 +228,8 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 		manifest, brand, env, db, company, activity, activeMailboxCount: activeMailboxes.size,
 		close() { for (const sql of [...dbs, ...r2]) sql.close(); db.close(); },
 		signatureSamples(mailbox) {
-			return boxes.get(mailbox)?.sql.prepare(`
-				SELECT id, coalesce(thread_id, id) AS threadId, coalesce(subject, '') AS subject,
-					coalesce(recipient, '') AS recipients, substr(body, 1, 12000) AS body
-				FROM emails WHERE folder_id = 'sent' AND recipient_memory_origin = 'admin_import' AND body IS NOT NULL
-				ORDER BY date DESC, id DESC LIMIT 40
-			`).all() ?? [];
+			const owner = manifest.accounts.find(({ email }) => email === mailbox);
+			return boxes.get(mailbox)?.sql.prepare(lib.signatureSamplesSql).all(mailbox, owner?.userId ?? null) ?? [];
 		},
 		signature(box) {
 			const { enabled, text } = lib.normalizeEffectiveSignature(box.signature);
@@ -270,7 +266,7 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 		thread(email, messageId) {
 			const box = boxes.get(email);
 			if (!box) return [];
-			const fields = "id, subject, sender, sender_name AS senderName, recipient, body, thread_id, message_id, folder_id AS folderId, raw_headers AS rawHeaders";
+			const fields = "id, subject, sender, sender_name AS senderName, recipient, body, thread_id, message_id, date, folder_id AS folderId, raw_headers AS rawHeaders";
 			const anchor = box.sql.prepare("SELECT id, thread_id FROM emails WHERE id = ?").get(messageId);
 			if (!anchor) return [];
 			return box.sql.prepare(`SELECT ${fields} FROM emails WHERE (thread_id = ? OR id = ?)
@@ -281,7 +277,7 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 			const box = boxes.get(email);
 			if (!box) return [];
 			const { sql, real } = box;
-			const fields = "id, subject, sender, sender_name AS senderName, recipient, body, thread_id, message_id, folder_id AS folderId, raw_headers AS rawHeaders";
+			const fields = "id, subject, sender, sender_name AS senderName, recipient, body, thread_id, message_id, date, folder_id AS folderId, raw_headers AS rawHeaders";
 			const rows = sql.prepare(`SELECT ${fields} FROM emails WHERE folder_id NOT IN ('sent','draft','outbox','trash','spam')
 				AND lower(COALESCE(sender,'')) != ? ORDER BY date DESC, id DESC`).all(email);
 			const seen = new Set();

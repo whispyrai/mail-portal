@@ -34,7 +34,7 @@ type SignatureAccess = { canRead: boolean; canManage: boolean };
 export interface MailboxSignatureSettingsOperations {
 	access(env: Env, userId: string, mailboxAddress: string): Promise<SignatureAccess>;
 	read(env: Env, mailboxAddress: string): Promise<Record<string, unknown> | null>;
-	learnSignature?(env: Env, mailboxAddress: string): Promise<string>;
+	learnSignature?(env: Env, mailboxAddress: string, ownerUserId: string | null): Promise<string>;
 	updateSignature(
 		env: Env,
 		mailboxAddress: string,
@@ -58,25 +58,26 @@ const productionOperations: MailboxSignatureSettingsOperations = {
 	async read(env, mailboxAddress) {
 		const [object, box] = await Promise.all([
 			env.BUCKET.get(`mailboxes/${mailboxAddress}.json`),
-			env.DB.prepare("SELECT type FROM mailboxes WHERE id = ?").bind(mailboxAddress).first<{ type: string }>(),
+			env.DB.prepare("SELECT type, owner_user_id FROM mailboxes WHERE id = ?").bind(mailboxAddress).first<{ type: string; owner_user_id: string | null }>(),
 		]);
 		if (!object) return null;
 		const value = await object.json();
 		return {
 			...(value && typeof value === "object" && !Array.isArray(value) ? value : {}),
 			type: box?.type,
+			ownerUserId: box?.owner_user_id,
 		};
 	},
-	async learnSignature(env, mailboxAddress) {
-		const candidates = await getMailboxStub(env, mailboxAddress).signatureSamples();
+	async learnSignature(env, mailboxAddress, ownerUserId) {
+		const candidates = await getMailboxStub(env, mailboxAddress).signatureSamples(mailboxAddress, ownerUserId);
 		return learnMailboxSignature(candidates, mailboxAddress);
 	},
 	async updateSignature(env, mailboxAddress, signature) {
 		const [settings, box] = await Promise.all([
 			updateMailboxSettings(env.BUCKET, mailboxAddress, (current) => mergeSignatureMailboxSettings(current, signature)),
-			env.DB.prepare("SELECT type FROM mailboxes WHERE id = ?").bind(mailboxAddress).first<{ type: string }>(),
+			env.DB.prepare("SELECT type, owner_user_id FROM mailboxes WHERE id = ?").bind(mailboxAddress).first<{ type: string; owner_user_id: string | null }>(),
 		]);
-		return { ...settings, type: box?.type };
+		return { ...settings, type: box?.type, ownerUserId: box?.owner_user_id };
 	},
 };
 
@@ -156,12 +157,12 @@ function signatureResponse(
 	const requestUrl = new URL(c.req.url);
 	const loopback = requestUrl.hostname === "localhost" || requestUrl.hostname === "127.0.0.1";
 	const origin = !loopback && host ? `https://mail.${host}` : requestUrl.origin;
-	const defaultSignature = defaultMailboxSignature({
+	const fallback = defaultMailboxSignature({
 		address, fromName, shared: String(settings.type).toUpperCase() === "SHARED", company,
 		logoUrl: new URL(brand.appleTouchIcon, origin).href,
 	});
-	const base = learned ? { enabled: true, text: learned } : defaultSignature;
-	return { signature: resolveMailboxSignature(settings.signature, base), canManage, defaultSignature };
+	const defaultSignature = learned ? { enabled: true, text: learned } : fallback;
+	return { signature: resolveMailboxSignature(settings.signature, defaultSignature), canManage, defaultSignature };
 }
 
 export function createMailboxSignatureSettingsRoutes(
@@ -194,7 +195,8 @@ export function createMailboxSignatureSettingsRoutes(
 
 	function learnFromMail(env: Env, mailbox: string, settings: Record<string, unknown>) {
 		if (String(settings.type).toUpperCase() === "SHARED" || normalizeEffectiveSignature(settings.signature).text.trim()) return undefined;
-		return dependencies.operations.learnSignature?.(env, mailbox).catch(() => undefined);
+		const ownerUserId = typeof settings.ownerUserId === "string" ? settings.ownerUserId : null;
+		return dependencies.operations.learnSignature?.(env, mailbox, ownerUserId).catch(() => undefined);
 	}
 
 	app.get("/api/v1/mailboxes/:mailboxId/settings", async (c) => {

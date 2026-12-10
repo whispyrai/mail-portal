@@ -73,8 +73,6 @@ function People({ actorEmail }: { actorEmail: string }) {
 	const ask = useConfirm();
 	const toast = useKumoToastManager();
 	const navigate = useNavigate();
-	const [opening, setOpening] = useState<string>();
-	const [openError, setOpenError] = useState("");
 	const [add, setAdd] = useState(false);
 	const [password, setPassword] = useState<Person | null>(null);
 	const refresh = () => {
@@ -83,17 +81,8 @@ function People({ actorEmail }: { actorEmail: string }) {
 		void cache.invalidateQueries({ queryKey: ["mailboxes"] });
 	};
 	const rows = people.data?.people ?? [];
-	const openMail = async (row: Person) => {
-		setOpening(row.id);
-		setOpenError("");
-		try {
-			await teamApi.openMailbox(row.id);
-			void cache.invalidateQueries({ queryKey: ["team", "activity"] });
-			navigate(mailboxPath(row.mailboxAddress));
-		} catch {
-			setOpenError("Couldn’t open the mailbox. Try again.");
-		} finally { setOpening(undefined); }
-	};
+	// The sidebar records the visit when the mailbox opens, however the admin got there.
+	const openMail = (row: Person) => navigate(mailboxPath(row.mailboxAddress));
 	const toggleAccess = (row: Person) => ask({
 		title: row.isActive ? "Deactivate Teammate?" : "Reactivate Teammate?",
 		description: row.isActive ? `${row.name || row.email} will be signed out on every device and stop receiving mail notifications. Their mailbox will keep receiving mail. Admins can read it.` : `${row.name || row.email} can sign in again with their password.`,
@@ -106,7 +95,7 @@ function People({ actorEmail }: { actorEmail: string }) {
 			toast.add({ title: row.isActive ? "Teammate deactivated" : "Teammate reactivated", description: row.isActive ? "Signed out on every device. Notifications are off." : undefined });
 		},
 	});
-	const openButton = (row: Person) => <Button variant="ghost" size="sm" loading={opening === row.id} disabled={Boolean(opening)} onClick={() => void openMail(row)}>Open mail</Button>;
+	const openButton = (row: Person) => <Button variant="ghost" size="sm" onClick={() => openMail(row)}>Open mail</Button>;
 	const columns: { label: string; width?: string; render(row: Person): ReactNode }[] = [
 		{ label: "Teammate", render: (row) => <div className="flex min-w-0 items-center gap-2.5"><Initials name={row.name || row.email} /><span className="min-w-0 flex-1">{row.name && <span dir="auto" className="block truncate font-medium">{row.name}</span>}<TeamAddress address={row.email} className="block text-start text-xs text-kumo-subtle" /></span></div> },
 		{ label: "Role", width: "w-[14%]", render: (row) => row.role === "ADMIN" ? "Admin" : "Member" },
@@ -128,7 +117,6 @@ function People({ actorEmail }: { actorEmail: string }) {
 
 			<Button variant="primary" onClick={() => setAdd(true)} className="w-full sm:ms-auto sm:w-auto">Add teammate</Button>
 		</div>
-		{openError && <p role="alert" className="mb-3 text-sm text-kumo-danger">{openError}</p>}
 		{people.isPending ? <SkeletonRows count={4} /> : people.isError ? <ErrorState title="People Could Not Load" onRetry={() => void people.refetch()} /> :
 			!rows.length ? <EmptyState title="Your Team Starts Here" icon={<UsersIcon size={20} />} /> :
 			<RecordTable label="Teammates" rows={rows} rowKey={(row) => row.id} columns={columns} renderMobile={(row) => <div className="grid gap-1.5">

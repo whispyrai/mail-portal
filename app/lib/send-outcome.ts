@@ -119,7 +119,8 @@ export function sendPendingToast(scheduledFor?: string, undoUntil?: string, now 
  */
 export function sendingTitle(undoUntil: string | undefined, now: number, to?: string): string {
 	const left = undoUntil ? Math.ceil((Date.parse(undoUntil) - now) / 1000) : 0;
-	return left > 0 ? `Sending${to ? ` to ${to}` : ""} in ${left} s` : "Sending…";
+	// "in 9 s" never breaks: a narrow toast wraps before it, never inside it.
+	return left > 0 ? `Sending${to ? ` to ${to}` : ""} in\u00a0${left}\u00a0s` : "Sending…";
 }
 
 /** What the toast says once the delivery settles without a failure; it names who it went to, since it can show anywhere. */

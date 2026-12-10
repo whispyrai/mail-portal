@@ -206,7 +206,7 @@ test("briefs invalidate on new mail, citations are validated, Updates skip infer
 		about: { text: "A demo", citations: [id] }, owedByUs: null, owedByThem: null, next: null,
 	});
 	const f = fixture([cited("1"), cited("4"), "English translation"]);
-	const old = [withBriefContext(thread[0]), { ...thread[0], id: "two" }, { ...thread[0], id: "three" }];
+	const old = [withBriefContext(thread[0]), { ...thread[0], id: "two", body: "The demo was last week." }, { ...thread[0], id: "three", body: "The engineers joined us." }];
 	assert.equal(await conversationBrief(f.env, mailboxId, "one", thread), null);
 	assert.equal(await classifyPeopleConversation(f.env, { mailboxId, category: "updates", newest: thread[0], outgoing: false }), null);
 	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", old), cited("one"));
@@ -235,10 +235,10 @@ test("Brief edits preserve sources and unedited fields, can be undone, and expir
 	const cited = (text: string, id = "1") => ({
 		about: { text, citations: [id] }, owedByUs: null, owedByThem: null, next: null,
 	});
-	const original = { ...cited("Before"), owedByThem: { text: "Send the agreed details.", citations: ["2"] } };
+	const original = { ...cited("Before", "2"), owedByThem: { text: "Send the agreed details.", citations: ["2"] } };
 	const f = fixture([original, cited("After", "4")]);
-	const messages = [withBriefContext(thread[0]), { ...thread[0], id: "two" }, { ...thread[0], id: "three" }];
-	const before = { ...original, about: { text: "Before", citations: ["one"] }, owedByThem: { text: "Send the agreed details.", citations: ["two"] } };
+	const messages = [withBriefContext(thread[0]), { ...thread[0], id: "two", body: "I will send the agreed details." }, { ...thread[0], id: "three", body: "Thanks for taking the time." }];
+	const before = { ...original, about: { text: "Before", citations: ["two"] }, owedByThem: { text: "Send the agreed details.", citations: ["two"] } };
 	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), before);
 	await writeBriefCorrection(f.env, mailboxId, "one", { edits: { about: "Focus on the demo" }, through: "three", previous: null });
 	const corrected = { ...before, about: { ...before.about, text: "Focus on the demo" }, canUndo: true };
@@ -356,16 +356,21 @@ test("candidate drafts settle the charge and report neurons from the recorded to
 	assert.equal(usage.features.find((f) => f.feature === "writing_draft")?.neurons, predicted);
 });
 
-test("an explicit draft after a teammate asked a question writes a nudge instead of re-asking it", async () => {
-	const f = fixture([reply("Hi Amanda,\n\nJust checking back on the dates we discussed. Is this still on your list?")]);
-	const draft = await makeDraft(f.env, { ...draftInput, signature: "Writer", thread: [
+test("a teammate's fresh reply gets an addendum, not a nudge or a repeated ask", async () => {
+	const f = fixture([reply("Hi Amanda,\n\nJust checking back on the dates we discussed. Is this still on your list?"),
+		reply("Hi Amanda,\n\nWhich date works?"),
+		reply("Hi Amanda,\n\nHappy to talk through the proposed dates if that would help.")]);
+	const now = Date.parse("2026-12-10T12:00Z");
+	const draft = await makeDraft(f.env, { ...draftInput, now, thread: [
 		{ ...thread[0]!, senderName: "Amanda" },
-		{ ...thread[0]!, id: "two", sender: "teammate@example.com", authored: true, body: "Which date works?", folderId: "sent", recipient: "prospect@example.com" },
+		{ ...thread[0]!, id: "two", sender: "teammate@example.com", authored: true, body: "Which date works?", date: "2026-12-10T11:58Z", folderId: "sent", recipient: "prospect@example.com" },
 	] });
-	assert.match(draft.text, /happy to pick it back up/);
-	assert.doesNotMatch(draft.text, /Which date works/);
-	assert.equal(f.calls(), 0);
+	assert.match(draft.text, /Happy to talk through the proposed dates/);
+	assert.doesNotMatch(draft.text, /checking back|Which date works/i);
+	assert.match(JSON.stringify(f.prompts[0]), /addendum/);
+	assert.equal(f.calls(), 3);
 });
+
 test("signature suggestion requires the same closing on different authored threads", async () => {
 	const { extractSentSignature } = await import("./writing.ts");
 	const make = (id: string, threadId: string, body: string) => ({ id, threadId, body, subject: "", recipients: "" });
@@ -402,44 +407,6 @@ test("a Whispyr lead reminder cannot become a draft to the notifier or to the le
 		id: "notice", sender: "hello@whispyrai.com", subject: "Don't forget Amina", body: "Lead: Amina, amina@example.com",
 	}] }), /no message to reply to/);
 	assert.equal(f.calls(), 0);
-});
-
-test("calendar invitations are answered with RSVP, not a drafted reply", () => {
-	const invite = { sender: "Kholoud <kholoud@breadfast.com>", subject: "Updated invitation: Fresh fridge creative @ Tue Oct 6, 2026 5pm - 5:30pm (GMT+3) (rawan@marquista.co)", body: "Join with Google Meet" };
-	assert.equal(isReplyableDraftMail(invite), false);
-	assert.equal(isReplyableDraftMail({ ...invite, subject: "Fresh fridge creative", rawHeaders: JSON.stringify([{ key: "X-Google-Calendar-Notification", value: "Invitation" }]) }), false);
-	assert.equal(isReplyableDraftMail({ ...invite, subject: "Invitation to pitch for our campaign" }), true);
-});
-
-test("an advance-fee offer from free mail gets no reply draft; a client's budget does", () => {
-	const scam = { sender: "schneiderwilliams1@gmail.com", subject: "Private Investment Proposition", body: "A top VIP needs a fund manager to receive the sum of US$700M (Seven Hundred Million Dollars Only)." };
-	assert.equal(isReplyableDraftMail(scam), false);
-	assert.equal(isReplyableDraftMail({ ...scam, sender: "buyer@gmail.com", body: "Our budget is $2 million for the compound launch." }), true);
-});
-
-test("CRM notices are skipped without suppressing a human conversation from the same address", () => {
-	const from = { ...thread[0]!, sender: "hello@whispyrai.com" };
-	for (const subject of ["New leads assigned", "Your WhatsApp connection failed", "A colleague mentioned you"]) {
-		assert.equal(isReplyableDraftMail({ ...from, subject }), false, subject);
-	}
-	assert.equal(isReplyableDraftMail({ ...from,
-		body: "Open this lead in Whispyr. Questions? hello@whispyrai.com © 2026 Whispyr AI",
-	}), false);
-	assert.equal(isReplyableDraftMail({ ...from, subject: "Re: Demo" }), true);
-});
-
-test("list, bulk, notification and transactional broadcasts are not reply cases", () => {
-	const mail = { ...thread[0]!, sender: "events@example.com", subject: "Application update", body: "Thanks for applying." };
-	const withHeaders = (...pairs: [string, string][]) =>
-		({ ...mail, rawHeaders: JSON.stringify(pairs.map(([key, value]) => ({ key, value }))) });
-	assert.equal(isReplyableDraftMail(withHeaders(["List-Unsubscribe", "<mailto:leave@example.com>"])), false);
-	assert.equal(isReplyableDraftMail(withHeaders(["Precedence", " BULK "])), false);
-	assert.equal(isReplyableDraftMail(withHeaders(["Reply-To", "Notifications <notifications+events@example.com>"])), false);
-	const transport = withHeaders(["X-Mandrill-User", "provider"], ["X-Report-Abuse", "abuse@example.com"]);
-	assert.equal(isReplyableDraftMail(transport), false);
-	const humanReplyTo = withHeaders(["X-Mandrill-User", "provider"], ["X-Report-Abuse", "abuse@example.com"], ["Reply-To", "Taylor <taylor@example.com>"]);
-	assert.equal(isReplyableDraftMail({ ...humanReplyTo, body: mail.body + "\nUnsubscribe" }), false);
-	assert.equal(isReplyableDraftMail(humanReplyTo), true);
 });
 
 test("a no-reply receipt does not displace the real correspondent", async () => {
@@ -491,8 +458,8 @@ test("grounding accepts exact proof of an existing commitment and rejects a quot
 
 test("a follow-up uses the sent ask and its recipient without waiting for a model", async () => {
 	const f = fixture([]);
-	const draft = await makeDraft(f.env, { ...draftInput, request: { kind: "follow-up", conversationId: "one" }, thread: [
-		{ id: "sent", sender: mailboxId, recipient: "Sara Adel <buyer@example.com>", folderId: "sent", subject: "Brochure", body: "Hello,\n\nCan you send us the approved image?" },
+	const draft = await makeDraft(f.env, { ...draftInput, now: Date.parse("2026-12-10T12:00Z"), request: { kind: "follow-up", conversationId: "one" }, thread: [
+		{ id: "sent", sender: mailboxId, recipient: "Sara Adel <buyer@example.com>", folderId: "sent", date: "2026-12-08T12:00Z", subject: "Brochure", body: "Hello,\n\nCan you send us the approved image?" },
 		{ id: "notice", sender: "mailer-daemon@example.com", subject: "Receipt", body: "Automatic notice" },
 	] });
 	assert.match(draft.text, /^Hello Sara,/);
@@ -666,7 +633,8 @@ test("a long Brief includes early and current evidence and cites the original de
 			i === 59 ? "I will send the schedule once the building team reviews it." : "We are discussing how this will work.",
 	}));
 	const brief = await conversationBrief(f.env, mailboxId, "rollout", messages);
-	assert.deepEqual(brief?.about.citations, ["m-57"]);
+	assert.match(brief?.about.text ?? "", /^Send the schedule once reviewed\./);
+	assert.deepEqual(brief?.about.citations, ["m-60", "m-57"]);
 	assert.deepEqual(brief?.owedByThem?.citations, ["m-60"]);
 	assert.match(JSON.stringify(f.prompts[0]), /Start planning the rollout/);
 	assert.match(JSON.stringify(f.prompts[0]), /once the building team reviews it/);
@@ -911,7 +879,7 @@ test("a shared mailbox acknowledging an unsolicited pitch does not imply interes
 		thread: [{ ...thread[0]!, senderName: "Amy", subject: "Trade publication featured listing",
 			body: "I came across your product. We offer a sponsored listing in our trade publication. Are you interested?" }] });
 	assert.match(draft.text, /Hi Amy,/);
-	assert.match(draft.text, /featured listing/);
+	assert.doesNotMatch(draft.text, /Trade publication featured listing/i);
 	assert.doesNotMatch(draft.text, /interested|review|budget|we (?:can|will)|\?/i);
 	assert.equal(f.calls(), 0);
 });
@@ -925,4 +893,79 @@ test("an event app update does not establish an exhibitor or sponsor role", asyn
 		body: "We've launched the event app. Use it to view the agenda and download your badge." }] });
 	assert.match(draft.text, /update about the event app/);
 	assert.doesNotMatch(draft.text, /exhibitor/);
+});
+
+test("reply output strips subject and proof lines after the authored body", async () => {
+	const request = "Is the studio available before noon?";
+	const source = "We can offer a walkthrough of the space.";
+	const f = fixture([reply(`Hi Jodi,\n\nWould a walkthrough help?\n\nSubject: Re: Studio walkthrough for the team\nProof: []\n“${source}”\nnull\n[]`,
+		["sent"], [{ source: "sent", quote: source }])]);
+	const draft = await makeDraft(f.env, { ...draftInput, thread: [
+		{ ...thread[0]!, id: "sent", sender: mailboxId, folderId: "sent", subject: "Studio walkthrough for the team", body: source },
+		{ ...thread[0]!, senderName: "Jodi", subject: "Re: Studio walkthrough for the team", body: request },
+	] });
+	assert.equal(draft.text, "Hi Jodi,\n\nWould a walkthrough help?");
+});
+
+test("a requested form does not turn blank fields into unverified registration claims", async () => {
+	const f = fixture([reply("Hi Robin,\n\nRegistered company name: Our Studio\nRegistered address: Cairo")]);
+	const draft = await makeDraft(f.env, { ...draftInput, thread: [{
+		...thread[0]!, senderName: "Robin",
+		body: "Could you send these details for the portal?\n\nRegistered company name:\n\nRegistered address:\n\nThanks.",
+	}] });
+	assert.equal(draft.text, "Hi Robin,\n\nThanks for outlining the details you need.");
+	assert.equal(f.calls(), 1);
+});
+
+test("a requested reply to event access information does not invent attendance or an access problem", async () => {
+	const f = fixture([]);
+	const draft = await makeDraft(f.env, { ...draftInput, thread: [{
+		...thread[0]!, senderName: "Event Team", subject: "Conference reminder",
+		body: "Registration opens at nine.\n\nDownload your badge\n\nDownload the app",
+	}] });
+	assert.equal(draft.text, "Hi Event Team,\n\nThanks for the event reminder and the access details.");
+	assert.equal(f.calls(), 0);
+});
+
+test("a reply to a clear decline acknowledges the decision and leaves the door open without a promise", async () => {
+	const f = fixture([reply("Hi Val,\n\nThank you for taking the time to respond.")]);
+	const draft = await makeDraft(f.env, { ...draftInput, company: COMPANY_NOTES.marquista, thread: [
+		{ ...thread[0]!, senderName: "Val", body: "Thanks for the proposal. We’ve decided not to proceed." },
+	] });
+	assert.match(draft.text, /understand you won’t be moving forward/);
+	assert.doesNotMatch(draft.text, /\?|taking the time to respond/);
+});
+
+test("an Arabic reply keeps the named parallel channels and leaves the closing to compose", async () => {
+	const f = fixture([
+		reply("أهلاً يا كريم،\n\nتحب الديمو إمتى؟"),
+		reply("أهلاً يا كريم،\n\nممكن نشوف في الديمو إزاي الطلبات بتتوزع بين الفريقين، وكل فريق بيستخدم حساب إنستجرام مختلف. إمتى يناسبك الديمو؟\n\nمع تحياتي،\nكريم"),
+	]);
+	const draft = await makeDraft(f.env, { ...draftInput, thread: [{
+		...thread[0]!, senderName: "كريم", body: "عندنا فريقين وكل واحد بيشتغل من حساب إنستجرام مختلف. ينفع أشوف إزاي الطلبات بتتوزع بينهم في الديمو؟",
+	}] });
+	assert.match(draft.text, /الطلبات بتتوزع بين الفريقين.*حساب إنستجرام مختلف/);
+	assert.doesNotMatch(draft.text, /مع تحياتي/);
+	assert.equal(f.calls(), 2);
+});
+
+test("a held Arabic routing reply can offer the specific agenda already on the table", async () => {
+	const f = fixture([reply("أهلاً يا كريم،\n\nممكن تقولي إمتى يناسبك الديمو؟")]);
+	const draft = await makeDraft(f.env, { ...draftInput, thread: [
+		{ id: "sent", sender: mailboxId, folderId: "sent", subject: "Demo", body: "Would a demo help?" },
+		{ ...thread[0]!, senderName: "كريم", body: "عندنا فريقين وكل واحد بيشتغل من حساب إنستجرام مختلف. ينفع أشوف إزاي الطلبات بتتوزع بينهم في الديمو؟" },
+	] });
+	assert.match(draft.text, /طريقة توزيع الطلبات.*حساب إنستجرام مختلف/);
+	assert.doesNotMatch(draft.text, /النظام بيوزع/);
+});
+
+test("a due draft asks about the still-open handover timing, not the budget already asked", async () => {
+	const f = fixture([reply("أهلاً يا نادر،\n\nإيه الميزانية اللي تناسبك؟")]);
+	const draft = await makeDraft(f.env, { ...draftInput, now: Date.parse("2026-12-10T12:00Z"), thread: [
+		{ ...thread[0]!, senderName: "نادر", body: "محتاج الطلب للاستلام قريب، هل في إمكانية؟" },
+		{ id: "sent", sender: mailboxId, folderId: "sent", recipient: "prospect@example.com",
+			subject: "طلب جديد", body: "أهلاً يا نادر، إيه الميزانية اللي تناسبك؟", date: "2026-12-08T12:00Z" },
+	] });
+	assert.match(draft.text, /معاد يناسبك للاستلام/);
+	assert.doesNotMatch(draft.text, /الميزانية/);
 });

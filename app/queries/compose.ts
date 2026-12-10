@@ -49,8 +49,8 @@ export function useSaveDraft() {
 export function useSendEmail() {
 	const refresh = useRefreshAfterSend();
 	return useMutation({
-		mutationFn: ({ mailboxId, email }: { mailboxId: string; email: unknown }) => composeApi.sendEmail(mailboxId, email),
-		onSuccess: (_data, { mailboxId }) => refresh(mailboxId),
+		mutationFn: ({ mailboxId, email }: { mailboxId: string; email: unknown; threadMailboxId?: string }) => composeApi.sendEmail(mailboxId, email),
+		onSuccess: (_data, { mailboxId, threadMailboxId }) => Promise.all([refresh(mailboxId), threadMailboxId && refresh(threadMailboxId)]),
 	});
 }
 

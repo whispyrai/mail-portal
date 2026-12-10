@@ -2,6 +2,8 @@ import { parseRecipientText, recipientSeparatorPositions } from "../../../shared
 import { mailWritingText } from "./writing.ts";
 import { arabicGreeting, arabicText, firstArabicName } from "./draft-language.ts";
 
+export const FOLLOW_UP_MIN_AGE_MS = 2 * 24 * 60 * 60 * 1000;
+
 const companyFromDomain = (domain: string) => {
 	const host = domain.split(".")[0] ?? "";
 	if (/^(?:gmail|hotmail|outlook|yahoo|icloud|protonmail|live)$/i.test(host)) return null;
@@ -28,7 +30,7 @@ export function describeFollowUp(recipient: string, preview: string, observedNam
 	return { follow_up_name: name || company, follow_up_company: name ? company : null };
 }
 
-export function prepareFollowUpText(sent: { subject: string; body: string; recipient?: string }, name?: string, shared = false, previous?: string, nudge = false) {
+export function prepareFollowUpText(sent: { subject: string; body: string; recipient?: string }, name?: string, shared = false, previous?: string, recent = false) {
 	const body = mailWritingText(sent.body);
 	const firstLine = body.split("\n")[0]?.trim() ?? "";
 	const observed = /^(?:(?:hi|dear|hello|hey|good (?:morning|afternoon))\b|أهلا|أهلاً|مرحبا|مرحباً|صباح|مساء|السلام عليكم)/iu;
@@ -39,24 +41,36 @@ export function prepareFollowUpText(sent: { subject: string; body: string; recip
 	const contact = name || (fallback.follow_up_company ? fallbackName?.split(/\s+/)[0] : fallbackName);
 	const greeting = observed.test(firstLine) && firstLine.length <= 60 && !/[.!?؟]/.test(firstLine);
 	const salutation = greeting ? /^(?:good (?:morning|afternoon)|[\p{L}\p{M}]+)/iu.exec(firstLine)?.[0] : undefined;
-	const namedGreeting = arabic ? arabicGreeting(firstArabicName(contact))
+	const namedGreeting = arabic ? arabicGreeting(firstArabicName(contact) || contact || undefined)
 		: greeting && (!contact || firstLine.toLowerCase().includes(contact.toLowerCase())) ? firstLine
 			: `${salutation || "Hi"}${contact ? ` ${contact}${!name && !fallback.follow_up_company && !firstLine.toLowerCase().includes(contact.toLowerCase()) ? " team" : ""}` : ""},`;
-	const opening = `${subject}\n${body.slice(0, 1600)}`;
+	const opening = subject + "\n" + body.slice(0, 1600);
 	const demo = /\b(?:demo|walk[- ]?through)\b|(?:ديمو|عرض توضيحي)/iu.test(opening);
 	const crm = /\bCRM\b/i.test(opening);
 	const proposal = /\b(?:quotation|proposal|estimate)\b|(?:عرض سعر|عرض الأسعار)/iu.test(opening);
+	const file = /\b(?:attach(?:ed|ment)|files?|download|link)\b|(?:ملف|مرفق|لينك)/iu.test(opening);
+	const brochure = /\bbrochure\b/i.test(opening);
+	if (recent) {
+		const topic = arabic ? demo ? "الديمو" : proposal ? "عرض السعر" : file ? "الملفات" : "التفاصيل"
+			: demo ? "the demo" : proposal ? "the proposal" : brochure ? "the brochure" : file ? "the files" : "the details";
+		const extra = arabic
+			? previous?.includes("لو في") ? `أي نقطة مش واضحة في ${topic}، يسعدنا نوضحها.` : `لو في أي نقطة محتاجة توضيح في ${topic}، ابعتلنا.`
+			: previous?.includes("One more thing") ? `Happy to clarify anything in ${topic} if useful.` : `One more thing: if anything in ${topic} is unclear, happy to clarify.`;
+		return `${namedGreeting}\n\n${extra}`;
+	}
 	if (arabic) {
 		const lead = previous?.includes("بتابع") ? "حبيت أتابع" : "بتابع معاك";
 		const note = shared ? "رسالتنا اللي فاتت" : "رسالتي اللي فاتت";
-		const topic = demo ? "الديمو" : arabicText(subject) && subject.length <= 60 ? subject : "";
-		return `${namedGreeting}\n\n${lead} بخصوص ${note}${topic ? ` عن ${topic}` : ""}.${demo && !nudge ? " لو لسه مناسب، إيه الوقت اللي يناسبك؟" : " لو الموضوع لسه مطروح، يسعدنا نكمل الكلام."}`;
+		const topic = demo ? "الديمو" : proposal ? "عرض السعر" : file ? "الملفات" : "";
+		return `${namedGreeting}\n\n${lead} بخصوص ${note}${topic ? ` عن ${topic}` : ""}. لو الموضوع لسه مطروح، يسعدنا نكمل الكلام.`;
+	}
+	if (/\b(?:whenever|when|if) (?:the right|an?|your next) campaign\b/i.test(body)) {
+		return `${namedGreeting}\n\n${previous?.includes("compare ideas") ? "Happy to talk through a concept whenever you have a campaign in mind." : "If there’s a campaign coming up that could be a fit, happy to compare ideas."}`;
 	}
 	const lead = previous?.includes("following up") ? "Just checking in" : shared ? "We're following up" : "I'm following up";
 	const note = shared ? "our last email" : "my last email";
-	const subjectTopic = subject.length > 10 && subject.length <= 78 && !/[?!@]/.test(subject) ? `“${subject}”` : null;
-	const topic = demo ? crm ? "a CRM demo" : "the demo" : proposal ? "the proposal" : /\bbrochure\b/i.test(opening) ? "the brochure" : crm ? "your CRM" : subjectTopic;
-	return `${namedGreeting}\n\n${lead} on ${note}${topic ? ` about ${topic}` : ""}.${demo && !nudge ? " If a short walkthrough would be useful, what time suits you?" : " If this is still on your list, happy to pick it back up."}`;
+	const topic = demo ? crm ? "a CRM demo" : "the demo" : proposal ? "the proposal" : brochure ? "the brochure" : crm ? "your CRM" : file ? "the files" : null;
+	return `${namedGreeting}\n\n${lead} on ${note}${topic ? ` about ${topic}` : ""}. If this is still on your list, happy to pick it back up.`;
 }
 
 const addressTokens = (value: string) => {

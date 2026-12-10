@@ -1,6 +1,6 @@
 import { Button, Textarea } from "@cloudflare/kumo";
 import { ArrowRightIcon } from "@phosphor-icons/react";
-import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AiSurface } from "~/components/ui/AiSurface";
 import { Sheet } from "~/components/ui/Sheet";
 import { isolateLtrRuns } from "~/lib/bidi";
@@ -34,7 +34,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 	// The Brief never moves the thread under the reader. One still being written when the conversation shows takes a
 	// single line, its summary once it lands, and opens in full on Show all. One already on screen keeps its height while
 	// it reloads after new mail, and what no longer fits opens with Show all.
-	const body = useRef<HTMLDivElement>(null);
+	const body = useRef<HTMLDivElement | null>(null);
 	const [height, setHeight] = useState<number | null>(null);
 	const [overflows, setOverflows] = useState(false);
 	const [expanded, setExpanded] = useState(false);
@@ -50,13 +50,34 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 			setFixing(false);
 			setHeight(null);
 		} });
-	const frame = (content: ReactNode) => <div ref={body} style={height !== null && !expanded ? { height } : undefined}
+	// The held height is for this width: a wider or narrower pane (a resized window, a turned phone) measures again,
+	// so the lines it rewraps into are never cut off at the bottom.
+	const holdFor = useCallback((node: HTMLDivElement | null) => {
+		body.current = node;
+		if (!node) return;
+		let width = node.offsetWidth;
+		const observer = new ResizeObserver(() => {
+			if (node.offsetWidth === width) return;
+			width = node.offsetWidth;
+			setHeight(null);
+		});
+		observer.observe(node);
+		return () => {
+			observer.disconnect();
+			body.current = null;
+		};
+	}, []);
+	const frame = (content: ReactNode) => <div ref={holdFor} style={height !== null && !expanded ? { height } : undefined}
 		className={`overflow-hidden ${overflows ? "[mask-image:linear-gradient(to_bottom,#000_calc(100%-1.25rem),transparent)]" : ""}`}>
 		{content}
 	</div>;
 	const writing = <div aria-hidden="true" className="h-3 w-2/3 animate-pulse rounded bg-ai/15 motion-reduce:animate-none" />;
 	const retry = <Button type="button" variant="ghost" size="sm" onClick={() => void refetch()}>Retry Brief</Button>;
-	if (data?.state === "not_needed") return null;
+	// A conversation that opened without a Brief keeps it away until it is opened again: a reply sent from here that
+	// makes the thread long enough for one never pushes the messages down under the reader.
+	const [absent, setAbsent] = useState<boolean | null>(null);
+	if (absent === null && data) setAbsent(data.state === "not_needed");
+	if (absent || data?.state === "not_needed") return null;
 	// A Brief that never showed leaves no trace; space already held keeps a way to ask again.
 	if (data?.state === "timed_out" && !folded && height === null) return null;
 	if (folded && !expanded) return <AiSurface title="Brief" className={card}
@@ -146,7 +167,7 @@ function BriefCorrection({ brief, saving, failed, onSave, onClose }: {
 	}}>
 		{sections.map(([key, label]) => brief[key] && <Textarea key={key} label={label} aria-label={label} maxLength={400}
 			value={edits[key] ?? brief[key].text} onChange={(event) => setEdits((current) => ({ ...current, [key]: event.target.value }))}
-			rows={2} dir="auto" className="max-sm:text-base" />)}
+			rows={2} dir="auto" className="field-sizing-content max-sm:text-base" />)}
 		{failed && <p role="alert" className="text-sm text-kumo-danger">Couldn't update the Brief. Try again.</p>}
 		<div className="flex justify-end gap-2">
 			<Button type="button" size="sm" variant="ghost" onClick={onClose}>Cancel</Button>

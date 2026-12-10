@@ -10,10 +10,13 @@ import {
 import { actorFromSession } from "../lib/activity.ts";
 import {
 	generateMessageId,
+	getMailboxStub,
 	SenderValidationError,
 	validateSender,
 } from "../lib/email-helpers.ts";
 import type { MailboxContext } from "../lib/mailbox.ts";
+import { hasExactLiveMailboxAccess } from "../lib/live-mailbox-authorization.ts";
+import { normalizeMailAddress } from "../lib/mail-address.ts";
 import { reconcileAmbiguousOutboundEnqueue } from "../lib/outbound-enqueue-recovery.ts";
 import { SendEmailRequestSchema } from "../lib/schemas.ts";
 import { validateOutboundSchedule } from "../../shared/outbound-schedule.ts";
@@ -52,6 +55,7 @@ export async function handleSendEmail(c: AppContext) {
 		corrects_email_id,
 		idempotency_key,
 		scheduled_for,
+		thread_mailbox_id,
 	} = parsed.data;
 	const stub = c.var.mailboxStub;
 
@@ -295,6 +299,7 @@ export async function handleSendEmail(c: AppContext) {
 			console.error("Committed send staging cleanup deferred", error);
 		}
 	}
+	if (!result.replayed && !scheduled_for) await recordInThreadMailbox(c, parsed.data, { id: result.delivery.emailId, deliveryId: result.delivery.id, sender: fromEmail, threadMailboxId: thread_mailbox_id });
 
 	return c.json(
 		{
@@ -309,4 +314,38 @@ export async function handleSendEmail(c: AppContext) {
 		},
 		202,
 	);
+}
+
+/**
+ * A reply sent as yourself from a teammate's conversation is recorded there too, so their thread shows the answer,
+ * leaves Needs Reply and Team Activity says who replied. The send has already been accepted; this never undoes it.
+ */
+async function recordInThreadMailbox(
+	c: AppContext,
+	request: { subject: string; html?: string; text?: string; to: string | string[]; cc?: string | string[] | null; bcc?: string | string[] | null; from: string | { email: string; name: string }; in_reply_to?: string | null; references?: string[] | null },
+	sent: { id: string; deliveryId: string; sender: string; threadMailboxId?: string },
+) {
+	const threadMailboxId = sent.threadMailboxId && normalizeMailAddress(sent.threadMailboxId);
+	const session = c.get("session");
+	if (!threadMailboxId || threadMailboxId === c.var.authorizedMailboxId || !session || !request.in_reply_to) return;
+	try {
+		if (!(await hasExactLiveMailboxAccess(c.env, threadMailboxId, session.sub, session.sessionVersion))) return;
+		const list = (field: string | string[] | null | undefined) => (Array.isArray(field) ? field.join(", ") : field) || null;
+		await getMailboxStub(c.env, threadMailboxId).recordTeammateReply({
+			id: sent.id,
+			subject: request.subject,
+			sender: sent.sender,
+			senderName: typeof request.from === "string" ? null : request.from.name,
+			recipient: list(request.to) ?? "",
+			cc: list(request.cc),
+			bcc: list(request.bcc),
+			body: request.html ?? request.text ?? "",
+			inReplyTo: request.in_reply_to,
+			references: request.references ?? [],
+			date: new Date().toISOString(),
+		}, actorFromSession(session));
+		await c.var.mailboxStub.noteTeammateReplyCopy(sent.deliveryId, threadMailboxId);
+	} catch (error) {
+		console.error("A reply sent from another mailbox was not recorded in its conversation", error);
+	}
 }

@@ -3,10 +3,11 @@ import {
 	ArchiveIcon, TrayArrowUpIcon, ShieldWarningIcon, BellRingingIcon, CaretDownIcon, CaretRightIcon, ClockIcon, FileTextIcon, FolderSimpleIcon, GearSixIcon, UsersIcon,
 	PaperPlaneTiltIcon, PencilSimpleIcon, PlusIcon, TagIcon, TrayIcon, TrashIcon, WarningCircleIcon, XIcon,
 } from "@phosphor-icons/react";
-import { skipToken, useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, useLocation, useParams, useSearchParams } from "react-router";
 import { Folders, getFolderDisplayName } from "shared/folders";
+import { teamApi } from "shared/team-api";
 import { useCurrentActor } from "~/queries/shell";
 import { useFolders } from "~/queries/folders";
 import { useLabels } from "~/queries/labels";
@@ -55,7 +56,7 @@ function MailboxFolders({ mailbox, expanded, toggle, open, single, backgroundRea
 	const custom = (boxes.data ?? []).filter(({ id }) => !Object.values(Folders).some((folderId) => folderId === id));
 	const inFolder = folder ?? Folders.INBOX;
 
-	return <section className="grid gap-0.5">
+	return <section data-mailbox={mailbox.id} className="grid gap-0.5">
 		{/* The name opens the mailbox's Inbox; only the caret shows or hides its folders. */}
 		{!single && <div className="flex min-w-0 items-center">
 			<Button variant="ghost" shape="square" size="sm" aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} folders of ${mailbox.email}`} onClick={toggle}
@@ -121,6 +122,16 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 	const arrived = pathname.startsWith("/mailbox/") ? mailboxId : actor?.mailbox;
 	if (arrived && expansion[arrived] === undefined) setExpansion((current) => ({ ...current, [arrived]: true }));
 	const ready = actor && !boxes.isPending;
+	// An admin arriving in a teammate's mailbox, from Team, here or a link: it opens in view, and Team Activity says so.
+	const visiting = ready && arrived && team.some((box) => box.id === arrived) ? arrived : null;
+	const navRef = useRef<HTMLElement>(null);
+	const queryClient = useQueryClient();
+	useEffect(() => {
+		if (!visiting) return;
+		setExpansion((current) => ({ ...current, [visiting]: true }));
+		requestAnimationFrame(() => navRef.current?.querySelector(`[data-mailbox="${CSS.escape(visiting)}"]`)?.scrollIntoView({ block: "nearest" }));
+		if (actor?.role === "ADMIN") void teamApi.openedMailbox(visiting).then(() => queryClient.invalidateQueries({ queryKey: ["team", "activity"] }), () => {});
+	}, [visiting]);
 	const folderList = (box: Mailbox) => <MailboxFolders key={box.id} mailbox={box} backgroundReady={backgroundReady} expanded={ordered.length === 1 || Boolean(expansion[box.id])}
 		toggle={() => setExpansion((current) => ({ ...current, [box.id]: !current[box.id] }))} open={() => { setExpansion((current) => ({ ...current, [box.id]: true })); close(); }} single={ordered.length === 1} />;
 	return <>
@@ -128,7 +139,7 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 			<BrandLogo />
 			<Button variant="ghost" shape="square" icon={<XIcon size={17} />} aria-label="Close mail menu" onClick={close} className="md:hidden" />
 		</div>
-		<nav aria-label="Mail" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+		<nav ref={navRef} aria-label="Mail" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
 			<div className="mb-4 grid gap-1">
 				<Button variant="primary" icon={<PencilSimpleIcon size={16} />} className="hidden min-w-0 flex-1 justify-start md:inline-flex" disabled={!selected} onClick={() => { startCompose(); close(); }}>Compose</Button>
 				{ready && selected && <NavRow to={mailboxPath(selected, "bulk")} name="Bulk Send" icon={<PaperPlaneTiltIcon size={16} />} />}

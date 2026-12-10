@@ -122,14 +122,22 @@ export function resolveMailboxSignature(stored: unknown, fallback: MailboxSignat
 }
 
 export function learnMailboxSignature(newestFirst: SentWriting[], address: string): string {
-	const seen = new Set<string>();
-	const recent = newestFirst.filter((sample) => {
-		const thread = sample.threadId || sample.id;
-		if (seen.has(thread)) return false;
-		seen.add(thread);
-		return true;
-	}).slice(0, 8);
-	const newest = extractSentSignature(recent.slice(0, 4), address, 3);
-	const previous = extractSentSignature(recent.slice(4), address, 3);
-	return newest && newest === previous ? newest : extractSentSignature(newestFirst, address);
+	return extractSentSignature(newestFirst, address);
 }
+
+export const signatureSamplesSql = `
+	SELECT id, COALESCE(thread_id, id) AS threadId, COALESCE(subject, '') AS subject,
+	       COALESCE(recipient, '') AS recipients, substr(body, 1, 12000) AS body
+	FROM emails e
+	WHERE e.folder_id = 'sent' AND lower(trim(e.sender)) = ?1 AND e.body IS NOT NULL
+	  AND instr(lower(e.body), 'data-mail-signature=') = 0
+	  AND (
+	    e.recipient_memory_origin = 'admin_import'
+	    OR EXISTS (
+	      SELECT 1 FROM outbound_deliveries d
+	      WHERE d.email_id = e.id AND d.actor_id = ?2 AND d.actor_kind = 'user'
+	        AND d.sent_at IS NOT NULL AND d.kind <> 'bulk'
+	    )
+	  )
+	ORDER BY date DESC, id DESC LIMIT 40
+`;

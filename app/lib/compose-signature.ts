@@ -144,8 +144,9 @@ export function hasComposeSignature(bodyHtml: string): boolean {
 	return extractComposeSignature(bodyHtml) !== null;
 }
 
+/** The signature goes with the empty line the editor keeps after it, so taking one out and putting one back adds nothing. */
 export function removeComposeSignatures(bodyHtml: string): string {
-	return bodyHtml.replace(signatureBlockPattern(true), "");
+	return bodyHtml.replace(new RegExp(String.raw`${SIGNATURE_BLOCK_SOURCE}(?:\s*<p\b[^>]*>(?:\s|<br\b[^>]*>)*<\/p>)*`, "gi"), "");
 }
 
 /**

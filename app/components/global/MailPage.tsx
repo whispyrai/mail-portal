@@ -27,7 +27,7 @@ export function MailPage({ title, description, tabs, active, onTab, children }: 
 	}, [active, tabs?.length]);
 	const key = listKey(pathname, search);
 	// The tab names the view in front of the person: this page, unless a conversation is open over it (it names itself).
-	useEffect(() => { if (!conversationId) document.title = title; }, [title, conversationId, key]);
+	useEffect(() => { if (!conversationId && title) document.title = title; }, [title, conversationId, key]);
 	useLayoutEffect(() => {
 		const list = content.current;
 		if (conversationId || !list) return;
@@ -46,12 +46,12 @@ export function MailPage({ title, description, tabs, active, onTab, children }: 
 	return <div className="@container flex h-full min-h-0 min-w-0 flex-1 flex-col">
 		<div ref={header} className="flex shrink-0 flex-col gap-1 border-b border-kumo-line px-4 pt-2 @2xl:flex-row @2xl:flex-wrap @2xl:items-baseline @2xl:justify-between @2xl:gap-x-4 md:px-6">
 			<div className="min-w-0 py-1.5">
-				<h1 className="text-xl font-semibold text-kumo-default">{title}</h1>
+				<h1 className="text-xl font-semibold text-kumo-default">{title || "\u00a0"}</h1>
 				{description && <p className="mt-1 text-sm text-kumo-subtle">{description}</p>}
 			</div>
 			{/* Every section stays in sight: in a narrow list (a phone, or beside an open conversation) the tabs take their own
-			    row from the start, so counts arriving never move them; they wrap rather than scroll sideways, three to a row when narrow so no tab is left alone. */}
-			{tabs && <Tabs variant="underline" className="min-w-0 max-w-full @max-2xl:-ms-2" listClassName={`h-auto flex-wrap gap-x-1 gap-y-0 border-0 pb-0 ${tabs.length > 3 ? "@max-md:grid @max-md:grid-cols-3" : ""}`} indicatorClassName="hidden" value={active} onValueChange={(value) => onTab?.(String(value))} tabs={tabs.map((tab) => ({
+			    row from the start, so counts arriving never move them; they wrap rather than scroll sideways, three to a row when narrow so no tab is left alone, each column as wide as its longest name. */}
+			{tabs && <Tabs variant="underline" className="min-w-0 max-w-full @max-2xl:-ms-2" listClassName={`h-auto flex-wrap gap-x-1 gap-y-0 border-0 pb-0 ${tabs.length > 3 ? "@max-md:grid @max-md:grid-cols-[repeat(3,auto)]" : ""}`} indicatorClassName="hidden" value={active} onValueChange={(value) => onTab?.(String(value))} tabs={tabs.map((tab) => ({
 				...tab,
 				className: "shrink-0 rounded-none border-b-2 border-transparent py-2 aria-selected:border-kumo-brand",
 			}))} />}
@@ -67,7 +67,7 @@ export function MailListPage(props: Parameters<typeof MailPage>[0]) {
 		useUIStore.getState().selectEmail(conversationId ?? null);
 	}, [conversationId]);
 	useEffect(() => useUIStore.subscribe((next, previous) => {
-		if (conversationId && previous.selectedEmailId === conversationId && !next.selectedEmailId && next.isComposing === previous.isComposing && next.composeOptions === previous.composeOptions) close();
+		if (conversationId && next.panelCloses !== previous.panelCloses) close();
 	}), [close, conversationId]);
 	return <MailboxSplitView selectedEmailId={conversationId ?? null}><MailPage {...props} /></MailboxSplitView>;
 }

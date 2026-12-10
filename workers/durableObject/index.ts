@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
+import { signatureSamplesSql } from "../lib/mailbox-signature-settings.ts";
 import { describeFollowUp, followUpCandidatesSql, followUpContactMatchesSql, followUpPageSql, followUpWaitingSql } from "../lib/ai/follow-up.ts";
 import { isMachineMail, listSenderTrust } from "../lib/ai/mail-signals.ts";
 import { conversationBrief } from "../lib/ai/conversation.ts";
@@ -1284,16 +1285,10 @@ export class MailboxDO extends DurableObject<Env> {
       .all();
   }
 
-  async signatureSamples() {
+  async signatureSamples(address: string, ownerUserId: string | null) {
     return this.ctx.storage.sql.exec<{
       id: string; threadId: string; subject: string; recipients: string; body: string;
-    }>(`
-      SELECT id, COALESCE(thread_id, id) AS threadId, COALESCE(subject, '') AS subject,
-             COALESCE(recipient, '') AS recipients, substr(body, 1, 12000) AS body
-      FROM emails
-      WHERE folder_id = 'sent' AND recipient_memory_origin = 'admin_import' AND body IS NOT NULL
-      ORDER BY date DESC, id DESC LIMIT 40
-    `).toArray();
+    }>(signatureSamplesSql, address, ownerUserId).toArray();
   }
 
   async getOwnSentWriting(userId: string) {
@@ -1329,6 +1324,46 @@ export class MailboxDO extends DurableObject<Env> {
         ...actorIds, ownerId, before, before, Math.min(Math.max(limit, 1), 200),
       ),
     ];
+  }
+
+  /**
+   * A reply a teammate sent as themselves from this mailbox's conversation. It reads here as our answer at once
+   * (the thread shows it and leaves Needs Reply) and Team Activity says who replied; Undo takes it back.
+   */
+  async recordTeammateReply(reply: { id: string; subject: string; sender: string; senderName: string | null; recipient: string; cc: string | null; bcc: string | null; body: string; inReplyTo: string | null; references: string[]; date: string }, actor: ActivityActor) {
+    const threadId = await this.resolveCanonicalThreadId([...reply.references, ...(reply.inReplyTo ? [reply.inReplyTo] : [])]) ?? reply.id;
+    this.ctx.storage.transactionSync(() => {
+      const label = [...this.ctx.storage.sql.exec<{ ai_label: string | null }>("SELECT ai_label FROM conversations WHERE id = ?", threadId)][0]?.ai_label ?? null;
+      this.db.insert(schema.emails).values({
+        id: reply.id, folder_id: Folders.SENT, subject: reply.subject, sender: reply.sender, sender_name: reply.senderName,
+        recipient: reply.recipient, cc: reply.cc, bcc: reply.bcc, date: reply.date, read: 1, starred: 0, body: reply.body,
+        in_reply_to: reply.inReplyTo, email_references: reply.references.length ? JSON.stringify(reply.references) : null, thread_id: threadId,
+      }).onConflictDoNothing().run();
+      this.ctx.storage.kv.put(`teammate-reply:${reply.id}`, { threadId, label, by: actor.id ?? actor.kind });
+      this.#recordActivityOnce(`teammate_reply:${reply.id}`, actor, "teammate_replied", "email", reply.id, {}, reply.date);
+    });
+  }
+
+  /** Undo of a teammate's reply: it leaves the conversation, which reads as it did before, and was never logged. */
+  async removeTeammateReply(id: string) {
+    const kept = this.ctx.storage.kv.get<{ threadId: string; label: string | null }>(`teammate-reply:${id}`);
+    if (!kept) return;
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec("UPDATE emails SET folder_id = ? WHERE id = ?", InternalFolders.RETIRED_OUTBOUND, id);
+      // A live message under it loses its label when it becomes the latest again; the one it had comes back.
+      this.ctx.storage.sql.exec("UPDATE conversations SET ai_label = ? WHERE id = ? AND ai_label IS NULL", kept.label, kept.threadId);
+      this.ctx.storage.sql.exec("DELETE FROM activity_events WHERE id = ?", `teammate_reply:${id}`);
+      this.ctx.storage.kv.delete(`teammate-reply:${id}`);
+    });
+  }
+
+  /** Where a send from this mailbox was also recorded as a reply, so Undo can take it back there too. */
+  async noteTeammateReplyCopy(deliveryId: string, threadMailboxId: string) {
+    this.ctx.storage.kv.put(`teammate-reply-copy:${deliveryId}`, threadMailboxId);
+  }
+
+  async teammateReplyCopy(deliveryId: string) {
+    return this.ctx.storage.kv.get<string>(`teammate-reply-copy:${deliveryId}`) ?? null;
   }
 
   async getEmail(id: string) {
@@ -1409,7 +1444,12 @@ export class MailboxDO extends DurableObject<Env> {
       WHERE (e.thread_id = c.id OR (e.id = c.id AND e.thread_id IS NULL))
         AND e.folder_id NOT IN ('draft', 'outbox', ?2)
       ORDER BY e.date, e.id
-    `, id, InternalFolders.RETIRED_OUTBOUND).toArray().map((row) => ({ ...row, body_external: !!row.body_external }));
+    `, id, InternalFolders.RETIRED_OUTBOUND).toArray().map((row) => ({
+      ...row,
+      body_external: !!row.body_external,
+      // A teammate's reply copied in from their own mailbox has no delivery here; its record says who wrote it.
+      sent_by: row.sent_by ?? this.ctx.storage.kv.get<{ by?: string }>(`teammate-reply:${row.id}`)?.by ?? null,
+    }));
   }
 
   /**

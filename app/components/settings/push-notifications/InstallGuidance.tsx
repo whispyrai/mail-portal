@@ -4,7 +4,7 @@
 
 import { Button } from "@cloudflare/kumo";
 import { DotsThreeIcon, DotsThreeOutlineVerticalIcon, ListIcon, ShareNetworkIcon } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { PwaInstallEnvironment } from "~/utils/pwa/detectPlatform";
 
 type InstallGuidanceProps = {
@@ -35,8 +35,15 @@ function steps({ platform, browser }: Pick<PwaInstallEnvironment, "platform" | "
  * row says, in one line, what to tap in the browser in hand.
  */
 export function InstallGuidance({ environment, installPromptAvailable, onInstall }: InstallGuidanceProps) {
+	const [copied, setCopied] = useState<boolean | null>(false);
 	return <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1">
 		{installPromptAvailable && <Button variant="primary" onClick={onInstall}>Install Mail</Button>}
 		<p className="text-sm text-kumo-subtle">{installPromptAvailable ? "Mail opens in its own window, like any app." : environment && steps(environment)}</p>
+		{/* On a phone, the link to paste into the browser named above; shown as text where the clipboard is refused. */}
+		{!installPromptAvailable && (environment?.platform === "ios" || environment?.platform === "android") && (copied === null
+			? <span dir="ltr" className="select-all text-sm text-kumo-default">{location.origin}</span>
+			: <Button variant="secondary" size="sm" onClick={() => void navigator.clipboard.writeText(location.origin).then(() => setCopied(true), () => setCopied(null))}>
+				{copied ? "Link copied" : "Copy link"}
+			</Button>)}
 	</div>;
 }

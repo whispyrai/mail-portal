@@ -110,6 +110,9 @@ test("cancel attributes the user and returns the resulting state", async () => {
 				recoveredDraftId: "draft_recovered_snapshot-1",
 			};
 		},
+		async teammateReplyCopy() {
+			return null;
+		},
 	});
 	const response = await app.request(`http://local${base}/delivery-1/cancel`, {
 		method: "POST",

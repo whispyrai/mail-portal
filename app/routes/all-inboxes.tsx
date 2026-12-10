@@ -78,7 +78,8 @@ export default function AllInboxes() {
 	// said as a number after the name, so the counts arriving never wrap the tabs onto a second row.
 	].map(({ value, icon, name, unread }) => ({ value, label: <span className="flex items-center gap-1.5 whitespace-nowrap"><span className="contents @max-2xl:hidden">{icon}</span>{name}
 		{Boolean(unread) && <><span className="-ms-1.5 @max-2xl:hidden">&nbsp;· {unread} unread</span><span className="tabular-nums text-kumo-subtle @2xl:hidden" aria-label={`${unread} unread`}>{unread}</span></>}</span> }));
-	return <MailListPage title="All Inboxes" tabs={tabs} active={tab} onTab={(next) => setParams(next === "people" ? {} : { tab: next })}>
+	// Until the mailboxes are known this may be one person's single inbox on its way to its own page: no title yet.
+	return <MailListPage title={mine ? "All Inboxes" : ""} tabs={tabs} active={tab} onTab={(next) => setParams(next === "people" ? {} : { tab: next })}>
 		{!query.data && !query.isError ? <SkeletonRows /> : query.isError && !query.data ? <ErrorState title="All Inboxes Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} /> : !hits.length
 			? tab === "people" ? <InboxZero handled={handledToday()} /> : tab === "needs-reply" ? <EmptyState title="Nothing Needs a Reply" description="Mail waiting on your answer shows here, newest first." icon={<ArrowBendUpLeftIcon size={20} />} /> : <EmptyState title="You Are Caught Up" description="Newsletters, receipts, and notifications land here." icon={<TrayIcon size={20} />} />
 			: <>

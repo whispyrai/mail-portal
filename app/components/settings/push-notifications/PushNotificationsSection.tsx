@@ -1,5 +1,5 @@
 import { Button, Switch } from "@cloudflare/kumo";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useForegroundMailAlerts } from "~/hooks/useForegroundMailAlerts";
 import { usePushSubscription } from "~/hooks/pwa/usePushSubscription";
 import { waitForServiceWorkerReady } from "~/hooks/pwa/service-worker-ready";
@@ -16,12 +16,25 @@ const status: Record<Readiness, string> = {
 	foreground: "You’ll see alerts while Mail is open on this device.",
 };
 
-/** How to lift a browser's block, in the words of the place the setting lives on this device. */
-const unblock = (platform: string) => platform === "ios"
-	? "Your iPhone is blocking notifications from Mail. Open Settings, then Notifications, choose Mail and turn on Allow Notifications. Then come back and tap Try again."
-	: platform === "android"
-	? "Your phone is blocking notifications from Mail. Tap the icon at the left of the address bar, tap Permissions and allow Notifications. Then come back and tap Try again."
-	: "Your browser is blocking notifications from Mail. Click the icon at the left of the address bar, open Site settings and set Notifications to Allow. Then come back and click Try again.";
+/** How to lift a browser's block, in the words of the place the setting lives in the browser in hand. */
+const unblock = (platform: string, browser: string) => {
+	const where = platform === "ios"
+		? "Your iPhone is blocking notifications from Mail. Open Settings › Notifications › Mail and turn on Allow Notifications."
+		: platform === "android"
+		? browser === "samsung"
+			? "Samsung Internet is blocking notifications from Mail. Tap the icon at the left of the address bar › Permissions and allow Notifications."
+			: "Chrome is blocking notifications from Mail. Tap the icon at the left of the address bar › Permissions › Notifications and choose Allow."
+		: browser === "chrome"
+		? "Chrome is blocking notifications from Mail. Click the icon at the left of the address bar and turn Notifications on."
+		: browser === "edge"
+		? "Edge is blocking notifications from Mail. Click the icon at the left of the address bar › Permissions for this site › Notifications and choose Allow."
+		: browser === "firefox"
+		? "Firefox is blocking notifications from Mail. Click the icon at the left of the address bar and remove Blocked next to Send Notifications."
+		: browser === "safari"
+		? "Safari is blocking notifications from Mail. Choose Safari › Settings › Websites › Notifications and set this site to Allow."
+		: "Your browser is blocking notifications from Mail. Click the icon at the left of the address bar and allow Notifications.";
+	return `${where} Then come back and ${platform === "desktop" ? "click" : "tap"} Try again.`;
+};
 
 const denied = () => "Notification" in window && Notification.permission === "denied";
 
@@ -40,8 +53,17 @@ export function PushNotificationsSection({ mailboxId, email }: { mailboxId: stri
 	const [installed, setInstalled] = useState(false);
 	// The switch shows what the browser really allows: while it blocks Mail, the switch is off and says how to allow it.
 	const [blocked, setBlocked] = useState(false);
+	// Asked for and refused: once the browser allows Mail, the request finishes without a second press.
+	const asked = useRef(false);
+	const finish = useRef(() => {});
 	useEffect(() => {
-		const read = () => setBlocked(denied());
+		const read = () => {
+			const now = denied();
+			setBlocked(now);
+			if (now || !asked.current) return;
+			asked.current = false;
+			finish.current();
+		};
 		read();
 		window.addEventListener("focus", read);
 		let permission: PermissionStatus | undefined;
@@ -96,6 +118,7 @@ export function PushNotificationsSection({ mailboxId, email }: { mailboxId: stri
 			);
 			if (result === "denied" || denied()) {
 				setBlocked(true);
+				asked.current = true;
 				return;
 			}
 			setBlocked(false);
@@ -107,6 +130,8 @@ export function PushNotificationsSection({ mailboxId, email }: { mailboxId: stri
 			setBusy(false);
 		}
 	}
+
+	finish.current = () => void change(true);
 
 	async function test() {
 		try {
@@ -126,7 +151,7 @@ export function PushNotificationsSection({ mailboxId, email }: { mailboxId: stri
 	return <>
 		<Section heading="Notifications">
 			<Switch label="Notify me about new mail from people" checked={on} disabled={busy} onCheckedChange={(next) => void change(next)} className={on ? undefined : "border-kumo-subtle bg-kumo-fill"} />
-			<p role="status" className={`text-sm ${blocked ? "text-kumo-warning" : "text-kumo-subtle"}`}>{busy ? status.checking : blocked ? unblock(platform ?? "unknown") : on ? status[readiness] : "Notifications are off on this device."}</p>
+			<p role="status" className={`text-sm ${blocked ? "text-kumo-warning" : "text-kumo-subtle"}`}>{busy ? status.checking : blocked ? unblock(platform ?? "unknown", browser ?? "other") : on ? status[readiness] : "Notifications are off on this device."}</p>
 			{/* Allowed in the browser's settings, the person comes back here and tries again. */}
 			{blocked && !busy && <div><Button variant="secondary" onClick={() => void change(true)}>Try again</Button></div>}
 			{on && readiness === "foreground" && canSubscribe && <div><Button variant="secondary" disabled={busy} onClick={() => void change(true)}>Enable browser notifications</Button></div>}

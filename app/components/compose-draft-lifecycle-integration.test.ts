@@ -25,7 +25,8 @@ test("runtime recovery restores dirty lifecycle and pins the snapshot origin mai
 	const form = read("../hooks/useComposeForm.ts");
 	const recovery = read("../lib/compose-recovery.ts");
 
-	assert.match(form, /recoveryAtMountRef\.current\?\.mailboxId \?\? \(sendsAsSelf \? own : mailboxId\)/);
+	// A recovered snapshot keeps its origin; an Undo-restored draft keeps the From it was sent with.
+	assert.match(form, /recoveryAtMountRef\.current\?\.mailboxId \?\? composeOptions\.draftMailboxId \?\? \(sendsAsSelf \? own : mailboxId\)/);
 	assert.match(
 		form,
 		/restoredComposeLifecycle\(recoveryAtMountRef\.current\.lifecycle\)/,

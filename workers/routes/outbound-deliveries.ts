@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { actorFromSession } from "../lib/activity.ts";
 import type { MailboxContext } from "../lib/mailbox.ts";
+import { getMailboxStub } from "../lib/email-helpers.ts";
 
 type AppContext = Context<MailboxContext>;
 
@@ -107,6 +108,9 @@ export async function handleCancelOutboundDelivery(c: AppContext) {
 			c.req.param("deliveryId")!,
 			actorFromSession(c.get("session")),
 		);
+		// A reply sent from a teammate's conversation leaves it with the send.
+		const copiedTo = result.delivery.status === "cancelled" ? await c.var.mailboxStub.teammateReplyCopy(result.delivery.id) : null;
+		if (copiedTo) await getMailboxStub(c.env, copiedTo).removeTeammateReply(result.delivery.emailId);
 		return c.json({
 			delivery: result.delivery,
 			...(result.retryCancellationRestored

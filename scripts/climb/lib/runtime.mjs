@@ -11,7 +11,7 @@ export const portBase = Number(process.env.CLIMB_GATES_PORT ?? 5321);
 /** The two ports that build the fixture and large-mailbox templates. */
 export const templatePort = Number(process.env.CLIMB_GATES_TEMPLATE_PORT ?? 5338);
 export const tree = join(work, "tree");
-export const brand = "wiser";
+export const brand = process.env.CLIMB_BRAND ?? "wiser";
 export const admin = { email: "gates-admin@wiserchat.ai", password: "GatesLocal!2026" };
 const configPath = join(work, "wrangler.gates.jsonc");
 const treeSkip = new Set(["node_modules", "build", ".git", "script-logs", "graft", ".wrangler", ".react-router", ".playwright-mcp", ".vite"]);

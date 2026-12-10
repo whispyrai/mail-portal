@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { join } from "node:path";
 import { CORPUS_VERSION, corpus } from "./corpus.mjs";
 import { eml } from "./mail.mjs";
-import { admin, api, deliver, delay, migrate, run, sessionCookie, startApp, templatePort, work } from "./runtime.mjs";
+import { admin, api, brand as runtimeBrand, deliver, delay, migrate, run, sessionCookie, startApp, templatePort, work } from "./runtime.mjs";
 
 const templates = join(work, "templates");
 const runs = join(work, "runs");
@@ -117,7 +117,7 @@ export function largeState(count, log = () => {}) {
 }
 
 /** Restore a seed snapshot (<dir>/wiser.tar.zst + wiser.manifest.json) and pick its admin account. */
-export async function snapshotState(snapshotDir, brand = "wiser") {
+export async function snapshotState(snapshotDir, brand = runtimeBrand) {
 	const dir = freshDir("snapshot");
 	const result = await run("tar", ["--zstd", "-xf", join(snapshotDir, `${brand}.tar.zst`), "-C", dir]);
 	if (result.code !== 0) throw new Error(`snapshot restore failed: ${result.output}`);

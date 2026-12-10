@@ -174,10 +174,13 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 		return c.body(null, 204);
 	});
 
-	app.post("/api/v1/admin/people/:id/open-mail", async (c) => {
-		const user = await deps.getUserById(c.env, c.req.param("id"));
-		if (!user) return fail(c, 404, "NOT_FOUND", "Person not found");
-		await deps.recordActivity?.(c.env, c.var.session!.sub, user.mailbox_address, "Opened mailbox");
+	// Recorded wherever the admin arrives from: Team's Open mail, the sidebar, a link.
+	app.post("/api/v1/admin/mailboxes/:address/opened", async (c) => {
+		const actor = await deps.adminId(c);
+		if (!actor) return fail(c, 403, "FORBIDDEN", "Forbidden");
+		const address = normalizeMailAddress(c.req.param("address"));
+		if (!address) return fail(c, 400, "INVALID", "A mailbox address is required");
+		await deps.recordActivity?.(c.env, actor, address, "Opened mailbox");
 		return c.body(null, 204);
 	});
 
@@ -187,6 +190,7 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 /** Mailbox actions worth showing an admin, in plain words. Autosaves, retries and cleanup stay out. */
 const MAILBOX_ACTIONS: Record<string, string> = {
 	outbound_provider_accepted: "Sent mail",
+	teammate_replied: "Replied",
 	brief_corrected: "Corrected the Brief",
 	outbound_cancelled_recovered_as_draft: "Cancelled a send",
 	draft_created: "Started a draft",

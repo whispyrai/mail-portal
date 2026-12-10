@@ -1278,7 +1278,7 @@ async function verifySendFeedback(page, baseUrl, name) {
 		await page.getByRole("button", { name: "Send", exact: true }).click();
 		const notices = page.getByRole("region", { name: "Notifications" });
 		// The toast counts down the Undo window, naming the recipient, and ends with its countdown.
-		const countdown = notices.getByText(/^Sending to journey-recipient@example\.com in \d+ s$/);
+		const countdown = notices.getByText(/^Sending to journey-recipient@example\.com in\s\d+\ss$/);
 		await countdown.waitFor();
 		await notices.getByRole("button", { name: "Undo", exact: true }).waitFor();
 		if (!submitted) throw new Error("Send did not enqueue a message");

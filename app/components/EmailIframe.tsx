@@ -65,6 +65,7 @@ type PreparedBody = {
 };
 
 const LINK_HINT = /https?:\/\/|www\.|@/i;
+const OWN_DIRECTION_BLOCKS = "p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre, dd, dt, td, th";
 
 function linkifyTextNodes(root: DocumentFragment) {
 	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -172,11 +173,21 @@ function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: At
 
 	const readable = content.cloneNode(true) as DocumentFragment;
 	for (const style of readable.querySelectorAll("style")) style.remove();
+	const rtl = /^[^A-Za-z\u00C0-\u024F\u0590-\u08FF]*[\u0590-\u08FF]/.test(readable.textContent ?? "");
+	// A paragraph written the other way round from the message (Arabic in English mail, English in Arabic) aligns to its
+	// own start, line by line, unless the sender aligned it.
+	const otherWay = rtl ? /[A-Za-z]/ : /[\u0590-\u08FF]/;
+	const lines = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+	for (let node = lines.nextNode(); node; node = lines.nextNode()) {
+		if (!otherWay.test(node.nodeValue ?? "")) continue;
+		const block = node.parentElement?.closest(OWN_DIRECTION_BLOCKS);
+		if (block && !block.hasAttribute("dir") && !block.closest("[align], [style*='text-align' i], center")) block.setAttribute("data-own-align", "");
+	}
 	const plannedImages = planReferencedInlineImages(referencedCids, inlineAttachments);
 	return {
 		html: template.innerHTML,
 		textLength: readable.textContent?.trim().length ?? 0,
-		rtl: /^[^A-Za-z\u00C0-\u024F\u0590-\u08FF]*[\u0590-\u08FF]/.test(readable.textContent ?? ""),
+		rtl,
 		hasImages,
 		plannedImages,
 	};
@@ -210,9 +221,11 @@ body {
 /* Each paragraph takes its direction from its own first words, so an English signature under Arabic text, or an
    Arabic line in an English thread, reads the right way. A sender's explicit dir still wins. */
 :where(p, div, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, pre, dd, dt):not([dir]) { unicode-bidi: plaintext; }
-/* ...and lines up with the message around it, so a signature sits on the same side as the paragraphs above it.
+/* ...and lines up with the message around it, so a signature sits on the same side as the paragraphs above it,
+   except a paragraph written the other way round, whose lines each align to their own start (Arabic right).
    Zero specificity: any alignment the sender styled wins. */
-:where(p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre, dd, dt):where(:not([dir]), [dir="auto"]):where(:not([align])) { text-align: -webkit-match-parent; text-align: match-parent; }
+:where(p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre, dd, dt):where(:not([dir])):where(:not([align])) { text-align: -webkit-match-parent; text-align: match-parent; }
+:where(#mail-root, [data-own-align]) { text-align: start; }
 [style*="position: fixed"], [style*="position:fixed"], [style*="position: absolute"], [style*="position:absolute"] {
 	position: relative !important;
 }

@@ -172,6 +172,8 @@ export const SendEmailRequestSchema = z
 		in_reply_to: orNone(z.string()),
 		references: orNone(z.array(z.string().min(1))),
 		thread_id: orNone(z.string()),
+		/** The mailbox the answered conversation lives in, when the reply goes out from another one. */
+		thread_mailbox_id: z.string().email().optional(),
 		source_draft_id: z.string().optional(),
 		source_draft_version: z.number().int().min(1).optional(),
 		corrects_email_id: z.string().min(1).max(700).optional(),
