@@ -258,6 +258,11 @@ export function textToHtml(text: string): string {
 		.join("");
 }
 
+/** Editor paragraphs have no margins. A nonbreaking space preserves each authored blank line on screen and in sent mail. */
+export function draftBodyHtml(text: string): string {
+	return text.replace(/\r\n?/g, "\n").split(/\n{2,}/).map(textToHtml).filter(Boolean).join("<p>&nbsp;</p>");
+}
+
 /**
  * Strip HTML tags and normalize whitespace to produce plain text.
  * Removes <style> and <script> blocks first to avoid injecting their

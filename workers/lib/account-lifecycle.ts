@@ -2,8 +2,6 @@ export type AccountLifecycleStore = {
   deactivate(input: {
     userId: string;
     adminId?: string;
-    passwordHash: string;
-    passwordSalt: string;
     at: number;
   }): Promise<{ mailboxIds: string[] }>;
   activate(userId: string): Promise<void>;
@@ -11,18 +9,14 @@ export type AccountLifecycleStore = {
 
 export function createAccountLifecycle(deps: {
   store: AccountLifecycleStore;
-  generateReplacementPassword: () => Promise<{ hash: string; salt: string }>;
   purgePush: (userId: string, mailboxId: string) => Promise<void>;
   now?: () => number;
 }) {
   return {
     async deactivate(userId: string, adminId?: string) {
-      const replacement = await deps.generateReplacementPassword();
       const result = await deps.store.deactivate({
         userId,
         adminId,
-        passwordHash: replacement.hash,
-        passwordSalt: replacement.salt,
         at: (deps.now ?? Date.now)(),
       });
       const pushCleanup = await Promise.allSettled(

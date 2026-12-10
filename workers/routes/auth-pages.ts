@@ -9,13 +9,16 @@ import type { Context } from "hono";
 import {
   hashPassword,
   verifyPassword,
+  verifySession,
+  readCookie,
+  SESSION_COOKIE_NAME,
   signSession,
   buildSessionCookie,
   clearSessionCookie,
   cookieDomainFor,
   type SessionClaims,
 } from "../lib/auth";
-import { getUserByEmail, countUsers } from "../lib/users";
+import { getUserByEmail, getUserById, countUsers } from "../lib/users";
 import { provisionAccount } from "../lib/account-provisioning";
 import { escapeHtml } from "../lib/email-helpers";
 import { safeReturnTo } from "../lib/auth";
@@ -88,9 +91,20 @@ export async function startSession(c: Ctx, claims: SessionClaims) {
 
 function renderLogin(
   brand: BrandConfig,
-  opts: { error?: string; bootstrap?: boolean; returnTo?: string | null } = {},
+  opts: {
+    error?: string;
+    notice?: string;
+    email?: string;
+    bootstrap?: boolean;
+    returnTo?: string | null;
+  } = {},
 ): string {
-  const errorBlock = opts.error ? `<div class="err">${opts.error}</div>` : "";
+  const errorBlock = opts.error
+    ? `<div class="err" role="alert">${opts.error}</div>`
+    : opts.notice
+      ? `<div class="flash warn" role="alert">${opts.notice}</div>`
+      : "";
+  const emailValue = opts.email ? ` value="${escapeHtml(opts.email)}"` : "";
   const heading = opts.bootstrap ? "Create the First Admin" : "Sign In";
   const sub = opts.bootstrap
     ? "No users exist yet. Sign in with the bootstrap email to create the admin account."
@@ -111,7 +125,7 @@ function renderLogin(
     <form method="post" action="/login" autocomplete="off">
       ${returnToField}
       <label for="email">Email</label>
-      <input id="email" name="email" type="email" required autocapitalize="off" spellcheck="false" autocomplete="username" placeholder="you@${brand.mailDomain}">
+      <input id="email" name="email" type="email" required autocapitalize="off" spellcheck="false" autocomplete="username" placeholder="you@${brand.mailDomain}"${emailValue}>
       <label for="password">Password</label>
       <input id="password" name="password" type="password" required autocomplete="current-password">
       <button type="submit" class="block">${opts.bootstrap ? "Create admin & sign in" : "Sign in"}</button>
@@ -128,8 +142,24 @@ export async function loginPage(c: Ctx) {
   const bootstrap =
     (await countUsers(c.env)) === 0 && Boolean(c.env.ADMIN_BOOTSTRAP_EMAIL);
   const returnTo = safeReturnTo(c.req.query("returnTo"));
+  // A teammate whose open tab was bounced here still carries their signed
+  // session cookie; only they can learn from it that an admin turned them off.
+  const token = readCookie(c.req.header("cookie"), SESSION_COOKIE_NAME);
+  const claims = token ? await verifySession(token, c.env.JWT_SECRET) : null;
+  const turnedOff =
+    claims && (await getUserById(c.env, claims.sub))?.is_active === 0
+      ? {
+          notice:
+            "You were signed out because your access was turned off. Ask your admin to turn it back on.",
+          email: claims.email,
+        }
+      : {};
   return c.html(
-    renderLogin(resolveBrand(c.env.BRAND), { bootstrap, returnTo }),
+    renderLogin(resolveBrand(c.env.BRAND), {
+      bootstrap,
+      returnTo,
+      ...turnedOff,
+    }),
   );
 }
 
@@ -146,6 +176,7 @@ export async function handleLogin(c: Ctx) {
     return c.html(
       renderLogin(brand, {
         error: "Email and password are required.",
+        email,
         returnTo,
       }),
       400,
@@ -163,6 +194,7 @@ export async function handleLogin(c: Ctx) {
     return c.html(
       renderLogin(brand, {
         error: "Too many sign-in attempts. Try again later.",
+        email,
         returnTo,
       }),
       429,
@@ -220,27 +252,38 @@ export async function handleLogin(c: Ctx) {
     }
   }
 
-  if (!user || user.is_active !== 1) {
+  const ok =
+    user !== undefined &&
+    (await verifyPassword(
+      password,
+      user.password_salt,
+      user.password_hash,
+      c.env.JWT_SECRET,
+    ));
+  if (!user || !ok) {
     await throttle.recordFailure(attempt);
     return c.html(
-      renderLogin(brand, { error: "Invalid email or password.", returnTo }),
-      401,
-    );
-  }
-  const ok = await verifyPassword(
-    password,
-    user.password_salt,
-    user.password_hash,
-    c.env.JWT_SECRET,
-  );
-  if (!ok) {
-    await throttle.recordFailure(attempt);
-    return c.html(
-      renderLogin(brand, { error: "Invalid email or password.", returnTo }),
+      renderLogin(brand, {
+        error: "Invalid email or password.",
+        email,
+        returnTo,
+      }),
       401,
     );
   }
   await throttle.recordSuccess(attempt);
+  // Said only to someone who proved the password, so a guessed email learns
+  // nothing about the account.
+  if (user.is_active !== 1) {
+    return c.html(
+      renderLogin(brand, {
+        notice: "This account is turned off. Ask your admin to turn it back on.",
+        email,
+        returnTo,
+      }),
+      403,
+    );
+  }
 
   await startSession(c, {
     sub: user.id,

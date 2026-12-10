@@ -110,6 +110,11 @@ function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: At
 		FORCE_BODY: true,
 	});
 	const content = template.content;
+	// A quote escaped twice by the mail that carried it ("&lt;name@site&gt;" on screen) reads as the punctuation it was.
+	const texts = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+	for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+		if (node.nodeValue?.includes("&")) node.nodeValue = node.nodeValue.replace(/&(lt|gt|amp|quot|#39|nbsp);/g, (_, name: string) => ({ lt: "<", gt: ">", amp: "&", quot: "\"", "#39": "'", nbsp: " " })[name]!);
+	}
 
 	// A frame sized to its content has the content as its viewport; a 100vh box would pin it screen-tall.
 	// The body always sits on a white sheet, so a sender's dark-mode rules (pale text) never apply and light ones always do.

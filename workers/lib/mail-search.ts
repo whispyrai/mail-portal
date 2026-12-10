@@ -203,7 +203,7 @@ function fragments(search: NormalizedSearch, params: Parameters) {
 	// The search index never holds retired outbound copies.
 	const conditions = fts ? [] : [`e.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}'`];
 	if (fts === false) conditions.push("0");
-	if (search.excludeSpam && !search.folder.length) conditions.push(`e.folder_id <> '${Folders.SPAM}'`);
+	if (search.excludeSpam && !search.folder.length) conditions.push(`e.folder_id NOT IN ('${Folders.SPAM}', '${Folders.SUSPICIOUS}')`);
 	if (search.excludeSpam && !search.folder.length) conditions.push(`e.folder_id <> '${Folders.DRAFT}'`);
 	if (search.folder.length) {
 		const folderClauses = search.folder.map((folder) => {
@@ -315,17 +315,24 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 	const allInSubject = ranked && options.groupByConversation && subjectNeedles.length > 1
 		? data.where.replace(data.match!, `emails_fts MATCH ${dataParams.add(`(${data.fts}) AND subject : (${subjectNeedles.join(" AND ")})`)}`)
 		: "";
+	const subjectPairs = allInSubject && subjectNeedles.length >= 3 && subjectNeedles.length <= 6
+		? subjectNeedles.flatMap((first, index) => subjectNeedles.slice(index + 1).map((second) => `(${first} AND ${second})`))
+		: [];
+	const twoInSubject = subjectPairs.length
+		? data.where.replace(data.match!, `emails_fts MATCH ${dataParams.add(`(${data.fts}) AND subject : (${subjectPairs.join(" OR ")})`)}`)
+		: "";
 	// Keep two index-ordered windows for ungrouped hits. Conversation search can also
 	// rank the full subject before a partial subject or an incidental body hit.
 	const group = "COALESCE(e.thread_id, e.id)";
 	const candidates = options.groupByConversation ? `
 		matches AS MATERIALIZED (
 			SELECT e.id, ${group} AS conversation, ${data.indexed ? "emails_fts.rowid" : "NULL"} AS doc,
-				${ranked ? allInSubject ? "2" : "1" : "0"} AS relevance
+				${ranked ? twoInSubject ? "3" : allInSubject ? "2" : "1" : "0"} AS relevance
 			FROM ${data.indexed ? indexFrom : data.from} ${data.where}
-			${ranked ? `UNION ALL SELECT e.id, ${group}, emails_fts.rowid, ${allInSubject ? "1" : "0"}
+			${ranked ? `UNION ALL SELECT e.id, ${group}, emails_fts.rowid, ${twoInSubject ? "2" : allInSubject ? "1" : "0"}
 				FROM ${indexFrom} ${strongMatch}` : ""}
 			${allInSubject ? `UNION ALL SELECT e.id, ${group}, emails_fts.rowid, 0 FROM ${indexFrom} ${allInSubject}` : ""}
+			${twoInSubject ? `UNION ALL SELECT e.id, ${group}, emails_fts.rowid, 1 FROM ${indexFrom} ${twoInSubject}` : ""}
 		), hits AS MATERIALIZED (
 			SELECT e.id, doc, relevance FROM (
 				SELECT m.*, ROW_NUMBER() OVER (PARTITION BY conversation ORDER BY
@@ -364,12 +371,15 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 			e.read, e.starred, e.in_reply_to, e.email_references,
 			${hasAttachmentsSql("e")} AS has_attachments,
 			e.thread_id, e.folder_id, e.raw_headers, e.snooze_source_folder_id, e.snoozed_until,
+			c.id AS conversation_id, c.ai_label,
+			c.message_count - COALESCE((SELECT d.message_count FROM conversation_folders d
+				WHERE d.conversation_id = c.id AND d.folder_id = '${Folders.DRAFT}'), 0) AS thread_count,
 			EXISTS(SELECT 1 FROM email_body_objects body_object
 			       WHERE body_object.email_id = e.id) AS body_external,
 			${snippetSourceSql("e")} AS snippet,
 			${matchedAttachment} AS matched_attachment_filename,
 			(SELECT f.name FROM folders f WHERE f.id = e.folder_id) AS folder_name
-		FROM hits JOIN emails e ON e.id = hits.id
+		FROM hits JOIN emails e ON e.id = hits.id LEFT JOIN conversations c ON c.id = ${group}
 		ORDER BY ${ranked ? relevanceOrder : byRelevance ? "hits.doc DESC" : order}`;
 
 	const countParams = new Parameters();

@@ -11,7 +11,7 @@ export function readMessageHeaders(value: string | null | undefined): Header[] {
 	} catch { return []; }
 }
 
-const MACHINE_SENDER = /^(?:no[._-]?reply|do[._-]?not[._-]?reply|notifications?|notify|newsletters?|alerts?|mailer-daemon|postmaster|bounce|testflight|system|automation|receipts?|billing|grafana|upcoming[._-]invoice|failed[._-]payments)[+._-]?[^@]*@|@(?:accounts\.google\.com|facebookmail\.com|testflight\.apple\.com|workos-mail\.com|healthchecks\.io)$/i;
+const MACHINE_SENDER = /^[^@]*[._+-](?:no[._-]?reply|do[._-]?not[._-]?reply)\b[^@]*@|^(?:no[._-]?reply|do[._-]?not[._-]?reply|notifications?|notify|newsletters?|alerts?|mailer-daemon|postmaster|bounce|testflight|system|automation|receipts?|billing|welcome|grafana|upcoming[._-]invoice|failed[._-]payments)[+._-]?[^@]*@|@(?:accounts\.google\.com|facebookmail\.com|testflight\.apple\.com|workos-mail\.com|healthchecks\.io)$/i;
 const MACHINE_SUBJECT = /^(?:(?:re:\s*)?rate your (?:conversation|experience)\b|automatic reply\b|auto(?:matic)?[- ]?response\b|out of (?:the )?office\b|undeliver(?:able|ed)\b|delivery (?:status notification|failure)\b|mail delivery failed\b|your (?:sign[ -]?in|login|verification|security|one-time) code\b|sign in to\b|log in to\b|Verify your email\b|(?:sign[ -]?in|verification) code\b|payment receipt\b|receipt (?:for|from)\b|your\b.{0,45}\breceipt\b|testflight\b)/i;
 const ACCESS_CODE = /\b(?:verification|confirmation|security|login|sign[ -]?in|one[ -]time) (?:code|passcode|pin)\b|\bverify (?:your )?(?:[\p{L}-]+ ){0,2}(?:email|account)\b/iu;
 const SERVICE_INVITE = /^[^\p{L}]*(?:you(?:'ve| have) been invited[!. ]*|you're invited to join|invitation to join|invite:)/iu;
@@ -19,7 +19,7 @@ const SERVICE_VERIFICATION = /^(?:verify|confirm) (?:your )?(?:apple|posthog|ema
 const SERVICE_SENDER = /[@.](?:whispyrcrm\.com|whispyrai\.com|posthog\.com|apple\.com|cityscapeglobal\.com)$/i;
 const ARABIC_CODE = /(?:كود|رمز) (?:تسجيل|التحقق|الدخول|التأكيد).{0,40}\d{4,8}/u;
 const ENGINEERING_SUBJECT = /(?:\b(?:log (?:review|report|digest)|backend alert|server error|automated reminder|deployment report)\b|\bwhispyr-crm-(?:backend|frontend)\b)/i;
-const INTERNAL_TEST = /^(?:(?:re|fwd?):\s*)*(?:test(?: e-?mail| message)?[!.]?|are you receiving this\??)$/iu;
+const INTERNAL_TEST = /^(?:(?:re|fwd?):\s*)*(?:test(?:ing)?(?: e-?mail| message)?(?: \d{1,3})?[!.]?|are you receiving this\??)$/iu;
 const COLD_SALES = /\b(?:quick demo|book (?:a|your) (?:call|demo)|schedule a (?:call|demo)|(?:would|are) you (?:open|interested) (?:to|in))\b[\s\S]{0,800}\b(?:unsubscribe|opt out|not relevant)\b/i;
 const APP_REMINDER = /^don['’]t forget\b/i;
 
@@ -29,8 +29,8 @@ function metaDomain(domain: string) {
 
 const FREE_MAIL = /^(?:gmail|googlemail|outlook|hotmail|live|yahoo|icloud|proton(?:mail)?)\.(?:com|me)$/;
 const THROWAWAY_DOMAIN = /\.(?:site|sbs|win|xyz|top|click|online|icu|cfd|lat|shop|buzz)$|\.edu\.[a-z]{2}$/;
-const LEGAL_NOTICE = /(?:الملكية الفكرية|حقوق (?:الملكي|النشر|الطبع)|إشعار قانوني|\bviolat(?:ion|es|ed)\b.{0,40}\bpolic|\bcopyright\b|intellectual property|\bdmca\b|trademark infringement)/iu;
-const ACCOUNT_ALERT = /(?:التحقق من أمان الحساب|رفع القيود عن صفحة الإعلانات|توثيق.{0,40}صفحتك|account (?:security|suspension|restriction)|page (?:will be )?(?:deleted|unpublished|restricted))/iu;
+const LEGAL_NOTICE = /(?:الملكية الفكرية|حقوق (?:الملكي|النشر|الطبع)|إشعار قانوني|\bviolat(?:ion|es|ed)\b.{0,40}\bpolic|\bpolic(?:y|ies) violations?\b|\bcopyright\b|intellectual property|\bdmca\b|trademark infringement)/iu;
+const ACCOUNT_ALERT = /(?:التحقق من أمان الحساب|رفع القيود عن صفحة الإعلانات|توثيق.{0,40}صفحتك|account (?:security|suspension|restriction)|page (?:will be )?(?:deleted|unpublished|restricted)|\b(?:account|page)\b.{0,60}\bwill be (?:suspended|disabled|deleted|restricted)\b)/iu;
 const POLICY_NOTICE = /^(?:(?:re|fwd?):\s*)*(?:(?:your |the )?(?:(?:meta|facebook|whatsapp)(?: business)? |(?:ad|business) )?(?:account|page|business portfolio|ad account)\b.{0,65}\b(?:has been (?:disabled|restricted|suspended)|is (?:disabled|restricted|suspended|violating (?:our |a )?policy)|(?:will be|was) (?:disabled|restricted|suspended)|violated (?:our |a )?policy)|(?:policy violation|violation notice)\b.{0,65}\b(?:your|account|page)\b)|(?:تم (?:تعطيل|تقييد|إيقاف) (?:حسابك|صفحتك|حساب (?:واتساب|الإعلانات))|(?:حسابك|صفحتك).{0,55}(?:ينتهك|تنتهك|مخالفة) (?:سياس|معايير))/iu;
 
 // A legal or account notice from free mail, or signed as a firm the sending domain does not belong to.

@@ -26,6 +26,8 @@ export type PendingSend = {
 	mode?: ComposeMode;
 	/** The conversation a reply answers: its sending line shows there, at the end of that conversation. */
 	conversationId?: string;
+	/** Who it goes to, named while it can still be undone. */
+	to?: string;
 };
 
 /** A reply or forward asked for from the list, answered once its thread loads. */

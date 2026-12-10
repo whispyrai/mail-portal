@@ -1,5 +1,5 @@
-import { Button, Dialog, Input, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
-import { BellIcon, ClockCounterClockwiseIcon, UsersIcon } from "@phosphor-icons/react";
+import { Button, Dialog, DropdownMenu, Input, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
+import { BellIcon, ClockCounterClockwiseIcon, DotsThreeIcon, UsersIcon } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { data, Link, Navigate, useNavigate, useParams, type LoaderFunctionArgs } from "react-router";
@@ -83,36 +83,44 @@ function People({ actorEmail }: { actorEmail: string }) {
 		void cache.invalidateQueries({ queryKey: ["mailboxes"] });
 	};
 	const rows = people.data?.people ?? [];
+	const openMail = async (row: Person) => {
+		setOpening(row.id);
+		setOpenError("");
+		try {
+			await teamApi.openMailbox(row.id);
+			void cache.invalidateQueries({ queryKey: ["team", "activity"] });
+			navigate(mailboxPath(row.mailboxAddress));
+		} catch {
+			setOpenError("Couldn’t open the mailbox. Try again.");
+		} finally { setOpening(undefined); }
+	};
+	const toggleAccess = (row: Person) => ask({
+		title: row.isActive ? "Deactivate Teammate?" : "Reactivate Teammate?",
+		description: row.isActive ? `${row.name || row.email} will be signed out on every device and stop receiving mail notifications. Their mailbox will keep receiving mail. Admins can read it.` : `${row.name || row.email} can sign in again with their password.`,
+		confirmLabel: row.isActive ? "Deactivate" : "Reactivate",
+		destructive: row.isActive,
+		action: async () => {
+			await (row.isActive ? teamApi.deactivate(row.id) : teamApi.reactivate(row.id));
+			refresh();
+			cache.setQueryData<{ people: Person[] }>(peopleKey, (previous) => previous && ({ people: previous.people.map((person) => person.id === row.id ? { ...person, isActive: !row.isActive } : person) }));
+			toast.add({ title: row.isActive ? "Teammate deactivated" : "Teammate reactivated", description: row.isActive ? "Signed out on every device. Notifications are off." : undefined });
+		},
+	});
+	const openButton = (row: Person) => <Button variant="ghost" size="sm" loading={opening === row.id} disabled={Boolean(opening)} onClick={() => void openMail(row)}>Open mail</Button>;
 	const columns: { label: string; width?: string; render(row: Person): ReactNode }[] = [
-				{ label: "Teammate", width: "w-1/3", render: (row) => <div className="flex items-center gap-2"><Initials name={row.name || row.email} /><span className="min-w-0 flex-1">{row.name && <span dir="auto" className="block font-medium">{row.name}</span>}<TeamAddress address={row.email} className="block text-start text-sm text-kumo-subtle" /></span></div> },
-				{ label: "Role", render: (row) => row.role === "ADMIN" ? "Admin" : "Member" },
-				{ label: "Status", render: (row) => row.isActive ? "Active" : <><p>Deactivated</p><p className="text-xs text-kumo-subtle">Signed out · Notifications off</p></> },
-				{ label: "Actions", width: "w-1/3", render: (row) => row.email !== actorEmail && <div className="flex flex-wrap items-center gap-1">
-						<Button variant="ghost" size="sm" loading={opening === row.id} disabled={Boolean(opening)} onClick={async () => {
-						setOpening(row.id);
-						setOpenError("");
-						try {
-							await teamApi.openMailbox(row.id);
-							void cache.invalidateQueries({ queryKey: ["team", "activity"] });
-							navigate(mailboxPath(row.mailboxAddress));
-						} catch {
-							setOpenError("Couldn’t open the mailbox. Try again.");
-						} finally { setOpening(undefined); }
-					}}>Open mail</Button>
-					{row.isActive && <Button variant="ghost" size="sm" onClick={() => setPassword(row)}>Set password</Button>}
-					<Button variant="ghost" size="sm" onClick={() => ask({
-						title: row.isActive ? "Deactivate Teammate?" : "Reactivate Teammate?",
-						description: row.isActive ? `${row.name || row.email} will be signed out on every device and stop receiving mail notifications. Their mailbox will keep receiving mail. Admins can read it.` : `${row.name || row.email} can sign in again.`,
-						confirmLabel: row.isActive ? "Deactivate" : "Reactivate",
-						destructive: row.isActive,
-						action: async () => {
-							await (row.isActive ? teamApi.deactivate(row.id) : teamApi.reactivate(row.id));
-							refresh();
-							cache.setQueryData<{ people: Person[] }>(peopleKey, (previous) => previous && ({ people: previous.people.map((person) => person.id === row.id ? { ...person, isActive: !row.isActive } : person) }));
-							toast.add({ title: row.isActive ? "Teammate deactivated" : "Teammate reactivated", description: row.isActive ? "Signed out on every device. Notifications are off." : undefined });
-						},
-					})}>{row.isActive ? "Deactivate" : "Reactivate"}</Button>
-				</div> },
+		{ label: "Teammate", render: (row) => <div className="flex min-w-0 items-center gap-2.5"><Initials name={row.name || row.email} /><span className="min-w-0 flex-1">{row.name && <span dir="auto" className="block truncate font-medium">{row.name}</span>}<TeamAddress address={row.email} className="block text-start text-xs text-kumo-subtle" /></span></div> },
+		{ label: "Role", width: "w-[14%]", render: (row) => row.role === "ADMIN" ? "Admin" : "Member" },
+		{ label: "Status", width: "w-[26%]", render: (row) => row.isActive ? "Active" : <><span className="block">Deactivated</span><span className="block truncate text-xs text-kumo-subtle">Signed out · Notifications off</span></> },
+		{ label: "Actions", width: "w-36", render: (row) => row.email !== actorEmail && <div className="flex items-center gap-1">
+			{openButton(row)}
+			<DropdownMenu>
+				<DropdownMenu.Trigger render={<Button variant="ghost" shape="square" size="sm" icon={<DotsThreeIcon size={18} weight="bold" />} aria-label={`More for ${row.name || row.email}`} />} />
+				<DropdownMenu.Content align="end">
+					{row.isActive && <DropdownMenu.Item onClick={() => setPassword(row)}>Set password</DropdownMenu.Item>}
+					<DropdownMenu.Item variant={row.isActive ? "danger" : "default"} onClick={() => toggleAccess(row)}>{row.isActive ? "Deactivate" : "Reactivate"}</DropdownMenu.Item>
+				</DropdownMenu.Content>
+			</DropdownMenu>
+		</div> },
 	];
 	return <>
 		<div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -126,7 +134,11 @@ function People({ actorEmail }: { actorEmail: string }) {
 			<RecordTable label="Teammates" rows={rows} rowKey={(row) => row.id} columns={columns} renderMobile={(row) => <div className="grid gap-1.5">
 				{columns[0].render(row)}
 				<div className="flex flex-wrap items-start gap-x-2 gap-y-1 text-xs text-kumo-subtle"><span>{columns[1].render(row)}</span><span>{columns[2].render(row)}</span></div>
-				{columns[3].render(row)}
+				{row.email !== actorEmail && <div className="flex flex-wrap items-center gap-1">
+					{openButton(row)}
+					{row.isActive && <Button variant="ghost" size="sm" onClick={() => setPassword(row)}>Set password</Button>}
+					<Button variant="ghost" size="sm" onClick={() => toggleAccess(row)}>{row.isActive ? "Deactivate" : "Reactivate"}</Button>
+				</div>}
 			</div>} />}
 		{add && <AddPerson close={() => setAdd(false)} added={() => { refresh(); toast.add({ title: "Teammate added" }); }} />}
 		{password && <AdminDialog title="Set Password">
@@ -306,7 +318,7 @@ export default function Team() {
 	return <MailPage title="Team" tabs={actor.data?.role === "ADMIN" ? tabs : undefined} active={tab} onTab={(next) => navigate(`/team/${next}`)}>
 		<div className="mx-auto w-full max-w-5xl px-4 py-4 md:px-6">
 			{actor.isPending ? <SkeletonRows count={4} /> : actor.isError ? <ErrorState title="Team Could Not Load" onRetry={() => void actor.refetch()} /> :
-				actor.data.role !== "ADMIN" ? <EmptyState title="Admins Only" description="Team settings are available to mailbox admins." icon={<UsersIcon size={20} />} action={<Link to="/inbox" className="text-sm font-medium text-kumo-brand hover:underline">Back to All Inboxes</Link>} /> :
+				actor.data.role !== "ADMIN" ? <EmptyState title="Admins Only" description="Team settings are available to mailbox admins." icon={<UsersIcon size={20} />} action={<Link to={mailboxPath(actor.data.mailbox)} className="text-sm font-medium text-kumo-brand hover:underline">Back to Inbox</Link>} /> :
 				tab === "people" ? <People actorEmail={actor.data.email} /> : tab === "shared-mailboxes" ? <SharedMailboxes /> :
 				tab === "company" ? <Company /> : tab === "ai-usage" ? <Usage /> : tab === "activity" ? <Activity /> : <Alerts />}
 		</div>

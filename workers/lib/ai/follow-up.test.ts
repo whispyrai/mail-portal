@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { mailboxMigrations } from "../../durableObject/migrations.ts";
 import { applySqliteMigrations } from "../../testing/sqlite-migrations.test.ts";
-import { describeFollowUp, followUpPageSql, prepareFollowUpText } from "./follow-up.ts";
+import { describeFollowUp, followUpPageSql, followUpResolvedSql, prepareFollowUpText } from "./follow-up.ts";
 
 test("Follow Up uses the latest sent message and leaves out replies, bounces and machine reports", () => {
 	const db = new DatabaseSync(":memory:");
@@ -38,12 +38,16 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 	insert.run("vacation", "waiting", "inbox", later, "amanda@example.org", "rep@example.com", "On vacation", "I am away until Monday.");
 	db.prepare("UPDATE emails SET raw_headers = ? WHERE id = 'vacation'").run(JSON.stringify([{ key: "Auto-Submitted", value: "auto-replied" }]));
 	insert.run("unrelated", "other", "inbox", later, "ana@example.org", "rep@example.com", "Other project", "Different conversation.");
-	db.prepare("UPDATE emails SET in_reply_to = 'ana-outreach@example.com' WHERE id = 'unrelated'").run();
+
 	insert.run("reply", "responded", "archive", later, "prospect@example.org", "rep@example.com", "Re: Sales outreach", "Yes.");
-	insert.run("dsn", "bounced", "inbox", later, "mailer-daemon@example.com", "rep@example.com",
-		"Delivery Status Notification (Failure)", "An error occurred while trying to deliver the mail to the following recipients:\ninvalid@example.org\n");
+	insert.run("dsn", "delivery-failures", "inbox", later, "mailer-daemon@example.com", "rep@example.com",
+		"Delivery Status Notification (Failure)", "An error occurred while trying to deliver the mail to the following recipients:\r\nFinal-Recipient: rfc822; <INVALID@example.org>\r\n");
 	sent("unrelated-bounce", "invalid@example.org", "A different email");
-	assert.deepEqual(db.prepare(followUpPageSql).all(later, null, 0, "", 10).map((row) => row.conversation_id), ["same-correspondent", "unrelated-bounce", "waiting"]);
+	const queue = db.prepare(followUpPageSql).all(later, null, 0, "", 10).map((row) => row.conversation_id);
+	assert.deepEqual(queue, ["waiting"]);
+	const resolved = db.prepare(`SELECT e.id FROM emails e WHERE folder_id='sent' AND
+		${followUpResolvedSql("e", "e.thread_id")} ORDER BY id`).all().map(({ id }) => id);
+	assert.deepEqual(resolved, ["bounced", "legacy", "replied-elsewhere", "responded", "same-correspondent", "support", "unrelated-bounce"]);
 	db.close();
 });
 

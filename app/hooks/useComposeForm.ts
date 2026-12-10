@@ -13,7 +13,7 @@ import {
   useState,
 } from "react";
 import { getNonInlineAttachments, toEmailListValue } from "~/lib/utils";
-import { sendableRecipients } from "../../shared/recipient-addresses";
+import { parseRecipientText, sendableRecipients } from "../../shared/recipient-addresses";
 import { useDiscardDraft } from "~/queries/emails";
 import {
   useForwardEmail,
@@ -1059,6 +1059,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
         mode: composeOptions.mode,
         conversationId: composeOptions.mode === "new" || !composeOptions.originalEmail ? undefined
           : composeOptions.originalEmail.conversation_id ?? composeOptions.originalEmail.thread_id ?? composeOptions.originalEmail.id,
+        to: sendingTo(composeOptions.mode !== "forward" ? composeOptions.originalEmail?.sender_name : undefined, to),
       });
       finishClose();
     } catch (sendError) {
@@ -1184,4 +1185,12 @@ function replyHeaders(original: { message_id?: string | null; email_references?:
     // Unreadable references leave just the message being answered.
   }
   return { in_reply_to: original.message_id, references: [...earlier, original.message_id] };
+}
+
+/** The first name of who a send goes to, as its toast names it: the person answered, else the first address. */
+function sendingTo(answered: string | null | undefined, to: string): string | undefined {
+  const first = answered?.trim().split(/\s+/)[0] || parseRecipientText(to)[0]?.replace(/<.*$/, "").trim();
+  if (!first) return undefined;
+  const others = parseRecipientText(to).length - 1;
+  return others > 0 ? `${first} and ${others} more` : first;
 }

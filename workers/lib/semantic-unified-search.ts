@@ -1,7 +1,7 @@
 import type { Env } from "../types.ts";
 import { parseAiSearchInterpreterRequest, serializeAiSearchFilters } from "../../shared/ai-search-interpreter.ts";
 import { searchOptionsFromUrl } from "../routes/search.ts";
-import { interpretDatedFileQuery, isPlainLanguageMailSearch } from "./ai-search-interpreter.ts";
+import { interpretDatedFileQuery, interpretDatedMailQuery, isPlainLanguageMailSearch } from "./ai-search-interpreter.ts";
 import { createAiSearchInterpreterRuntime, runAiSearchInterpreter } from "./ai-search-interpreter-runtime.ts";
 import { createGlobalSemanticSearchDependencies, searchSemanticEvidence } from "./global-semantic-search.ts";
 import { isSemanticSearchEnabled } from "./features.ts";
@@ -30,7 +30,7 @@ export async function searchWithAi(env: Env, input: {
 		if (!ownsMailbox) return { results: [], totalCount: 0, filters: null, interpretationState: "lexical" };
 	}
 	const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-	const parsed = interpretDatedFileQuery(query, localDate);
+	const parsed = interpretDatedFileQuery(query, localDate) ?? interpretDatedMailQuery(query, localDate);
 	const interpreted = parsed ? { state: "parsed" as const, query: serializeAiSearchFilters(parsed), filters: parsed, labelId: null }
 		: isPlainLanguageMailSearch(query)
 		? await runAiSearchInterpreter(createAiSearchInterpreterRuntime(env, { stub, actorUserId, mailboxId }), {
@@ -82,7 +82,7 @@ export async function rankMailboxSearchPage<S extends { mailboxId: string; messa
 			const verified = results.filter((r) => r.mailboxId === mailboxId && (!isConstrained || lexicalIds.has(r.messageId)));
 			return (await Promise.all(verified.map(async (result) => {
 				const row = await search.getEmail(result.messageId);
-				return row && (!options.excludeSpam || options.folder?.length || (row.folder_id !== "spam" && row.folder_id !== "draft")) ? { ...result, conversationId: row.thread_id ?? row.id } : null;
+				return row && (!options.excludeSpam || options.folder?.length || (row.folder_id !== "spam" && row.folder_id !== "suspicious" && row.folder_id !== "draft")) ? { ...result, conversationId: row.thread_id ?? row.id } : null;
 			}))).filter((r) => r !== null);
 		} catch {
 			return [];

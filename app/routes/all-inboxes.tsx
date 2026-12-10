@@ -6,6 +6,7 @@ import { hitKey, useCrossList, type Hit } from "~/components/global/cross-list";
 import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
+import { isUnread } from "~/components/EmailRow";
 import { useSteadyOrder } from "~/hooks/useSteadyOrder";
 import { handledToday, useRowOverrides } from "~/queries/emails";
 import { get } from "~/services/api-request";
@@ -57,19 +58,29 @@ export default function AllInboxes() {
 		bulk: keys,
 		open: (hit) => openConversation(hit.mailboxId, hit.email.folder_id ?? "inbox", hit.email),
 		onRefresh: () => void cache.invalidateQueries({ queryKey: ["all-inboxes"] }),
+		loadAll: query.hasNextPage ? async () => {
+			for (let page = await query.fetchNextPage(); page.hasNextPage && !page.isFetchNextPageError; page = await query.fetchNextPage());
+		} : undefined,
 	});
-	const counts = query.data?.pages[0]?.counts;
+	// The counts are the server's; a row just archived, read or moved here leaves them with it.
+	const loaded = query.data?.pages.flatMap((page) => page.items.map(asEmail)) ?? [];
+	const unreadGone = loaded.filter(isUnread).length - hits.filter((hit) => isUnread(hit.email)).length;
+	const served = query.data?.pages[0]?.counts;
+	const counts = served && tab !== "needs-reply" ? { ...served, [tab]: { conversations: Math.max(served[tab].conversations - (loaded.length - hits.length), hits.length), unread: Math.max(0, served[tab].unread - unreadGone) } } : served;
 	if (single) return <Navigate to={mailboxPath(mailboxId ?? single.id, folder, conversationId) + (params.size ? `?${params}` : "")} replace />;
 	const tabs = [
 		{ value: "people", icon: <UsersIcon size={14} />, name: "People", unread: counts?.people.unread },
 		{ value: "updates", icon: <TrayIcon size={14} />, name: "Updates", unread: counts?.updates.unread },
 		{ value: "needs-reply", icon: <ArrowBendUpLeftIcon size={14} />, name: "Needs Reply", unread: 0 },
-	].map(({ value, icon, name, unread }) => ({ value, label: <span className="flex items-center gap-1.5">{icon}{unread ? `${name} · ${unread} unread` : name}</span> }));
+	// One row in a narrow list (a phone, or beside an open conversation): the icons step aside and the unread count is
+	// said as a number after the name, so the counts arriving never wrap the tabs onto a second row.
+	].map(({ value, icon, name, unread }) => ({ value, label: <span className="flex items-center gap-1.5 whitespace-nowrap"><span className="contents @max-2xl:hidden">{icon}</span>{name}
+		{Boolean(unread) && <><span className="-ms-1.5 @max-2xl:hidden">&nbsp;· {unread} unread</span><span className="tabular-nums text-kumo-subtle @2xl:hidden" aria-label={`${unread} unread`}>{unread}</span></>}</span> }));
 	return <MailListPage title="All Inboxes" tabs={tabs} active={tab} onTab={(next) => setParams(next === "people" ? {} : { tab: next })}>
 		{!query.data && !query.isError ? <SkeletonRows /> : query.isError && !query.data ? <ErrorState title="All Inboxes Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} /> : !hits.length
 			? tab === "people" ? <InboxZero handled={handledToday()} /> : tab === "needs-reply" ? <EmptyState title="Nothing Needs a Reply" description="Mail waiting on your answer shows here, newest first." icon={<ArrowBendUpLeftIcon size={20} />} /> : <EmptyState title="You Are Caught Up" description="Newsletters, receipts, and notifications land here." icon={<TrayIcon size={20} />} />
 			: <>
-				<BatchTriageToolbar loadedCount={hits.length} totalCount={tab === "needs-reply" ? hits.length : counts?.[tab].conversations ?? hits.length} selectedCount={rows.picked.length} allowed={bulk}
+				<BatchTriageToolbar loadedCount={hits.length} totalCount={tab === "needs-reply" ? hits.length : counts?.[tab].conversations ?? hits.length} selectedCount={rows.picked.length} selecting={rows.selecting} allowed={bulk}
 					onToggleAll={rows.toggleAll} onClear={rows.clear} onAction={rows.runBulk} moveTargets={[]} onMove={() => {}} onMakeRule={rows.makeRule} />
 				<div role="list" aria-label="All Inboxes conversations">
 					{hits.map((hit) => <CrossMailboxRow key={hitKey(hit)} email={hit.email} showMailbox mailboxId={hit.mailboxId} folderId={hit.email.folder_id ?? "inbox"}

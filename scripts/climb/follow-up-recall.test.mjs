@@ -6,9 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { mailboxMigrations } from "../../workers/durableObject/migrations.ts";
-import { followUpPageSql, prepareFollowUpText } from "../../workers/lib/ai/follow-up.ts";
-import { makeDraft } from "../../workers/lib/ai/drafts.ts";
-import { COMPANY_NOTES } from "../../workers/lib/prompts.ts";
+import { followUpPageSql, followUpWaitingSql, prepareFollowUpText } from "../../workers/lib/ai/follow-up.ts";
 import { applySqliteMigrations } from "../../workers/testing/sqlite-migrations.test.ts";
 import { parseRecipientText } from "../../shared/recipient-addresses.ts";
 import { sesProviderMessageId } from "../../workers/lib/thread-reference.ts";
@@ -45,18 +43,35 @@ function followUp(db, cutoff) {
 	}
 }
 
+function automaticMail({ subject, raw_headers }) {
+	if (/^(?:automatic reply|auto-reply|out of (?:the )?office)/i.test(subject ?? "")) return true;
+	try {
+		return (JSON.parse(raw_headers ?? "[]") ?? []).some(({ key, value }) =>
+			key?.toLowerCase() === "auto-submitted" && /^auto-/i.test(value?.trim() ?? ""));
+	} catch { return false; }
+}
+
 function exclusion(db, row) {
 	const to = parseRecipientText(row.recipient ?? "");
 	if (to.length && to.every((address) => address.split("@").at(-1) === row.sender.split("@").at(-1))) return "internal";
 	if (/log review|whispyr-crm-backend|connector.*live test|deploy self-test|^inbound test |^fwd:.*دعوة تفويض/i.test(row.subject ?? "")) return "machine";
 	const sourceId = messageId(row.message_id);
-	if (db.prepare(`SELECT in_reply_to, thread_id FROM emails
+	if (db.prepare(`SELECT in_reply_to, thread_id, subject, raw_headers FROM emails
 		WHERE date >= ? AND id != ? AND folder_id IN ('inbox', 'archive') AND sender != ? COLLATE NOCASE`)
 		.all(row.latest_at, row.id, row.sender).some((mail) => {
+			if (automaticMail(mail)) return false;
 			const ref = messageId(mail.in_reply_to);
 			return mail.thread_id === row.conversation_id ||
 				(sourceId && ref && (ref === sourceId || sesProviderMessageId(ref) === sourceId));
 		})) return "answered";
+	const laterMail = db.prepare(`SELECT sender, subject, body, raw_headers, category FROM emails
+		WHERE date >= ? AND folder_id IN ('inbox', 'archive', 'updates') AND sender IS NOT NULL`).all(row.latest_at);
+	const recipients = new Set(to.map((address) => address.toLowerCase()));
+	if (laterMail.some((mail) => mail.category === "people" && recipients.has(mail.sender.toLowerCase()) &&
+		!automaticMail(mail))) return "contact-replied";
+	if (laterMail.some((mail) => /^(?:mailer-daemon|postmaster)@/i.test(mail.sender) &&
+		/^(?:delivery status notification.*failure|undeliver|mail delivery fail)/i.test(mail.subject ?? "") &&
+		(mail.body?.toLowerCase().match(/[\w.+%-]+@[\w.-]+\.[\p{L}]{2,}/gu) ?? []).some((email) => recipients.has(email)))) return "bounced";
 	if (db.prepare(`SELECT 1 FROM emails WHERE folder_id = 'sent' AND id != ? AND recipient = ? COLLATE NOCASE
 		AND subject = ? COLLATE NOCASE AND body = ? AND date >= ? AND julianday(date) < julianday(?) + 1 LIMIT 1`)
 		.get(row.id, row.recipient, row.subject, row.body, row.latest_at, row.latest_at)) return "duplicate";
@@ -96,38 +111,47 @@ test("real-v3 Sent Waiting recall across mailboxes, through every Follow Up page
 				try {
 					applySqliteMigrations(db, mailboxMigrations);
 					const waiting = db.prepare(`SELECT f.conversation_id, f.latest_at, e.id, e.recipient, e.sender,
-						e.subject, e.body, e.message_id
+						e.subject, e.body, e.message_id, c.ai_label
 						FROM conversation_folders f JOIN conversations c ON c.id = f.conversation_id
 						JOIN emails e ON e.id = f.latest_email_id
-						WHERE f.folder_id = 'sent' AND c.ai_label = 'waiting'`).all();
-					const due = waiting.filter((row) => row.latest_at <= cutoff);
+						WHERE f.folder_id = 'sent'`).all();
+					const storedWaiting = waiting.filter(({ ai_label }) => ai_label === 'waiting');
+					const due = storedWaiting.filter((row) => row.latest_at <= cutoff);
 					const actual = followUp(db, cutoff);
 					const excluded = {};
+					const falsePositives = waiting.filter((row) => actual.has(row.conversation_id))
+						.flatMap((row) => {
+							const reason = exclusion(db, row);
+							return ["answered", "contact-replied", "bounced"].includes(reason) ? [{ id: row.id, reason }] : [];
+						});
+					const eligible = db.prepare(`SELECT f.conversation_id FROM conversation_folders f JOIN conversations c ON c.id = f.conversation_id
+						JOIN emails e ON e.id = f.latest_email_id WHERE f.folder_id = 'sent' AND f.latest_at <= ?
+						AND ${followUpWaitingSql("e", "f.conversation_id", "c.follow_up_dismissed_at")}`).all(cutoff);
+					assert.deepEqual(actual, new Set(eligible.map(({ conversation_id }) => conversation_id)));
 					let found = 0;
 					for (const row of due) {
-						if (actual.has(row.conversation_id)) { found++; continue; }
 						const reason = exclusion(db, row);
+						if (actual.has(row.conversation_id)) {
+							found++;
+							continue;
+						}
 						assert(reason, `${address} missed due external outreach ${row.id}`);
 						excluded[reason] = (excluded[reason] ?? 0) + 1;
 					}
-					all.push({ mailbox: address, waiting: waiting.length, due: due.length, found, followUp: actual.size, excluded });
+					assert.deepEqual(falsePositives, []);
+					all.push({ mailbox: address, waiting: storedWaiting.length, due: due.length, found, followUp: actual.size, excluded, falsePositives: falsePositives.length });
 					if (address === "zeyad@whispyrcrm.com") {
 						const outreach = due.filter(({ recipient, subject, latest_at }) => latest_at.startsWith("2026-06-07")
 							&& /^Your CRM might be costing you deals/i.test(subject)
 							&& parseRecipientText(recipient).some((mail) => anchors.has(mail.split("@").at(-1))));
 						assert.equal(outreach.length, anchors.size);
-						for (const row of outreach) assert(actual.has(row.conversation_id), `Missing June 7 outreach: ${row.id}`);
+						for (const row of outreach) if (!actual.has(row.conversation_id)) {
+							const reason = exclusion(db, row);
+							assert(["contact-replied", "bounced"].includes(reason), `Missing genuine June 7 outreach: ${row.id} (${reason})`);
+							t.diagnostic(`June 7 anchor removed as ${reason}`);
+						}
 						t.diagnostic(`Follow-up sample: ${JSON.stringify(prepareFollowUpText(outreach[0]))}`);
-						const arabic = db.prepare("SELECT id, sender, sender_name AS senderName, subject, body FROM emails WHERE id = ?")
-							.get(manifest.keys["rep-arabic"].emailIds[address]);
-						const draft = await makeDraft({}, {
-							request: { kind: "reply", conversationId: arabic.id, messageId: arabic.id },
-							mailboxId: address, actorUserId: "rep", shared: false, company: COMPANY_NOTES[brand],
-							voice: null, examples: [], signature: "", thread: [arabic],
-						});
-						assert.match(draft.text, /في الديمو.*رقمي الواتساب/);
-						assert.doesNotMatch(draft.text, /Ismail|زياد/u);
-						t.diagnostic(`Arabic sample: ${JSON.stringify(draft.text)}`);
+
 					}
 				} finally { db.close(); }
 			}

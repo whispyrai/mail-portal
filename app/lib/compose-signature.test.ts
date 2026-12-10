@@ -265,12 +265,21 @@ test("late settings leave a writable paragraph above the marked block", () => {
 	}), { action: "insert", bodyHtml: `<p><br></p>${signOff}` });
 });
 
-test("Arabic localizes only the default closing, and a custom English closing stays LTR", () => {
+test("Arabic localizes and right-aligns both learned and default closings", () => {
 	const authored = "<p>شكرا جزيلا على رسالتك ونتمنى لكم يوما طيبا</p>";
 	const logo = { url: "https://mail.wiserchat.ai/wiser-apple-touch-icon.png", alt: "WiserChat logo" };
 	const defaultBody = insertComposeSignature(authored, "Best regards,\nWiserChat", "reply", logo).bodyHtml;
 	const customBody = insertComposeSignature(authored, "Best regards,\nCustom writing", "reply").bodyHtml;
-	assert.match(localizeComposeSignature(defaultBody), /dir="auto".*مع أطيب التحيات،<br>WiserChat/);
+	assert.match(localizeComposeSignature(defaultBody), /text-align:right" dir="rtl".*مع أطيب التحيات،<br>WiserChat/);
 	assert.match(customBody, /dir="auto".*Best regards,/);
-	assert.equal(localizeComposeSignature(customBody), customBody);
+	assert.match(localizeComposeSignature(customBody), /text-align:right" dir="rtl".*مع أطيب التحيات،<br>Custom writing/);
+});
+
+
+test("a restored legacy multiline signature is not appended a second time", () => {
+	const authored = "<p>My reply.</p><p>Best regards,<br>Alex Morgan<br>Company</p>";
+	assert.deepEqual(insertComposeSignature(authored, "Best regards,\nAlex Morgan\nCompany", "new"), {
+		bodyHtml: authored, inserted: false, reason: "duplicate",
+	});
+	assert.equal(insertComposeSignature("<p>Tell Alex Morgan.</p>", "Best regards,\nAlex Morgan\nCompany", "new").inserted, true);
 });

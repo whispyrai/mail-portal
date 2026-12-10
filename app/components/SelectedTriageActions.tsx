@@ -56,12 +56,12 @@ export default function SelectedTriageActions({ allowed, onClear, onAction, move
 				<div className="hidden min-w-0 flex-1 flex-wrap items-center gap-0.5 lg:flex">
 					{actions.map((entry) => (
 						<Tooltip key={entry.action} content={entry.label} asChild>
-							<Button variant="ghost" shape="square" size="sm" icon={entry.icon} aria-label={entry.label} onClick={() => onAction(entry.action)} />
+							<Button variant="ghost" size="sm" icon={entry.icon} aria-label={entry.label} onClick={() => onAction(entry.action)}><span className="hidden @4xl:inline">{entry.label}</span></Button>
 						</Tooltip>
 					))}
 					{destinations.length > 0 && (
 						<DropdownMenu>
-							<DropdownMenu.Trigger render={<Button variant="ghost" shape="square" size="sm" icon={<FolderSimpleIcon size={16} />} aria-label="Move selected to folder" />} />
+							<DropdownMenu.Trigger render={<Button variant="ghost" size="sm" icon={<FolderSimpleIcon size={16} />} aria-label="Move selected to folder"><span className="hidden @4xl:inline">Move</span></Button>} />
 							<DropdownMenu.Content align="start">
 								{destinations.map((folder) => (
 									<DropdownMenu.Item key={folder.id} onClick={() => onMove(folder.id)}>

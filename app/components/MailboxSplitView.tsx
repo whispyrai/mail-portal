@@ -5,6 +5,8 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import LazyLoadBoundary from "~/components/LazyLoadBoundary";
 import { useUIStore } from "~/hooks/useUIStore";
+import { COMPOSE_DOCK_ID, composeSurface } from "~/lib/compose-surface";
+import { useIsPhone } from "~/components/ui/Sheet";
 import { ToastSlot } from "~/components/ui/ToastSlot";
 
 const EmailPanel = lazy(() => import("~/components/EmailPanel"));
@@ -67,7 +69,10 @@ interface MailboxSplitViewProps {
 }
 
 export default function MailboxSplitView({ selectedEmailId, children }: MailboxSplitViewProps) {
-	const isPanelOpen = selectedEmailId !== null;
+	// New mail is written in the conversation's pane, so the composer covers nothing (law 8: calm and solid).
+	const phone = useIsPhone();
+	const docked = useUIStore((store) => store.isComposing && composeSurface(store.composeOptions, store.selectedEmailId) === "modal") && !phone;
+	const isPanelOpen = selectedEmailId !== null || docked;
 	const closePanel = useUIStore((store) => store.closePanel);
 	return (
 		<div className="relative flex h-full min-h-0 min-w-0 overflow-hidden">
@@ -75,10 +80,11 @@ export default function MailboxSplitView({ selectedEmailId, children }: MailboxS
 				{children}
 				<ToastSlot rank={2} className="border-t border-kumo-line px-3 py-2 md:px-6 [&>*]:max-w-md" />
 			</section>
-			{isPanelOpen && selectedEmailId && (
+			{docked && <div id={COMPOSE_DOCK_ID} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" />}
+			{selectedEmailId && (
 				<section
 					aria-label="Conversation"
-					className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+					className={`min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${docked ? "hidden" : "flex"}`}
 				>
 					<LazyLoadBoundary
 						fallback={<EmailPanelLoadError onBack={closePanel} />}

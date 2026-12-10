@@ -56,7 +56,7 @@ export function useConversationBrief(mailboxId: string | undefined, conversation
 	return useQuery({
 		queryKey: [...aiKeys.brief(mailboxId ?? "", conversationId ?? ""), latestMessageId ?? ""],
 		queryFn: async ({ signal }) => {
-			const deadline = AbortSignal.timeout(4_000);
+			const deadline = AbortSignal.timeout(14_000);
 			try {
 				return await aiApi.brief(mailboxId!, conversationId!, AbortSignal.any([signal, deadline]));
 			} catch (error) {
@@ -67,7 +67,6 @@ export function useConversationBrief(mailboxId: string | undefined, conversation
 		enabled: Boolean(mailboxId && conversationId),
 		staleTime: (query) => query.state.data?.state === "timed_out" ? 0 : Number.POSITIVE_INFINITY,
 		retry: false,
-		placeholderData: (previous, query) => query?.queryKey[1] === mailboxId && query?.queryKey[3] === conversationId ? previous : undefined,
 	});
 }
 

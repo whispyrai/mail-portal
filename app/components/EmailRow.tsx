@@ -23,6 +23,7 @@ import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import { companyOf, formatSenderLabel, recipientOf } from "~/lib/mail-participants";
 import { formatListDate, getSnippetText } from "~/lib/utils";
 import { formatRelative } from "~/lib/zoned-time";
+import { splitSubjectPrefix } from "~/lib/bidi";
 import { triageTarget, useRestoreEmail, useSetConversationRead, useTriage, useUpdateEmail } from "~/queries/emails";
 import { useConversationPresence } from "~/queries/presence";
 import type { Email } from "~/types";
@@ -227,8 +228,9 @@ export default function EmailRow({
 							{company && <span dir="auto" className="text-kumo-subtle">· {company}</span>}
 							{handled && <span className="hidden text-xs text-kumo-subtle @xl:inline">· {handled}</span>}
 						</span>
-						{/* Where the conversation lives gives its room up before the sender's name does. */}
-						{where && <span className="flex min-w-0 shrink-[100] items-baseline gap-1 overflow-hidden whitespace-nowrap ps-2 text-xs text-kumo-subtle">{where}</span>}
+						{/* Where the conversation lives gives its room up before the sender's name does; a narrow row says it
+						    under the date instead, so neither is cut to a letter. */}
+						{where && <span className="hidden min-w-0 shrink-[100] items-baseline gap-1 overflow-hidden whitespace-nowrap ps-2 text-xs text-kumo-subtle @xl:flex">{where}</span>}
 					</span>
 				<button
 					type="button"
@@ -237,7 +239,7 @@ export default function EmailRow({
 				>
 					<span className="flex w-full min-w-0 items-baseline gap-1.5 text-sm">
 						<span dir="auto" className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "@xl:max-w-[60%]" : ""}`}>
-							{email.subject ? highlight(email.subject) : "No subject"}
+							{email.subject ? <SubjectText subject={email.subject} highlight={highlight} /> : "No subject"}
 						</span>
 						{snippet && <SnippetLine text={snippet} highlight={highlight} className="hidden flex-1 text-kumo-subtle @xl:flex" />}
 					</span>
@@ -253,6 +255,7 @@ export default function EmailRow({
 						{email.starred && <StarIcon size={14} weight="fill" className="text-kumo-warning" aria-label="Starred" />}
 						{trailing ?? <Moment passive date={new Date(email.date)} short={formatListDate(email.date)} className={unread ? "font-semibold text-kumo-default" : ""} />}
 					</span>
+					{where && <span className="flex max-w-24 min-w-0 items-baseline gap-1 overflow-hidden whitespace-nowrap text-xs text-kumo-subtle @xl:hidden">{where}</span>}
 					{hoverActions.length > 0 && (
 						<div className="absolute end-0 hidden items-center gap-0.5 @2xl:pointer-fine:group-hover:flex">
 							{hoverActions.map((action) => (
@@ -384,4 +387,10 @@ function useSwipe({ enabled, onStartToEnd, onEndToStart }: { enabled: boolean; o
 			},
 		},
 	};
+}
+
+/** A subject with its "Re:" isolated, so an Arabic subject reads right to left with the prefix whole at its start. */
+function SubjectText({ subject, highlight }: { subject: string; highlight: (text: string) => ReactNode }) {
+	const [prefix, rest] = splitSubjectPrefix(subject);
+	return <>{prefix && <><bdi dir="ltr">{prefix}</bdi> </>}{highlight(rest)}</>;
 }

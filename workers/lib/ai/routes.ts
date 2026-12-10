@@ -4,7 +4,7 @@ import { Folders } from "../../../shared/folders.ts";
 import { listSenderTrust } from "./mail-signals.ts";
 import type { Env } from "../../types.ts";
 import type { SessionClaims } from "../auth.ts";
-import { getFullEmail, getMailboxStub, textToHtml } from "../email-helpers.ts";
+import { draftBodyHtml, getFullEmail, getMailboxStub } from "../email-helpers.ts";
 import { resolveLiveSessionUser } from "../live-session.ts";
 import { LiveReadAuthorizationError, LiveReadAuthorizationUnavailableError, runLiveAuthorizedRead } from "../live-authorized-read.ts";
 import { runLiveMailboxAuthorizedRead } from "../live-mailbox-authorization.ts";
@@ -120,8 +120,7 @@ async function personalHistory(env: Env, stub: MailStub, mailboxId: string, owne
 }
 
 export async function threadFrom(stub: MailStub, id: string, env?: Env) {
-	const reader = stub as unknown as { getThreadEmails(threadId: string): Promise<MailEvidenceRow[]> };
-	const mails = await reader.getThreadEmails(id);
+	const mails: MailEvidenceRow[] = await stub.getThreadWritingRows(id);
 	const list = mails.length ? mails : [await getFullEmail(stub, id)].filter((mail) => mail !== null);
 	if (!list.length) throw new AiRequestError(404, "Conversation was not found");
 	return threadEvidence(stub, list, env);
@@ -169,8 +168,8 @@ mailboxRoutes.post("/draft", async (c) => {
 	const result = await aiDeadline(mailbox(c, (scope) => prepareDraft(c.env, scope, request, c.var.session?.sessionVersion,
 		(work) => c.executionCtx.waitUntil(work.catch(() => undefined)),
 		(stage, ms) => timing.set(stage, (timing.get(stage) ?? 0) + ms),
-		c.req.raw.signal)), 12_500);
-	return c.json({ state: "ready", ...result, body: textToHtml(result.text) }, 200, { "cache-control": "no-store",
+		c.req.raw.signal)), 31_000);
+	return c.json({ state: "ready", ...result, body: draftBodyHtml(result.text) }, 200, { "cache-control": "no-store",
 		"server-timing": [...timing].map(([stage, ms]) => `${stage};dur=${ms}`).join(", ") });
 });
 

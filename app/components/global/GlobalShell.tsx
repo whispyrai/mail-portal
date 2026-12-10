@@ -40,15 +40,15 @@ function useFirstReadsSettled() {
 }
 
 /**
- * A member's first sign-in on a device offers to install Mail and turn on notifications, once. It is a toast that
- * waits for an answer, so it sits in the toast slot above the bottom bar and never pushes or covers the inbox.
+ * A member's first sign-in on a device offers to install Mail and turn on notifications, once, in the toast slot above
+ * the bottom bar. It passes like any notice and never waits inside a composer; Settings › Notifications keeps the way in.
  */
 function NewDeviceOffer({ email }: { email: string }) {
 	const toasts = useKumoToastManager();
 	const navigate = useNavigate();
 	useEffect(() => {
 		const key = `mail-portal:app-setup-seen:${email}`;
-		if (localStorage.getItem(key)) return;
+		if (localStorage.getItem(key) || useUIStore.getState().isComposing) return;
 		let unmounted = false;
 		const answer = (setUp: boolean) => {
 			toasts.close(id);
@@ -59,7 +59,7 @@ function NewDeviceOffer({ email }: { email: string }) {
 		const id: string = toasts.add({
 			title: "Get new mail as it arrives",
 			description: "Install Mail on this device and turn on notifications.",
-			timeout: 0,
+			timeout: 15_000,
 			// Answered or closed, it is not offered again on this device.
 			onClose: () => unmounted || localStorage.setItem(key, "yes"),
 			actions: [
@@ -67,8 +67,11 @@ function NewDeviceOffer({ email }: { email: string }) {
 				{ children: "Not now", size: "sm", variant: "ghost", onClick: () => answer(false) },
 			],
 		});
+		// Writing starts: the offer steps aside rather than sit in the composer.
+		const stopWatching = useUIStore.subscribe((state) => { if (state.isComposing) toasts.close(id); });
 		return () => {
 			unmounted = true;
+			stopWatching();
 			toasts.close(id);
 		};
 	}, [email]);

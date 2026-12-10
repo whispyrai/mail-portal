@@ -218,7 +218,6 @@ test("deactivating a person ends sessions and web push on every mailbox", async 
 				calls.push(`activate:${userId}`);
 			},
 		},
-		generateReplacementPassword: async () => ({ hash: "h", salt: "s" }),
 		purgePush: async (userId, mailboxId) => void calls.push(`push:${userId}:${mailboxId}`),
 	});
 	const dependencies = deps({ lifecycle: () => lifecycle });

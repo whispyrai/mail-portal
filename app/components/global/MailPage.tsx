@@ -3,7 +3,8 @@ import { useLocation, useParams } from "react-router";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import { useUIStore } from "~/hooks/useUIStore";
 import { listKey, listScroll, useListConversation } from "./list-conversation";
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { holdRowsStill } from "~/lib/still-rows";
 
 export function MailPage({ title, description, tabs, active, onTab, children }: { title: string; description?: string; tabs?: { value: string; label: ReactNode }[]; active?: string; onTab?(value: string): void; children: ReactNode }) {
 	const { pathname, search } = useLocation();
@@ -32,20 +33,29 @@ export function MailPage({ title, description, tabs, active, onTab, children }: 
 		// A list comes back where it was left; a new tab or a new search starts at its top.
 		list.scrollTop = listScroll.get(key) ?? 0;
 	}, [conversationId, key]);
+	const listRef = useCallback((node: HTMLDivElement) => {
+		content.current = node;
+		const release = holdRowsStill(node);
+		return () => {
+			release();
+			content.current = null;
+		};
+	}, []);
 	// In a split view it shares the list pane with the toast slot under it, so it flexes rather than taking the full height.
-	return <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-		<div ref={header} className="flex shrink-0 flex-col gap-1 border-b border-kumo-line px-4 pt-2 sm:flex-row sm:flex-wrap sm:items-baseline sm:justify-between sm:gap-x-4 md:px-6">
+	return <div className="@container flex h-full min-h-0 min-w-0 flex-1 flex-col">
+		<div ref={header} className="flex shrink-0 flex-col gap-1 border-b border-kumo-line px-4 pt-2 @2xl:flex-row @2xl:flex-wrap @2xl:items-baseline @2xl:justify-between @2xl:gap-x-4 md:px-6">
 			<div className="min-w-0 py-1.5">
 				<h1 className="text-xl font-semibold text-kumo-default">{title}</h1>
 				{description && <p className="mt-1 text-sm text-kumo-subtle">{description}</p>}
 			</div>
-			{/* Every section stays in sight: in a narrow list the tabs wrap onto a second row, never scroll sideways. */}
-			{tabs && <Tabs variant="underline" className="min-w-0 max-w-full max-sm:-ms-2" listClassName="h-auto flex-wrap gap-x-1 gap-y-0 border-0 pb-0" indicatorClassName="hidden" value={active} onValueChange={(value) => onTab?.(String(value))} tabs={tabs.map((tab) => ({
+			{/* Every section stays in sight: in a narrow list (a phone, or beside an open conversation) the tabs take their own
+			    row from the start, so counts arriving never move them; they wrap rather than scroll sideways. */}
+			{tabs && <Tabs variant="underline" className="min-w-0 max-w-full @max-2xl:-ms-2" listClassName="h-auto flex-wrap gap-x-1 gap-y-0 border-0 pb-0" indicatorClassName="hidden" value={active} onValueChange={(value) => onTab?.(String(value))} tabs={tabs.map((tab) => ({
 				...tab,
 				className: "shrink-0 rounded-none border-b-2 border-transparent py-2 aria-selected:border-kumo-brand",
 			}))} />}
 		</div>
-		<div ref={content} data-mail-list-scroll className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+		<div ref={listRef} data-mail-list-scroll className="min-h-0 flex-1 overflow-y-auto">{children}</div>
 	</div>;
 }
 

@@ -21,7 +21,8 @@ import { useBlocker, useLocation, useParams } from "react-router";
 import { useComposeForm } from "~/hooks/useComposeForm";
 import { useUIStore } from "~/hooks/useUIStore";
 import { planComposeShortcut, type ComposeShortcutOrigin } from "~/lib/compose-shortcuts";
-import { composeSurface, INLINE_COMPOSE_HOST_ID, type ComposeSurface } from "~/lib/compose-surface";
+import { COMPOSE_DOCK_ID, composeSurface, INLINE_COMPOSE_HOST_ID, type ComposeSurface } from "~/lib/compose-surface";
+import { useIsPhone } from "~/components/ui/Sheet";
 import { consumeComposeFileTransfer, transferContainsFiles } from "~/lib/compose-file-transfer";
 import {
   mergeRecipients,
@@ -50,12 +51,14 @@ import { Select } from "./ui/Select";
 import { ToastSlot } from "./ui/ToastSlot";
 
 /**
- * The frame around the compose form: a panel docked at the bottom end for new mail (full screen under the app bar on a
- * phone), or a card at the end of the conversation it answers. Only the frame differs between the two.
+ * The frame around the compose form: for new mail, the pane beside the list (full screen under the app bar on a phone,
+ * a panel at the bottom end on pages with no list), or a card at the end of the conversation it answers. Only the
+ * frame differs between them.
  */
 function ComposeChrome({
   variant,
   inlineHost,
+  dock,
   open,
   title,
   status,
@@ -67,6 +70,7 @@ function ComposeChrome({
 }: {
   variant: ComposeSurface;
   inlineHost: HTMLElement | null;
+  dock: HTMLElement | null;
   open: boolean;
   title: string;
   status: string;
@@ -120,7 +124,7 @@ function ComposeChrome({
   }
 
   if (!open) return null;
-  return (
+  const frame = (
     <section
       ref={surfaceRef}
       data-compose-surface
@@ -130,12 +134,15 @@ function ComposeChrome({
         if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && !closeDisabled) onRequestClose();
         onKeyDown(event);
       }}
-      className="fixed inset-x-0 top-14 bottom-0 flex min-w-0 flex-col overflow-hidden bg-kumo-base shadow-xl sm:inset-x-auto sm:top-auto sm:end-4 sm:h-[min(40rem,calc(100dvh-5rem))] sm:w-[min(38rem,calc(100vw-2rem))] sm:rounded-t-lg sm:border sm:border-b-0 sm:border-kumo-line"
+      className={dock
+        ? "flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-kumo-base"
+        : "fixed inset-x-0 top-14 bottom-0 flex min-w-0 flex-col overflow-hidden bg-kumo-base shadow-xl sm:inset-x-auto sm:top-auto sm:end-4 sm:h-[min(40rem,calc(100dvh-5rem))] sm:w-[min(38rem,calc(100vw-2rem))] sm:rounded-t-lg sm:border sm:border-b-0 sm:border-kumo-line"}
     >
       {header}
       {children}
     </section>
   );
+  return dock ? createPortal(frame, dock) : frame;
 }
 
 export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxId?: string } = {}) {
@@ -164,6 +171,12 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   }, [wantsInline, composeOptions]);
   const isInline = wantsInline && inlineHost !== null;
   const variant: ComposeSurface = isInline ? "inline" : "modal";
+  const phone = useIsPhone();
+  const route = useLocation().pathname;
+  const [dock, setDock] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setDock(isComposing && !isInline && !phone ? document.getElementById(COMPOSE_DOCK_ID) : null);
+  }, [isComposing, isInline, phone, route]);
   const [editor, setEditor] = useState<Editor | null>(null);
   // Replying starts in the message. Everything else starts at the recipient
   // the writer still has to choose or confirm.
@@ -525,6 +538,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
       <ComposeChrome
         variant={variant}
         inlineHost={inlineHost}
+        dock={dock}
         open={isComposing}
         title={title}
         status={draftStatusLabel}

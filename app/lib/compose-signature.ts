@@ -78,21 +78,46 @@ function escapeHtml(value: string): string {
 
 const ENGLISH_CLOSING = "Best regards,";
 const ARABIC_CLOSING = "مع أطيب التحيات،";
+const ENGLISH_CLOSE = /^(?:best(?: regards)?|(?:kind|warm) regards|regards|cheers|sincerely|thanks(?: again)?|thank you)[,!.]?$/i;
+const ARABIC_CLOSE = /^(?:مع (?:أطيب|خالص) التحيات|تحياتي|مع التحية)[،,.!]?$/u;
+const plain = (value: string) => value.replace(/<[^>]*>|&[\w#]+;/g, " ");
 
 export function localizeComposeSignature(bodyHtml: string, context = ""): string {
-	const plain = (value: string) => value.replace(/<[^>]*>|&[\w#]+;/g, " ");
 	const written = plain(extractAiAuthoredContent(bodyHtml));
 	const authored = /\p{L}/u.test(written) ? written : plain(context);
-	const arabic = (authored.match(/\p{Script=Arabic}/gu) ?? []).length;
+	const arabicLetters = (authored.match(/\p{Script=Arabic}/gu) ?? []).length;
 	const letters = (authored.match(/\p{L}/gu) ?? []).length;
+	if (!letters) return bodyHtml;
+	const arabic = arabicLetters > letters / 2;
 	const index = quotedTailIndex(bodyHtml);
 	const localized = authoredContent(bodyHtml).replace(signatureBlockPattern(), (block) =>
-		block.includes('data-mail-signature-logo="v1"')
-			? block.replace(/(<p\b[^>]*>)(?:Best regards,|مع أطيب التحيات،)(?=<br\s*\/?\s*>)/i,
-				(_match, paragraph: string) => paragraph + (arabic > letters / 2 ? ARABIC_CLOSING : ENGLISH_CLOSING))
-			: block,
+		(!arabic && !/\bdir=["']rtl["']/i.test(block) && !block.includes(ARABIC_CLOSING)) ? block : block.replace(/^<div\b[^>]*>/i, (tag) => tag
+			.replace(/\sdir=(?:"[^"]*"|'[^']*')/i, "")
+			.replace(/\sstyle=(["'])(.*?)\1/i, (_match, quote: string, styles: string) => {
+				const properties = styles.split(";").filter((style) => style.trim() && !/^\s*text-align\s*:/i.test(style));
+				return ` style=${quote}${[...properties, `text-align:${arabic ? "right" : "left"}`].join(";")}${quote}`;
+			})
+			.replace(/>$/, ` dir="${arabic ? "rtl" : "ltr"}">`))
+			.replace(/^(<div\b[^>]*>(?:<p\b[^>]*>)?)([^<]*)(?=<br\s*\/?\s*>|<\/p>|<\/div>)/i,
+				(_match, prefix: string, closing: string) => {
+					if (arabic && ENGLISH_CLOSE.test(closing.trim())) return prefix + ARABIC_CLOSING;
+					if (!arabic && closing.trim() === ARABIC_CLOSING) return prefix + ENGLISH_CLOSING;
+					if (arabic && !ARABIC_CLOSE.test(closing.trim()) && !/\p{Script=Arabic}/u.test(closing)) {
+						return prefix + ARABIC_CLOSING + "<br>" + closing;
+					}
+					return prefix + closing;
+				}),
 	);
 	return index < 0 ? localized : localized + bodyHtml.slice(index);
+}
+
+function includesUnmarkedSignature(bodyHtml: string, signatureText: string) {
+	const normalize = (value: string) => value.toLowerCase().replace(/&nbsp;|\s+/g, " ").trim();
+	// Require a multi-line footer and a block or break boundary, never just a matching name in the body.
+	const footer = normalize(escapeHtml(normalizePlainText(signatureText)));
+	if (!footer || !/\n/.test(signatureText.trim())) return false;
+	const lines = authoredContent(bodyHtml).replace(/<br\b[^>]*>|<\/(?:div|p)\s*>/gi, "\n").replace(/<[^>]*>/g, "").trim();
+	return lines.split("\n").some((_, index, all) => index > 0 && normalize(all.slice(index).join(" ")) === footer);
 }
 
 export function renderComposeSignature(text: string, logo?: SignatureLogo): string {
@@ -143,7 +168,7 @@ export function insertComposeSignature(
 	if (mode === "draft") {
 		return { bodyHtml, inserted: false, reason: "draft" };
 	}
-	if (hasComposeSignature(authoredContent(bodyHtml))) {
+	if (hasComposeSignature(authoredContent(bodyHtml)) || includesUnmarkedSignature(bodyHtml, signatureText)) {
 		return { bodyHtml, inserted: false, reason: "duplicate" };
 	}
 	const signature = renderComposeSignature(signatureText, logo);

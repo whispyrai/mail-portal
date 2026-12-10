@@ -18,8 +18,8 @@ export function RecordTable<T>({ rows, rowKey, columns, label, pageSize = 25, re
 	return <>
 		{paginationTop && <div ref={top} className="sticky top-0 z-10 bg-kumo-base">{pager}</div>}
 		<div className="hidden sm:block">
-			<Table aria-label={label} layout="fixed">
-				<Table.Header><Table.Row>{columns.map(({ label, width }) => <Table.Head key={label} className={width}>{label}</Table.Head>)}</Table.Row></Table.Header>
+			<Table aria-label={label} layout="fixed" className="text-sm [&_td]:py-2">
+				<Table.Header variant="compact"><Table.Row>{columns.map(({ label, width }) => <Table.Head key={label} className={width}>{label}</Table.Head>)}</Table.Row></Table.Header>
 				<Table.Body>{shown.map((row) => <Table.Row key={rowKey(row)}>{columns.map((column) => <Table.Cell key={column.label} className="whitespace-normal break-words">{column.render(row)}</Table.Cell>)}</Table.Row>)}</Table.Body>
 			</Table>
 		</div>

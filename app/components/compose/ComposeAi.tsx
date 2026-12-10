@@ -194,7 +194,8 @@ export default function ComposeAi({
 	// Nothing to draft (a forward) and nothing selected: the control waits until there is text to rewrite.
 	if (!request && !selection && !undo && !held) return null;
 
-	const label = busy ? "Writing…" : selection ? "Rewrite with AI" : hasDrafted ? "Regenerate" : "Draft with AI";
+	// One name for the one AI door: it drafts, drafts again, or (with text selected) offers rewrites of it.
+	const label = busy ? "Writing…" : "Draft with AI";
 	const trigger = (
 		<Button
 			type="button"

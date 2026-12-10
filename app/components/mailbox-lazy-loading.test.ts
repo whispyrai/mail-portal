@@ -36,7 +36,7 @@ test("conversation detail is loaded only after a message is selected", () => {
 	assert.doesNotMatch(split, /import EmailPanel from/);
 	assert.match(
 		split,
-		/isPanelOpen && selectedEmailId && \([\s\S]*?<Suspense[\s\S]*?<EmailPanel emailId=\{selectedEmailId\}/,
+		/\{selectedEmailId && \([\s\S]*?<Suspense[\s\S]*?<EmailPanel emailId=\{selectedEmailId\}/,
 	);
 	assert.match(split, /aria-label="Opening conversation"/);
 	assert.match(split, /EmailPanelLoadingFallback onBack=\{closePanel\}/);

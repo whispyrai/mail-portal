@@ -34,3 +34,17 @@ test("a deadline and caller cancellation never release unchecked content", async
 	aborted.abort(new DOMException("User took over", "AbortError"));
 	await assert.rejects(work, { name: "AbortError" });
 });
+
+test("with three attempts, a rejected answer and a slow hedge still leave a third try", async () => {
+	const seen: unknown[] = [];
+	const value = await firstUsable({
+		delay: 5, budget: 500, attempts: 3,
+		primary: async () => { throw new Error("invalid"); },
+		backup: (_signal, failure) => {
+			seen.push(failure);
+			return seen.length === 1 ? new Promise<never>(() => {}) : Promise.resolve("third");
+		},
+	});
+	assert.equal(value, "third");
+	assert.equal(seen.length, 2);
+});

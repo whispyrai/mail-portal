@@ -54,3 +54,9 @@ export function searchFilterTokens(filters: AiSearchFilters): string[] {
 		...(filters.after ? [`after:${filters.after}`] : []), ...(filters.before ? [`before:${filters.before}`] : []),
 	];
 }
+
+
+export function defaultMailSearchTab(query: string): "files" | "conversations" {
+	return /(?:^|\s)filename:|(?:^|\s)(?:pdf|docx|xlsx|pptx|attachment|file)(?=\s|[?.!,]|$)|\.(?:pdf|docx|xlsx|pptx)(?=\s|$)/i.test(query)
+		? "files" : "conversations";
+}

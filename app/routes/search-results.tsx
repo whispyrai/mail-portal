@@ -16,7 +16,7 @@ import { Select } from "~/components/ui/Select";
 import type { Email } from "~/types";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
-import { searchFilterTokens, searchMailbox, searchMailboxFiles } from "~/lib/unified-search";
+import { defaultMailSearchTab, searchFilterTokens, searchMailbox, searchMailboxFiles } from "~/lib/unified-search";
 import { useMailboxes } from "~/queries/mailboxes";
 import { formatBytes } from "~/lib/utils";
 
@@ -37,7 +37,8 @@ export default function Search() {
 	const opened = useParams();
 	const [preview, setPreview] = useState<{ id: string; item: MailboxAttachmentItem } | null>(null);
 	const q = (params.get("q") ?? "").trim();
-	const tab = params.get("tab") === "files" ? "files" : "conversations";
+	const explicitTab = params.get("tab");
+	const tab = explicitTab === "files" || explicitTab === "conversations" ? explicitTab : defaultMailSearchTab(q);
 	const mailboxes = useMailboxes();
 	// One mailbox when the person scopes the search to it, else every mailbox they can read.
 	const scoped = mailboxes.data?.find((box) => box.id === params.get("mailbox"));
@@ -89,7 +90,13 @@ export default function Search() {
 	// Every match, not only the loaded page; a row just archived or deleted here leaves the count with it.
 	const total = Math.max((conversations.data?.pages[0]?.total ?? 0) - (found.length - hits.length), hits.length);
 	const openConversation = useOpenConversation();
-	const rows = useCrossList(hits, { bulk: bulkActions, open: (hit) => openConversation(hit.mailboxId, hit.email.folder_id ?? "inbox", hit.email) });
+	const rows = useCrossList(hits, {
+		bulk: bulkActions,
+		open: (hit) => openConversation(hit.mailboxId, hit.email.folder_id ?? "inbox", hit.email),
+		loadAll: conversations.hasNextPage ? async () => {
+			for (let page = await conversations.fetchNextPage(); page.hasNextPage && !page.isFetchNextPageError; page = await conversations.fetchNextPage());
+		} : undefined,
+	});
 	const fileRows = files.data?.pages.flatMap((page) => page.items) ?? [];
 	const active = tab === "files" ? files : conversations;
 	const activeCount = tab === "files" ? fileRows.length : hits.length;
@@ -99,11 +106,10 @@ export default function Search() {
 	const chips = tokens.filter((token) => filters || FILTER_TOKEN.test(token));
 	const changeTab = (next: string) => {
 		const nextParams = new URLSearchParams(params);
-		if (next === "files") nextParams.set("tab", "files");
-		else nextParams.delete("tab");
+		if (next === "files" || next === "conversations") nextParams.set("tab", next);
 		setParams(nextParams);
 	};
-	const apply = (query: string) => setParams(query ? { q: query, ...(tab === "files" ? { tab } : {}), ...(scoped ? { mailbox: scoped.id } : {}) } : {});
+	const apply = (query: string) => setParams(query ? { q: query, ...(explicitTab ? { tab: explicitTab } : {}), ...(scoped ? { mailbox: scoped.id } : {}) } : {});
 	const scopeTo = (mailboxId: string) => {
 		const next = new URLSearchParams(params);
 		if (mailboxId) next.set("mailbox", mailboxId);
@@ -130,7 +136,7 @@ export default function Search() {
 					{scope && <div className="ms-auto min-w-0">{scope}</div>}
 				</div>}
 				{tab === "conversations" ? <>
-					<BatchTriageToolbar loadedCount={hits.length} totalCount={total} selectedCount={rows.picked.length} allowed={bulkActions}
+					<BatchTriageToolbar loadedCount={hits.length} totalCount={total} selectedCount={rows.picked.length} selecting={rows.selecting} allowed={bulkActions}
 						onToggleAll={rows.toggleAll} onClear={rows.clear} onAction={rows.runBulk}
 						moveTargets={[]} onMove={() => {}} onMakeRule={rows.makeRule} scope={scope} />
 					<div role="list" aria-label="Matching conversations">

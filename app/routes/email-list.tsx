@@ -13,7 +13,7 @@ import {
 	XIcon,
 } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, redirect, useLocation, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { Folders } from "shared/folders";
 import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
@@ -26,6 +26,7 @@ import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { useSteadyOrder } from "~/hooks/useSteadyOrder";
 import { useUIStore } from "~/hooks/useUIStore";
+import { holdRowsStill } from "~/lib/still-rows";
 import { indexDeliveryHighlights } from "~/lib/delivery-highlights";
 import { explainFailedDelivery } from "../../shared/delivery-failure";
 import { type MailCommand } from "~/lib/mail-keyboard";
@@ -159,9 +160,20 @@ export default function EmailListRoute() {
 	const folderName = folders.find((entry) => entry.id === folder)?.name ?? (folder.charAt(0).toUpperCase() + folder.slice(1));
 	useEffect(() => { document.title = folderName; }, [folderName]);
 	const listContainer = useRef<HTMLDivElement>(null);
+	const listRef = useCallback((node: HTMLDivElement) => {
+		listContainer.current = node;
+		const release = holdRowsStill(node);
+		return () => {
+			release();
+			listContainer.current = null;
+		};
+	}, []);
 	const scrollKey = `${mailboxPath(mailboxId, folder)}:${tab ?? ""}:${labelId}`;
 	// Keep the selection token in the URL while the picked IDs stay on this browser.
 	const [selection, setSelection, restoreSelection] = useListSelection(scrollKey);
+	// Pages that finish loading after a render set the selection through the latest setter, which knows its URL token.
+	const latestSetSelection = useRef(setSelection);
+	latestSetSelection.current = setSelection;
 	useLayoutEffect(() => {
 		if (!conversationId && listContainer.current && list.data) listContainer.current.scrollTop = listScroll.get(scrollKey) ?? 0;
 	}, [conversationId, scrollKey, Boolean(list.data)]);
@@ -292,6 +304,8 @@ export default function EmailListRoute() {
 			return;
 		}
 		const run = ++selectRun.current;
+		// What is loaded is ticked at once; the rest joins as its pages arrive.
+		setSelection(next);
 		setSelecting(true);
 		const signal = AbortSignal.timeout(6_000);
 		const page = (n: number) => api.listEmails(mailboxId, { folder, threaded: "true", limit: "100", page: String(n), ...(labelId ? { label_id: labelId } : {}), ...tabQuery }, { signal }) as Promise<{ emails: Email[]; totalCount: number }>;
@@ -306,10 +320,10 @@ export default function EmailListRoute() {
 			if (run !== selectRun.current) return;
 			const found = results.filter(matches);
 			setUnloaded(new Map([...unloaded, ...found.map((row) => [row.id, row] as const)]));
-			setSelection(new Set([...next, ...found.map((row) => row.id)]));
+			latestSetSelection.current(new Set([...next, ...found.map((row) => row.id)]));
 		}).catch(() => {
 			if (run !== selectRun.current) return;
-			setSelection(next);
+			latestSetSelection.current(next);
 			toast.add({ title: "Some mail could not be selected", description: "Only conversations shown are selected.", variant: "error" });
 		}).finally(() => {
 			if (run === selectRun.current) setSelecting(false);
@@ -468,7 +482,7 @@ export default function EmailListRoute() {
 					selectedCount={selectedEmails.length}
 					selecting={selecting}
 					allowed={bulk}
-					onToggleAll={() => (selectedEmails.length >= selectableIds.length ? clearSelection() : setSelection(new Set(selectableIds)))}
+					onToggleAll={() => (selectedEmails.length >= selectableIds.length ? clearSelection() : selectMatching((row) => !row.bulk_job_id, new Set()))}
 					onClear={clearSelection}
 					onAction={runBulk}
 					moveTargets={folders.filter((entry) => entry.id !== folder && entry.id !== Folders.OUTBOX && entry.id !== Folders.DRAFT && entry.id !== Folders.SNOOZED && entry.id !== Folders.SENT)}
@@ -477,7 +491,7 @@ export default function EmailListRoute() {
 					onMakeRule={ruleSenders ? () => navigate(`/settings/rules?${new URLSearchParams({ mailbox: mailboxId, from: ruleSenders, action: ruleAction, folder: ruleFolder })}`, { state: { ruleSelection: ruleSelection(selectedEmails) } }) : undefined}
 				/>
 			)}
-			<div ref={listContainer} className="min-h-0 flex-1 overflow-y-auto" aria-busy={list.isFetching}>
+			<div ref={listRef} className="min-h-0 flex-1 overflow-y-auto" aria-busy={list.isFetching}>
 				{list.isPending ? (
 					<SkeletonRows label="Loading conversations" />
 				) : list.isError && emails.length === 0 ? (

@@ -52,10 +52,10 @@ test("personal defaults use a proper name while shared defaults use the company"
 	assert.deepEqual(resolveMailboxSignature({ enabled: false, text: "Thanks, Hesham" }, fallback), { enabled: true, text: "Thanks, Hesham" });
 });
 
-test("a stable recent sign-off wins over an older, more frequent one", () => {
+test("a lowercase first-name fragment does not displace a complete signature", () => {
 	const samples = Array.from({ length: 31 }, (_, i) => ({
 		id: String(i), subject: "", recipients: "", body: `Here are the notes for our next meeting.\n\n${i < 7 ? "sam" : "Best regards,\nSam Lee\nThe company"}`,
 	}));
-	assert.equal(learnMailboxSignature(samples, "sam@example.com"), "sam");
+	assert.equal(learnMailboxSignature(samples, "sam@example.com"), "Best regards,\nSam Lee\nThe company");
 	assert.match(learnMailboxSignature(samples.slice(5), "sam@example.com"), /Sam Lee/);
 });

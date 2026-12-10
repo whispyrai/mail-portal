@@ -55,6 +55,7 @@ import { useFolders } from "~/queries/folders";
 import { useLabels, useMutateLabels } from "~/queries/labels";
 import { useMailbox, useMailboxes } from "~/queries/mailboxes";
 import { useConversationPresence, useReportPresence } from "~/queries/presence";
+import { useConversationBrief } from "~/queries/ai";
 import api from "~/services/api";
 import { ApiError } from "~/services/api-request";
 import type { Email, Folder, Mailbox } from "~/types";
@@ -69,6 +70,19 @@ function EmailPanelSkeleton() {
 		</div>
 	);
 }
+
+function ThreadSkeleton() {
+	return (
+		<div aria-hidden="true" className="animate-pulse space-y-3 px-4 pt-4 motion-reduce:animate-none md:px-6">
+			<div className="flex items-center gap-3"><div className="size-8 rounded-full bg-kumo-fill" /><div className="flex-1 space-y-2"><div className="h-3 w-40 rounded bg-kumo-fill" /><div className="h-2.5 w-24 rounded bg-kumo-fill" /></div></div>
+			<div className="space-y-2 pt-2"><div className="h-2.5 w-full rounded bg-kumo-fill" /><div className="h-2.5 w-5/6 rounded bg-kumo-fill" /><div className="h-2.5 w-4/6 rounded bg-kumo-fill" /></div>
+		</div>
+	);
+}
+
+/** How long an opening conversation waits for its Brief before the Brief holds its own space instead. */
+const BRIEF_WAIT_MS = 700;
+const BODY_WAIT_MS = 600;
 
 /** Folders a conversation can be triaged out of; Drafts and the Outbox have their own toolbars. */
 const NO_ARCHIVE = new Set<string>([Folders.ARCHIVE, Folders.SENT, Folders.TRASH]);
@@ -256,6 +270,36 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	}, [currentEmailId, allMessages.length, expandedMessages, email?.thread_id, threadRepliesFetched, isInlineComposing]);
 
 	const conversationId = email ? (email.conversation_id ?? email.thread_id ?? email.id) : undefined;
+	// The Brief lands with the conversation: the thread waits a moment for it once, on opening. A Brief still being
+	// written after that holds its own space, so nothing under the reader ever moves.
+	const showsBrief = !isDraftFolder && !isOutboxFolder && Boolean(conversationId);
+	const brief = useConversationBrief(showsBrief && threadRepliesFetched ? mailboxId : undefined, conversationId, newestAnswerableId);
+	const briefPending = showsBrief && !brief.data && !brief.isError;
+	const [briefWaitOver, setBriefWaitOver] = useState<string | null>(null);
+	useEffect(() => {
+		if (!conversationId || !threadRepliesFetched || briefWaitOver === conversationId) return;
+		if (!briefPending) return setBriefWaitOver(conversationId);
+		const timer = window.setTimeout(() => setBriefWaitOver(conversationId), BRIEF_WAIT_MS);
+		return () => window.clearTimeout(timer);
+	}, [conversationId, threadRepliesFetched, briefPending, briefWaitOver]);
+	// Then each open message's body sizes itself out of sight, so a body growing to its height never pushes the rows under it.
+	const messagesRef = useRef<HTMLDivElement>(null);
+	const [bodiesSized, setBodiesSized] = useState<string | null>(null);
+	useEffect(() => {
+		const box = messagesRef.current;
+		if (!conversationId || !box || briefWaitOver !== conversationId || bodiesSized === conversationId) return;
+		const sized = () => {
+			const frames = [...box.querySelectorAll("iframe")];
+			return frames.length > 0 && frames.every((frame) => frame.offsetHeight > 0 || frame.classList.contains("hidden"));
+		};
+		let frame = 0;
+		const done = () => setBodiesSized(conversationId);
+		const check = () => { if (sized()) done(); else frame = requestAnimationFrame(check); };
+		check();
+		const timer = window.setTimeout(done, BODY_WAIT_MS);
+		return () => { cancelAnimationFrame(frame); window.clearTimeout(timer); };
+	}, [conversationId, briefWaitOver, bodiesSized]);
+	const holdsThread = briefWaitOver !== conversationId || bodiesSized !== conversationId;
 	useReportPresence(mailboxId, conversationId, answersThisConversation ? "replying" : "viewing");
 	const presence = useConversationPresence(mailboxId, conversationId);
 	const isShared = mailboxes.find((mailbox) => mailbox.id.toLowerCase() === mailboxId?.toLowerCase() || mailbox.email.toLowerCase() === mailboxId?.toLowerCase())?.type === "SHARED";
@@ -517,16 +561,20 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 			)}
 
 			{/* The inline reply's foot is sticky: the scroll padding keeps the line being typed above it. */}
-			<div ref={conversationScrollRef} className={`flex min-h-0 flex-1 flex-col overflow-y-auto [&>*]:shrink-0 ${isInlineComposing ? "scroll-pb-40" : ""}`}>
+			<div ref={conversationScrollRef} className={`flex min-h-0 flex-1 flex-col overflow-y-auto [&>*]:shrink-0 ${isInlineComposing ? "scroll-pb-40 max-md:scroll-pt-12" : ""}`}>
 				<EmailPanelHeader
 					subject={email.subject}
 					labels={email.labels ?? []}
 					aiLabel={latestTrust.unsafe ? null : email.ai_label}
 					presence={isShared ? presenceLines(presence, nameOf) : []}
 					lastReply={lastReply}
+					pinned={isInlineComposing}
+					settling={holdsThread}
 				/>
-				{!isDraftFolder && !isOutboxFolder && conversationId && (
+				{holdsThread && <ThreadSkeleton />}
+				{!holdsThread && showsBrief && conversationId && (
 					<ConversationBrief
+						key={conversationId}
 						mailboxId={mailboxId}
 						conversationId={conversationId}
 						latestMessageId={newestAnswerableId}
@@ -539,7 +587,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 						onNextStep={() => { if (!latestTrust.unsafe) replyTo(latest, "reply", "reply"); }}
 					/>
 				)}
-				<div className="mt-2 border-t border-kumo-line">
+				<div ref={messagesRef} className={`mt-2 border-t border-kumo-line ${holdsThread ? "invisible h-0 overflow-hidden" : ""}`}>
 					{shownMessages.map((message, index) => {
 						if (folded.has(message.id)) {
 							return folded.values().next().value === message.id && (

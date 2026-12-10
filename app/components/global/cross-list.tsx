@@ -92,7 +92,13 @@ const canTrash = (folder: string) => ![Folders.TRASH, Folders.DRAFT, Folders.OUT
  * same as in one mailbox: tick boxes with shift for a range, j/k to move, Enter to open, e, #, u, s, h and r on the row
  * under the cursor or the open one. Archiving the open conversation opens the next.
  */
-export function useCrossList(hits: Hit[], { bulk, open, onRefresh }: { bulk: ReadonlySet<BulkAction>; open(hit: Hit): void; onRefresh?(): void }) {
+export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll }: {
+	bulk: ReadonlySet<BulkAction>;
+	open(hit: Hit): void;
+	onRefresh?(): void;
+	/** Loads the rows not loaded yet, so selecting all takes every row the count names. */
+	loadAll?(): Promise<unknown>;
+}) {
 	const { pathname, search } = useLocation();
 	const navigate = useNavigate();
 	const opened = useParams();
@@ -107,6 +113,13 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh }: { bulk: Rea
 	const setRead = useSetConversationRead();
 	const requestThreadAction = useUIStore((state) => state.requestThreadAction);
 	const keys = hits.map(hitKey);
+	const [selecting, setSelecting] = useState(false);
+	const selectAll = useRef(false);
+	useEffect(() => {
+		if (selecting || !selectAll.current) return;
+		selectAll.current = false;
+		setSelection(new Set(keys));
+	});
 	const picked = hits.filter((hit) => selection.has(hitKey(hit)));
 	const openKey = opened.mailboxId && opened.conversationId ? `${opened.mailboxId}/${opened.conversationId}` : null;
 
@@ -248,8 +261,19 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh }: { bulk: Rea
 		check,
 		runBulk,
 		makeRule,
-		toggleAll: () => setSelection(picked.length >= hits.length ? new Set() : new Set(keys)),
-		clear: () => setSelection(new Set()),
+		selecting,
+		toggleAll: () => {
+			if (picked.length >= hits.length) return setSelection(new Set());
+			setSelection(new Set(keys));
+			if (!loadAll) return;
+			selectAll.current = true;
+			setSelecting(true);
+			void loadAll().finally(() => setSelecting(false));
+		},
+		clear: () => {
+			selectAll.current = false;
+			setSelection(new Set());
+		},
 		/** The row's own "Select similar…" entry. */
 		similarAction: (hit: Hit): RowAction => ({ key: "similar", label: "Select similar…", icon: <UsersIcon size={16} />, run: () => setSimilar(hit) }),
 		dialogs: <>

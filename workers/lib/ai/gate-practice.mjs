@@ -259,6 +259,16 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 			return null;
 		},
 		history,
+		thread(email, messageId) {
+			const box = boxes.get(email);
+			if (!box) return [];
+			const fields = "id, subject, sender, sender_name AS senderName, recipient, body, thread_id, message_id, folder_id AS folderId, raw_headers AS rawHeaders";
+			const anchor = box.sql.prepare("SELECT id, thread_id FROM emails WHERE id = ?").get(messageId);
+			if (!anchor) return [];
+			return box.sql.prepare(`SELECT ${fields} FROM emails WHERE (thread_id = ? OR id = ?)
+				AND folder_id NOT IN ('draft', 'outbox', '_cancelled_outbound') ORDER BY date, id`)
+				.all(anchor.thread_id, anchor.id).map((row) => clean(box.sql, row));
+		},
 		cases(email) {
 			const box = boxes.get(email);
 			if (!box) return [];

@@ -240,7 +240,12 @@ export default function RecipientCombobox({
 		if (index < 0) return;
 		editingFailure.current = marked;
 		editChip(index);
-		window.requestAnimationFrame(() => inputRef.current?.select());
+		// Selected from its end back to its start, so a narrow field shows where the address begins, never "ounce-test@…".
+		window.requestAnimationFrame(() => {
+			const input = inputRef.current;
+			input?.setSelectionRange(0, input.value.length, "backward");
+			if (input) input.scrollLeft = 0;
+		});
 	}, [chips, marked]);
 
 	function handleChange(event: ChangeEvent<HTMLInputElement>) {

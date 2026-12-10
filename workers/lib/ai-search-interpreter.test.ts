@@ -1,3 +1,4 @@
+import { interpretDatedMailQuery } from "./ai-search-interpreter.ts";
 import { MAIL_SEARCH_LIMITS } from "../../shared/mail-search.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -257,4 +258,17 @@ test("a dated PDF request preserves the keywords and searches files in the right
 	assert.equal(filters?.after, "2026-08-01");
 	assert.equal(filters?.before, "2026-09-01");
 	assert.equal(filters?.hasAttachment, true);
+});
+
+
+test("dated sentence search removes connective words and bounds the date range", () => {
+	const query = interpretDatedMailQuery("the referral agreement Northbank sent in early August", "2026-12-09");
+	assert.deepEqual(query?.terms, ["referral", "agreement", "Northbank"]);
+	assert.equal(query?.after, "2026-08-01");
+	assert.equal(query?.before, "2026-08-11");
+	assert.equal(query?.hasAttachment, false);
+	const file = interpretDatedMailQuery("the referral agreement PDF sent by Northbank in late August 2025", "2026-12-09");
+	assert.deepEqual(file?.filename, [".pdf"]);
+	assert.equal(file?.after, "2025-08-21");
+	assert.equal(file?.before, "2025-09-01");
 });

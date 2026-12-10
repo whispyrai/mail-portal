@@ -3,7 +3,8 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { Button } from "@cloudflare/kumo";
-import { ShareNetworkIcon } from "@phosphor-icons/react";
+import { DotsThreeOutlineVerticalIcon, ShareNetworkIcon } from "@phosphor-icons/react";
+import type { ReactNode } from "react";
 import type { PwaInstallEnvironment } from "~/utils/pwa/detectPlatform";
 import { Guidance } from "./Guidance";
 
@@ -11,86 +12,50 @@ type InstallGuidanceProps = {
 	environment: PwaInstallEnvironment;
 	installPromptAvailable: boolean;
 	onInstall: () => void;
-	forNotifications?: boolean;
 };
 
-export function InstallGuidance({
-	environment,
-	installPromptAvailable,
-	onInstall,
-	forNotifications = true,
-}: InstallGuidanceProps) {
-	if (environment.browser === "in-app") {
-		const browserName = environment.platform === "ios" ? "Safari" : "Chrome";
-		return (
-			<Guidance title={`Open in ${browserName} to continue`}>
-				This in-app browser cannot install the mail app. Open this page in {browserName},
-				then add Mail to your Home Screen.
-			</Guidance>
-		);
-	}
+const Steps = ({ children }: { children: ReactNode }) => <ol className="mt-1 list-decimal space-y-1 ps-4">{children}</ol>;
+const Glyph = ({ children }: { children: ReactNode }) => <span className="mx-0.5 inline-block align-text-bottom text-kumo-subtle">{children}</span>;
 
-	if (environment.platform === "ios") {
-		if (!environment.isRecommendedMobileBrowser) {
-			return (
-				<Guidance title="Open in Safari to continue">
-					Open this page in Safari and add Mail to your Home Screen.
-				</Guidance>
-			);
-		}
-			return (
-				<Guidance title={forNotifications ? "Install to enable notifications" : "Install Mail"}>
-					<ol className="mt-1 list-decimal space-y-1 ps-4">
-						<li>
-							Tap the Share button
-							<ShareNetworkIcon
-								size={14}
-								aria-hidden="true"
-								className="ms-1 inline-block align-text-bottom text-kumo-subtle"
-							/>
-						</li>
-					<li>Choose &quot;Add to Home Screen&quot;</li>
-					<li>{forNotifications ? "Open Mail from your Home Screen, then turn on notifications" : "Open Mail from your Home Screen"}</li>
-				</ol>
-			</Guidance>
-		);
-	}
-
-	if (environment.platform === "android" && !environment.isRecommendedMobileBrowser) {
-		return (
-			<Guidance title="Open in Chrome to continue">
-				On Android, open this page in Chrome to install Mail.
-			</Guidance>
-		);
-	}
-
+/**
+ * Install has one door: here. Where the browser can install Mail itself, the button does it; everywhere else the steps
+ * are the ones for the device and browser in hand, never a list of every browser's menus.
+ */
+export function InstallGuidance({ environment, installPromptAvailable, onInstall }: InstallGuidanceProps) {
+	const { platform, browser } = environment;
 	if (installPromptAvailable) {
-		return (
-			<Button variant="primary" size="sm" onClick={onInstall}>
-				Install app
-			</Button>
-		);
+		return <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+			<Button variant="primary" onClick={onInstall}>Install Mail</Button>
+			<span className="text-sm text-kumo-subtle">Mail opens in its own window, like any app on this {platform === "desktop" ? "computer" : "phone"}.</span>
+		</div>;
 	}
-
-	if (environment.platform === "desktop" && environment.browser === "safari") {
-		return <Guidance title="Install Mail">On your Mac, choose File, then Add to Dock in Safari.</Guidance>;
+	if (browser === "in-app") {
+		const name = platform === "ios" ? "Safari" : "Chrome";
+		return <Guidance title={`Open in ${name} to install`}>This app’s built-in browser can’t install Mail. Open this page in {name}, then add Mail to your Home Screen.</Guidance>;
 	}
-
-	if (
-		environment.platform === "android" ||
-		environment.browser === "chrome" ||
-		environment.browser === "edge"
-	) {
-		return (
-			<Guidance title={forNotifications ? "Install to enable notifications" : "Install Mail"}>
-				Open the browser menu and look for &quot;Install app&quot; or &quot;Add to Home Screen&quot;. Choose it to install Mail. In desktop Chrome, look under Cast, save, and share. In Edge, look under Apps.
-			</Guidance>
-		);
+	if (platform === "ios") {
+		return <Guidance title="Install Mail on your iPhone">
+			<Steps>
+				{browser !== "safari" && <li>Open this page in Safari</li>}
+				<li>Tap Share<Glyph><ShareNetworkIcon size={14} aria-hidden="true" /></Glyph>at the bottom of the screen</li>
+				<li>Choose “Add to Home Screen”, then Add</li>
+				<li>Open Mail from your Home Screen</li>
+			</Steps>
+		</Guidance>;
 	}
-
-	return (
-		<Guidance title="Open in Chrome or Edge to continue">
-			Open this page in Chrome or Edge to install Mail.
-		</Guidance>
-	);
+	if (platform === "android") {
+		if (browser === "samsung") return <Guidance title="Install Mail on your phone">
+			<Steps><li>Tap the menu at the bottom of the screen</li><li>Choose “Add page to”, then “Home screen”</li></Steps>
+		</Guidance>;
+		if (browser !== "chrome") return <Guidance title="Open in Chrome to install">Open this page in Chrome, then choose “Install app” from its menu.</Guidance>;
+		return <Guidance title="Install Mail on your phone">
+			<Steps><li>Tap<Glyph><DotsThreeOutlineVerticalIcon size={14} aria-hidden="true" /></Glyph>at the top right of Chrome</li><li>Choose “Install app” or “Add to Home screen”</li></Steps>
+		</Guidance>;
+	}
+	if (browser === "chrome") return <Guidance title="Install Mail on this computer">
+		Click the install icon at the right end of Chrome’s address bar, or open the<Glyph><DotsThreeOutlineVerticalIcon size={14} aria-hidden="true" /></Glyph>menu and choose Cast, save, and share › Install page as app.
+	</Guidance>;
+	if (browser === "edge") return <Guidance title="Install Mail on this computer">Open Edge’s … menu and choose Apps › Install this site as an app.</Guidance>;
+	if (browser === "safari") return <Guidance title="Install Mail on this Mac">In Safari, choose File › Add to Dock.</Guidance>;
+	return <Guidance title="Open in Chrome, Edge or Safari to install">This browser can’t install web apps. Open Mail in Chrome, Edge or Safari to install it.</Guidance>;
 }

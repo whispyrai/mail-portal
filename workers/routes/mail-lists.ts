@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { isMailCategory, type ConversationListRow, type CrossMailboxRow, type MailCategory } from "../../shared/conversation.ts";
 import { signedByTeammate } from "../lib/imported-mail-handler.ts";
 import type { SessionClaims } from "../lib/auth.ts";
-import { getMailboxStub, textToHtml } from "../lib/email-helpers.ts";
+import { draftBodyHtml, getMailboxStub } from "../lib/email-helpers.ts";
 import { prepareFollowUpText } from "../lib/ai/follow-up.ts";
 import { writingBody } from "../lib/ai/thread.ts";
 import { listStableLiveMailboxes } from "../lib/live-mailbox-authorization.ts";
@@ -203,7 +203,7 @@ mailListRoutes.get("/api/v1/follow-up", async (c) => {
 			const text = prepareFollowUpText({
 				subject: sent.subject ?? "", body: await writingBody(c.env, stub, sent, 2000), recipient: sent.recipient ?? "",
 			}, row.follow_up_name?.split(/\s+/)[0], shared.has(row.mailboxId));
-			row.follow_up_draft = { text, body: textToHtml(text) };
+			row.follow_up_draft = { text, body: draftBodyHtml(text) };
 		}));
 	}
 	const last = items.at(-1);

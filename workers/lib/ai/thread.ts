@@ -26,11 +26,17 @@ export async function writingBody(env: Env, stub: BodyReader, mail: { id: string
 
 
 export async function threadEvidence(stub: BodyReader, rows: MailEvidenceRow[], env?: Env): Promise<MailEvidence[]> {
-	return Promise.all([...rows].sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "") || a.id.localeCompare(b.id))
-		.filter((m) => m.folder_id !== Folders.DRAFT && m.folder_id !== Folders.OUTBOX)
-		.map(async (m) => ({
+	const ordered = [...rows].filter((m) => m.folder_id !== Folders.DRAFT && m.folder_id !== Folders.OUTBOX)
+		.sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "") || a.id.localeCompare(b.id));
+	const result: MailEvidence[] = [];
+	for (let i = 0; i < ordered.length; i += 12) {
+		result.push(...await Promise.all(ordered.slice(i, i + 12).map(async (m, j) => ({
 			id: m.id, sender: m.sender ?? "", senderName: m.sender_name ?? undefined, subject: m.subject ?? "",
 			recipient: m.recipient ?? "", folderId: m.folder_id ?? undefined, authored: Boolean(m.sent_by),
-			rawHeaders: m.raw_headers, body: env ? await writingBody(env, stub, m) : mailWritingText(m.body ?? ""),
-		})));
+			rawHeaders: m.raw_headers, body: env
+				? await writingBody(env, stub, m, ordered.length > 12 && i + j < ordered.length - 8 ? 1800 : 14_000)
+				: mailWritingText(m.body ?? ""),
+		}))));
+	}
+	return result;
 }

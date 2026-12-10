@@ -1244,12 +1244,13 @@ async function verifySendFeedback(page, baseUrl, name) {
 	const emailId = "journey-send";
 	const deliveryId = "journey-delivery";
 	const date = new Date().toISOString();
-	const undoUntil = new Date(Date.now() + 10_000).toISOString();
+	let undoUntil = new Date(Date.now() + 10_000).toISOString();
 	let status = "queued";
 	let submitted = false;
 	await page.route("**/api/v1/mailboxes/*/emails", async (route) => {
 		if (route.request().method() !== "POST") return route.fallback();
 		submitted = true;
+		undoUntil = new Date(Date.now() + 10_000).toISOString();
 		await route.fulfill({ status: 202, json: { deliveryId, id: emailId, status, undoUntil, scheduledFor: null, replayed: false, outcome: "enqueued" } });
 	});
 	await page.route("**/api/v1/mailboxes/*/outbound-deliveries*", (route) => route.fulfill({ json: { deliveries: [{
@@ -1276,7 +1277,9 @@ async function verifySendFeedback(page, baseUrl, name) {
 		await composeRealMessage(page, "Sending from the polish journey verification.", subject);
 		await page.getByRole("button", { name: "Send", exact: true }).click();
 		const notices = page.getByRole("region", { name: "Notifications" });
-		await notices.getByText("Sending…", { exact: true }).waitFor();
+		// The toast counts down the Undo window, naming the recipient, and ends with its countdown.
+		const countdown = notices.getByText(/^Sending to journey-recipient@example\.com in \d+ s$/);
+		await countdown.waitFor();
 		await notices.getByRole("button", { name: "Undo", exact: true }).waitFor();
 		if (!submitted) throw new Error("Send did not enqueue a message");
 		const save = async (label) => {
@@ -1289,16 +1292,18 @@ async function verifySendFeedback(page, baseUrl, name) {
 		if (name === "mobile") await page.getByRole("button", { name: "Mail menu", exact: true }).click();
 		await page.getByRole("link", { name: "Sent", exact: true }).first().click();
 		await page.waitForURL((url) => url.pathname.endsWith("/sent"));
-		await notices.getByText("Sending…", { exact: true }).waitFor();
+		await countdown.waitFor();
 		await save("away-mid-send");
 		await page.goBack();
 		await page.waitForURL((url) => url.pathname.startsWith("/mailbox/") && url.pathname.endsWith("/inbox"));
-		const pending = (await readToasts(page)).filter((toast) => toast.text === "Sending…");
+		const pending = (await readToasts(page)).filter((toast) => toast.text.startsWith("Sending"));
 		if (pending.length !== 1) throw new Error(`Expected one sending notice after returning, got ${pending.length}`);
 
 		status = "failed";
 		await notices.getByText("Couldn’t send", { exact: true }).waitFor();
 		await notices.getByText(/The address does not exist/).waitFor();
+		const outlived = (await readToasts(page)).filter((toast) => toast.text.startsWith("Sending"));
+		if (outlived.length) throw new Error(`The sending notice outlived its countdown: ${JSON.stringify(outlived)}`);
 		await save("resolved");
 		await notices.getByRole("button", { name: "Open Outbox" }).click();
 		await page.waitForURL((url) => url.pathname.endsWith("/outbox"));

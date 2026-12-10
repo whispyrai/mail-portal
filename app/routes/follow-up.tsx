@@ -68,7 +68,7 @@ export default function FollowUp() {
 						// The conversation opens and its reply starts there, under the thread, once it has loaded.
 						conversation.open(row.mailboxId, row.folder_id, row.id);
 						requestThreadAction({ emailId: row.id, action: "reply", aiDraft: "follow-up" });
-					}}>{!reading && "Draft follow-up"}</Button>}
+					}}>{!reading && <span>Draft<span className="hidden @xl:inline"> follow-up</span></span>}</Button>}
 					menuExtra={[{ key: "dismiss", label: "Dismiss", icon: <XIcon size={16} />, run: () => { if (!dismiss.isPending) dismiss.mutate(row); } }]} />;
 			})}</div>}
 		{query.isFetchNextPageError && <ErrorState title="More Conversations Could Not Load" onRetry={() => void query.fetchNextPage()} />}

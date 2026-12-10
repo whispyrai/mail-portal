@@ -91,7 +91,8 @@ export default function LaterDialog({
 	}
 	return (
 		<Dialog.Root open={open} onOpenChange={onOpenChange}>
-			<Dialog size="sm" className="grid gap-3 p-4">
+			{/* A fixed width: the line under the switch changes with it, and the choices never move under the pointer. */}
+			<Dialog size="sm" className="grid w-[min(24rem,calc(100vw-2rem))] gap-3 p-4 sm:w-96">
 				<Dialog.Title className="flex items-center gap-2 text-base font-semibold text-kumo-default">
 					<ClockIcon size={18} aria-hidden="true" />
 					Later

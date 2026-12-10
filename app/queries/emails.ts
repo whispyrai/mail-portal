@@ -647,8 +647,9 @@ export function useTriage() {
     };
     const to = request.kind === "archive" ? Folders.ARCHIVE : request.kind === "trash" ? Folders.TRASH : request.kind === "move" ? request.toFolderId : undefined;
     const restores = parts.map((part) => holdFolderCounts(part.mailboxId, stays ? [] : part.targets.flatMap((target) => {
-      const unread = target.unreadCount ?? 0;
-      return [{ folder: target.folderId, count: -unread }, ...(to ? [{ folder: to, count: unread }] : [])];
+      // A folder counts unread conversations, and the Inbox only those on its People tab.
+      const unread = (folder: string) => Number(Boolean(target.unreadCount) && !(folder === Folders.INBOX && target.row?.category === "updates"));
+      return [{ folder: target.folderId, count: -unread(target.folderId) }, ...(to ? [{ folder: to, count: unread(to) }] : [])];
     })));
     const isLater = request.kind === "later";
     if (isLater) { for (const part of parts) pendingLater.add(part); bump(); }

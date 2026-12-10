@@ -15,7 +15,7 @@ export function normalizeArabicGreeting(body: string, name?: string) {
 	if (!SALUTATION.test(body)) return body;
 	const [first = "", ...rest] = body.split("\n");
 	const inlineBody = first.replace(/^[^,،!]*[,،!]\s*/u, "").trim();
-	const hasInlineBody = inlineBody !== first && inlineBody.length > 0;
+	const hasInlineBody = inlineBody !== first && /\p{L}/u.test(inlineBody);
 	return [arabicGreeting(name), [hasInlineBody ? inlineBody : "", rest.join("\n")].filter(Boolean).join("\n").trim()].filter(Boolean).join("\n\n");
 }
 

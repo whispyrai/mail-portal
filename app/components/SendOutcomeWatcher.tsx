@@ -155,7 +155,7 @@ function SendWatch({ send }: { send: PendingSend }) {
 
 	useEffect(() => {
 		if (toastIdRef.current) return;
-		const pending = sendPendingToast(send.scheduledFor, send.undoUntil);
+		const pending = sendPendingToast(send.scheduledFor, send.undoUntil, Date.now(), send.to);
 		pendingTitleRef.current = send.title ?? pending.title;
 		toastIdRef.current = toastManager.add({
 			title: pendingTitleRef.current,
@@ -202,11 +202,13 @@ function SendWatch({ send }: { send: PendingSend }) {
 				toastManager.update(toastIdRef.current, { actions: undefined });
 				setShowsUndo(false);
 			}
-			// The seconds left to Undo count down on the toast, so the wait is never a mystery.
-			const title = send.title || send.scheduledFor ? null : sendingTitle(undoUntil, Date.now());
+			// The seconds left to Undo count down on the toast, so the wait is never a mystery. The countdown toast ends
+			// with its countdown: the outcome ("Sent", or why not) comes as its own toast once the provider answers.
+			const title = send.title || send.scheduledFor ? null : sendingTitle(undoUntil, Date.now(), send.to);
 			if (title && title !== pendingTitleRef.current && toastIdRef.current) {
 				pendingTitleRef.current = title;
-				toastManager.update(toastIdRef.current, { title });
+				if (title === "Sending…" && send.canUndo) toastManager.close(toastIdRef.current);
+				else toastManager.update(toastIdRef.current, { title });
 			}
 			const nextSecond = title && title !== "Sending…" ? 1000 - ((Date.parse(undoUntil!) - Date.now()) % 1000) + 5 : Number.POSITIVE_INFINITY;
 			const graceLeft = handedOverAtRef.current === null ? Number.POSITIVE_INFINITY : DELIVERY_GRACE_MS - handedOverMs;

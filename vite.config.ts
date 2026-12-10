@@ -6,7 +6,7 @@ import { reactRouter } from "@react-router/dev/vite";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import { join } from "node:path";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type Plugin, type Rollup } from "vite";
 import { fakeSes } from "./scripts/climb/lib/practice-ses.mjs";
 import tsconfigPaths from "vite-tsconfig-paths";
 
@@ -51,6 +51,42 @@ function houseIconWeights(): Plugin {
 }
 
 /**
+ * Root and the global layout load with every page, but each route is its own build entry, so Rollup cuts the app code
+ * they import into dozens of small files by which other routes share it. Ship that code as one file, the icons it
+ * draws as a second (apart, so kumo's chunks that draw them too never import the shell back) and TanStack Query,
+ * which every page boots with, as a third.
+ */
+const SHELL_ROUTE = /\/app\/(root|routes\/global)\.tsx/;
+const ICON_IMPORT = /import\s*\{([^}]*)\}\s*from\s*["']@phosphor-icons\/react["']/g;
+const ICON_MODULE = /\/@phosphor-icons\/react\/dist\/(?:csr|defs)\/(\w+)\.es\.js$/;
+const shellChunks = new WeakMap<object, Map<string, string>>();
+
+function shellChunk(id: string, { getModuleIds, getModuleInfo }: Rollup.ManualChunkMeta) {
+  if (id.includes("/node_modules/@tanstack/")) return "query";
+  let chunks = shellChunks.get(getModuleInfo);
+  if (!chunks) {
+    const ids = [...getModuleIds()];
+    const shell = new Set(ids.filter((module) => SHELL_ROUTE.test(module)));
+    for (const module of shell) {
+      for (const dep of getModuleInfo(module)?.importedIds ?? []) if (!dep.includes("/node_modules/")) shell.add(dep);
+    }
+    const icons = new Set<string>();
+    for (const module of shell) {
+      for (const [, names] of (getModuleInfo(module)?.code ?? "").matchAll(ICON_IMPORT)) {
+        for (const name of names.split(",")) icons.add(name.trim().split(/\s+as\s+/)[0].replace(/Icon$/, ""));
+      }
+    }
+    chunks = new Map([...shell].map((module) => [module, "shell"]));
+    for (const module of ids) {
+      const icon = ICON_MODULE.exec(module)?.[1];
+      if (icon && icons.has(icon)) chunks.set(module, "shell-icons");
+    }
+    shellChunks.set(getModuleInfo, chunks);
+  }
+  return chunks.get(id);
+}
+
+/**
  * The dev server hosts the climb's practice SES. A session holding the practice credentials sends there
  * (workers/email-sender.ts), never to AWS. Builds never carry PRACTICE_SES_URL.
  */
@@ -78,6 +114,9 @@ function practiceSes(): Plugin {
 
 export default defineConfig({
   server: { watch: { ignored: ["**/script-logs/**"] } },
+  environments: {
+    client: { build: { rollupOptions: { output: { manualChunks: shellChunk, onlyExplicitManualChunks: true } } } },
+  },
   optimizeDeps: {
     // Keep cold dev sessions from replacing React's shared chunk mid-navigation.
     include: [

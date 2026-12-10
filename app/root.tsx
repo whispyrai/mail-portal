@@ -103,6 +103,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
 			<head>
 				<meta charSet="UTF-8" />
 				<script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+				{/* The browser offers to install only once, often before the app starts: it is held for Settings › Notifications. */}
+				<script dangerouslySetInnerHTML={{ __html: "addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__mailInstallPrompt=e})" }} />
 				{/* PWA: installable + home-screen behaviour (WISER-240). */}
 				<link rel="manifest" href="/manifest.webmanifest" />
 				<meta name="theme-color" content={themeColor} />

@@ -328,3 +328,22 @@ test("migration reconnects a legacy Sent SES message to its real reply before gr
 	assert.equal(db.prepare("SELECT COUNT(*) AS n FROM emails WHERE thread_id = 'reply-thread'").get()?.n, 2);
 	db.close();
 });
+
+
+test("conversation search prefers a subject with more matching words and keeps quarantine separate", () => {
+	const db = database();
+	db.exec(`
+		INSERT OR REPLACE INTO folders (id, name) VALUES ('suspicious', 'Suspicious');
+		INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
+			('receipt', 'inbox', 'Vendor receipt', 'payments@example.com', 'team@example.com', NULL, NULL,
+			 '2026-08-03T10:00:00.000Z', 0, 0, 'Support payment method', NULL, NULL, 't1', NULL, NULL),
+			('support', 'inbox', 'Payment method question', 'vendor@example.com', 'team@example.com', NULL, NULL,
+			 '2026-08-01T10:00:00.000Z', 0, 0, 'Vendor support', NULL, NULL, 't2', NULL, NULL),
+			('fake', 'suspicious', 'Vendor support payment method', 'fake@example.com', 'team@example.com', NULL, NULL,
+			 '2026-08-05T10:00:00.000Z', 0, 0, 'Lookalike', NULL, NULL, 't3', NULL, NULL);
+	`);
+	const search = { query: "Vendor support payment method", groupByConversation: true, excludeSpam: true };
+	assert.deepEqual(run(db, search).rows.map(({ id }) => id), ["support", "receipt"]);
+	assert.deepEqual(run(db, { ...search, folder: ["suspicious"] }).rows.map(({ id }) => id), ["fake"]);
+	db.close();
+});

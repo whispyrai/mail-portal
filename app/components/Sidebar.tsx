@@ -1,4 +1,3 @@
-import { installMailApp } from "~/components/settings/push-notifications/install-prompt";
 import { Button, DropdownMenu } from "@cloudflare/kumo";
 import {
 	ArchiveIcon, TrayArrowUpIcon, ShieldWarningIcon, BellRingingIcon, CaretDownIcon, CaretRightIcon, ClockIcon, FileTextIcon, FolderSimpleIcon, GearSixIcon, UsersIcon,
@@ -6,7 +5,7 @@ import {
 } from "@phosphor-icons/react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useState, type ReactNode } from "react";
-import { NavLink, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { NavLink, useLocation, useParams, useSearchParams } from "react-router";
 import { Folders, getFolderDisplayName } from "shared/folders";
 import { useCurrentActor } from "~/queries/shell";
 import { useFolders } from "~/queries/folders";
@@ -38,7 +37,7 @@ function NavRow({ to, name, icon, unread, attentionCount, active }: { to: string
 		<span className="shrink-0" aria-hidden="true">{icon}</span>
 		<span dir="auto" className="min-w-0 flex-1 truncate [text-align:match-parent]">{name}</span>
 		{Boolean(attentionCount) && <span className="shrink-0 rounded-full bg-kumo-danger-tint px-1.5 text-xs font-medium text-kumo-danger" aria-label={`${attentionCount} deliveries need attention`}>{attentionCount}</span>}
-		{Boolean(unread) && <span dir="ltr" className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread messages`}>{unread}</span>}
+		{Boolean(unread) && <span dir="ltr" className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread ${unread === 1 ? "conversation" : "conversations"}`}>{unread}</span>}
 	</NavLink>;
 }
 
@@ -59,8 +58,9 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 	return <section className="grid gap-0.5">
 		{!single && <Button variant="ghost" className="w-full min-w-0 justify-start" aria-expanded={expanded} onClick={toggle}>
 			{expanded ? <CaretDownIcon size={15} /> : <CaretRightIcon size={15} className="rtl:rotate-180" />}
-			<span dir="ltr" className="min-w-0 flex-1 truncate text-start">{mailbox.email}</span>
-			{!expanded && Boolean(unread) && <span className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread messages`}>{unread}</span>}
+			{/* Every address shares the domain, so the name before the @ is the part that never truncates. */}
+			<span dir="ltr" className="flex min-w-0 flex-1 text-start"><span className="max-w-full shrink-0 truncate">{mailbox.email.split("@")[0]}</span><span className="min-w-0 truncate text-kumo-subtle">@{mailbox.email.split("@")[1]}</span></span>
+			{!expanded && Boolean(unread) && <span className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread ${unread === 1 ? "conversation" : "conversations"}`}>{unread}</span>}
 		</Button>}
 		{expanded && <div className={`grid gap-0.5 ${single ? "" : "ps-2"}`}>
 			{folders.map(([id, Icon]) => <NavRow key={id} to={mailboxPath(mailbox.id, id)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} unread={UNCOUNTED.has(id) ? undefined : known.get(id)?.unreadCount} attentionCount={id === Folders.OUTBOX ? outbox?.failed : undefined} />)}
@@ -77,28 +77,21 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 	</section>;
 }
 
-function AccountMenu({ email, name }: { email: string; name?: string }) {
+function AccountMenu({ email, name, loading }: { email: string; name?: string; loading: boolean }) {
 	const phone = useIsPhone();
 	const [open, setOpen] = useState(false);
-	const navigate = useNavigate();
-	const install = () => {
-		setOpen(false);
-		if (!installMailApp()) navigate("/settings/notifications");
-	};
 	const signOut = () => document.querySelector<HTMLFormElement>("#mail-sign-out")?.requestSubmit();
-	const identity = <><span className="sr-only">Account menu for </span><Initials name={name || email} /><span className="min-w-0 flex-1 text-start">{name && <span dir="auto" className="block truncate font-medium">{name}</span>}<span dir="ltr" className="block truncate text-xs text-kumo-subtle">{email}</span></span><CaretDownIcon size={14} className="shrink-0" aria-hidden="true" /></>;
+	const identity = <><span className="sr-only">Account menu for </span><Initials name={name || email} /><span className="min-w-0 flex-1 text-start">{name ? <span dir="auto" className="block truncate font-medium">{name}</span> : loading && <span aria-hidden="true" className="flex h-5 items-center"><span className="h-3 w-24 animate-pulse rounded bg-kumo-fill motion-reduce:animate-none" /></span>}{email ? <span dir="ltr" className="block truncate text-xs text-kumo-subtle">{email}</span> : <span aria-hidden="true" className="flex h-4 items-center"><span className="h-2.5 w-32 animate-pulse rounded bg-kumo-fill motion-reduce:animate-none" /></span>}</span><CaretDownIcon size={14} className="shrink-0" aria-hidden="true" /></>;
 	return <div className="shrink-0 border-t border-kumo-line p-2 pb-safe">
 		<form id="mail-sign-out" action="/logout" method="post" hidden />
 		{phone ? <>
 			{open && <div className="grid gap-1 pb-1">
-				<Button variant="ghost" className="w-full justify-start" onClick={install}>Install app</Button>
 				<Button variant="ghost" className="w-full justify-start" onClick={signOut}>Sign out</Button>
 			</div>}
 			<Button variant="ghost" aria-expanded={open} className="w-full justify-start" onClick={() => setOpen(!open)}>{identity}</Button>
 		</> : <DropdownMenu open={open} onOpenChange={setOpen}>
 			<DropdownMenu.Trigger render={<Button variant="ghost" className="w-full justify-start">{identity}</Button>} />
 			<DropdownMenu.Content side="top" align="start">
-				<DropdownMenu.Item onClick={install}>Install app</DropdownMenu.Item>
 				<DropdownMenu.Item onClick={signOut}>Sign out</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu>}
@@ -119,6 +112,7 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 	const mine = ordered.filter((box) => box.mine !== false);
 	const team = ordered.filter((box) => box.mine === false);
 	const selected = mailboxId ?? actor?.mailbox;
+	const ready = actor && !boxes.isPending;
 	const folderList = (box: Mailbox) => <MailboxFolders key={box.id} mailbox={box} backgroundReady={backgroundReady} expanded={ordered.length === 1 || (expansion[box.id] ?? selected === box.id)} toggle={() => setExpansion((current) => ({ ...current, [box.id]: !(current[box.id] ?? selected === box.id) }))} single={ordered.length === 1} />;
 	return <>
 		<div className="flex items-center justify-between gap-2 px-4 py-4">
@@ -128,8 +122,10 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 		<nav aria-label="Mail" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
 			<div className="mb-4 grid gap-1">
 				<Button variant="primary" icon={<PencilSimpleIcon size={16} />} className="hidden min-w-0 flex-1 justify-start md:inline-flex" disabled={!selected} onClick={() => { startCompose(); close(); }}>Compose</Button>
-				{selected && <NavRow to={mailboxPath(selected, "bulk")} name="Bulk Send" icon={<PaperPlaneTiltIcon size={16} />} />}
+				{ready && selected && <NavRow to={mailboxPath(selected, "bulk")} name="Bulk Send" icon={<PaperPlaneTiltIcon size={16} />} />}
 			</div>
+			{/* Which rows exist depends on the account and its mailboxes, so the rows wait for both rather than arriving one by one. */}
+			{!ready ? <div aria-hidden="true" className="grid gap-3 px-2.5 pt-2">{[0, 1, 2, 3, 4].map((row) => <span key={row} className="h-4 w-3/4 animate-pulse rounded bg-kumo-fill motion-reduce:animate-none" />)}</div> : <>
 			<div className="grid gap-0.5">
 				{mine.length > 1 && <NavRow to="/inbox" name="All Inboxes" icon={<TrayIcon size={17} />} />}
 				<NavRow to="/follow-up" name="Follow Up" icon={<BellRingingIcon size={17} />} />
@@ -144,11 +140,13 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 				<h2 className="px-2.5 pb-1 text-xs font-semibold text-kumo-subtle">Team Mailboxes</h2>
 				{team.map(folderList)}
 			</div>}
+			</>}
 		</nav>
 		<nav aria-label="Settings and team" className={`grid shrink-0 gap-0.5 border-t border-kumo-line px-3 py-2 ${actor?.role === "ADMIN" ? "grid-cols-2" : ""}`}>
 			<NavRow to="/settings/account" name="Settings" icon={<GearSixIcon size={17} />} active={pathname.startsWith("/settings")} />
 			{actor?.role === "ADMIN" && <NavRow to="/team/people" name="Team" icon={<UsersIcon size={17} />} active={pathname.startsWith("/team")} />}
 		</nav>
-		{actor && <AccountMenu key={pathname + search} email={actor.email} name={own.data?.settings?.fromName} />}
+		{/* Drawn at its full height before the account arrives, so nothing above it moves when it does. */}
+		<AccountMenu key={pathname + search} email={actor?.email ?? ""} name={own.data?.settings?.fromName} loading={!actor || own.isPending} />
 	</>;
 }

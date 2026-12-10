@@ -70,6 +70,36 @@ export function interpretDatedFileQuery(query: string, localDate: string): AiSea
 		before: end.toISOString().slice(0, 10),
 	});
 }
+const DATED_SENTENCE = new RegExp(
+	String.raw`^(.+?)\s+sent\s+(?:in|on|during)\s+(?:(early|mid|late)\s+)?(${MONTHS.join("|")})(?:\s+(20\d{2}))?[?.]?$`, "i",
+);
+const DATED_SENDER = new RegExp(
+	String.raw`^(.+?)\s+sent\s+(?:by|from)\s+(.+?)\s+(?:in|on|during)\s+(?:(early|mid|late)\s+)?(${MONTHS.join("|")})(?:\s+(20\d{2}))?[?.]?$`, "i",
+);
+
+export function interpretDatedMailQuery(query: string, localDate: string): AiSearchFilters | null {
+	const text = query.trim().replace(/^(?:(?:please\s+)?(?:find|show(?: me)?|look for)\s+|where is\s+)?(?:the\s+)?/i, "");
+	const senderFirst = DATED_SENDER.exec(text);
+	const simple = DATED_SENTENCE.exec(text);
+	if (!senderFirst && !simple) return null;
+	const [, topic, sender, part, month, statedYear] = senderFirst ?? [null, simple![1], null, simple![2], simple![3], simple![4]];
+	const words = `${topic} ${sender ?? ""}`.match(/[\p{L}\p{N}]+/gu) ?? [];
+	const extension = words.find((word) => /^(?:pdf|docx|xlsx|pptx)$/i.test(word));
+	const terms = [...new Set(words.filter((word) => word !== extension && !/^(?:a|an|the|of|for|and|to)$/i.test(word)))];
+	if (!terms.length || terms.length > AI_SEARCH_INTERPRETER_LIMITS.modelValuesPerField) return null;
+	const monthIndex = MONTHS.indexOf(month!.toLowerCase());
+	const [currentYear, currentMonth] = localDate.split("-").map(Number);
+	if (!currentYear || !currentMonth) return null;
+	const year = statedYear ? Number(statedYear) : currentYear - Number(monthIndex + 1 > currentMonth);
+	const window = part?.toLowerCase();
+	const after = new Date(Date.UTC(year, monthIndex, window === "late" ? 21 : window === "mid" ? 11 : 1));
+	const before = new Date(Date.UTC(year, monthIndex + (window === "early" || window === "mid" ? 0 : 1), window === "early" ? 11 : window === "mid" ? 21 : 1));
+	return parseAiSearchFilters({
+		terms, phrases: [], from: [], to: [], subject: [], filename: extension ? [`.${extension.toLowerCase()}`] : [],
+		folders: [], isRead: null, isStarred: null, hasAttachment: Boolean(extension),
+		after: after.toISOString().slice(0, 10), before: before.toISOString().slice(0, 10),
+	});
+}
 const ACTIVE_MARKUP =
 	/<\/?[a-z][^>\n]*>|(?:^|\s)[#*_`]{1,3}\S|(?:^|\n)\s{0,3}(?:[-+*]\s|\d+\.\s|>\s|```|~~~)|\[[^\]\n]+\]\([^\)\n]+\)/im;
 
@@ -440,7 +470,7 @@ function completeSearchModelFilters(value: unknown) {
 export function isPlainLanguageMailSearch(query: string) {
 	const text = query.trim();
 	if (/\b(?:from|to|cc|bcc|subject|has|is|after|before|folder|label|filename):/i.test(text)) return false;
-	return FILE_QUERY.test(text) || /^(?:please\s+)?(?:find|show(?: me)?|look for|where (?:is|are)|what (?:did|was|were)|do (?:we|i) have|any|all)\b/i.test(text) ||
+	return FILE_QUERY.test(text) || DATED_SENTENCE.test(text) || DATED_SENDER.test(text) || /^(?:please\s+)?(?:find|show(?: me)?|look for|where (?:is|are)|what (?:did|was|were)|do (?:we|i) have|any|all)\b/i.test(text) ||
 		/\b(?:last (?:week|month|year)|(?:weeks?|months?|years?) ago|sent (?:by|from)|with (?:a |an )?attachments?)\b/i.test(text) ||
 		/^(?:فين|أين|اعرض|ابحث|وريني|دور\s+على)/u.test(text);
 }

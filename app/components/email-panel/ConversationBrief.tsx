@@ -1,6 +1,6 @@
 import { Button, Textarea } from "@cloudflare/kumo";
 import { ArrowRightIcon } from "@phosphor-icons/react";
-import { Fragment, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AiSurface } from "~/components/ui/AiSurface";
 import { Sheet } from "~/components/ui/Sheet";
 import { isolateLtrRuns } from "~/lib/bidi";
@@ -13,7 +13,10 @@ type Cited = { id: string; sender: string };
  * A Brief line reads in the page's direction, unless it has no Latin letters at all; each sentence is isolated so an
  * Arabic quote inside an English line (or the reverse) keeps its own order, and the source links stay at the end.
  */
-const lineDir = (text: string) => /[A-Za-z]/.test(text) ? undefined : "auto";
+const lineDir = (text: string) => {
+	const arabic = text.match(/\p{Script=Arabic}/gu)?.length ?? 0;
+	return arabic > (text.match(/\p{L}/gu)?.length ?? 0) / 2 ? "rtl" : "auto";
+};
 const sentences = (text: string) => text.split(/(?<=[.!?؟])\s+/u).map((sentence, index) =>
 	<Fragment key={index}>{index > 0 && " "}<bdi>{isolateLtrRuns(sentence)}</bdi></Fragment>);
 
@@ -28,46 +31,89 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 	const { data, isError, refetch } = useConversationBrief(mailboxId, conversationId, latestMessageId);
 	const [fixing, setFixing] = useState(false);
 	const change = useCorrectBrief();
+	// The Brief never moves the thread under the reader. One still being written when the conversation shows takes a
+	// single line, its summary once it lands, and opens in full on Show all. One already on screen keeps its height while
+	// it reloads after new mail, and what no longer fits opens with Show all.
+	const body = useRef<HTMLDivElement>(null);
+	const [height, setHeight] = useState<number | null>(null);
+	const [overflows, setOverflows] = useState(false);
+	const [expanded, setExpanded] = useState(false);
+	const [folded] = useState(() => !data && !isError);
+	useLayoutEffect(() => {
+		if (!body.current) return;
+		if (height === null) setHeight(body.current.offsetHeight);
+		else setOverflows(!expanded && body.current.scrollHeight > body.current.clientHeight + 1);
+	});
 	const card = "mx-4 mt-3 md:mx-6";
 	const applyEdit = (edits: BriefEdits | null) =>
-		change.mutate({ mailboxId, conversationId, edits, latest: latestMessageId }, { onSuccess: () => setFixing(false) });
-	if (data?.state === "not_needed" || data?.state === "timed_out") return null;
-	if (!data && !isError) return null;
+		change.mutate({ mailboxId, conversationId, edits, latest: latestMessageId }, { onSuccess: () => {
+			setFixing(false);
+			setHeight(null);
+		} });
+	const frame = (content: ReactNode) => <div ref={body} style={height !== null && !expanded ? { height } : undefined}
+		className={`overflow-hidden ${overflows ? "[mask-image:linear-gradient(to_bottom,#000_calc(100%-1.25rem),transparent)]" : ""}`}>
+		{content}
+	</div>;
+	const writing = <div aria-hidden="true" className="h-3 w-2/3 animate-pulse rounded bg-ai/15 motion-reduce:animate-none" />;
+	const retry = <Button type="button" variant="ghost" size="sm" onClick={() => void refetch()}>Retry Brief</Button>;
+	if (data?.state === "not_needed") return null;
+	// A Brief that never showed leaves no trace; space already held keeps a way to ask again.
+	if (data?.state === "timed_out" && !folded && height === null) return null;
+	if (folded && !expanded) return <AiSurface title="Brief" className={card}
+		summary={data?.state === "ready" ? <bdi>{data.brief.about.text}</bdi> : !data && !isError ? <>{writing}<span className="sr-only">Writing the Brief…</span></> : data && "message" in data ? data.message : null}
+		action={data?.state === "ready"
+			? <Button type="button" size="sm" variant="ghost" className="text-ai" onClick={() => setExpanded(true)}>Show all</Button>
+			: isError || data?.state === "timed_out" ? retry : null} />;
+	if (!data && !isError) return <AiSurface title="Brief" className={card}>
+		{frame(<div className="grid gap-2 pt-1">{writing}<div aria-hidden="true" className="h-3 w-1/2 animate-pulse rounded bg-ai/15 motion-reduce:animate-none" /></div>)}
+		<span className="sr-only">Writing the Brief…</span>
+	</AiSurface>;
 	if (data?.state !== "ready") return <AiSurface title="Brief" className={card}>
-		{isError
-			? <Button type="button" variant="ghost" size="sm" onClick={() => void refetch()}>Retry Brief</Button>
-			: data?.message}
+		{frame(isError || data?.state === "timed_out" ? retry : data?.message)}
 	</AiSurface>;
 	const { about, owedByUs, owedByThem, next, canUndo } = data.brief;
-	const citations = (line: BriefLine) => line.citations.flatMap((id) => {
-		const index = messages.findIndex((candidate) => candidate.id === id);
-		if (index < 0) return [];
-		const name = firstName(messages[index]!.sender);
-		return <button
-			key={id}
-			type="button"
-			onClick={() => onCite(id)}
-			aria-label={`Go to message ${index + 1} from ${name}`}
-			className="ms-1 inline-block whitespace-nowrap rounded-sm px-1 text-xs font-medium text-ai underline decoration-ai/50 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
-		>
-			<bdi dir="auto">{name}</bdi> <bdi dir="ltr">· {index + 1}</bdi>
-		</button>;
-	});
+	const arabic = lineDir(about.text) === "rtl";
+	const citations = (line: BriefLine) => {
+		const sources = [...new Set(line.citations)].flatMap((id) => {
+			const index = messages.findIndex((candidate) => candidate.id === id);
+			return index < 0 ? [] : [{ id, index, sender: messages[index]!.sender }];
+		});
+		const groups = new Map<string, typeof sources>();
+		for (const source of sources) {
+			const group = groups.get(source.sender) ?? [];
+			group.push(source);
+			groups.set(source.sender, group);
+		}
+		return [...groups].map(([sender, group]) => {
+			const name = firstName(sender);
+			return <span key={sender} className="ms-1 inline-block whitespace-nowrap text-xs font-medium text-ai">
+				<bdi dir="auto">{name}</bdi>
+				{group.map(({ id, index }) => <button
+					key={id}
+					type="button"
+					onClick={() => onCite(id)}
+					aria-label={`Go to message ${index + 1} from ${name}`}
+					className="rounded-sm px-1 underline decoration-ai/50 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+				><bdi dir="ltr">· {index + 1}</bdi></button>)}
+			</span>;
+		});
+	};
 	const line = (entry: BriefLine) => <p dir={lineDir(entry.text)} className="min-w-0 break-words">{sentences(entry.text)}{citations(entry)}</p>;
 	return (
 		<AiSurface
 			title="Brief"
 			className={card}
 			action={<>
+				{overflows && <Button type="button" size="sm" variant="ghost" className="text-ai" onClick={() => setExpanded(true)}>Show all</Button>}
 				{canUndo && <Button type="button" size="sm" variant="ghost" aria-label="Undo Brief correction" onClick={() => applyEdit(null)} disabled={change.isPending}>Undo</Button>}
 				<Button type="button" size="sm" variant="ghost" onClick={() => setFixing(true)} className="text-ai" disabled={change.isPending}>Fix Brief</Button>
 			</>}
 		>
-			<div className="grid gap-1 pb-1">
+			{frame(<div className="grid gap-1 pb-1">
 				{line(about)}
-				{(owedByUs || owedByThem) && <div className="grid gap-1 sm:grid-cols-2">
-					{owedByUs && <div className="min-w-0"><span className="text-xs font-medium text-kumo-subtle">Our side</span>{line(owedByUs)}</div>}
-					{owedByThem && <div className="min-w-0"><span className="text-xs font-medium text-kumo-subtle">Their side</span>{line(owedByThem)}</div>}
+				{(owedByUs || owedByThem) && <div dir={arabic ? "rtl" : undefined} className="grid gap-1 sm:grid-cols-2">
+					{owedByUs && <div className="min-w-0"><span className="text-xs font-medium text-kumo-subtle">{arabic ? "من ناحيتنا" : "Our side"}</span>{line(owedByUs)}</div>}
+					{owedByThem && <div className="min-w-0"><span className="text-xs font-medium text-kumo-subtle">{arabic ? "من ناحيتهم" : "Their side"}</span>{line(owedByThem)}</div>}
 				</div>}
 				{next && <p dir={lineDir(next.text)} className="min-w-0 break-words">
 					<button type="button" onClick={onNextStep} className="rounded-sm text-start font-medium text-ai hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
@@ -75,7 +121,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 					</button>
 					{citations(next)}
 				</p>}
-			</div>
+			</div>)}
 			{change.isError && !fixing && <p role="alert" className="text-sm text-kumo-danger">Couldn't update the Brief. Try again.</p>}
 			<Sheet open={fixing} onOpenChange={setFixing} title="Fix Brief">
 				{fixing && <BriefCorrection brief={data.brief} saving={change.isPending} failed={change.isError}

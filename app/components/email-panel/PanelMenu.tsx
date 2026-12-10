@@ -3,14 +3,19 @@ import { CheckIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 
+/** A phone toolbar button: its icon over a short name, so no action in the bar is a bare icon. */
+export const PHONE_TOOL = "h-auto min-w-0 flex-1 flex-col gap-0.5 px-0.5 py-1 text-2xs font-normal leading-tight";
+
 export type PanelMenuItem = { key: string; label: string; icon?: ReactNode; checked?: boolean; onSelect(): void };
 
 /**
  * A toolbar control that opens a list of choices: a popover on desktop, a bottom sheet on the phone (law 7.7).
  * Every choice is a button named by its label. A checkable list stays open so several can be picked.
  */
-export default function PanelMenu({ label, hint, icon, title, items, empty, checkable }: {
+export default function PanelMenu({ label, short, hint, icon, title, items, empty, checkable }: {
 	label: string;
+	/** Named under the icon in a phone toolbar. */
+	short?: string;
 	hint: string;
 	icon: ReactNode;
 	title: string;
@@ -42,7 +47,9 @@ export default function PanelMenu({ label, hint, icon, title, items, empty, chec
 			))}
 		</div>
 	);
-	const trigger = <Button variant="ghost" shape="square" size={phone ? "base" : "sm"} icon={icon} aria-label={label} onClick={phone ? () => setOpen(true) : undefined} />;
+	const trigger = phone && short
+		? <Button variant="ghost" aria-label={label} onClick={() => setOpen(true)} className={PHONE_TOOL}>{icon}<span>{short}</span></Button>
+		: <Button variant="ghost" shape="square" size={phone ? "base" : "sm"} icon={icon} aria-label={label} onClick={phone ? () => setOpen(true) : undefined} />;
 	if (phone) {
 		return (
 			<>

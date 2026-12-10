@@ -6,7 +6,7 @@ const SelectedTriageActions = lazy(() => import("./SelectedTriageActions"));
 export type BulkAction = "archive" | "later" | "read" | "unread" | "star" | "trash";
 
 /**
- * The bar over a list: select what is loaded, then act on the whole selection at once.
+ * The bar over a list: select every conversation it counts, loaded or not, then act on the whole selection at once.
  * The selection survives scrolling, so it can span every page the reader has loaded.
  */
 export default function BatchTriageToolbar({
@@ -45,16 +45,15 @@ export default function BatchTriageToolbar({
 	const allSelected = loadedCount > 0 && selectedCount >= loadedCount;
 	const some = selectedCount > 0 && !selecting;
 	return (
-		<div className="flex min-h-10 min-w-0 items-center gap-1 border-b border-kumo-line px-2 py-1 sm:px-3" role="toolbar" aria-label="Bulk message actions">
+		<div className="@container flex min-h-10 min-w-0 items-center gap-1 border-b border-kumo-line px-2 py-1 sm:px-3" role="toolbar" aria-label="Bulk message actions">
 			<Checkbox
 				checked={allSelected}
-				disabled={selecting}
 				indeterminate={some && !allSelected}
-				onCheckedChange={some ? onClear : onToggleAll}
-				aria-label={some ? "Clear visible selection" : "Select all visible conversations"}
+				onCheckedChange={selectedCount > 0 ? onClear : onToggleAll}
+				aria-label={selectedCount > 0 ? "Clear visible selection" : "Select all visible conversations"}
 			/>
 			<span className="me-1 whitespace-nowrap ps-1 text-sm text-kumo-strong" role="status" aria-live="polite">
-				{selecting ? "Selecting…" : some ? `${selectedCount} selected` : `${totalCount} conversation${totalCount === 1 ? "" : "s"}`}
+				{selecting && selectedCount > 0 ? "Selecting…" : some ? `${selectedCount} selected` : `${totalCount} conversation${totalCount === 1 ? "" : "s"}`}
 			</span>
 			{some && <Suspense><SelectedTriageActions
 				allowed={allowed} onClear={onClear} onAction={onAction} moveTargets={moveTargets}

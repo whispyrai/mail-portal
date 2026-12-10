@@ -1,17 +1,15 @@
 import type { Env } from "../types.ts";
-import { generateMcpToken, hashPassword } from "./auth.ts";
 import { createAccountLifecycle } from "./account-lifecycle.ts";
 
 export function accountLifecycle(env: Env) {
   return createAccountLifecycle({
-    generateReplacementPassword: () =>
-      hashPassword(generateMcpToken(), env.JWT_SECRET),
     store: {
       async deactivate(input) {
         // An administrator is member-equivalent on every active mailbox, so
         // deactivation cleanup fans out over all of them, not only what the
         // user owns or joined. The role still reads ADMIN here: the batch
-        // below revokes the session, it never rewrites the role.
+        // below revokes the session, it never rewrites the role. The password
+        // stays, so a reactivated teammate signs in with the one they had.
         const mailboxRows = await env.DB.prepare(
           `SELECT DISTINCT m.address
 					 FROM mailboxes m
@@ -26,17 +24,11 @@ export function accountLifecycle(env: Env) {
         const results = await env.DB.batch([
           env.DB.prepare(
             `UPDATE users
-						 SET is_active = 0, password_hash = ?, password_salt = ?,
-						     mcp_token_hash = NULL, session_version = session_version + 1,
+						 SET is_active = 0, mcp_token_hash = NULL, session_version = session_version + 1,
 						     updated_at = ?
 						 WHERE id = ?
 						 RETURNING id`,
-          ).bind(
-            input.passwordHash,
-            input.passwordSalt,
-            input.at,
-            input.userId,
-          ),
+          ).bind(input.at, input.userId),
           env.DB.prepare(
             "UPDATE credential_recovery_tokens SET consumed_at = ? WHERE user_id = ? AND consumed_at IS NULL",
           ).bind(input.at, input.userId),

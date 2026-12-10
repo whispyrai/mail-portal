@@ -85,3 +85,14 @@ test("test mail, verify prompts, outreach and backend alerts never request a rep
 		assert.equal(rulePeopleLabel({ sender: sender!, subject: subject!, body: "Can you reply?" }, false), null);
 	}
 });
+
+test("numbered test mail, onboarding welcomes, prefixed no-reply senders and suspension threats from throwaway domains get no reply draft", () => {
+	assert.equal(isMachineMail({ sender: "person@gmail.com", subject: "Test 1" }), true);
+	assert.equal(isMachineMail({ sender: "person@gmail.com", subject: "Testing" }), true);
+	assert.equal(isMachineMail({ sender: "person@gmail.com", subject: "Test results for the Q3 campaign" }), false);
+	assert.equal(isMachineMail({ sender: "welcome@vendor.example", subject: "Welcome to Vendor" }), true);
+	assert.equal(isMachineMail({ sender: "firebase-noreply@google.com", subject: "Trending stability issues" }), true);
+	assert.equal(senderTrust({ sender: "x.y@school.edu.mx", senderName: "noreply-content-validation.business-fb.com",
+		subject: "Automated confirmation validates repeated sustained policy violations by your advertising account and page, so both will be suspended in the next 48 hours." }), "suspected_phishing");
+	assert.equal(senderTrust({ sender: "ops@vendor.example", subject: "Your account will be suspended unless the invoice is paid" }), null);
+});

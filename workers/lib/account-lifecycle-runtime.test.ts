@@ -73,7 +73,7 @@ function d1(db: DatabaseSync): D1Database {
   } as unknown as D1Database;
 }
 
-test("D1 deactivation stays revoked after reactivation and purges every mailbox device", async () => {
+test("D1 deactivation revokes sessions, keeps the password through reactivation, and purges every mailbox device", async () => {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
   for (const migration of [
@@ -159,16 +159,18 @@ test("D1 deactivation stays revoked after reactivation and purges every mailbox 
 
   const user = db
     .prepare(
-      "SELECT is_active, password_hash, session_version, mcp_token_hash FROM users WHERE id = 'usr_member'",
+      "SELECT is_active, password_hash, password_salt, session_version, mcp_token_hash FROM users WHERE id = 'usr_member'",
     )
     .get() as {
     is_active: number;
     password_hash: string;
+    password_salt: string;
     session_version: number;
     mcp_token_hash: string | null;
   };
   assert.equal(user.is_active, 1);
-  assert.notEqual(user.password_hash, "old-hash");
+  assert.equal(user.password_hash, "old-hash");
+  assert.equal(user.password_salt, "old-salt");
   assert.equal(user.mcp_token_hash, null);
   assert.equal(
     sessionMatchesUserVersion(

@@ -3,7 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
-import { describeFollowUp, followUpHasReplySql, followUpPageSql } from "../lib/ai/follow-up.ts";
+import { describeFollowUp, followUpPageSql, followUpWaitingSql } from "../lib/ai/follow-up.ts";
 import { isMachineMail, listSenderTrust } from "../lib/ai/mail-signals.ts";
 import { conversationBrief } from "../lib/ai/conversation.ts";
 import { threadEvidence } from "../lib/ai/thread.ts";
@@ -1004,14 +1004,15 @@ export class MailboxDO extends DurableObject<Env> {
             ORDER BY latest_at DESC, conversation_id LIMIT ? OFFSET ?
           )
           SELECT ${CONVERSATION_ROW_COLUMNS}, page.bulk_job_id,
-            CASE WHEN c.ai_label = 'waiting' THEN ${followUpHasReplySql("e", "page.conversation_id")} ELSE 0 END AS waiting_has_reply
+            ${followUpWaitingSql("e", "page.conversation_id", "c.follow_up_dismissed_at")} AS is_waiting
           FROM page JOIN emails e ON e.id = page.latest_email_id JOIN conversations c ON c.id = page.conversation_id
           ORDER BY page.latest_at DESC, page.conversation_id`,
           limit, offset,
         ),
       ];
-      return this.#conversationRows(rows.map(({ waiting_has_reply, ...row }) => {
-        if (waiting_has_reply) row.ai_label = null;
+      return this.#conversationRows(rows.map(({ is_waiting, ...row }) => {
+        if (is_waiting) row.ai_label = "waiting";
+        else if (row.ai_label === "waiting") row.ai_label = null;
         if (!row.bulk_job_id) return row;
         const id = String(row.bulk_job_id);
         const job = this.ctx.storage.kv.get<BulkJob>(`bulk:job:${id}`);
@@ -1384,6 +1385,26 @@ export class MailboxDO extends DurableObject<Env> {
     return row ?? null;
   }
 
+  async getThreadWritingRows(id: string) {
+    return this.ctx.storage.sql.exec<{
+      id: string; sender: string | null; sender_name: string | null; recipient: string | null;
+      subject: string | null; body: string | null; date: string; folder_id: string;
+      raw_headers: string | null; sent_by: string | null; body_external: number;
+    }>(`
+      WITH conversation(id) AS (
+        SELECT COALESCE((SELECT COALESCE(thread_id, id) FROM emails WHERE id = ?1), ?1)
+      )
+      SELECT e.id, e.sender, e.sender_name, e.recipient, e.subject, substr(e.body, 1, 14000) AS body,
+             e.date, e.folder_id, e.raw_headers,
+             (SELECT d.actor_id FROM outbound_deliveries d WHERE d.email_id = e.id AND d.actor_kind = 'user') AS sent_by,
+             EXISTS(SELECT 1 FROM email_body_objects p WHERE p.email_id = e.id) AS body_external
+      FROM emails e, conversation c
+      WHERE (e.thread_id = c.id OR (e.id = c.id AND e.thread_id IS NULL))
+        AND e.folder_id NOT IN ('draft', 'outbox', ?2)
+      ORDER BY e.date, e.id
+    `, id, InternalFolders.RETIRED_OUTBOUND).toArray().map((row) => ({ ...row, body_external: !!row.body_external }));
+  }
+
   /**
    * Fetch a thread's email rows, bounded body previews, external-body metadata,
    * and attachments in batched queries instead of N+1 getEmail calls.
@@ -1410,23 +1431,22 @@ export class MailboxDO extends DurableObject<Env> {
 
     const emailIds = emailRows.map((e) => e.id as string);
 
-    // Batch-fetch all attachments for the thread in a single query
-    const placeholders = emailIds.map((_, i) => `?${i + 1}`).join(",");
-    const attachmentRows = [
+    const batches = Array.from({ length: Math.ceil(emailIds.length / 90) }, (_, index) => emailIds.slice(index * 90, (index + 1) * 90));
+    const attachmentRows = batches.flatMap((ids) => [
       ...this.ctx.storage.sql.exec(
         `SELECT id, email_id, filename, mimetype, size, content_id, disposition
-				 FROM attachments WHERE email_id IN (${placeholders})`,
-        ...emailIds,
+				 FROM attachments WHERE email_id IN (${ids.map(() => "?").join(",")})`,
+        ...ids,
       ),
-    ] as any[];
-    const bodyPartRows = [
+    ]) as any[];
+    const bodyPartRows = batches.flatMap((ids) => [
       ...this.ctx.storage.sql.exec(
         `SELECT id, email_id, part_index, content_type, charset, byte_length
-				 FROM email_body_objects WHERE email_id IN (${placeholders})
+				 FROM email_body_objects WHERE email_id IN (${ids.map(() => "?").join(",")})
 				 ORDER BY email_id ASC, part_index ASC`,
-        ...emailIds,
+        ...ids,
       ),
-    ] as Array<{
+    ]) as Array<{
       id: string;
       email_id: string;
       part_index: number;
@@ -6602,6 +6622,7 @@ export class MailboxDO extends DurableObject<Env> {
 
   // ── Folders (Drizzle) ──────────────────────────────────────────
 
+  /** Each folder's unread count is its unread conversations, as its list shows them; the Inbox counts the People tab it opens on. */
   async getFolders() {
     await this.#selfHealSnoozes();
     return [
@@ -6613,9 +6634,11 @@ export class MailboxDO extends DurableObject<Env> {
       }>(
         `SELECT f.id, f.name,
                     EXISTS(SELECT 1 FROM emails e WHERE e.folder_id = f.id) AS hasMail,
-					(SELECT COUNT(*) FROM emails e WHERE e.folder_id = f.id AND e.read = 0) AS unreadCount
+					(SELECT COUNT(*) FROM conversation_folders c WHERE c.folder_id = f.id AND c.unread_count > 0
+					   AND (f.id <> ?2 OR c.category = 'people')) AS unreadCount
 				 FROM folders f WHERE f.id <> ?1 ORDER BY f.id`,
         InternalFolders.RETIRED_OUTBOUND,
+        Folders.INBOX,
       ),
     ].map((row) => ({ ...row, unreadCount: Number(row.unreadCount), hasMail: Boolean(row.hasMail) }));
   }
@@ -13351,7 +13374,7 @@ export class MailboxDO extends DurableObject<Env> {
           const mailboxId = this.ctx.id.name ?? this.ctx.id.toString();
           const warmBrief = (id: string) => {
             this.ctx.waitUntil((async () => {
-              const rows = await this.getThreadEmails(id);
+              const rows = await this.getThreadWritingRows(id);
               await conversationBrief(this.env, mailboxId, id, await threadEvidence(this, rows, this.env),
                 (work) => this.ctx.waitUntil(work.catch(() => undefined)));
             })().catch(() => undefined));

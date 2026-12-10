@@ -4,7 +4,7 @@ import { sessionMatchesUserVersion } from "./auth.ts";
 import { mcpCredentialVersionMatches } from "./mcp-authorization.ts";
 import { createAccountLifecycle } from "./account-lifecycle.ts";
 
-test("deactivate permanently revokes passwords, cookies, OAuth/MCP, and recovery grants", async () => {
+test("deactivate revokes cookies, OAuth/MCP and recovery grants, and reactivation keeps the password", async () => {
   const state = {
     active: 1,
     passwordHash: "old-password-hash",
@@ -15,15 +15,9 @@ test("deactivate permanently revokes passwords, cookies, OAuth/MCP, and recovery
   };
   const purged: string[] = [];
   const lifecycle = createAccountLifecycle({
-    generateReplacementPassword: async () => ({
-      hash: "unknown-random-hash",
-      salt: "new-salt",
-    }),
     store: {
-      async deactivate(input) {
+      async deactivate() {
         state.active = 0;
-        state.passwordHash = input.passwordHash;
-        state.passwordSalt = input.passwordSalt;
         state.sessionVersion += 1;
         state.mcpTokenHash = null;
         state.openRecoveryTokens = 0;
@@ -42,7 +36,8 @@ test("deactivate permanently revokes passwords, cookies, OAuth/MCP, and recovery
   await lifecycle.activate("usr_member");
 
   assert.equal(state.active, 1);
-  assert.equal(state.passwordHash, "unknown-random-hash");
+  assert.equal(state.passwordHash, "old-password-hash");
+  assert.equal(state.passwordSalt, "old-salt");
   assert.equal(state.mcpTokenHash, null);
   assert.equal(state.openRecoveryTokens, 0);
   assert.equal(
@@ -65,7 +60,6 @@ test("deactivate permanently revokes passwords, cookies, OAuth/MCP, and recovery
 test("push cleanup failure cannot roll back durable account revocation", async () => {
   let deactivated = false;
   const lifecycle = createAccountLifecycle({
-    generateReplacementPassword: async () => ({ hash: "hash", salt: "salt" }),
     store: {
       async deactivate() {
         deactivated = true;
