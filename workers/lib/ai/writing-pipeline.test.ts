@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Env } from "../../types.ts";
 import { sqliteD1 } from "./sqlite-d1.mjs";
 import { conversationBrief, classifyPeopleConversation, translateMessage } from "./conversation.ts";
-import { isReplyableDraftMail, makeDraft, similarSentWriting, UnsupportedDraft } from "./drafts.ts";
+import { makeDraft, similarSentWriting, UnsupportedDraft } from "./drafts.ts";
 import { learnVoice, readOwnSentWriting, writeVoiceCard, writeBriefCorrection } from "./writing.ts";
 import { COMPANY_NOTES } from "../prompts.ts";
 import { pricedNeurons, readAiUsage, recordVectorize } from "./projection.ts";
