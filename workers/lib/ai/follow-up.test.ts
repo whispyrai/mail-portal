@@ -39,9 +39,11 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 	insert.run("duplicate", "duplicate", "sent", "2026-01-01T09:00:00Z", "rep@example.com", "amanda@example.org", "Sales outreach", "Hi Amanda,\nCan we talk?");
 	insert.run("draft", "waiting", "draft", later, "rep@example.com", "amanda@example.org", "Sales outreach", "Draft follow-up");
 	insert.run("vacation", "waiting", "inbox", later, "amanda@example.org", "rep@example.com", "On vacation", "I am away until Monday.");
-	db.prepare("UPDATE emails SET raw_headers = ? WHERE id = 'vacation'").run(JSON.stringify([{ key: "Auto-Submitted", value: "auto-replied" }]));
+	db.prepare("UPDATE emails SET thread_id = 'other', raw_headers = ? WHERE id = 'vacation'").run(JSON.stringify([{ key: "Auto-Submitted", value: "auto-replied" }]));
 	insert.run("unrelated", "other", "inbox", later, "ana@example.org", "rep@example.com", "Other project", "Different conversation.");
 	db.prepare("UPDATE emails SET message_id = 'reference@example.com' WHERE id = 'referenced'").run();
+	insert.run("newsletter", "other", "inbox", later, "amanda@example.org", "rep@example.com", "July newsletter", "The newsletter is ready.");
+	db.prepare("UPDATE emails SET raw_headers = ? WHERE id = 'newsletter'").run(JSON.stringify([{ key: "List-Id", value: "updates" }]));
 	insert.run("references-only", "other", "inbox", later, "alex@example.org", "rep@example.com", "Re: Sales outreach", "Let's discuss.");
 	db.prepare("UPDATE emails SET email_references = ? WHERE id = 'references-only'").run(JSON.stringify(["older@example.com", "<reference@example.com>"]));
 	insert.run("auto-subject", "auto-thread", "inbox", later, "out@example.org", "rep@example.com", "Re: Out of Office: Sales outreach", "I'm away.");
@@ -54,10 +56,10 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 		"Delivery Status Notification (Failure)", "An error occurred while trying to deliver the mail to the following recipients:\r\nFinal-Recipient: rfc822; <INVALID@example.org>\r\n");
 	sent("unrelated-bounce", "invalid@example.org", "A different email");
 	const queue = db.prepare(followUpPageSql).all(later, null, 0, "", 10).map((row) => row.conversation_id);
-	assert.deepEqual(queue, ["auto-thread", "multi", "replied-elsewhere", "same-correspondent", "waiting"]);
+	assert.deepEqual(queue, ["auto-thread", "waiting"]);
 	const resolved = db.prepare(`SELECT e.id FROM emails e WHERE folder_id='sent' AND
 		${followUpResolvedSql("e", "e.thread_id")} ORDER BY id`).all().map(({ id }) => id);
-	assert.deepEqual(resolved, ["bounced", "legacy", "referenced", "responded", "support", "unrelated-bounce"]);
+	assert.deepEqual(resolved, ["bounced", "legacy", "multi", "referenced", "replied-elsewhere", "responded", "same-correspondent", "support", "unrelated-bounce"]);
 	db.close();
 });
 

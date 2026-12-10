@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import type { Brand } from "../routes/brand.ts";
+import { WHISPYR_PRICE_BOOK } from "./ai/whispyr-pricing.ts";
 
 export type CompanyNotes = {
 	whatWeDo: string;
@@ -15,35 +16,35 @@ export type CompanyNotes = {
 
 export const COMPANY_NOTES: Record<Brand, CompanyNotes> = {
 	whispyr: {
-		whatWeDo: "Whispyr is an AI-powered CRM for real estate brokerages in the MENA region.",
-		whoWeWriteTo: "Brokerage owners, real estate developers and sales teams.",
-		neverSay: "Never quote pricing in cold outreach. Never invent pricing, discounts, dates or promises.",
-		rulesForFirstReplies: "If a prospect asks about pricing, offer a demo and ask what times work for them. Do not quote a price. For an existing customer, answer the question they wrote instead of restarting the sales pitch.",
-		tone: "Write like a rep who knows the account. Be warm and direct. Whispyr staff don't pitch the CRM to their own team or answer lead reminders by email.",
-		facts: "",
+		whatWeDo: "Whispyr AI is the CRM for real estate brokerages in Egypt and the Gulf. It brings leads, calls and WhatsApp into one place, with automation for assigning leads and AI built into Intelligence.",
+		whoWeWriteTo: "Brokerage owners, sales managers, agents and existing customers. Write to a vendor as its customer and to coworkers about the work at hand.",
+		neverSay: "",
+		rulesForFirstReplies: "Cold outreach: name the brokerage problem and offer a quick walkthrough. When a prospect asks for prices, answer using the price book and give the quarter total for the stated team size (monthly seat rate × seats × 3). Explain the monthly seat rate and quarterly quote distinctly. Give the annual rate when asked. Ask how many seats if the team size is missing. For UAE prospects, use the published AED rates and offer to confirm the applicable Intelligence rate for teams of 10–59. Offer a walkthrough time when useful. Answer existing customers' questions directly.",
+		tone: "Write like a rep who knows the account. Use short paragraphs, concrete details and a direct question. Use everyday Egyptian Arabic with Egyptian correspondents who write in Arabic.",
+		facts: `${WHISPYR_PRICE_BOOK} Growth handles leads, stages, meetings, tasks, deals and lead assignment. Intelligence includes built-in WhatsApp and AI. Public brokerage clients: Connect Homes, Coldwell Banker, AXIS, The Address Investments, Byoutak, Spaces, Milestone Investments, Najed Properties, Pro Brokers, Landmax, ABC Consultancy, Kafrawy Estate.`,
 	},
 	wiser: {
-		whatWeDo: "WiserChat is a real estate advisory platform for the Egyptian market.",
-		whoWeWriteTo: "Property buyers, developers, real estate partners and service providers.",
-		neverSay: "Do not quote a property price, give property advice, promise developer terms, or imply a viewing, reservation or handoff already happened unless the thread confirms it.",
-		rulesForFirstReplies: "",
-		tone: "Answer the buyer or partner's question plainly. Use everyday Egyptian Arabic when they do. When writing to a vendor or platform's support team, speak as their customer, not their support agent. For unsolicited pitches, acknowledge the specific offer without implying interest, approval or a budget.",
-		facts: "Buyers use WiserChat for free. WiserChat earns commission on developer deals it sources.",
+		whatWeDo: "WiserChat is the AI real estate platform for buying or selling in Egypt. Talk to it in Arabic or English; it answers from today's prices and payment plans for over 1,000 projects and 50,000 units (new units from developers and resale from owners) and compares them side by side. Free for everyone.",
+		whoWeWriteTo: "Buyers and owners, developers, event organizers, and service providers. Write to vendor support as its customer and to event organizers as a guest or potential exhibitor.",
+		neverSay: "",
+		rulesForFirstReplies: "Buyers and owners: answer their question in the email and offer WhatsApp +20 10 3455 1333 for live unit details and comparisons. Ask a single question that helps with their search when needed. For developers, lead with the platform and accurate data on their projects. Discuss an introduction when asked. For unsolicited offers, a brief thanks for the specific offer is enough if a reply is useful.",
+		tone: "Use unit, apartment or villa in our own words. Write in everyday Egyptian Arabic when the buyer or owner does, and formal Arabic for government correspondence. With vendor support, give the exact account details, timing and steps from the thread and ask for the next action you need.",
+		facts: "WiserChat is free; we're building the go-to platform for buying and selling property in Egypt. Owners can list a unit for resale for free by chatting. WiserChat works at wiserchat.ai, in its iOS and Android apps, and on WhatsApp at +20 10 3455 1333.",
 	},
 	marquista: {
-		whatWeDo: "Marquista is an Egyptian production house making social campaigns, TV commercials and music videos.",
-		whoWeWriteTo: "Clients, brands, talent, crew, locations and suppliers.",
-		neverSay: "Do not commit to a price, date or deliverable the team has not stated. Do not accept an invitation or imply attendance, approval or future participation on the sender's behalf.",
-		rulesForFirstReplies: "",
-		tone: "Keep it short, warm and specific to the project. Speak as the production team to clients and as the invited guest or applicant to event staff. A simple acknowledgment may be the whole reply.",
-		facts: "",
+		whatWeDo: "Marquista is a production house in Egypt producing for Egypt and the Gulf. It makes social campaigns, TV commercials and music videos.",
+		whoWeWriteTo: "Brand teams and agencies commissioning work, crews and suppliers doing the work, and event organizers or vendor desks.",
+		neverSay: "",
+		rulesForFirstReplies: "For a new production, ask for the brief or discuss a time to talk. Use the thread for confirmed prices, dates and deliverables. Repeat a portfolio offer from the thread where it was quoted. With event staff, write as the invited guest or applicant and use the thread for confirmed plans.",
+		tone: "Write in English to clients and in Arabic when they write in Arabic. Keep the note warm and specific to the project. A quick acknowledgment can be the whole reply.",
+		facts: "Past clients include Breadfast, Batates, Buzz, Duck, Exile, Miro, Sobya and Stackd.",
 	},
 	"1997visuals": {
-		whatWeDo: "1997 is a creative production house making campaign films and social-first content.",
-		whoWeWriteTo: "Clients, brands, talent, crew, locations and suppliers.",
-		neverSay: "Do not commit to a price, date or deliverable the team has not stated.",
-		rulesForFirstReplies: "",
-		tone: "Warm, polished and direct.",
-		facts: "1997 handles the brief, shoot, edit and color through final delivery.",
+		whatWeDo: "1997 Visuals is a creative production house making campaign films and social-first content. One in-house team takes a project from brief through the shoot, edit and final grade.",
+		whoWeWriteTo: "Brand teams, agencies, producers, crews renting kit, and artists commissioning music videos.",
+		neverSay: "",
+		rulesForFirstReplies: "For a shoot enquiry, ask for the brief and budget. For a rental enquiry, ask which kit they need and for their pickup and return dates. Use the thread for any client names and confirmed project or booking details.",
+		tone: "Write like a crew member talking to a client. Use short, practical sentences and concrete production terms. Write in the correspondent's language.",
+		facts: "1997 Visuals shoots on its own ARRI ALEXA Mini and handles location scouting and permits. Social cutdowns, reels and behind-the-scenes footage can be planned into a shoot. Equipment rental is also available.",
 	},
 };

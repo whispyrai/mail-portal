@@ -4,7 +4,6 @@ export default [
 	layout("routes/global.tsx", [
 		index("routes/global-index.tsx"),
 		route("inbox/:mailboxId?/:folder?/:conversationId?", "routes/all-inboxes.tsx"),
-		route("follow-up/:mailboxId?/:folder?/:conversationId?", "routes/follow-up.tsx"),
 		route("later/:mailboxId?/:folder?/:conversationId?", "routes/later.tsx"),
 		route("search/:mailboxId?/:folder?/:conversationId?", "routes/search-results.tsx"),
 		route("settings/:tab?", "routes/settings.tsx"),

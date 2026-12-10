@@ -55,11 +55,18 @@ export interface ConversationListRow {
 	labels: ListLabel[];
 }
 
-/** A row of a list that spans mailboxes (All Inboxes, Follow Up). */
+/** A row of a list that spans mailboxes (All Inboxes, Waiting on them). */
 export interface CrossMailboxRow extends ConversationListRow {
 	mailboxId: string;
 	latest_at: string;
-	follow_up_draft?: { text: string; body: string };
+}
+
+/** A follow-up written ahead for one of the first rows of a Waiting on them list. */
+export interface WaitingDraft {
+	mailboxId: string;
+	id: string;
+	text: string;
+	body: string;
 }
 
 /** A conversation put away until a time. `due` means its time came and there was nothing to bring back to the Inbox. */

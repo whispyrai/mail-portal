@@ -1,6 +1,6 @@
 import { Button, DropdownMenu } from "@cloudflare/kumo";
 import {
-	ArchiveIcon, TrayArrowUpIcon, ShieldWarningIcon, BellRingingIcon, CaretDownIcon, CaretRightIcon, ClockIcon, FileTextIcon, FolderSimpleIcon, GearSixIcon, UsersIcon,
+	ArchiveIcon, TrayArrowUpIcon, ShieldWarningIcon, CaretDownIcon, CaretRightIcon, ClockIcon, FileTextIcon, FolderSimpleIcon, GearSixIcon, UsersIcon,
 	PaperPlaneTiltIcon, PencilSimpleIcon, PlusIcon, TagIcon, TrayIcon, TrashIcon, WarningCircleIcon, XIcon,
 } from "@phosphor-icons/react";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -148,7 +148,6 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 			{!ready ? <div aria-hidden="true" className="grid gap-3 px-2.5 pt-2">{[0, 1, 2, 3, 4].map((row) => <span key={row} className="h-4 w-3/4 animate-pulse rounded bg-kumo-fill motion-reduce:animate-none" />)}</div> : <>
 			<div className="grid gap-0.5">
 				{mine.length > 1 && <NavRow to="/inbox" name="All Inboxes" icon={<TrayIcon size={17} />} />}
-				<NavRow to="/follow-up" name="Follow Up" icon={<BellRingingIcon size={17} />} />
 				<NavRow to="/later" name="Later" icon={<ClockIcon size={17} />} />
 			</div>
 			<div className="mt-4 grid gap-1 border-t border-kumo-line pt-3">

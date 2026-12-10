@@ -35,7 +35,7 @@ export function applyFeedResult(queryClient: QueryClient, result: FeedResult, pr
 			void invalidateMailboxChangeQueries(queryClient, mailboxId, feed.changes);
 			if (feed.changes.some((change) => change.resource === "message")) {
 				void queryClient.invalidateQueries({ queryKey: ["all-inboxes"] });
-				void queryClient.invalidateQueries({ queryKey: ["follow-up"] });
+				void queryClient.invalidateQueries({ queryKey: ["waiting"] });
 				void queryClient.invalidateQueries({ queryKey: ["later"] });
 				void queryClient.invalidateQueries({ queryKey: ["unified-search"] });
 			}

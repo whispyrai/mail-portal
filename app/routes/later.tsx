@@ -60,7 +60,7 @@ function LaterList({ mailboxIds }: { mailboxIds: string[] }) {
 			}));
 			void cache.invalidateQueries({ queryKey: ["all-inboxes"] });
 			void cache.invalidateQueries({ queryKey: ["emails", row.mailboxId] });
-			void cache.invalidateQueries({ queryKey: ["follow-up"] });
+			void cache.invalidateQueries({ queryKey: ["waiting"] });
 		},
 		onError: (error) => toast.add({ title: "Conversation could not be brought back", description: error.message, variant: "error" }),
 	});
@@ -77,7 +77,7 @@ function LaterList({ mailboxIds }: { mailboxIds: string[] }) {
 	const opened = useParams();
 	const openConversation = useOpenConversation();
 	const keys = useCrossList(rows.map(({ row, email }) => ({ mailboxId: row.mailboxId, email })), { bulk: NONE, open: (hit) => openConversation(hit.mailboxId, hit.email.folder_id ?? "", hit.email) });
-	return <MailListPage title="Later" description="Mail you set aside and reminders you’ve scheduled.">
+	return <MailListPage title="Later" description="Conversations you set aside come back to your Inbox at the time you pick.">
 		{query.isPending ? <SkeletonRows /> : query.isError && !query.data ? <ErrorState title="Later Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} />
 			: !rows.length ? <EmptyState title="Later Is Clear" description="Mail you set aside returns to your inbox at the time you choose." icon={<ClockIcon size={20} />} />
 			: <div role="list" aria-label="Conversations for later">{rows.map(({ row, email }) => <CrossMailboxRow key={`${row.mailboxId}:${row.conversationId}`}

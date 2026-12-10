@@ -315,6 +315,9 @@ function revealPictureSource(image: HTMLImageElement) {
  * - Images load only after the reader asks, per message (`img-src 'none'` until then).
  * - `allow-popups-to-escape-sandbox` lets a clicked link open as a normal tab.
  */
+/** Each body's last measured height, so a conversation opened again draws at full height instead of growing into it. */
+const measuredHeights = new Map<string, number>();
+
 export default function EmailIframe({
 	messageId,
 	body,
@@ -327,7 +330,7 @@ export default function EmailIframe({
 	linksOff = false,
 }: EmailIframeProps) {
 	const iframeRef = useRef<HTMLIFrameElement>(null);
-	const [height, setHeight] = useState(0);
+	const [height, setHeight] = useState(() => measuredHeights.get(messageId) ?? 0);
 	const [imagesForMessageId, setImagesForMessageId] = useState<string | null>(null);
 	// Pictures the sender's servers did not deliver once allowed: the banner says so rather than "showing".
 	const [missingImages, setMissingImages] = useState(0);
@@ -370,6 +373,7 @@ export default function EmailIframe({
 				if (page.scrollWidth > page.clientWidth + 1) doc.body.style.zoom = String(page.clientWidth / page.scrollWidth);
 				const next = Math.ceil(root.getBoundingClientRect().bottom);
 				reportedHeight = next;
+				measuredHeights.set(messageId, next);
 				setHeight(next);
 			};
 			const resizeObserver = new ResizeObserver(measure);

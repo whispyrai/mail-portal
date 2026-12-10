@@ -1,0 +1,117 @@
+// One process per brand keeps Wrangler's build, binding ids and copy of storage separate.
+import { existsSync, writeFileSync, renameSync } from "node:fs";
+import { join } from "node:path";
+import { performance } from "node:perf_hooks";
+import { ensureBuild, fakeOutbound, repo, sessionCookie, startApp } from "./runtime.mjs";
+import { snapshotState } from "./state.mjs";
+import { collectMessages, prepareAccess, readManifest, sampleMessages, sourceReader, verifyAccess } from "./render-corpus.mjs";
+import { browserSession, engines, measureMessage, stubImage } from "./render-viewer.mjs";
+import { collectResults } from "./render-results.mjs";
+
+const { brand, count, snapshots, shots, port, parallel, output, consoleOnly } = JSON.parse(process.argv[2]);
+const started = performance.now();
+const result = collectResults(shots);
+let app;
+let browserEngines = [];
+let completed = 0;
+const details = { brand, completed, coldOpenRetries: 0, phases: {} };
+const log = (line) => console.error(`G3R ${brand} ${line}`);
+function checkpoint(final = false) {
+	const tmp = `${output}.tmp`;
+	writeFileSync(tmp, JSON.stringify({ ...details, ...result.summary(), completed, final, ms: Math.round(performance.now() - started) }));
+	renameSync(tmp, output);
+}
+try {
+	details.build = await ensureBuild(log);
+	const restored = performance.now();
+	const manifest = readManifest(snapshots, brand);
+	const state = await snapshotState(snapshots, brand);
+	const { selected, regranted } = prepareAccess(state.dir, manifest, state.account.email);
+	details.regranted = regranted;
+	const outbound = fakeOutbound();
+	app = await startApp({ stateDir: state.dir, port, snapshotJwtSecret: manifest.runtime.secrets.JWT_SECRET,
+		outbound: {
+			async service(request) {
+				if (request.method === "GET" && request.headers.get("accept")?.startsWith("image/")) {
+					const body = await stubImage(request.url);
+					return body ? new Response(body, { headers: { "content-type": "image/png" } }) : new Response(null, { status: 404 });
+				}
+				return outbound.service(request);
+			},
+		} });
+	app.viewerRoute = existsSync(join(repo, "app/routes/all-inboxes.tsx")) ? "global-inbox" : "message-deep-link";
+	details.viewerRoute = app.viewerRoute;
+	const rows = await collectMessages(app, state.dir, manifest, selected);
+	details.total = rows.length;
+	const picked = sampleMessages(rows, count);
+	details.selected = picked.length;
+	const testUsers = new Map();
+	const boxes = new Set();
+	for (const row of picked) {
+		if (boxes.has(row.mailbox)) continue;
+		boxes.add(row.mailbox);
+		if (!testUsers.has(row.account.email)) testUsers.set(row.account.email, sessionCookie(app.baseUrl, row.account));
+		await verifyAccess(app, row, await testUsers.get(row.account.email));
+	}
+	details.phases.restoreAndPreflightMs = Math.round(performance.now() - restored);
+	browserEngines = await engines();
+	details.engines = Object.fromEntries(browserEngines.map((engine) => [engine.name, engine.reason ?? "measured"]));
+	const readSource = sourceReader(app);
+	for (const engine of browserEngines.filter((entry) => entry.browser)) {
+		const begin = performance.now();
+		const before = completed;
+		let next = 0;
+		const session = browserSession(app, engine.browser, engine.viewports[0]);
+		// Prefer sharing sessions in each mailbox, but select independently of this order.
+		const ordered = picked.sort((a, b) => a.mailbox.localeCompare(b.mailbox) || a.id.localeCompare(b.id));
+		await Promise.all(Array.from({ length: Math.min(parallel, picked.length) }, async () => {
+			const worker = await session();
+			try {
+				while (next < ordered.length) {
+					const row = ordered[next++];
+					const reference = { brand, id: row.id, mailbox: row.mailbox };
+					const seen = new Set();
+					try {
+						const source = await readSource(row);
+						const record = async (datum, page, target) => {
+							const variant = `${engine.name}/${datum.width}/${datum.theme}/${datum.requestedImages}`;
+							await result.record(reference, variant, datum, page, target);
+							seen.add(variant);
+						};
+						try {
+							await measureMessage(worker, row, engine, source, record, { consoleOnly });
+						} catch (error) {
+							// Some old routes consume the query param before the pane
+							// updates on warm navigation. Try a fresh document once.
+							if (seen.size) throw error;
+							details.coldOpenRetries++;
+							await measureMessage(worker, row, engine, source, record, { cold: true, consoleOnly });
+						}
+					} catch (error) {
+						const reason = String(error.message).split("\n")[0].slice(0, 200);
+						for (const { width } of engine.viewports) for (const theme of ["light", "dark"]) for (const images of ["blocked", "loaded"]) {
+							const variant = `${engine.name}/${width}/${theme}/${images}`;
+							if (!seen.has(variant)) await result.record(reference, variant, { findings: { unmeasured: 1 }, reason }, worker.page);
+						}
+					}
+					completed++;
+					if (completed % 100 === 0) {
+						log(`${engine.name} ${completed} message passes complete`);
+						checkpoint();
+					}
+				}
+			} finally {
+				await worker.context.close();
+			}
+		}));
+		details.phases[`${engine.name}Ms`] = Math.round(performance.now() - begin);
+		(details.completedPerEngine ??= {})[engine.name] = completed - before;
+	}
+} catch (error) {
+	details.error = error.message.split("\n")[0].slice(0, 220);
+	log(details.error);
+} finally {
+	await Promise.all(browserEngines.map((engine) => engine.browser?.close()));
+	await app?.stop();
+	checkpoint(true);
+}

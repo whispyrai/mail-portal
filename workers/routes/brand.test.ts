@@ -195,11 +195,11 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 {
 	const visuals = resolveBrand("1997visuals");
 	assert.equal(visuals.id, "1997visuals", "1997visuals id");
-	assert.equal(visuals.appName, "1997 Mail", "1997visuals appName");
+	assert.equal(visuals.appName, "1997 Visuals Mail", "1997visuals appName");
 	assert.equal(visuals.mailDomain, "1997visuals.com", "1997visuals mail domain");
 	assert.equal(resolveBrand("1997VISUALS").id, "1997visuals", "case-insensitive → 1997visuals");
 	const logo = brandLogo(visuals);
-	assert.match(logo, /aria-label="1997 Mail"/, "1997visuals logo is still named for screen readers");
+	assert.match(logo, /aria-label="1997 Visuals Mail"/, "1997visuals logo is still named for screen readers");
 	assert.match(logo, /<b><span>Mail<\/span><\/b>/, "1997visuals logo shows the wordmark, then only Mail");
 	assert.match(brandLogo(visuals, { sub: "" }), /<b><\/b>/, "1997visuals logo with no suffix is the wordmark alone");
 	assert.match(
@@ -212,11 +212,11 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 	assert.match(shell, /href="\/mail-house\.css"/);
 	assert.match(
 		shell,
-		/<meta name="apple-mobile-web-app-title" content="1997 Mail">/,
+		/<meta name="apple-mobile-web-app-title" content="1997 Visuals Mail">/,
 		"1997visuals home-screen title",
 	);
 	const manifest = pwaManifestFor(visuals);
-	assert.equal(manifest.name, "1997 Mail");
+	assert.equal(manifest.name, "1997 Visuals Mail");
 	assert.equal(manifest.display, "standalone", "1997visuals manifest display mode");
 	assert.deepEqual(
 		manifest.icons.map((icon) => icon.src),

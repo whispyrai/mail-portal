@@ -60,7 +60,7 @@ function rowActions(folderId: string) {
 }
 
 /**
- * The one conversation row, used by every list of mail (a mailbox folder, All Inboxes, Follow Up, Later, search).
+ * The one conversation row, used by every list of mail (a mailbox folder, All Inboxes, Waiting on them, Later, search).
  * It tells its story on its face and carries its own actions: a menu at every width, quick actions on hover,
  * and swipes on touch (start to end archives, end to start opens Later).
  */
@@ -87,6 +87,8 @@ type RowProps = {
 	/** Which mailbox (and folder) a row in a list across mailboxes lives in, quiet at the end of the sender line. */
 	where?: ReactNode;
 	action?: ReactNode;
+	/** The label every row of this list has (the Needs Reply tab): the tab says it once, so no row repeats it. */
+	listLabel?: AiLabel;
 	correspondent?: { address: string; name: string };
 	/** Called once the row leaves this list through its own action (archive, later, delete). */
 	onLeave?(): void;
@@ -108,6 +110,7 @@ export default function EmailRow({
 	note,
 	where,
 	action,
+	listLabel,
 	correspondent,
 	onLeave,
 }: RowProps) {
@@ -216,7 +219,7 @@ export default function EmailRow({
 						{email.sender_trust === "verified_meta_policy" && (
 							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-warning-tint px-1.5 py-px text-2xs font-semibold text-kumo-warning"><ShieldCheckIcon size={12} aria-hidden="true" />Verified policy notice</span>
 						)}
-						{email.sender_trust !== "suspected_phishing" && email.sender_trust !== "reported" && email.ai_label && (
+						{email.sender_trust !== "suspected_phishing" && email.sender_trust !== "reported" && email.ai_label && email.ai_label !== listLabel && (
 							<span className={`shrink-0 rounded-sm px-1.5 py-px text-2xs font-semibold ${AI_LABEL[email.ai_label][1]}`}>{AI_LABEL[email.ai_label][0]}</span>
 						)}
 						{sentTo && !correspondent && <span className="shrink-0 text-sm text-kumo-subtle">To</span>}

@@ -1,8 +1,7 @@
 import { mailboxPath } from "~/lib/mail-path";
-import { Button, Tabs, useKumoToastManager } from "@cloudflare/kumo";
+import { Button, useKumoToastManager } from "@cloudflare/kumo";
 import {
 	ArchiveIcon,
-	ArrowBendUpLeftIcon,
 	EnvelopeSimpleIcon,
 	FileIcon,
 	PaperPlaneTiltIcon,
@@ -31,13 +30,18 @@ import { indexDeliveryHighlights } from "~/lib/delivery-highlights";
 import { explainFailedDelivery } from "../../shared/delivery-failure";
 import { type MailCommand } from "~/lib/mail-keyboard";
 import { outboxFolderView, shouldLoadOutboundState } from "~/lib/outbound-folder-state";
-import { handledToday, triageTarget, useEmailList, useOutboundDeliveries, useSetConversationRead, useTriage, useUpdateEmail, useThreadReplies } from "~/queries/emails";
+import { handledToday, triageTarget, useEmailList, useRowOverrides, useOutboundDeliveries, useSetConversationRead, useTriage, useUpdateEmail, useThreadReplies } from "~/queries/emails";
 import { useWarmBriefs } from "~/queries/ai";
+import { useWaitingList } from "~/queries/waiting";
 import { useFolders } from "~/queries/folders";
 import { useLabels, useMutateLabels } from "~/queries/labels";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useCurrentActor } from "~/queries/shell";
 import { listScroll } from "~/components/global/list-conversation";
+import { asEmail } from "~/components/global/CrossMailboxRow";
+import { EMPTY_TAB, inboxTab, inboxTabs } from "~/components/global/inbox-tabs";
+import { useWaitingRow } from "~/components/global/WaitingActions";
+import { PageTabs } from "~/components/global/MailPage";
 import { useListSelection } from "~/components/global/cross-list";
 import { similarKey, type SimilarScope } from "~/lib/similar-mail";
 import { ruleSelection } from "~/lib/rule-selection";
@@ -74,6 +78,7 @@ const QUIET_LINES: Record<string, { icon: React.ReactNode; title: string; descri
 	[Folders.SPAM]: { icon: <ShieldWarningIcon size={20} />, title: "Spam", description: "Mail that looks like spam lands here, away from your Inbox." },
 };
 
+const NO_BULK = new Set<BulkAction>();
 const BULK_BY_FOLDER = (folder: string): Set<BulkAction> => {
 	if (folder === Folders.OUTBOX || folder === Folders.DRAFT) return new Set();
 	const actions = new Set<BulkAction>(["read", "unread", "star", "later", "archive", "trash"]);
@@ -115,8 +120,11 @@ export default function EmailListRoute() {
 
 	const isInbox = folder === Folders.INBOX;
 	const isOutbox = folder === Folders.OUTBOX;
-	const tab = isInbox ? (searchParams.get("tab") === "updates" ? "updates" : searchParams.get("tab") === "needs-reply" ? "needs-reply" : "people") : undefined;
-	const tabQuery: Record<string, string> = tab === "needs-reply" ? { needs_reply: "true" } : tab ? { category: tab } : {};
+	const tab = isInbox ? inboxTab(searchParams.get("tab")) : undefined;
+	const waiting = tab === "waiting";
+	// Waiting on them is the mail we sent, so its rows and the conversations they open live in Sent.
+	const rowFolder = waiting ? Folders.SENT : folder;
+	const tabQuery: Record<string, string> = tab === "needs-reply" ? { needs_reply: "true" } : tab && !waiting ? { category: tab } : {};
 	const labelId = searchParams.get("label_id") ?? "";
 
 	const [cursorId, setCursorId] = useState<string | null>(null);
@@ -131,9 +139,16 @@ export default function EmailListRoute() {
 	const selectRun = useRef(0);
 	const toast = useKumoToastManager();
 
-	const list = useEmailList(mailboxId, { folder, ...(labelId ? { label_id: labelId } : {}), ...tabQuery });
-	const rawEmails = useSteadyOrder(useMemo(() => list.data?.pages.flatMap((page) => page.emails) ?? [], [list.data]), emailId, `${mailboxId}:${folder}:${tab ?? ""}:${labelId}`);
-	const totalCount = list.data?.pages[0]?.totalCount ?? 0;
+	const folderList = useEmailList(mailboxId, { folder, ...(labelId ? { label_id: labelId } : {}), ...tabQuery }, !waiting);
+	const waitingList = useWaitingList(mailboxId, waiting && Boolean(mailboxId));
+	const list = waiting ? waitingList : folderList;
+	const override = useRowOverrides();
+	const waitingRows = useMemo(() => new Map(waitingList.data?.pages.flatMap((page) => page.items.map((row) => [row.id, row])) ?? []), [waitingList.data]);
+	// A Waiting on them row is ours and unanswered by its place in the list: it carries no label of its own.
+	const folderRows = useMemo(() => folderList.data?.pages.flatMap((page) => page.emails) ?? [], [folderList.data]);
+	const loaded = waiting ? [...waitingRows.values()].flatMap((row) => override(asEmail({ ...row, ai_label: null })) ?? []) : folderRows;
+	const rawEmails = useSteadyOrder(loaded, emailId, `${mailboxId}:${folder}:${tab ?? ""}:${labelId}`);
+	const totalCount = waiting ? rawEmails.length : folderList.data?.pages[0]?.totalCount ?? 0;
 	const { data: deliveries = [] } = useOutboundDeliveries(mailboxId, rawEmails, shouldLoadOutboundState(folder), folder === Folders.SENT);
 	const deliveryById = useMemo(
 		() => (isOutbox ? new Map(deliveries.map((delivery) => [delivery.emailId, delivery])) : indexDeliveryHighlights(rawEmails, deliveries)),
@@ -149,7 +164,7 @@ export default function EmailListRoute() {
 	const openRow = emails.find((email) => (directMessage ? email.id : email.conversation_id ?? email.thread_id ?? email.id) === conversationId);
 	const linkedThread = useThreadReplies(mailboxId, conversationId && !directMessage && !openRow ? conversationId : null);
 	const openId = conversationId
-		? directMessage ? conversationId : openRow?.id ?? linkedThread.data?.filter((email) => email.folder_id === folder).at(-1)?.id ?? null
+		? directMessage ? conversationId : openRow?.id ?? linkedThread.data?.filter((email) => email.folder_id === rowFolder).at(-1)?.id ?? null
 		: null;
 	useEffect(() => {
 		selectRun.current++;
@@ -158,7 +173,8 @@ export default function EmailListRoute() {
 	const mailbox = mailboxes?.find((box) => box.id === mailboxId);
 	const shared = mailbox?.type === "SHARED";
 	const canAutoRead = shared || actor?.mailbox === mailboxId;
-	const bulk = BULK_BY_FOLDER(folder);
+	const bulk = waiting ? NO_BULK : BULK_BY_FOLDER(folder);
+	const waitingActions = useWaitingRow(Boolean(openId));
 	const folderName = folders.find((entry) => entry.id === folder)?.name ?? (folder.charAt(0).toUpperCase() + folder.slice(1));
 	useEffect(() => { if (!conversationId) document.title = folderName; }, [folderName, conversationId, location.key]);
 	const listContainer = useRef<HTMLDivElement>(null);
@@ -196,7 +212,7 @@ export default function EmailListRoute() {
 		if (email.bulk_job_id) { navigate(bulkPath(email.bulk_job_id)); return; }
 		const id = directMessage ? email.id : email.conversation_id ?? email.thread_id ?? email.id;
 		if (!conversationId && listContainer.current) listScroll.set(scrollKey, listContainer.current.scrollTop);
-		const marksRead = canAutoRead && isUnread(email) && folder !== Folders.SENT && !isOutbox;
+		const marksRead = canAutoRead && isUnread(email) && rowFolder !== Folders.SENT && !isOutbox;
 		// The reader's Undo of a triage puts back the unread messages this open marked read.
 		const unreadBeforeOpen = marksRead ? Math.max(1, email.thread_unread_count ?? 1) : undefined;
 		navigate({ pathname: mailboxPath(mailboxId, folder, id), search: searchParams.toString() }, { replace: Boolean(conversationId), state: { ...(conversationId ? location.state : { listEntry: true }), unreadBeforeOpen }, preventScrollReset: true });
@@ -428,8 +444,7 @@ export default function EmailListRoute() {
 			}
 			return <InboxZero handled={handled} />;
 		}
-		if (tab === "needs-reply") return <EmptyState icon={<ArrowBendUpLeftIcon size={20} />} title="Nothing Needs a Reply" description="Mail waiting on your answer shows here, newest first." />;
-		if (isInbox) return <EmptyState icon={<TrayIcon size={20} />} title="Updates" description="Newsletters, notifications and receipts land here, away from your people." />;
+		if (tab && tab !== "people") return EMPTY_TAB[tab];
 		const quiet = QUIET_LINES[folder] ?? { icon: <EnvelopeSimpleIcon size={20} />, title: folderName, description: `Conversations you move to ${folderName} show up here.` };
 		return (
 			<EmptyState
@@ -449,9 +464,9 @@ export default function EmailListRoute() {
 	if (conversationId && !openId && !list.data) return <SkeletonRows count={4} label="Opening conversation" />;
 
 	return (
-		<MailboxSplitView selectedEmailId={openId}>
+		<MailboxSplitView selectedEmailId={openId} folderId={rowFolder}>
 			{/* Every part keeps its place while the mailbox loads: the address has its room, and on a phone or beside an open conversation the tabs their own row. */}
-			<header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-3 pb-1 sm:px-4">
+			<header className="@container flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-3 pb-1 sm:px-4">
 				<h1 className="min-w-0 truncate text-lg font-semibold text-kumo-default">{folderName}</h1>
 				<bdi dir="ltr" className="min-h-5 min-w-0 flex-1 truncate text-sm text-kumo-subtle">{mailbox?.email ?? (mailboxId.includes("@") ? mailboxId : "")}</bdi>
 				{selectedLabel && (
@@ -461,19 +476,14 @@ export default function EmailListRoute() {
 					</span>
 				)}
 				{isInbox && (
-					<Tabs
-						variant="underline"
-						className={openId ? "basis-full" : "max-sm:basis-full sm:ms-auto"}
-						value={tab}
-						onValueChange={(value) => writeParams((params) => {
+					<PageTabs
+						className={`-ms-2 ${openId ? "basis-full" : "max-sm:basis-full sm:ms-auto"}`}
+						active={tab}
+						onTab={(value) => writeParams((params) => {
 							if (value === "people") params.delete("tab");
 							else params.set("tab", value);
 						}, true)}
-						tabs={[
-							{ value: "people", label: <span className="flex items-center gap-1.5"><UsersIcon size={14} />People</span> },
-							{ value: "updates", label: <span className="flex items-center gap-1.5"><TrayIcon size={14} />Updates</span> },
-							{ value: "needs-reply", label: <span className="flex items-center gap-1.5"><ArrowBendUpLeftIcon size={14} />Needs Reply</span> },
-						]}
+						tabs={inboxTabs()}
 					/>
 				)}
 			</header>
@@ -519,13 +529,15 @@ export default function EmailListRoute() {
 							</div>;
 							const delivery = deliveryById.get(email.id);
 							const undelivered = !isOutbox && delivery && ["bounced", "failed", "unknown"].includes(delivery.status) ? delivery : null;
+							const waitingRow = waitingRows.get(email.id);
 							return (
 								<EmailRow
 									key={email.id}
 									// A bounced send is nobody's turn: no "Waiting" beside "Couldn't deliver".
 									email={undelivered ? { ...email, ai_label: null } : email}
 									mailboxId={mailboxId}
-									folderId={folder}
+									folderId={rowFolder}
+									listLabel={tab === "needs-reply" ? "needs_reply" : undefined}
 									shared={shared}
 									current={openId === email.id}
 									keyboardTarget={cursorId === email.id && openId !== email.id}
@@ -544,6 +556,7 @@ export default function EmailListRoute() {
 											<span dir="auto" className="truncate text-kumo-danger">{explainFailedDelivery(undelivered).reason}</span>
 										</span>
 									) : undefined}
+									{...waitingRow && waitingActions(waitingRow, () => rowCalls.current.openConversation(email))}
 								/>
 							);
 						})}

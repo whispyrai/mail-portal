@@ -88,7 +88,7 @@ const canArchive = (folder: string) => ![Folders.ARCHIVE, Folders.SENT, Folders.
 const canTrash = (folder: string) => ![Folders.TRASH, Folders.DRAFT, Folders.OUTBOX].includes(folder as never);
 
 /**
- * Selection, bulk actions and the keyboard for a list across mailboxes (All Inboxes, search, Follow Up, Later), the
+ * Selection, bulk actions and the keyboard for a list across mailboxes (All Inboxes, search, Later), the
  * same as in one mailbox: tick boxes with shift for a range, j/k to move, Enter to open, e, #, u, s, h and r on the row
  * under the cursor or the open one. Archiving the open conversation opens the next.
  */

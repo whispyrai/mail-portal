@@ -17,7 +17,7 @@ import { buildMailSearchPlan } from "./mail-search.ts";
 export const AI_SEARCH_INTERPRETER_AI_CONFIG = {
 	feature: "search_interpreter",
 	requestedTier: "cheap",
-	promptVersion: "ai-search-interpreter-v2",
+	promptVersion: "ai-search-interpreter-v4",
 	sourceVersion: "search-v2-folder-label-catalog-v1",
 	estimatedCostMicros: 5_000,
 	maxTokens: 700,
@@ -71,7 +71,7 @@ export function interpretDatedFileQuery(query: string, localDate: string): AiSea
 	});
 }
 const DATED_SENTENCE = new RegExp(
-	String.raw`^(.+?)\s+sent\s+(?:in|on|during)\s+(?:(early|mid|late)\s+)?(${MONTHS.join("|")})(?:\s+(20\d{2}))?[?.]?$`, "i",
+	String.raw`^(.+?)\s+(?:sent\s+)?(?:in|on|during|from)\s+(?:(early|mid|late)\s+)?(${MONTHS.join("|")})(?:\s+(20\d{2}))?[?.]?$`, "i",
 );
 const DATED_SENDER = new RegExp(
 	String.raw`^(.+?)\s+sent\s+(?:by|from)\s+(.+?)\s+(?:in|on|during)\s+(?:(early|mid|late)\s+)?(${MONTHS.join("|")})(?:\s+(20\d{2}))?[?.]?$`, "i",
@@ -217,16 +217,14 @@ export function localDateForTimezone(now: number, timezone: string): string {
 	return date;
 }
 
-const SYSTEM_POLICY = `You translate one user's ordinary-language mail search intent into the existing deterministic Search v2 filters. You never search mail, call tools, infer facts from mail, mutate anything, or claim a search ran.
+const SYSTEM_POLICY = `Translate the user's request into a Search v2 plan. Your role is to produce the plan. Return a single compact JSON object, starting with { and ending with }.
 
-The only supported filters are literal free terms, exact phrases, sender, recipient, subject, attachment filename, one of the supplied folder IDs, one supplied label ID, read or unread, starred or unstarred, has attachment, and explicit after/before calendar dates. Multiple free terms are AND, not synonyms. Repeated values within sender, recipient, subject, filename, or folder are OR. Do not add synonyms or hidden constraints. Convert relative dates using supplied localDate and timezone. Last month means the previous calendar month. Leave folder empty unless asked. For a file extension use e.g. ".pdf", never a wildcard. Requests for semantic similarity, importance, sentiment, summaries, actions, external systems, negative attachment state, or anything not exactly expressible are unsupported. Use ambiguous only when multiple materially different supported interpretations remain.
+For a supported request, set "status" to "ready" and include "filters". Include a field only when the user requested that constraint. The fields are terms, phrases, from, to, subject, filename and folders (arrays of strings), isRead and isStarred (booleans), hasAttachment (true for attachment searches), and after and before (YYYY-MM-DD). Use literal content words for terms. Terms combine with AND. Multiple values in from, to, subject, filename or folders combine with OR.
 
-Return JSON only. It must be exactly one of:
-{"status":"ambiguous"}
-{"status":"unsupported"}
-{"status":"ready","filters":{"terms":[string],"phrases":[string],"from":[string],"to":[string],"subject":[string],"filename":[string],"folders":[folderId],"isRead":boolean|null,"isStarred":boolean|null,"hasAttachment":boolean,"after":"YYYY-MM-DD"|null,"before":"YYYY-MM-DD"|null},"labelId":labelId|null}
+Use localDate for relative dates. Last month is the full previous calendar month, from its first day to the first day of this month. Use extensions such as ".xlsx" in filename. Set "folders" to [] and "labelId" to null for an unscoped search. When the request names a folder or label, use its exact supplied ID. Use {"status":"unsupported"} for requests outside these filters and {"status":"ambiguous"} for competing material interpretations.
 
-Use only exact supplied folder and label IDs. A ready result must contain at least one Search v2 filter or one supplied label ID. No explanations, markdown, HTML, or extra fields.`;
+Example with localDate 2026-04-15 and the request "show spreadsheets from last month":
+{"status":"ready","filters":{"filename":[".xlsx"],"hasAttachment":true,"after":"2026-03-01","before":"2026-04-01","folders":[]},"labelId":null}`;
 
 export function buildAiSearchInterpreterModelMessages(input: {
 	intent: string;

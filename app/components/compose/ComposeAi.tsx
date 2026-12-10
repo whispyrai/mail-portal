@@ -1,10 +1,12 @@
-import { Button, DropdownMenu, Input } from "@cloudflare/kumo";
+import { Button, DropdownMenu, Input, buttonVariants } from "@cloudflare/kumo";
 import { ArrowCounterClockwiseIcon, SparkleIcon } from "@phosphor-icons/react";
 import type { Editor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { hasAiAuthoredContent } from "~/lib/compose-signature";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import { type AiDraft, type AiDraftRequest, type AiRefineAction, isAiHeld, useAiDraft } from "~/queries/ai";
+import { useCurrentActor } from "~/queries/shell";
 import { ApiError } from "../../../shared/api-request.ts";
 
 const REWRITES: { action: AiRefineAction; label: string }[] = [
@@ -55,6 +57,7 @@ export default function ComposeAi({
 	const [asking, setAsking] = useState(false);
 	const [notes, setNotes] = useState<AiDraft["notes"]>([]);
 	const [notesOpen, setNotesOpen] = useState(false);
+	const admin = useCurrentActor().data?.role === "ADMIN";
 	const [prompt, setPrompt] = useState("");
 	const [held, setHeld] = useState<string | null>(null);
 	const [paused, setPaused] = useState(false);
@@ -158,13 +161,14 @@ export default function ComposeAi({
 		}
 	};
 
-	const draftWhole = (text: string) => {
+	const draftWhole = (text: string, automatic = false) => {
 		if (!request) return;
 		setAsking(false);
-		const input = request(text);
+		const requested = request(text);
+		const input = automatic && requested.kind === "reply" ? { ...requested, automatic: true } : requested;
 		if (input.kind === "refine") return;
-		setHasDrafted(true);
-		void run(hasDrafted ? { ...input, regeneration: { id: crypto.randomUUID(), previous: previousDraft.current?.slice(0, 2200) } } : input, (html, subject) => {
+		if (!automatic) setHasDrafted(true);
+		void run(hasDrafted || previousDraft.current ? { ...input, regeneration: { id: crypto.randomUUID(), previous: previousDraft.current?.slice(0, 2200) } } : input, (html, subject) => {
 			applyDraft(html);
 			if (subject) setSubject?.(subject);
 			editor?.commands.scrollIntoView();
@@ -186,7 +190,7 @@ export default function ComposeAi({
 		const start = window.setTimeout(() => {
 			if (editor.isDestroyed || hasAiAuthoredContent(editor.getHTML())) return;
 			started.current = true;
-			draftWhole("");
+			draftWhole("", true);
 		}, 120);
 		return () => window.clearTimeout(start);
 	}, [autoStart, editor]);
@@ -282,6 +286,8 @@ export default function ComposeAi({
 							<dt className="text-xs font-semibold">{label}</dt>
 							<dd dir="auto" className="whitespace-pre-wrap break-words text-sm text-kumo-strong">{value}</dd>
 						</div>)}</dl>
+					{/* An admin changes them where they live; everyone else reads what this draft followed. */}
+					{admin && <div className="p-2"><Link to="/team/company?edit=1" className={buttonVariants({ variant: "secondary", size: "sm" })}>Edit company notes</Link></div>}
 				</Sheet>
 			</>}
 

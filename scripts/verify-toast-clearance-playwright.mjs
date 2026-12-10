@@ -125,7 +125,7 @@ for (const [width, height] of SIZES) {
 		["Updates", async () => navigate(page, "/inbox?tab=updates")],
 		["Conversation", async () => { await navigate(page, "/inbox"); await rows.first().locator("[data-row-open]").click(); await settle(page); }],
 		["Search", async () => navigate(page, "/search?q=contract")],
-		["Follow Up", async () => navigate(page, "/follow-up")],
+		["Waiting on Them", async () => navigate(page, "/inbox?tab=waiting")],
 		["Later", async () => navigate(page, "/later")],
 		["Settings", async () => navigate(page, "/settings/account")],
 		["Rules", async () => navigate(page, "/settings/rules")],

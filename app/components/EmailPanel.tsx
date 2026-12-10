@@ -80,6 +80,8 @@ function ThreadSkeleton() {
 	);
 }
 
+/** Conversations that have settled once: opened again from the cache, they show at once, with no skeleton. */
+const settledConversations = new Set<string>();
 /** How long an opening conversation waits for its Brief before the Brief holds its own space instead. */
 const BRIEF_WAIT_MS = 700;
 const BODY_WAIT_MS = 600;
@@ -88,8 +90,9 @@ const BODY_WAIT_MS = 600;
 const NO_ARCHIVE = new Set<string>([Folders.ARCHIVE, Folders.SENT, Folders.TRASH]);
 const NO_LATER = new Set<string>([Folders.TRASH, Folders.SPAM]);
 
-export default function EmailPanel({ emailId }: { emailId: string }) {
-	const { mailboxId, folder } = useParams<{ mailboxId: string; folder: string }>();
+export default function EmailPanel({ emailId, folderId: listFolder }: { emailId: string; folderId?: string }) {
+	const { mailboxId, folder: routeFolder } = useParams<{ mailboxId: string; folder: string }>();
+	const folder = listFolder ?? routeFolder;
 	const unreadBeforeOpen: number | undefined = useLocation().state?.unreadBeforeOpen;
 	const emailQuery = useEmail(mailboxId, emailId);
 	const email = emailQuery.data;
@@ -119,6 +122,8 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const [expandedMessages, setExpandedMessages] = useState<Set<string>>(new Set());
 	const conversationScrollRef = useRef<HTMLDivElement>(null);
 	const pendingMessageFocusRef = useRef<string | null>(null);
+	// A message brought back after a send or a closed reply is only scrolled to when it is out of sight.
+	const revealOnlyRef = useRef(false);
 	const [isLaterOpen, setIsLaterOpen] = useState(false);
 	const isDraftFolder = folder === Folders.DRAFT;
 	const isOutboxFolder = folder === Folders.OUTBOX || email?.folder_id === Folders.OUTBOX;
@@ -235,6 +240,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	useEffect(() => {
 		if (!currentEmailId) return;
 		pendingMessageFocusRef.current = currentEmailId;
+		revealOnlyRef.current = false;
 		openingRef.current = true;
 		seededSelectionRef.current = null;
 		setReadingId(null);
@@ -249,7 +255,10 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	// Closing the inline composer hands focus back to the newest message, so the keyboard never lands on nothing.
 	const wasInlineComposingRef = useRef(false);
 	useEffect(() => {
-		if (wasInlineComposingRef.current && !isInlineComposing && newestMessageId) pendingMessageFocusRef.current = newestMessageId;
+		if (wasInlineComposingRef.current && !isInlineComposing && newestMessageId) {
+			pendingMessageFocusRef.current = newestMessageId;
+			revealOnlyRef.current = true;
+		}
 		wasInlineComposingRef.current = isInlineComposing;
 	}, [isInlineComposing, newestMessageId]);
 	useEffect(() => {
@@ -260,14 +269,33 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-message-id]"));
 		const target = messages.find((element) => element.dataset.conversationMessageId === pendingId);
 		if (!target) return;
+		// The phone's pinned subject covers the pane's top while a reply is open: a message lands under it, never behind it.
+		const covered = parseFloat(getComputedStyle(container).scrollPaddingTop) || 0;
+		const pane = container.getBoundingClientRect();
+		const top = target.getBoundingClientRect().top;
 		// Only this pane scrolls: scrollIntoView would also scroll the clipped frames around it and strand the reader mid-screen.
-		container.scrollTop = openingRef.current
-			? 0
-			: container.scrollTop + target.getBoundingClientRect().top - container.getBoundingClientRect().top;
+		if (openingRef.current) container.scrollTop = 0;
+		else if (!revealOnlyRef.current || top < pane.top + covered || top > pane.bottom - 48) container.scrollTop += top - pane.top - covered;
 		target.focus({ preventScroll: true });
 		openingRef.current = false;
 		pendingMessageFocusRef.current = null;
 	}, [currentEmailId, allMessages.length, expandedMessages, email?.thread_id, threadRepliesFetched, isInlineComposing]);
+
+	// Once the reader scrolls the conversation themselves, nothing that lands later (a sent reply) moves it under them.
+	useEffect(() => {
+		const container = conversationScrollRef.current;
+		if (!container) return;
+		const yours = () => { pendingMessageFocusRef.current = null; };
+		const keys = (event: KeyboardEvent) => { if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "].includes(event.key) && event.target === container) yours(); };
+		container.addEventListener("wheel", yours, { passive: true });
+		container.addEventListener("touchmove", yours, { passive: true });
+		container.addEventListener("keydown", keys);
+		return () => {
+			container.removeEventListener("wheel", yours);
+			container.removeEventListener("touchmove", yours);
+			container.removeEventListener("keydown", keys);
+		};
+	}, [currentEmailId]);
 
 	// A reply just sent stays in view, open, and says "Sent" once it has left: it never just vanishes with its countdown.
 	const pendingSends = useUIStore((state) => state.pendingSends);
@@ -280,6 +308,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		if (!fresh.length) return;
 		for (const id of fresh) shownSendsRef.current.add(id);
 		pendingMessageFocusRef.current = fresh.at(-1)!;
+		revealOnlyRef.current = true;
 		setExpandedMessages((current) => new Set([...current, ...fresh]));
 	}, [sendsHere.map((send) => send.emailId).join()]);
 
@@ -308,13 +337,13 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 			return frames.length > 0 && frames.every((frame) => frame.offsetHeight > 0 || frame.classList.contains("hidden"));
 		};
 		let frame = 0;
-		const done = () => setBodiesSized(conversationId);
+		const done = () => { settledConversations.add(conversationId); setBodiesSized(conversationId); };
 		const check = () => { if (sized()) done(); else frame = requestAnimationFrame(check); };
 		check();
 		const timer = window.setTimeout(done, BODY_WAIT_MS);
 		return () => { cancelAnimationFrame(frame); window.clearTimeout(timer); };
 	}, [conversationId, briefWaitOver, bodiesSized]);
-	const holdsThread = briefWaitOver !== conversationId || bodiesSized !== conversationId;
+	const holdsThread = !(conversationId && settledConversations.has(conversationId)) && (briefWaitOver !== conversationId || bodiesSized !== conversationId);
 	useReportPresence(mailboxId, conversationId, answersThisConversation ? "replying" : "viewing");
 	const presence = useConversationPresence(mailboxId, conversationId);
 	const isShared = mailboxes.find((mailbox) => mailbox.id.toLowerCase() === mailboxId?.toLowerCase() || mailbox.email.toLowerCase() === mailboxId?.toLowerCase())?.type === "SHARED";
@@ -596,6 +625,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 						messages={answerable.map((message) => ({ id: message.id, sender: message.sender_name || message.sender }))}
 						onCite={(messageId) => {
 							pendingMessageFocusRef.current = messageId;
+							revealOnlyRef.current = false;
 							setUnfolded(true);
 							setExpandedMessages((current) => new Set(current).add(messageId));
 						}}
@@ -655,12 +685,13 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 						);
 					})}
 				</div>
-				{/* A reply being sent says so here, where it will land, with its Undo. */}
-				{conversationId && <ToastSlot rank={10} place={conversationId} className="px-4 py-3 md:px-6" />}
 				{/* The one composer renders itself here, under the last message and never short of the pane's foot, so its
 				    Send row sits at the bottom whether the conversation is short or long. */}
 				<div id={INLINE_COMPOSE_HOST_ID} className="mt-auto" />
 			</div>
+			{/* A reply being sent says so at the conversation's foot, with its Undo: in sight however far up the reader is, and
+			    outside the messages, so its coming and going scrolls nothing. Above the list's foot, below a composer's. */}
+			{conversationId && <ToastSlot rank={2.5} place={conversationId} className="border-t border-kumo-line px-3 py-2 md:px-6 [&>*]:max-w-md" />}
 			<ToastSlot rank={1} className="border-t border-kumo-line px-3 py-2 md:px-6 [&>*]:max-w-md" />
 			{showsReplyActions && (
 					<div className="flex shrink-0 gap-2 border-t border-kumo-line bg-kumo-base px-4 pt-3 pb-safe md:px-6">

@@ -4,7 +4,7 @@ import { arabicGreeting, arabicText, firstArabicName } from "./draft-language.ts
 
 export const FOLLOW_UP_MIN_AGE_MS = 2 * 24 * 60 * 60 * 1000;
 
-const companyFromDomain = (domain: string) => {
+export const companyFromDomain = (domain: string) => {
 	const host = domain.split(".")[0] ?? "";
 	if (/^(?:gmail|hotmail|outlook|yahoo|icloud|protonmail|live)$/i.test(host)) return null;
 	return host.replace(/(realestate|properties|brokerage|holdings|group)$/i, (_, word: string) =>
@@ -122,7 +122,7 @@ const humanReply = (mail: string) => `
 		WHERE CASE WHEN header.type = 'object' THEN
 			(lower(json_extract(header.value, '$.key')) = 'auto-submitted'
 				AND lower(trim(json_extract(header.value, '$.value'))) NOT IN ('', 'no'))
-			OR lower(json_extract(header.value, '$.key')) IN ('x-autoreply', 'x-autorespond', 'x-autoresponse', 'x-auto-response')
+			OR lower(json_extract(header.value, '$.key')) IN ('x-autoreply', 'x-autorespond', 'x-autoresponse', 'x-auto-response', 'list-id', 'list-unsubscribe')
 			OR (lower(json_extract(header.value, '$.key')) = 'precedence'
 				AND lower(trim(json_extract(header.value, '$.value'))) IN ('auto_reply', 'auto-reply', 'bulk', 'list', 'junk'))
 		END
@@ -135,6 +135,7 @@ export const followUpHasReplySql = (sent: string, conversation: string) => `EXIS
 		AND (
 			COALESCE(newer.thread_id, newer.id) = +${conversation}
 			OR ${referencesMessage("newer", `${sent}.message_id`)}
+			OR ${followUpContactMatchesSql("newer.sender", `${sent}.recipient`)}
 		)
 		${humanReply("newer")}
 )`;

@@ -120,10 +120,10 @@ export default defineConfig({
   optimizeDeps: {
     // Keep cold dev sessions from replacing React's shared chunk mid-navigation.
     include: [
-      "@cloudflare/kumo", "@phosphor-icons/react", "@tanstack/react-query", "zustand", "zod", "dompurify",
+      "@cloudflare/kumo", "@cloudflare/kumo/primitives/toast", "@phosphor-icons/react", "@tanstack/react-query", "zustand", "zod", "dompurify",
       "@tiptap/react", "@tiptap/starter-kit", "@tiptap/extension-color", "@tiptap/extension-highlight",
       "@tiptap/extension-image", "@tiptap/extension-link", "@tiptap/extension-text-align",
-      "@tiptap/extension-text-style", "@tiptap/extension-underline",
+      "@tiptap/extension-text-style", "@tiptap/extension-underline", "@tiptap/pm/state", "@tiptap/pm/view",
     ],
   },
   plugins: [

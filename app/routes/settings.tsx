@@ -1,7 +1,7 @@
 import { Button, Input, useKumoToastManager } from "@cloudflare/kumo";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
+import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { displaySignatureName } from "../../shared/mailbox-signature-settings";
 import type { AccountResponse, Theme, UpdatePreferencesRequest } from "../../shared/account";
 import { accountApi } from "../../shared/account-api";
@@ -136,11 +136,9 @@ function Writing({ mailboxId }: { mailboxId: string }) {
 	const data = voice.data;
 	const ready = data?.state === "ready" ? data : null;
 	const card = ready?.card ?? null;
-	const actor = useCurrentActor();
 	return <>
 		<SignatureSettingsCard mailboxId={mailboxId} />
 		<Section heading="Writing Voice" description="Choose how your AI drafts sound.">
-			{actor.data?.role === "ADMIN" && <Link to="/team/company" className="text-sm text-kumo-brand hover:underline">Company notes</Link>}
 			{voice.isPending ? <SkeletonRows count={3} /> : voice.isError ? <ErrorState title="Writing Voice Could Not Load" onRetry={() => void voice.refetch()} />
 				: data?.state === "company" ? <p className="text-sm text-kumo-subtle">Drafts from this mailbox use the company’s writing voice.</p>
 				: data && "message" in data ? <p className="text-sm text-ai">{data.message}</p>

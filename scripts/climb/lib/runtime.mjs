@@ -4,7 +4,8 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statS
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-export const repo = resolve(import.meta.dirname, "../../..");
+const harnessRepo = resolve(import.meta.dirname, "../../..");
+export const repo = resolve(process.env.CLIMB_GATES_SOURCE ?? harnessRepo);
 export const work = process.env.CLIMB_GATES_WORK ?? join(homedir(), "climb/mail/gates");
 /** First app port; a builder running gates beside another sets its own range. */
 export const portBase = Number(process.env.CLIMB_GATES_PORT ?? 5321);
@@ -79,7 +80,7 @@ function configText() {
 			EMERGENCY_FORWARD_DESTINATION: "gates-emergency@example.invalid",
 		},
 		d1_databases: env.d1_databases.map((db) => ({ ...db, migrations_dir: join(tree, "migrations") })),
-		r2_buckets: env.r2_buckets.map(({ binding }) => ({ binding, bucket_name: `gates-${binding.toLowerCase().replaceAll("_", "-")}` })),
+		r2_buckets: process.env.CLIMB_GATES_REAL_SNAPSHOT ? env.r2_buckets : env.r2_buckets.map(({ binding }) => ({ binding, bucket_name: `gates-${binding.toLowerCase().replaceAll("_", "-")}` })),
 		kv_namespaces: env.kv_namespaces,
 		queues: env.queues,
 		durable_objects: env.durable_objects,

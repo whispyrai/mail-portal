@@ -10,17 +10,20 @@ import { isUnread } from "~/components/EmailRow";
 import { useSteadyOrder } from "~/hooks/useSteadyOrder";
 import { handledToday, useRowOverrides } from "~/queries/emails";
 import { useWarmBriefs } from "~/queries/ai";
+import { useWaitingList } from "~/queries/waiting";
 import { get } from "~/services/api-request";
 import type { mailApi } from "../../shared/mail-api";
+import type { CrossMailboxRow as Row } from "../../shared/conversation";
 import { InboxZero } from "./inbox-zero";
-import { EmptyState } from "~/components/ui/EmptyState";
+import { EMPTY_TAB, inboxTab, inboxTabs } from "~/components/global/inbox-tabs";
+import { useWaitingRow } from "~/components/global/WaitingActions";
 import { useMailboxes } from "~/queries/mailboxes";
 import { mailboxPath } from "~/lib/mail-path";
-import { ArrowBendUpLeftIcon, TrayIcon, UsersIcon } from "@phosphor-icons/react";
 
 const bulk = new Set<BulkAction>(["archive", "read", "unread", "star", "trash"]);
 /** Later asks for a time in one mailbox, so it is offered a row at a time (its menu, or H). */
 const keys = new Set<BulkAction>([...bulk, "later"]);
+const NONE = new Set<never>();
 
 export function loader({ params, request }: LoaderFunctionArgs) {
 	if (params.mailboxId && !params.conversationId) {
@@ -33,13 +36,14 @@ export function loader({ params, request }: LoaderFunctionArgs) {
 export default function AllInboxes() {
 	const [params, setParams] = useSearchParams();
 	const { mailboxId, folder, conversationId } = useParams();
-	const tab = params.get("tab") === "updates" ? "updates" : params.get("tab") === "needs-reply" ? "needs-reply" : "people";
+	const tab = inboxTab(params.get("tab"));
+	const waiting = tab === "waiting";
 	const { data: mailboxes } = useMailboxes();
 	const mine = mailboxes?.filter((box) => box.mine !== false);
 	const single = mine?.length === 1 ? mine[0] : null;
 	const cache = useQueryClient();
 	const query = useInfiniteQuery({
-		enabled: !single,
+		enabled: !single && !waiting,
 		queryKey: ["all-inboxes", tab],
 		retry: false,
 		queryFn: ({ pageParam, signal }) => get<Awaited<ReturnType<typeof mailApi.allInboxes>>>("/api/v1/inbox", {
@@ -49,51 +53,55 @@ export default function AllInboxes() {
 		initialPageParam: null as string | null,
 		getNextPageParam: (last) => last.nextCursor,
 	});
+	const waitingList = useWaitingList(undefined, !single && waiting);
+	const list = waiting ? waitingList : query;
+	const items: Row[] = (waiting ? waitingList.data : query.data)?.pages.flatMap((page) => page.items) ?? [];
 	const override = useRowOverrides();
-	const hits = useSteadyOrder((query.data?.pages.flatMap((page) => page.items) ?? []).flatMap((row): Hit[] => {
-		const email = override(asEmail(row));
+	// A Waiting on them row is ours and unanswered by its place in the list: it carries no label of its own.
+	const hits = useSteadyOrder(items.flatMap((row): Hit[] => {
+		const email = override(asEmail(waiting ? { ...row, ai_label: null } : row));
 		return email && (tab !== "needs-reply" || email.ai_label === "needs_reply") ? [{ mailboxId: row.mailboxId, email }] : [];
 	}), hitKey, tab);
+	const waitingRows = new Map(waiting ? items.map((row) => [row.id, row]) : []);
 	useWarmBriefs(hits.flatMap(({ mailboxId: box, email }) => email.ai_label === "needs_reply" ? [{ mailboxId: box, conversationId: email.conversation_id ?? email.thread_id ?? email.id, latestMessageId: email.id }] : []));
 	const openConversation = useOpenConversation();
 	const rows = useCrossList(hits, {
-		bulk: keys,
+		bulk: waiting ? NONE : keys,
 		open: (hit) => openConversation(hit.mailboxId, hit.email.folder_id ?? "inbox", hit.email),
-		onRefresh: () => void cache.invalidateQueries({ queryKey: ["all-inboxes"] }),
-		loadAll: query.hasNextPage ? async () => {
+		onRefresh: () => void cache.invalidateQueries({ queryKey: [waiting ? "waiting" : "all-inboxes"] }),
+		loadAll: query.hasNextPage && !waiting ? async () => {
 			for (let page = await query.fetchNextPage(); page.hasNextPage && !page.isFetchNextPageError; page = await query.fetchNextPage());
 		} : undefined,
 	});
+	const waitingRow = useWaitingRow(Boolean(conversationId));
 	// The counts are the server's; a row just archived, read or moved here leaves them with it.
 	const loaded = query.data?.pages.flatMap((page) => page.items.map(asEmail)) ?? [];
 	const unreadGone = loaded.filter(isUnread).length - hits.filter((hit) => isUnread(hit.email)).length;
-	const served = query.data?.pages[0]?.counts;
-	const counts = served && tab !== "needs-reply" ? { ...served, [tab]: { conversations: Math.max(served[tab].conversations - (loaded.length - hits.length), hits.length), unread: Math.max(0, served[tab].unread - unreadGone) } } : served;
+	// Waiting on them has no unread mail of its own; the tabs keep the counts the Inbox last gave.
+	const served = (query.data ?? cache.getQueryData<typeof query.data>(["all-inboxes", "people"]))?.pages[0]?.counts;
+	const counts = served && (tab === "people" || tab === "updates") ? { ...served, [tab]: { conversations: Math.max(served[tab].conversations - (loaded.length - hits.length), hits.length), unread: Math.max(0, served[tab].unread - unreadGone) } } : served;
 	if (single) return <Navigate to={mailboxPath(mailboxId ?? single.id, folder, conversationId) + (params.size ? `?${params}` : "")} replace />;
-	const tabs = [
-		{ value: "people", icon: <UsersIcon size={14} />, name: "People", unread: counts?.people.unread },
-		{ value: "updates", icon: <TrayIcon size={14} />, name: "Updates", unread: counts?.updates.unread },
-		{ value: "needs-reply", icon: <ArrowBendUpLeftIcon size={14} />, name: "Needs Reply", unread: 0 },
-	// One row in a narrow list (a phone, or beside an open conversation): the icons step aside and the unread count is
-	// said as a number after the name, so the counts arriving never wrap the tabs onto a second row.
-	].map(({ value, icon, name, unread }) => ({ value, label: <span className="flex items-center gap-1.5 whitespace-nowrap"><span className="contents @max-2xl:hidden">{icon}</span>{name}
-		{Boolean(unread) && <><span className="-ms-1.5 @max-2xl:hidden">&nbsp;· {unread} unread</span><span className="tabular-nums text-kumo-subtle @2xl:hidden" aria-label={`${unread} unread`}>{unread}</span></>}</span> }));
+	const tabs = inboxTabs({ people: counts?.people.unread, updates: counts?.updates.unread });
 	// Until the mailboxes are known this may be one person's single inbox on its way to its own page: no title yet.
 	return <MailListPage title={mine ? "All Inboxes" : ""} tabs={tabs} active={tab} onTab={(next) => setParams(next === "people" ? {} : { tab: next })}>
-		{!query.data && !query.isError ? <SkeletonRows /> : query.isError && !query.data ? <ErrorState title="All Inboxes Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} /> : !hits.length
-			? tab === "people" ? <InboxZero handled={handledToday()} /> : tab === "needs-reply" ? <EmptyState title="Nothing Needs a Reply" description="Mail waiting on your answer shows here, newest first." icon={<ArrowBendUpLeftIcon size={20} />} /> : <EmptyState title="You Are Caught Up" description="Newsletters, receipts, and notifications land here." icon={<TrayIcon size={20} />} />
+		{!list.data && !list.isError ? <SkeletonRows /> : list.isError && !list.data ? <ErrorState title="All Inboxes Could Not Load" onRetry={() => void list.refetch()} retrying={list.isFetching} /> : !hits.length
+			? tab === "people" ? <InboxZero handled={handledToday()} /> : EMPTY_TAB[tab]
 			: <>
-				<BatchTriageToolbar loadedCount={hits.length} totalCount={tab === "needs-reply" ? hits.length : counts?.[tab].conversations ?? hits.length} selectedCount={rows.picked.length} selecting={rows.selecting} allowed={bulk}
-					onToggleAll={rows.toggleAll} onClear={rows.clear} onAction={rows.runBulk} moveTargets={[]} onMove={() => {}} onMakeRule={rows.makeRule} />
+				{!waiting && <BatchTriageToolbar loadedCount={hits.length} totalCount={tab === "needs-reply" ? hits.length : counts?.[tab].conversations ?? hits.length} selectedCount={rows.picked.length} selecting={rows.selecting} allowed={bulk}
+					onToggleAll={rows.toggleAll} onClear={rows.clear} onAction={rows.runBulk} moveTargets={[]} onMove={() => {}} onMakeRule={rows.makeRule} />}
 				<div role="list" aria-label="All Inboxes conversations">
-					{hits.map((hit) => <CrossMailboxRow key={hitKey(hit)} email={hit.email} showMailbox mailboxId={hit.mailboxId} folderId={hit.email.folder_id ?? "inbox"}
-						checked={rows.selection.has(hitKey(hit))} onCheck={(range) => rows.check(hit, range)} keyboardTarget={rows.cursor === hitKey(hit) && conversationId !== hit.email.id}
-						menuExtra={[rows.similarAction(hit)]} />)}
+					{hits.map((hit) => {
+						const row = waitingRows.get(hit.email.id);
+						return <CrossMailboxRow key={hitKey(hit)} email={hit.email} showMailbox mailboxId={hit.mailboxId} folderId={hit.email.folder_id ?? "inbox"}
+							keyboardTarget={rows.cursor === hitKey(hit) && conversationId !== hit.email.id} listLabel={tab === "needs-reply" ? "needs_reply" : undefined} listFolder={waiting ? "sent" : undefined}
+							{...row ? waitingRow(row, () => openConversation(hit.mailboxId, hit.email.folder_id ?? "sent", hit.email))
+								: { checked: rows.selection.has(hitKey(hit)), onCheck: (range: boolean) => rows.check(hit, range), menuExtra: [rows.similarAction(hit)] }} />;
+					})}
 				</div>
 			</>}
 		{rows.dialogs}
-		{query.isFetchNextPageError && <ErrorState title="More Conversations Could Not Load" onRetry={() => void query.fetchNextPage()} />}
-		{query.isFetchingNextPage && <SkeletonRows count={3} label="Loading more conversations" />}
-		<MoreRows enabled={query.hasNextPage && !query.isFetching && !query.isFetchNextPageError} load={() => void query.fetchNextPage()} />
+		{list.isFetchNextPageError && <ErrorState title="More Conversations Could Not Load" onRetry={() => void list.fetchNextPage()} />}
+		{list.isFetchingNextPage && <SkeletonRows count={3} label="Loading more conversations" />}
+		<MoreRows enabled={list.hasNextPage && !list.isFetching && !list.isFetchNextPageError} load={() => void list.fetchNextPage()} />
 	</MailListPage>;
 }

@@ -45,13 +45,17 @@ export function useOpenConversation() {
 	};
 }
 
-export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, ...props }: Omit<ComponentProps<typeof EmailRow>, "onOpen" | "shared"> & { showMailbox?: boolean }) {
+export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, listFolder, ...props }: Omit<ComponentProps<typeof EmailRow>, "onOpen" | "shared"> & {
+	showMailbox?: boolean;
+	/** The folder every row of this list lives in (Waiting on Them is sent mail): the tab says it, so no row repeats it. */
+	listFolder?: string;
+}) {
 	const opened = useParams();
 	const { data } = useMailboxes();
 	const { data: actor } = useCurrentActor();
 	const shared = data?.some((box) => box.id === mailboxId && box.type === "SHARED");
 	const openConversation = useOpenConversation();
-	const place = showMailbox ? PLACE[folderId] : undefined;
+	const place = showMailbox && folderId !== listFolder ? PLACE[folderId] : undefined;
 	// The person's own mailbox goes unsaid; a shared or teammate's mailbox, and a folder other than the inbox, are named.
 	const box = showMailbox && mailboxId !== actor?.mailbox ? data?.find((entry) => entry.id === mailboxId)?.email ?? mailboxId : null;
 	// A narrow row names the mailbox by its first part, so the person's name keeps the room.

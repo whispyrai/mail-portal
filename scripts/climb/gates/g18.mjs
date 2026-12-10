@@ -2,11 +2,13 @@ import { openInbox } from "../lib/browser.mjs";
 
 const QUERY = "newsletter";
 const threadOpen = (page) => page.getByRole("button", { name: "Move to folder" }).isVisible();
+const waitingTab = (page) => page.getByRole("tab", { name: /^Waiting on Them/ });
 
 /** Each state: how a person enters it, and how to tell it is on screen. */
 const STATES = [
 	{ name: "thread", enter: (page) => page.locator("[data-row-open]").nth(1).click(), shown: threadOpen },
 	{ name: "folder", enter: (page) => page.keyboard.press("g").then(() => page.keyboard.press("a")), shown: (page) => page.locator("a[aria-current=page]", { hasText: "Archive" }).first().isVisible() },
+	{ name: "tab", enter: (page) => waitingTab(page).click(), shown: (page) => waitingTab(page).getAttribute("aria-selected").then((selected) => selected === "true") },
 	{ name: "search", enter: async (page) => {
 		await page.keyboard.press("/");
 		await page.keyboard.type(QUERY);
@@ -19,7 +21,7 @@ const settle = (page) => page.waitForTimeout(1_200);
 
 export default {
 	title: "URL is the state",
-	threshold: "open thread, folder, search and selection live in the URL: Back closes, reload restores, a link opens the same view",
+	threshold: "open thread, folder, Inbox tab, search and selection live in the URL: Back closes, reload restores, a link opens the same view",
 	async run(ctx) {
 		const app = await ctx.app();
 		const outcomes = [];
@@ -36,6 +38,7 @@ export default {
 				const address = new URL(url);
 				const inUrl = state.name === "thread" ? address.pathname.split("/").length === 5 && !address.searchParams.has("c") :
 					state.name === "folder" ? address.pathname.endsWith("/archive") :
+					state.name === "tab" ? address.searchParams.get("tab") === "waiting" :
 					state.name === "search" ? address.pathname === "/search" && address.searchParams.get("q") === QUERY :
 					Boolean(address.searchParams.get("sel"));
 				const checks = { entered, inUrl };

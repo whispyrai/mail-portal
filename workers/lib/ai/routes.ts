@@ -8,7 +8,7 @@ import { draftBodyHtml, getFullEmail, getMailboxStub } from "../email-helpers.ts
 import { resolveLiveSessionUser } from "../live-session.ts";
 import { LiveReadAuthorizationError, LiveReadAuthorizationUnavailableError, runLiveAuthorizedRead } from "../live-authorized-read.ts";
 import { runLiveMailboxAuthorizedRead } from "../live-mailbox-authorization.ts";
-import { normalizeEffectiveSignature } from "../mailbox-signature-settings.ts";
+import { identitySignOff, normalizeEffectiveSignature } from "../mailbox-signature-settings.ts";
 import { searchWithAi } from "../semantic-unified-search.ts";
 import { SearchQueryError } from "../../../shared/mail-search.ts";
 import { threadEvidence, writingBody, type MailEvidenceRow } from "./thread.ts";
@@ -17,7 +17,7 @@ import { draftSchema, makeDraft, UnsupportedDraft } from "./drafts.ts";
 import { readAiUsage } from "./projection.ts";
 import { AiPaused, AiTimedOut, aiDeadline } from "./usage.ts";
 import {
-	briefEditsSchema, companySchema, extractSentSignature, learnVoice, mailWritingText, readBriefCorrection, readCompanyNotes, voiceSchema, writeBriefCorrection, writeCompanyNotes,
+	briefEditsSchema, companySchema, extractSentSignature, isPracticeWriting, learnVoice, mailWritingText, readBriefCorrection, readCompanyNotes, voiceSchema, writeBriefCorrection, writeCompanyNotes,
 	writeVoiceCard, type SentWritingHistory,
 } from "./writing.ts";
 
@@ -62,7 +62,7 @@ function adminAccess(c: AiContext) {
 }
 
 const errors = (error: Error, c: AiContext) => {
-	if (error instanceof AiTimedOut) return c.json({ error: "The draft took too long." }, 504);
+	if (error instanceof AiTimedOut) return c.json({ error: "Couldn’t write this one. Try again." }, 504);
 	if (error instanceof AiPaused) return c.json({ state: "budget_paused", message: error.message }, 200);
 	if (error instanceof UnsupportedDraft) return c.json({ state: "unsupported", message: error.message }, 200);
 	if (error instanceof SearchQueryError) return c.json({ error: error.message, code: error.code }, 400);
@@ -98,7 +98,7 @@ async function personalHistory(env: Env, stub: MailStub, mailboxId: string, owne
 	if (own.samples.length >= 40) return own;
 	const recent = (await stub.getEmails({ folder: Folders.SENT, limit: 40 }))
 		.filter((mail) => mail.sender?.toLowerCase() === mailboxId.toLowerCase() && !own.samples.some(({ id }) => id === mail.id));
-	const key = `ai/imported-writing/${mailboxId}.json`;
+	const key = `ai/imported-writing/v2/${mailboxId}.json`;
 	const prior = await (await env.BUCKET.get(key))?.json<{ ids: string[]; samples: SentWritingHistory["samples"] }>();
 	const ids = recent.map(({ id }) => id);
 	if (prior && JSON.stringify(prior.ids) === JSON.stringify(ids)) {
@@ -108,7 +108,7 @@ async function personalHistory(env: Env, stub: MailStub, mailboxId: string, owne
 	for (let i = 0; i < recent.length; i += 8) {
 		const batch = await Promise.all(recent.slice(i, i + 8).map(async (mail) => {
 			const stored = await stub.getEmail(mail.id);
-			if (stored?.recipient_memory_origin !== "admin_import") return null;
+			if (stored?.recipient_memory_origin !== "admin_import" || isPracticeWriting(stored.recipient, stored.message_id)) return null;
 			const body = await writingBody(env, stub, stored, 2400);
 			return body ? { id: mail.id, threadId: mail.thread_id ?? mail.id, subject: mail.subject ?? "",
 				recipients: mail.recipient ?? "", body } : null;
@@ -152,7 +152,7 @@ async function prepareDraft(
 	const voice = history && owner ? await learnVoice(env, id, owner, history, undefined, defer) : null;
 	const sourced = history?.samples.map((sample) => ({ ...sample, body: mailWritingText(sample.body) }))
 		.filter(({ body }) => body.length >= 15) ?? [];
-	const extracted = owner && !signature.text ? extractSentSignature(sourced, id) : "";
+	const extracted = identitySignOff(id) ?? (owner && !signature.text ? extractSentSignature(sourced, id) : "");
 	const senderName = settings?.fromName?.trim() || thread.find((mail) => mail.sender.toLowerCase() === id)?.senderName ||
 		(!shared ? id.split("@")[0]?.replace(/[._-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()) : undefined);
 	timing?.("context", Date.now() - started);
@@ -164,11 +164,15 @@ async function prepareDraft(
 
 mailboxRoutes.post("/draft", async (c) => {
 	const request = await jsonInput(c, draftSchema);
+	const deadline = AbortSignal.timeout(28_000);
 	const timing = new Map<string, number>();
 	const result = await aiDeadline(mailbox(c, (scope) => prepareDraft(c.env, scope, request, c.var.session?.sessionVersion,
 		(work) => c.executionCtx.waitUntil(work.catch(() => undefined)),
 		(stage, ms) => timing.set(stage, (timing.get(stage) ?? 0) + ms),
-		c.req.raw.signal)), 31_000);
+		AbortSignal.any([c.req.raw.signal, deadline]))), 28_000).catch((error) => {
+		if (deadline.aborted) throw new AiTimedOut();
+		throw error;
+	});
 	return c.json({ state: "ready", ...result, body: draftBodyHtml(result.text) }, 200, { "cache-control": "no-store",
 		"server-timing": [...timing].map(([stage, ms]) => `${stage};dur=${ms}`).join(", ") });
 });

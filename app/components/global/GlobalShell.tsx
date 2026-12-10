@@ -91,7 +91,7 @@ export default function GlobalShell() {
 	const composing = useUIStore((store) => store.isComposing);
 	const startCompose = useUIStore((store) => store.startCompose);
 	const phoneCompose = actor && !open && !composing && !conversationId &&
-		(/^(?:\/inbox|\/follow-up|\/later|\/search)(?:\/|$)/.test(pathname) || Boolean(folder));
+		(/^(?:\/inbox|\/later|\/search)(?:\/|$)/.test(pathname) || Boolean(folder));
 
 	const route = pathname + search;
 	const previousRoute = useRef(route);

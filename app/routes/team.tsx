@@ -2,7 +2,7 @@ import { Button, Dialog, DropdownMenu, Input, Tooltip, useKumoToastManager } fro
 import { BellIcon, ClockCounterClockwiseIcon, DotsThreeIcon, UsersIcon } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { data, Link, Navigate, useNavigate, useParams, type LoaderFunctionArgs } from "react-router";
+import { data, Link, Navigate, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { teamApi } from "../../shared/team-api";
 import type { Person, PersonRole } from "../../shared/team";
 import { MailPage } from "~/components/global/MailPage";
@@ -207,7 +207,7 @@ function SharedMailboxes() {
 }
 
 const companyFields = [
-	["whatWeDo", "What we do", 800], ["whoWeWriteTo", "Who we write to", 800], ["neverSay", "Never say", 800],
+	["whatWeDo", "What we do", 800], ["whoWeWriteTo", "Who we write to", 800],
 	["rulesForFirstReplies", "What to offer in a first reply", 1200], ["tone", "Writing tone", 1200],
 	["facts", "Facts the AI may use", 1200],
 ] as const;
@@ -216,13 +216,19 @@ function Company() {
 	const key = ["team", "company"] as const;
 	const query = useQuery({ queryKey: key, queryFn: teamSettings.company });
 	const cache = useQueryClient();
-	const [edit, setEdit] = useState(false);
+	// A draft's "Edit company notes" arrives with the editor open.
+	const [params, setParams] = useSearchParams();
+	const [edit, setEditing] = useState(params.get("edit") === "1");
+	const setEdit = (open: boolean) => {
+		setEditing(open);
+		if (!open && params.has("edit")) setParams({}, { replace: true });
+	};
 	if (query.isError) return <ErrorState title="Company Notes Could Not Load" onRetry={() => void query.refetch()} />;
 	if (!query.data) return <SkeletonRows count={5} />;
 	const { notes } = query.data;
 	return <Section heading="Company Notes" description="Guide what AI drafts say about your company.">
 		{edit ? <AdminDialog title="Edit Company Notes"><SubmitForm label="Done" stickyActions cancel={() => setEdit(false)} saved="Company notes saved" submit={async (data) => {
-			cache.setQueryData(key, await teamSettings.saveCompany(fieldsFrom(data, companyFields)));
+			cache.setQueryData(key, await teamSettings.saveCompany({ ...fieldsFrom(data, companyFields), neverSay: "" }));
 			setEdit(false);
 		}}><TextFields fields={companyFields} values={notes} /></SubmitForm></AdminDialog> :
 			<><dl className="grid gap-4">{companyFields.map(([name, label]) => notes[name] && <div key={name}><dt className="text-sm font-semibold">{label}</dt><dd dir="auto" className="mt-1 whitespace-pre-wrap break-words text-sm text-kumo-strong">{notes[name]}</dd></div>)}</dl>

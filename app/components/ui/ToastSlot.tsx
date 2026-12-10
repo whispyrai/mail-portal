@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
  * the foot of the list beside an open conversation), and a toast takes its height from the scrolling area above the
  * slot. So a toast can never cover a control, nothing on screen moves when one comes or goes, and no strip is kept
  * empty for one. The visible slot with the highest rank shows the newest toast. A slot with a `place` takes only the
- * toasts raised for that place (a reply's send, shown at the end of its own conversation).
+ * toasts raised for that place (a reply's send, shown at the foot of its own conversation).
  */
 type Slot = { id: number; element: HTMLElement; rank: number; place?: string };
 type ToastObject = ReturnType<typeof useKumoToastManager>["toasts"][number] & { data?: { place?: string } };
@@ -51,22 +51,7 @@ export function ToastSlot({ rank, place, className = "" }: { rank: number; place
 		const slot = { id: nextId++, element: ref.current!, rank, place };
 		slots.add(slot);
 		changed();
-		// A place slot sits in a conversation's scroll: what lands there is brought into sight, and the room it took stays
-		// while the conversation is open, so the countdown giving way to "Sent", and "Sent" going, never move the messages.
-		const arrival = new MutationObserver(() => slot.element.firstElementChild?.scrollIntoView({ block: "nearest" }));
-		const room = new ResizeObserver(() => {
-			const height = slot.element.firstElementChild ? slot.element.offsetHeight : 0;
-			if (height <= (parseFloat(slot.element.style.minHeight) || 0)) return;
-			slot.element.style.minHeight = `${height}px`;
-			slot.element.style.display = "block";
-		});
-		if (place !== undefined) {
-			arrival.observe(slot.element, { childList: true });
-			room.observe(slot.element);
-		}
 		return () => {
-			arrival.disconnect();
-			room.disconnect();
 			slots.delete(slot);
 			changed();
 		};

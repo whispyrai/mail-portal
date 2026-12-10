@@ -96,7 +96,7 @@ test("model envelope contains only fixed policy, local date, intent, and bounded
 		catalog,
 	});
 	assert.equal(messages.length, 2);
-	assert.match(messages[0]!.content, /never search mail, call tools/);
+	assert.match(messages[0]!.content, /Your role is to produce the plan/);
 	assert.match(messages[1]!.content, /Unread proposals from Sam last week/);
 	assert.match(messages[1]!.content, /2026-07-12/);
 	assert.match(messages[1]!.content, /label-vip/);
@@ -271,4 +271,11 @@ test("dated sentence search removes connective words and bounds the date range",
 	assert.deepEqual(file?.filename, [".pdf"]);
 	assert.equal(file?.after, "2025-08-21");
 	assert.equal(file?.before, "2025-09-01");
+});
+
+test("ordinary dated noun phrases keep the topic and early-August window", () => {
+	const result = interpretDatedMailQuery("the City Edge referral contract from early August", "2026-12-10");
+	assert.deepEqual(result?.terms, ["City", "Edge", "referral", "contract"]);
+	assert.equal(result?.after, "2026-08-01");
+	assert.equal(result?.before, "2026-08-11");
 });

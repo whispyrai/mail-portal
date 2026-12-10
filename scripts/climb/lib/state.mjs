@@ -129,7 +129,8 @@ export async function snapshotState(snapshotDir, brand = runtimeBrand) {
 		Object.values(value).forEach(visit);
 	};
 	visit(manifest);
-	const account = accounts.find((entry) => /admin/i.test(JSON.stringify(entry))) ?? accounts[0];
+	const account = accounts.find((entry) => entry.active !== false && /^admin$/i.test(entry.role))
+		?? accounts.find((entry) => /admin/i.test(JSON.stringify(entry))) ?? accounts[0];
 	if (!account) throw new Error("snapshot manifest names no account with a password");
 	const root = existsSync(join(dir, "v3")) ? dir : join(dir, readdirSync(dir)[0]);
 	// A deploy applies the D1 migrations added since the seed was cut; so does a restore.

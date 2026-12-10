@@ -4,7 +4,7 @@
 
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
 import { signatureSamplesSql } from "../lib/mailbox-signature-settings.ts";
-import { describeFollowUp, followUpCandidatesSql, followUpContactMatchesSql, followUpPageSql, followUpWaitingSql } from "../lib/ai/follow-up.ts";
+import { describeFollowUp, followUpContactMatchesSql, followUpPageSql, followUpWaitingSql } from "../lib/ai/follow-up.ts";
 import { isMachineMail, listSenderTrust } from "../lib/ai/mail-signals.ts";
 import { conversationBrief } from "../lib/ai/conversation.ts";
 import { threadEvidence } from "../lib/ai/thread.ts";
@@ -344,9 +344,6 @@ function lastHandledSql(column: "actor_id" | "sent_at") {
 const lastSentSql = (column: "date" | "body") => `(SELECT s.${column} FROM emails s
 	WHERE COALESCE(s.thread_id, s.id) = +page.conversation_id AND s.folder_id = '${Folders.SENT}'
 	ORDER BY s.date DESC LIMIT 1)`;
-
-/** Conversations parked by a reply of ours this long without an answer show in Follow Up. */
-const FOLLOW_UP_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
 
 /** Mail this mailbox wrote: a row names the people it is with, never the mailbox itself ("Contact, Sara Adel"). */
 const OWN_MAIL_FOLDERS = [InternalFolders.RETIRED_OUTBOUND, Folders.SENT, Folders.DRAFT, Folders.OUTBOX].map((folder) => `'${folder}'`).join(", ");
@@ -1095,10 +1092,10 @@ export class MailboxDO extends DurableObject<Env> {
   }
 
   /**
-   * One keyset page of the conversations whose last message is ours, unanswered for three days,
+   * One keyset page of Waiting on them: the conversations whose last message is ours and still unanswered,
    * not archived, dismissed or put away for Later; newest first, `ties` admits rows at `at` after `after`.
    */
-  async listFollowUp(page: { at: string | null; ties: boolean; after: string; limit: number }, now = Date.now()): Promise<ConversationListRow[]> {
+  async listWaiting(page: { at: string | null; ties: boolean; after: string; limit: number }, now = Date.now()): Promise<ConversationListRow[]> {
     return this.#conversationRows([
       ...this.ctx.storage.sql.exec(
         `WITH page AS MATERIALIZED (${followUpPageSql})
@@ -1110,7 +1107,7 @@ export class MailboxDO extends DurableObject<Env> {
 					ORDER BY related.date DESC LIMIT 1) AS follow_up_contact
 			FROM page JOIN emails e ON e.id = page.latest_email_id JOIN conversations c ON c.id = page.conversation_id
 			ORDER BY page.latest_at DESC, page.conversation_id ASC`,
-        new Date(now - FOLLOW_UP_AFTER_MS).toISOString(),
+        new Date(now).toISOString(),
         page.at,
         page.ties ? 1 : 0,
         page.after,
@@ -1119,14 +1116,7 @@ export class MailboxDO extends DurableObject<Env> {
     ]);
   }
 
-  async countFollowUp(now: number): Promise<number> {
-    return this.ctx.storage.sql.exec<{ total: number }>(
-      `SELECT count(*) AS total ${followUpCandidatesSql}`,
-      new Date(now - FOLLOW_UP_AFTER_MS).toISOString(),
-    ).one().total;
-  }
-
-  /** Take a conversation off Follow Up until we write in it again. */
+  /** Take a conversation off Waiting on them until we write in it again. */
   async dismissFollowUp(conversationId: string) {
     return (
       [

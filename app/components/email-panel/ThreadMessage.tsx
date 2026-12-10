@@ -133,18 +133,19 @@ export default function ThreadMessage({
 	if (!isExpanded && !isSoleMessage) {
 		return (
 			<div className={containerClassName} {...anchor}>
-				<div className="flex items-center gap-2 pe-4 md:pe-6">
+				{/* The whole row, edge to edge, opens the message and lights up; only the time keeps its own popover. */}
+				<div className="relative flex items-center gap-2 pe-4 hover:bg-kumo-tint md:pe-6">
 					<button
 						type="button"
 						onClick={onToggleExpand}
 						aria-expanded={false}
-						className={`flex min-w-0 flex-1 items-center gap-3 py-2.5 ps-4 text-start hover:bg-kumo-tint md:ps-6 ${FOCUS_RING}`}
+						className={`flex min-w-0 flex-1 items-center gap-3 py-2.5 ps-4 text-start after:absolute after:inset-0 md:ps-6 ${FOCUS_RING}`}
 					>
 						<Avatar isDraft={isDraft} sender={senderLabel} />
 						<span dir="auto" className="w-40 shrink-0 truncate text-sm font-medium text-kumo-default max-sm:w-auto max-sm:max-w-[45%]">{senderLabel}</span>
 						<SnippetLine text={text} highlight={isolateLtrRuns} className="flex flex-1 text-sm text-kumo-subtle" />
 					</button>
-					<MessageTime date={email.date} sent={sent} />
+					<span className="relative flex shrink-0 items-center gap-2"><MessageTime date={email.date} sent={sent} /></span>
 				</div>
 				{failure && <div className="px-4 md:ps-17 md:pe-6">{failure}</div>}
 			</div>

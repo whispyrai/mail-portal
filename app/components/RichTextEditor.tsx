@@ -24,8 +24,9 @@ import { Color } from "@tiptap/extension-color";
 import Highlight from "@tiptap/extension-highlight";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
-import { TextSelection } from "@tiptap/pm/state";
-import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { Plugin, TextSelection } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { EditorContent, Extension, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { consumeComposeEditorFileTransfer } from "~/lib/compose-file-transfer";
@@ -56,6 +57,39 @@ interface RichTextEditorProps {
 /** An empty reply says what it is for; ProseMirror renders an empty document as one paragraph holding one break. */
 const EMPTY_REPLY_PROMPT =
 	"[&>p:only-child:has(>br:only-child)]:before:float-start [&>p:only-child:has(>br:only-child)]:before:h-0 [&>p:only-child:has(>br:only-child)]:before:pointer-events-none [&>p:only-child:has(>br:only-child)]:before:text-kumo-subtle [&>p:only-child:has(>br:only-child)]:before:content-['Write_a_reply']";
+
+const RTL_LETTER = /[\p{Script=Arabic}\p{Script=Hebrew}]/u;
+const lineDirection = (text: string) => {
+	const letter = text.match(/\p{L}/u)?.[0];
+	return letter ? RTL_LETTER.test(letter) ? "rtl" : "ltr" : null;
+};
+
+/**
+ * A line with words takes its own direction (`dir="auto"`); a blank line takes the direction of the line above it, so in
+ * an Arabic message the caret on an empty line sits where the Arabic starts, never on the far side. View-only: the
+ * message's HTML is unchanged.
+ */
+const BlankLineDirection = Extension.create({
+	name: "blankLineDirection",
+	addProseMirrorPlugins() {
+		return [new Plugin({
+			props: {
+				decorations: ({ doc }) => {
+					let above = lineDirection(doc.textContent);
+					const blanks: Decoration[] = [];
+					doc.descendants((node, position) => {
+						if (node.type.name !== "paragraph") return true;
+						const own = lineDirection(node.textContent);
+						if (own) above = own;
+						else if (above) blanks.push(Decoration.node(position, position + node.nodeSize, { dir: above }));
+						return false;
+					});
+					return DecorationSet.create(doc, blanks);
+				},
+			},
+		})];
+	},
+});
 
 export default function RichTextEditor({
 	value,
@@ -128,6 +162,7 @@ export default function RichTextEditor({
 			// StarterKit brings Underline and Link; registering them again makes TipTap warn and doubles their shortcuts.
 			StarterKit.configure({ link: { openOnClick: false }, paragraph: { HTMLAttributes: { dir: "auto", style: "margin-block:0" } }, heading: { HTMLAttributes: { dir: "auto" } } }),
 			MailMarkedBlock,
+			BlankLineDirection,
 			TextAlign.configure({ types: ["heading", "paragraph"] }),
 				ManagedInlineImage.configure({
 					inline: true,
@@ -167,10 +202,9 @@ export default function RichTextEditor({
 			},
 			attributes: ({ doc }) => {
 				const authored = doc.content.content.filter((node) => node.type.name !== "mailMarkedBlock");
-				const letter = authored.map((node) => node.textContent).join("").match(/\p{L}/u)?.[0];
 				return {
 					"aria-label": "Message body",
-					dir: letter ? /[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(letter) ? "rtl" : "ltr" : "auto",
+					dir: lineDirection(authored.map((node) => node.textContent).join("")) ?? "auto",
 					class: `prose prose-sm max-w-none focus:outline-none break-words text-base leading-[1.6] sm:text-sm ${compact ? `px-1 py-1 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
 				};
 			},

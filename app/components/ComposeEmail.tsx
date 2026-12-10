@@ -368,8 +368,9 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     if (!isInline || !editor || !surface) return;
     const reveal = () => {
       surface.scrollIntoView({ block: "end" });
-      // On a short screen the reply is taller than the pane: its top, where the writing starts, wins.
-      const area = editorAreaRef.current;
+      // On a short screen the reply is taller than the pane: where the writing starts wins, the body of a reply and
+      // the To field of a forward.
+      const area = composeOptions.mode === "forward" ? surface : editorAreaRef.current;
       const pane = surface.parentElement?.parentElement;
       if (area && pane && area.getBoundingClientRect().top < pane.getBoundingClientRect().top) area.scrollIntoView({ block: "start" });
     };

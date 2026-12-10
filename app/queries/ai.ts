@@ -1,17 +1,15 @@
-import { type InfiniteData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { ApiError, apiRequest, mailboxPath } from "../../shared/api-request.ts";
-import type { CrossMailboxRow } from "../../shared/conversation.ts";
+import { waitingDraftsQuery } from "./waiting.ts";
 
 /** The AI answers a paused budget or an ungrounded ask as HTTP 200 with its own words for the control it disables. */
 export type AiHeld = { state: "budget_paused" | "unsupported"; message: string };
 
 export type AiDraft = { state: "ready"; body: string; text: string; subject?: string; notes: { label: string; value: string }[] };
-export const followUpKey = ["follow-up"] as const;
-export type FollowUpPage = { items: CrossMailboxRow[]; nextCursor: string | null; total?: number };
 type Regeneration = { regeneration?: { id: string; previous?: string } };
 export type AiDraftRequest =
-	| ({ kind: "reply" | "follow-up"; conversationId: string; messageId?: string; threadMailboxId?: string } & Regeneration)
+	| ({ kind: "reply" | "follow-up"; conversationId: string; messageId?: string; threadMailboxId?: string; automatic?: boolean } & Regeneration)
 	| ({ kind: "new"; prompt: string; recipient?: string } & Regeneration)
 	| { kind: "refine"; action: AiRefineAction; text: string };
 export type AiRefineAction = "shorter" | "warmer" | "more-formal" | "arabic" | "english";
@@ -120,12 +118,19 @@ export function useAiDraft() {
 	return useMutation({
 		mutationFn: async ({ mailboxId, request, signal }: { mailboxId: string; request: AiDraftRequest; signal?: AbortSignal }): Promise<AiDraft | AiHeld> => {
 			if (request.kind === "follow-up" && !request.regeneration && (request.threadMailboxId ?? mailboxId) === mailboxId) {
-				const page = cache.getQueryData<InfiniteData<FollowUpPage>>(followUpKey)?.pages[0];
-				const prepared = page?.items.find((row) =>
-					row.mailboxId === mailboxId && row.conversation_id === request.conversationId && row.id === request.messageId)?.follow_up_draft;
-				if (prepared) return { state: "ready", ...prepared, notes: [] };
+				// Every Waiting on them list (a mailbox's, All Inboxes') writes the follow-ups for its first rows ahead; one still being written is waited for.
+				const lists = cache.getQueryCache().findAll({ queryKey: ["waiting-drafts"] }).filter((query) => query.state.status === "success" || query.state.fetchStatus === "fetching");
+				const drafts = await Promise.all(lists.map((query) => cache.fetchQuery(waitingDraftsQuery(query.queryKey)).catch(() => [])));
+				const prepared = drafts.flat().find((draft) => draft.mailboxId === mailboxId && draft.id === request.messageId);
+				if (prepared) return { state: "ready", text: prepared.text, body: prepared.body, notes: [] };
 			}
-			return aiApi.draft(mailboxId, request, signal);
+			const deadline = AbortSignal.timeout(30_000);
+			try {
+				return await aiApi.draft(mailboxId, request, signal ? AbortSignal.any([signal, deadline]) : deadline);
+			} catch (error) {
+				if (deadline.aborted && !signal?.aborted) return { state: "unsupported", message: "Couldn’t write this one. Try again." };
+				throw error;
+			}
 		},
 	});
 }

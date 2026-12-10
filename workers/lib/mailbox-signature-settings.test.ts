@@ -94,3 +94,23 @@ test("a recent first-name streak does not override the recurring signature acros
 	assert.equal(learnMailboxSignature(samples, "sam@example.com"), "Best regards,\nSam Lee\nThe company");
 	assert.equal(learnMailboxSignature(samples.slice(0, 8), "sam@example.com"), "sam");
 });
+
+test("approved identities beat inferred names and leave explicit Settings in charge", () => {
+	const names = {
+		"hesham@whispyrcrm.com": "Hesham El-Mahdi\nCo-Founder & CEO, Whispyr AI",
+		"zeyad@whispyrcrm.com": "Zeyad El-Shehally\nSales Team Leader, Whispyr AI",
+		"rawan@marquista.co": "Rawan Elbadry\nFounder & CEO, Marquista\nWhatsApp: +971 50 916 9438",
+		"ahmed@wiserchat.ai": "Ahmed El-Mahdi\nCo-founder & CEO, WiserChat",
+		"ibrahem@wiserchat.ai": "Ibrahem AbdelRazek\nHead of Business Development, WiserChat",
+		"zeinab@1997visuals.com": "Zeinab Mourad\n1997 Visuals",
+		"hello@wiserchat.ai": "The WiserChat team",
+		"contact@wiserchat.ai": "The WiserChat team",
+		"hello@marquista.co": "The Marquista team",
+	};
+	for (const [address, closing] of Object.entries(names)) {
+		const fallback = defaultMailboxSignature({ address, fromName: "Imported name", shared: false, company: "Brand", logoUrl: "/logo.png" });
+		assert.equal(fallback.text, `Best regards,\n${closing}`);
+		assert.equal(fallback.logo?.url, "/logo.png");
+		assert.deepEqual(resolveMailboxSignature({ enabled: true, text: "My own sign-off" }, fallback), { enabled: true, text: "My own sign-off" });
+	}
+});

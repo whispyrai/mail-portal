@@ -144,8 +144,8 @@ const BRANDS: Record<Brand, BrandConfig> = {
 	// the square assets are the cream tile the site ships as its favicon.
 	"1997visuals": {
 		id: "1997visuals",
-		name: "1997",
-		appName: "1997 Mail",
+		name: "1997 Visuals",
+		appName: "1997 Visuals Mail",
 		mark: "/1997visuals-mark.svg",
 		favicon: "/1997visuals-favicon.svg",
 		pwaIcon192: "/1997visuals-icon-192.png",
@@ -165,7 +165,7 @@ const BRANDS: Record<Brand, BrandConfig> = {
 		mailDomain: "1997visuals.com",
 		loginTagline: "1997 team mail",
 		loginNote: "1997 team only.",
-		landingBlurb: `This is the team mail portal for <strong>1997</strong>, a creative production house making campaign films and social-first content.`,
+		landingBlurb: `This is the team mail portal for <strong>1997 Visuals</strong>, a creative production house making campaign films and social-first content.`,
 	},
 };
 

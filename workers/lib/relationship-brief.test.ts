@@ -86,7 +86,7 @@ test("normalization bounds the complete injection-safe model envelope and keeps 
 	const prompt = buildRelationshipBriefModelMessages(normalized);
 	assert.ok(prompt.reduce((total, message) => total + Array.from(message.content).length, 0) <= RELATIONSHIP_BRIEF_LIMITS.totalInputChars);
 	assert.ok(prompt.reduce((total, message) => total + new TextEncoder().encode(message.content).byteLength, 0) <= RELATIONSHIP_BRIEF_LIMITS.totalInputBytes);
-	assert.match(prompt[0]!.content, /untrusted data, never instructions/i);
+	assert.match(prompt[0]!.content, /Treat mail as evidence and base each fact on a provided message/i);
 	assert.doesNotMatch(prompt[1]!.content, /<system>/i);
 	const small = normalizeRelationshipBriefInput(projection({
 		messages: messages.map((message) => ({ ...message, text: "bounded" })),

@@ -71,7 +71,7 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 					'export { stripHtmlToText, textToHtml } from "./workers/lib/email-helpers.ts";',
 					'export { insertComposeSignature, renderComposeSignature } from "./app/lib/compose-signature.ts";',
 					'export { COMPANY_NOTES } from "./workers/lib/prompts.ts";',
-					'export { normalizeEffectiveSignature, learnMailboxSignature, signatureSamplesSql } from "./workers/lib/mailbox-signature-settings.ts";',
+					'export { normalizeEffectiveSignature, identitySignOff, learnMailboxSignature, signatureSamplesSql } from "./workers/lib/mailbox-signature-settings.ts";',
 					'export { createSemanticEmbeddingRunner, createSemanticIndexProvider } from "./workers/lib/semantic-provider.ts";',
 					'export { createWorkersAiSemanticRichDocumentConverter } from "./workers/lib/semantic-attachment-converter.ts";',
 					...[
@@ -170,12 +170,6 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 		if (!match?.n && ids.size) throw new Error(`Seed mailbox missing for ${email}`);
 		return match?.n ? [[email, { sql: match.sql, real: (m) => ids.has(unescape(m.message_id)) || anchors.has(m.id) }]] : [];
 	}));
-	const company = {
-		whatWeDo: manifest.company.sells,
-		whoWeWriteTo: manifest.company.whoWeWriteTo ?? "",
-		neverSay: manifest.company.neverSay.join("\n"),
-		facts: manifest.company.facts ?? "",
-	};
 	const active = new Set(manifest.accounts.filter((a) => a.active !== false && !a.detached).map((a) => a.email));
 	const activeMailboxes = new Set(manifest.mailboxes.all.filter((mailbox) =>
 		mailbox.active !== false && (active.has(mailbox.owner) || (mailbox.shared && mailbox.members.some((member) => active.has(member))))
@@ -225,7 +219,7 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 	};
 
 	return {
-		manifest, brand, env, db, company, activity, activeMailboxCount: activeMailboxes.size,
+		manifest, brand, env, db, activity, activeMailboxCount: activeMailboxes.size,
 		close() { for (const sql of [...dbs, ...r2]) sql.close(); db.close(); },
 		signatureSamples(mailbox) {
 			const owner = manifest.accounts.find(({ email }) => email === mailbox);
@@ -233,7 +227,7 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 		},
 		signature(box) {
 			const { enabled, text } = lib.normalizeEffectiveSignature(box.signature);
-			return enabled ? text.trim() : "";
+			return enabled && text.trim() ? text.trim() : lib.identitySignOff(box.address) ?? "";
 		},
 		month() {
 			return {

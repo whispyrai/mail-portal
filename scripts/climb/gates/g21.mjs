@@ -61,7 +61,7 @@ async function calibrate(brand, lib, models) {
 		.find((m) => m?.body.trim() && lib.rulePeopleLabel(m, false) === undefined);
 	const query = "find PDF attachments from last month";
 	const args = { mailboxId, actorUserId };
-	const company = lib.COMPANY_NOTES[brand.brand];
+	const company = await lib.readCompanyNotes(brand.env);
 	const voice = await repeat("writing_voice", () => lib.learnVoice(brand.env, mailboxId, actorUserId,
 		{ total: history.sentCount, samples: history.samples.slice(0, 40) }, history), (x) => !!x?.card);
 	if (ambiguous) await repeat("people_label", () => lib.classifyPeopleConversation(brand.env, { mailboxId, newest: ambiguous, category: "people", outgoing: false }), (x) => x?.citation === ambiguous.id);

@@ -65,10 +65,12 @@ function EmailPanelLoadError({ onBack }: { onBack: () => void }) {
 
 interface MailboxSplitViewProps {
 	selectedEmailId: string | null;
+	/** The folder the open conversation's rows live in, when it is not the one in the URL (an Inbox tab of sent mail). */
+	folderId?: string;
 	children: ReactNode;
 }
 
-export default function MailboxSplitView({ selectedEmailId, children }: MailboxSplitViewProps) {
+export default function MailboxSplitView({ selectedEmailId, folderId, children }: MailboxSplitViewProps) {
 	// New mail is written in the conversation's pane, so the composer covers nothing (law 8: calm and solid).
 	const phone = useIsPhone();
 	const docked = useUIStore((store) => store.isComposing && composeSurface(store.composeOptions, store.selectedEmailId) === "modal") && !phone;
@@ -91,7 +93,7 @@ export default function MailboxSplitView({ selectedEmailId, children }: MailboxS
 						resetKey={selectedEmailId}
 					>
 						<Suspense fallback={<EmailPanelLoadingFallback onBack={closePanel} />}>
-							<EmailPanel emailId={selectedEmailId} />
+							<EmailPanel emailId={selectedEmailId} folderId={folderId} />
 						</Suspense>
 					</LazyLoadBoundary>
 				</section>

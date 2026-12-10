@@ -45,6 +45,7 @@ const listKey = (mailboxId: string, params: Record<string, string>) =>
 export function useEmailList(
   mailboxId: string | undefined,
   params: { folder: string; label_id?: string; category?: string; needs_reply?: string },
+  enabled = true,
 ) {
   const query = { ...params, threaded: "true", limit: String(LIST_PAGE_SIZE) };
   const version = useSyncExternalStore(
@@ -72,7 +73,7 @@ export function useEmailList(
         last.totalCount && last.emails.length > 0
         ? lastParam + 1
         : undefined,
-    enabled: Boolean(mailboxId),
+    enabled: Boolean(mailboxId) && enabled,
     select,
     retry: false,
     structuralSharing: shareRowsById,
@@ -372,7 +373,7 @@ function useInvalidateEmailData() {
       qc.invalidateQueries({ queryKey: ["emails", mailboxId] }),
       qc.invalidateQueries({ queryKey: queryKeys.folders.list(mailboxId) }),
       qc.invalidateQueries({ queryKey: ["all-inboxes"] }),
-      qc.invalidateQueries({ queryKey: ["follow-up"] }),
+      qc.invalidateQueries({ queryKey: ["waiting"] }),
       qc.invalidateQueries({ queryKey: ["unified-search"] }),
     ]);
 }

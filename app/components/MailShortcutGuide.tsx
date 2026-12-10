@@ -25,8 +25,7 @@ const SHORTCUT_GROUPS: ReadonlyArray<{
 			["U", "Mark read / unread"],
 			["S", "Star / unstar"],
 			["H", "Later"],
-			["/", "Search"],
-			["⌘K / Ctrl K", "Search mail"],
+			["/", "Search mail"],
 		],
 	},
 	{

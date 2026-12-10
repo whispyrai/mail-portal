@@ -10,6 +10,7 @@ import { normalizeMailAddress } from "../lib/mail-address.ts";
 import {
 	InvalidMailboxSignatureError,
 	defaultMailboxSignature,
+	identitySignOff,
 	learnMailboxSignature,
 	normalizeEffectiveSignature,
 	resolveMailboxSignature,
@@ -194,7 +195,7 @@ export function createMailboxSignatureSettingsRoutes(
 	});
 
 	function learnFromMail(env: Env, mailbox: string, settings: Record<string, unknown>) {
-		if (String(settings.type).toUpperCase() === "SHARED" || normalizeEffectiveSignature(settings.signature).text.trim()) return undefined;
+		if (identitySignOff(mailbox) || String(settings.type).toUpperCase() === "SHARED" || normalizeEffectiveSignature(settings.signature).text.trim()) return undefined;
 		const ownerUserId = typeof settings.ownerUserId === "string" ? settings.ownerUserId : null;
 		return dependencies.operations.learnSignature?.(env, mailbox, ownerUserId).catch(() => undefined);
 	}

@@ -13,7 +13,9 @@ import { sesProviderMessageId } from "../../workers/lib/thread-reference.ts";
 
 const snapshots = process.env.CLIMB_FOLLOW_UP_SNAPSHOT;
 const brands = ["whispyr", "wiser", "marquista", "1997visuals"];
-const anchors = new Set(["alnahdiproperties.com", "ottomans-uae.com", "alruwad.ae", "rockyrealestate.com"]);
+const historicalAnchors = new Set(["alnahdiproperties.com", "rockyrealestate.com"]);
+// The practice people who wrote back; Mohamed and Kiran are new contacts at Al Nahdi and Rocky.
+const answeredContacts = /^(?:mohamed@alnahdi\.practice\.invalid|kiran@rocky\.practice\.invalid|silvia@ottomans-uae\.com|ismail\.alhammadi@alruwad\.ae|rahul@classicproperties\.ae)$/i;
 const messageId = (id) => id?.replace(/^<|>$/g, "");
 
 function matchingMailbox(db, byMessageId) {
@@ -47,6 +49,7 @@ function automaticMail({ subject, raw_headers }) {
 	if (/^(?:re:\s*)?(?:automatic repl|automated repl|auto[- ]repl|auto[- ]response|out of (?:the )?office)/i.test(subject?.trim() ?? "")) return true;
 	try {
 		return (JSON.parse(raw_headers ?? "[]") ?? []).some(({ key, value }) =>
+			(/^(?:list-id|list-unsubscribe)$/i.test(key)) ||
 			(/^auto-submitted$/i.test(key) && /^(?!no$).+/i.test(value?.trim() ?? "")) ||
 			(/^x-auto-?(?:reply|respond|response)$/i.test(key)) ||
 			(/^precedence$/i.test(key) && /^(?:bulk|list|junk|auto[-_]reply)$/i.test(value?.trim() ?? "")));
@@ -65,7 +68,7 @@ function exclusion(db, row) {
 		if (automaticMail(mail) || /^(?:mailer-daemon|postmaster|no-?reply)@/i.test(mail.sender)) return false;
 		let refs = [];
 		try { refs = JSON.parse(mail.email_references ?? "[]"); } catch {}
-		return mail.thread_id === row.conversation_id || (sourceId && [mail.in_reply_to, ...(Array.isArray(refs) ? refs : [])].some((value) => {
+		return to.some((address) => address.toLowerCase() === mail.sender.trim().toLowerCase()) || mail.thread_id === row.conversation_id || (sourceId && [mail.in_reply_to, ...(Array.isArray(refs) ? refs : [])].some((value) => {
 			const ref = messageId(value);
 			return ref && (ref === sourceId || sesProviderMessageId(ref) === sourceId);
 		}));
@@ -89,7 +92,7 @@ test("real-v3 Sent Waiting recall across mailboxes, through every Follow Up page
 			const manifest = JSON.parse(readFileSync(join(snapshots, `${brand}.manifest.json`), "utf8"));
 			const byMessageId = new Map(JSON.parse(readFileSync(manifest.corpus, "utf8"))
 				.map((item) => [item.messageId, item.place]));
-			const cutoff = new Date(Date.parse(manifest.builtAt) - 3 * 86_400_000).toISOString();
+			const cutoff = new Date(manifest.builtAt).toISOString();
 			execFileSync("tar", ["--zstd", "-xf", join(snapshots, `${brand}.tar.zst`), "-C", dir, "v3/do"]);
 			const durable = join(dir, "v3/do");
 			const files = join(durable, readdirSync(durable).find((name) => name.endsWith("-MailboxDO")));
@@ -132,28 +135,34 @@ test("real-v3 Sent Waiting recall across mailboxes, through every Follow Up page
 						AND ${followUpWaitingSql("e", "f.conversation_id", "c.follow_up_dismissed_at")}`).all(cutoff);
 					assert.deepEqual(actual, new Set(eligible.map(({ conversation_id }) => conversation_id)));
 					let found = 0;
+					let independentlyDue = 0;
 					for (const row of due) {
 						const reason = exclusion(db, row);
+						if (!reason) independentlyDue++;
 						if (actual.has(row.conversation_id)) {
-							found++;
+							if (!reason) found++;
 							continue;
 						}
 						assert(reason, `${address} missed due external outreach ${row.id}`);
 						excluded[reason] = (excluded[reason] ?? 0) + 1;
 					}
 					assert.deepEqual(falsePositives, []);
-					all.push({ mailbox: address, waiting: storedWaiting.length, due: due.length, found, followUp: actual.size, excluded, falsePositives: falsePositives.length });
+					all.push({ mailbox: address, waiting: storedWaiting.length, due: due.length, found, independentlyDue, followUp: actual.size, excluded, falsePositives: falsePositives.length });
 					if (address === "zeyad@whispyrcrm.com") {
 						const outreach = due.filter(({ recipient, subject, latest_at }) => latest_at.startsWith("2026-06-07")
 							&& /^Your CRM might be costing you deals/i.test(subject)
-							&& parseRecipientText(recipient).some((mail) => anchors.has(mail.split("@").at(-1))));
-						assert.equal(outreach.length, anchors.size);
+							&& parseRecipientText(recipient).some((mail) => historicalAnchors.has(mail.split("@").at(-1))));
+						assert.equal(outreach.length, historicalAnchors.size);
 						for (const row of outreach) {
-							const domain = parseRecipientText(row.recipient).find((mail) => anchors.has(mail.split("@").at(-1))).split("@").at(-1);
+							const domain = parseRecipientText(row.recipient).find((mail) => historicalAnchors.has(mail.split("@").at(-1))).split("@").at(-1);
 							assert(actual.has(row.conversation_id), `Missing June 7 outreach to ${domain}: ${exclusion(db, row)}`);
 							t.diagnostic(`June 7 anchor present: ${domain}`);
 						}
-						t.diagnostic(`Follow-up sample: ${JSON.stringify(prepareFollowUpText(outreach[0]))}`);
+						const responded = waiting.filter(({ recipient }) => parseRecipientText(recipient).some((mail) => answeredContacts.test(mail)));
+						assert.equal(new Set(responded.flatMap(({ recipient }) => parseRecipientText(recipient).filter((mail) => answeredContacts.test(mail)))).size, 5);
+						assert(responded.every((row) => !actual.has(row.conversation_id)));
+						const pending = waiting.find((row) => actual.has(row.conversation_id));
+						if (pending) t.diagnostic(`Prepared first-page body: ${Boolean(prepareFollowUpText(pending))}`);
 					}
 				} finally { db.close(); }
 			}

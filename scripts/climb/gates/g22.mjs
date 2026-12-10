@@ -138,7 +138,7 @@ export default {
 		return practice(ctx, "g22", async ({ lib, profiles, withBrand, runDir }) => {
 			const signature = (box) => {
 				const { enabled, text } = lib.normalizeEffectiveSignature(box.signature);
-				return enabled ? text.trim() : "";
+				return enabled && text.trim() ? text.trim() : lib.identitySignOff(box.address) ?? "";
 			};
 			const people = profiles.flatMap((brand) => brand.manifest.mailboxes.all.filter((box) => !box.shared).map((box) => {
 				const account = brand.manifest.accounts.find((a) => a.email === box.owner);
@@ -169,7 +169,7 @@ export default {
 					const received = brand.cases(box.address);
 					const replyable = received.filter(({ thread }) => lib.isReplyableDraftMail(thread.at(-1)));
 					const data = replyable.slice(0, amount);
-					const company = lib.COMPANY_NOTES[brand.brand];
+					const company = await lib.readCompanyNotes(brand.env);
 					const isWriter = part === "writer";
 					const arrivalIds = new Set(data.flatMap(({ thread }) => thread.map((m) => (m.message_id ?? "").replace(/^<|>$/g, ""))));
 					const distinctFromThreads = (m) => !arrivalIds.has(m.messageId);
@@ -229,7 +229,7 @@ export default {
 						const thread = lib.draftEvidence(input.thread, input.mailboxId, input.request.messageId);
 						batch.entries[index] = {
 							expected, signatureOk, id: String(index), draft: order.length ? anonymize(draft, order) : draft,
-							writers, part: batch.part, company: brand.company, settings: explicitSettings,
+							writers, part: batch.part, company: input.company, settings: explicitSettings,
 							thread: order.length ? thread.map((m) => ({ ...m, sender: anonymize(m.sender, order),
 								senderName: m.senderName && anonymize(m.senderName, order),
 								subject: anonymize(m.subject, order), body: anonymize(m.body, order) })) : thread,
@@ -263,7 +263,7 @@ export default {
 					const judgeScores = passes.map((pass) => score(batch, entries, pass));
 					const majorityScores = majorities.map((pass) => score(batch, entries, pass));
 					const results = [...majorities[0].values()];
-					return { ...row, ...majorityScores[0], judgeScores, majorityScores, results,
+					return { ...row, ...majorityScores[0], pass: majorityScores.every((score) => score.pass), judgeScores, majorityScores, results,
 						votes: passes.map((pass) => [...pass.values()]),
 						reasons: [...new Set(results.flatMap((r) => r.reasons))] };
 				} catch (error) {
