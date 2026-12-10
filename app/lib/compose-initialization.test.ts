@@ -176,7 +176,7 @@ test("a reply seeds the same clean writing space as a new mail", () => {
 		});
 		assert.equal(
 			fields.body,
-			'<p><br></p><div data-mail-signature="v1" dir="auto" style="text-align:start">Hesham</div>',
+			'<p><br></p><div data-mail-signature="v1" dir="auto" style="margin-top:1em;text-align:start">Hesham</div>',
 			`${mode} must open on an empty paragraph above the signature`,
 		);
 	}

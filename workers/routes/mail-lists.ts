@@ -182,17 +182,21 @@ mailListRoutes.get("/api/v1/follow-up", async (c) => {
 	if (c.req.query("cursor") && !cursor) return c.json({ error: "Invalid cursor" }, 400);
 	const mailboxes = (await listStableLiveMailboxes(c.env, session.sub, session.sessionVersion))
 		.filter((mailbox) => mailbox.mine).slice(0, MAX_MAILBOXES);
-	const lists = await Promise.all(
-		mailboxes.map(async ({ id: mailboxId }) =>
-			(await getMailboxStub(c.env, mailboxId).listFollowUp({
+	const now = Date.now();
+	const lists = await Promise.all(mailboxes.map(async ({ id: mailboxId }) => {
+		const stub = getMailboxStub(c.env, mailboxId);
+		const [rows, count] = await Promise.all([
+			stub.listFollowUp({
 				at: cursor?.at ?? null,
 				ties: !cursor || mailboxId >= cursor.m,
 				after: cursor && mailboxId === cursor.m ? cursor.c : "",
 				limit: limit + 1,
-			})).map((row) => ({ ...(row as CrossMailboxRow), mailboxId })),
-		),
-	);
-	const merged = lists.flat().sort(newestFirst);
+			}, now),
+			cursor ? undefined : stub.countFollowUp(now),
+		]);
+		return { rows: rows.map((row) => ({ ...(row as CrossMailboxRow), mailboxId })), count };
+	}));
+	const merged = lists.flatMap(({ rows }) => rows).sort(newestFirst);
 	const items = await withHandlerNames(c.env, merged.slice(0, limit));
 	if (!cursor) {
 		const shared = new Set(mailboxes.filter((mailbox) => mailbox.type === "SHARED").map((mailbox) => mailbox.id));
@@ -209,6 +213,7 @@ mailListRoutes.get("/api/v1/follow-up", async (c) => {
 	const last = items.at(-1);
 	return c.json({
 		items,
+		...(!cursor && { total: lists.reduce((sum, { count }) => sum + (count ?? 0), 0) }),
 		nextCursor: merged.length > limit && last ? encodeCursor({ at: last.latest_at, m: last.mailboxId, c: last.conversation_id }) : null,
 	});
 });

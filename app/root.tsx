@@ -18,6 +18,7 @@ import {
 	Link as RouterLink,
 	Scripts,
 	ScrollRestoration,
+	useLoaderData,
 } from "react-router";
 import { useBrand } from "~/hooks/useBrand";
 import { ServiceWorkerRegistrar } from "~/components/pwa/ServiceWorkerRegistrar";
@@ -34,6 +35,8 @@ import { resolveBrand } from "../workers/routes/brand";
 import {
 	isSemanticSearchEnabled,
 } from "../workers/lib/features";
+import { mailboxDisplayName } from "../workers/lib/mailbox";
+import { queryKeys } from "~/queries/keys";
 import type { Route } from "./+types/root";
 import "./index.css";
 
@@ -44,7 +47,10 @@ import "./index.css";
 export async function loader({ context }: Route.LoaderArgs) {
 	const env = context.cloudflare.env;
 	const b = resolveBrand(env.BRAND);
+	const session = context.session;
 	return {
+		// Who is signed in arrives with the page, so their name and initials are drawn in the first frame.
+		actor: session ? { email: session.email, role: session.role, mailbox: session.mailbox, name: await mailboxDisplayName(env, session.mailbox) } : null,
 		brand: b.id,
 		name: b.name,
 		appName: b.appName,
@@ -61,6 +67,9 @@ export async function loader({ context }: Route.LoaderArgs) {
 		themeColor: b.themeColor,
 	};
 }
+
+/** The brand and the signed-in person do not change while the page is open. */
+export const shouldRevalidate = () => false;
 
 // Lazy singleton for the browser — avoids module-scope instantiation that
 // leaks cache across SSR requests.
@@ -150,7 +159,12 @@ export function HydrateFallback() {
 export default function App() {
 	// Use useState to ensure each SSR request gets a fresh client while the
 	// browser reuses the same singleton across navigations.
-	const [queryClient] = useState(getQueryClient);
+	const { actor } = useLoaderData<typeof loader>();
+	const [queryClient] = useState(() => {
+		const client = getQueryClient();
+		if (actor && !client.getQueryData(queryKeys.currentActor)) client.setQueryData(queryKeys.currentActor, actor);
+		return client;
+	});
 	useEffect(watchTheme, []);
 	return (
 		<QueryClientProvider client={queryClient}>

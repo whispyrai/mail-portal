@@ -32,6 +32,7 @@ import { explainFailedDelivery } from "../../shared/delivery-failure";
 import { type MailCommand } from "~/lib/mail-keyboard";
 import { outboxFolderView, shouldLoadOutboundState } from "~/lib/outbound-folder-state";
 import { handledToday, triageTarget, useEmailList, useOutboundDeliveries, useSetConversationRead, useTriage, useUpdateEmail, useThreadReplies } from "~/queries/emails";
+import { useWarmBriefs } from "~/queries/ai";
 import { useFolders } from "~/queries/folders";
 import { useLabels, useMutateLabels } from "~/queries/labels";
 import { useMailboxes } from "~/queries/mailboxes";
@@ -139,6 +140,7 @@ export default function EmailListRoute() {
 		[deliveries, isOutbox, rawEmails],
 	);
 	const emails = isOutbox ? outboxFolderView(rawEmails, deliveryById, totalCount).emails : rawEmails;
+	useWarmBriefs(isInbox && mailboxId ? emails.flatMap((email) => email.ai_label === "needs_reply" ? [{ mailboxId, conversationId: email.conversation_id ?? email.thread_id ?? email.id, latestMessageId: email.id }] : []) : []);
 	const ids = useMemo(() => emails.map((email) => email.id), [emails]);
 	const selectableIds = emails.filter((row) => !row.bulk_job_id).map((row) => row.id);
 	const byId = useMemo(() => new Map(emails.map((email) => [email.id, email])), [emails]);
@@ -158,7 +160,7 @@ export default function EmailListRoute() {
 	const canAutoRead = shared || actor?.mailbox === mailboxId;
 	const bulk = BULK_BY_FOLDER(folder);
 	const folderName = folders.find((entry) => entry.id === folder)?.name ?? (folder.charAt(0).toUpperCase() + folder.slice(1));
-	useEffect(() => { document.title = folderName; }, [folderName]);
+	useEffect(() => { if (!conversationId) document.title = folderName; }, [folderName, conversationId, location.key]);
 	const listContainer = useRef<HTMLDivElement>(null);
 	const listRef = useCallback((node: HTMLDivElement) => {
 		listContainer.current = node;
@@ -491,6 +493,7 @@ export default function EmailListRoute() {
 					onMakeRule={ruleSenders ? () => navigate(`/settings/rules?${new URLSearchParams({ mailbox: mailboxId, from: ruleSenders, action: ruleAction, folder: ruleFolder })}`, { state: { ruleSelection: ruleSelection(selectedEmails) } }) : undefined}
 				/>
 			)}
+			{list.isPending && bulk.size > 0 && <div aria-hidden className="min-h-10 shrink-0 border-b border-kumo-line" />}
 			<div ref={listRef} className="min-h-0 flex-1 overflow-y-auto" aria-busy={list.isFetching}>
 				{list.isPending ? (
 					<SkeletonRows label="Loading conversations" />

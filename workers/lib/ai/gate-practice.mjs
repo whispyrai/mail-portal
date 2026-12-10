@@ -71,7 +71,7 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 					'export { stripHtmlToText, textToHtml } from "./workers/lib/email-helpers.ts";',
 					'export { insertComposeSignature, renderComposeSignature } from "./app/lib/compose-signature.ts";',
 					'export { COMPANY_NOTES } from "./workers/lib/prompts.ts";',
-					'export { normalizeEffectiveSignature } from "./workers/lib/mailbox-signature-settings.ts";',
+					'export { normalizeEffectiveSignature, learnMailboxSignature } from "./workers/lib/mailbox-signature-settings.ts";',
 					'export { createSemanticEmbeddingRunner, createSemanticIndexProvider } from "./workers/lib/semantic-provider.ts";',
 					'export { createWorkersAiSemanticRichDocumentConverter } from "./workers/lib/semantic-attachment-converter.ts";',
 					...[
@@ -227,6 +227,14 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 	return {
 		manifest, brand, env, db, company, activity, activeMailboxCount: activeMailboxes.size,
 		close() { for (const sql of [...dbs, ...r2]) sql.close(); db.close(); },
+		signatureSamples(mailbox) {
+			return boxes.get(mailbox)?.sql.prepare(`
+				SELECT id, coalesce(thread_id, id) AS threadId, coalesce(subject, '') AS subject,
+					coalesce(recipient, '') AS recipients, substr(body, 1, 12000) AS body
+				FROM emails WHERE folder_id = 'sent' AND recipient_memory_origin = 'admin_import' AND body IS NOT NULL
+				ORDER BY date DESC, id DESC LIMIT 40
+			`).all() ?? [];
+		},
 		signature(box) {
 			const { enabled, text } = lib.normalizeEffectiveSignature(box.signature);
 			return enabled ? text.trim() : "";

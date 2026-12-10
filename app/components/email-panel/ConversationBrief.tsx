@@ -88,13 +88,13 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 			const name = firstName(sender);
 			return <span key={sender} className="ms-1 inline-block whitespace-nowrap text-xs font-medium text-ai">
 				<bdi dir="auto">{name}</bdi>
-				{group.map(({ id, index }) => <button
-					key={id}
+				{/* One name, then its messages: "Rawan · 6, 3", so no number reads as a source without a name. */}
+				<bdi dir="ltr">{group.map(({ id, index }, at) => <Fragment key={id}>{at === 0 ? " · " : ", "}<button
 					type="button"
 					onClick={() => onCite(id)}
 					aria-label={`Go to message ${index + 1} from ${name}`}
-					className="rounded-sm px-1 underline decoration-ai/50 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
-				><bdi dir="ltr">· {index + 1}</bdi></button>)}
+					className="rounded-sm px-0.5 underline decoration-ai/50 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+				>{index + 1}</button></Fragment>)}</bdi>
 			</span>;
 		});
 	};
@@ -111,10 +111,11 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 		>
 			{frame(<div className="grid gap-1 pb-1">
 				{line(about)}
-				{(owedByUs || owedByThem) && <div dir={arabic ? "rtl" : undefined} className="grid gap-1 sm:grid-cols-2">
-					{owedByUs && <div className="min-w-0"><span className="text-xs font-medium text-kumo-subtle">{arabic ? "من ناحيتنا" : "Our side"}</span>{line(owedByUs)}</div>}
-					{owedByThem && <div className="min-w-0"><span className="text-xs font-medium text-kumo-subtle">{arabic ? "من ناحيتهم" : "Their side"}</span>{line(owedByThem)}</div>}
-				</div>}
+				{/* Each side is a full-width line under its label, so neither is ever squeezed into a narrow column. */}
+				{(owedByUs || owedByThem) && <dl dir={arabic ? "rtl" : undefined} className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1">
+					{owedByUs && <><dt className="text-xs font-medium text-kumo-subtle">{arabic ? "من ناحيتنا" : "Our side"}</dt><dd className="min-w-0">{line(owedByUs)}</dd></>}
+					{owedByThem && <><dt className="text-xs font-medium text-kumo-subtle">{arabic ? "من ناحيتهم" : "Their side"}</dt><dd className="min-w-0">{line(owedByThem)}</dd></>}
+				</dl>}
 				{next && <p dir={lineDir(next.text)} className="min-w-0 break-words">
 					<button type="button" onClick={onNextStep} className="rounded-sm text-start font-medium text-ai hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
 						{sentences(next.text)} <ArrowRightIcon size={12} aria-hidden="true" className="inline rtl:-scale-x-100" />

@@ -52,7 +52,7 @@ function EmailPanelLoadError({ onBack }: { onBack: () => void }) {
 					</button>
 					<button
 						type="button"
-						className="rounded-md bg-kumo-brand px-3 text-sm font-medium text-kumo-inverse"
+						className="rounded-md bg-kumo-brand px-3 text-sm font-medium text-kumo-on-brand"
 						onClick={() => window.location.reload()}
 					>
 						Reload mail

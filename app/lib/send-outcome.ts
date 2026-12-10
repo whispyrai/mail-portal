@@ -122,11 +122,11 @@ export function sendingTitle(undoUntil: string | undefined, now: number, to?: st
 	return left > 0 ? `Sending${to ? ` to ${to}` : ""} in ${left} s` : "Sending…";
 }
 
-/** What the toast says once the delivery settles without a failure. */
-export function sendOutcomeToast(outcome: ResolvedSendOutcome): SendToastCopy {
+/** What the toast says once the delivery settles without a failure; it names who it went to, since it can show anywhere. */
+export function sendOutcomeToast(outcome: ResolvedSendOutcome, to?: string): SendToastCopy {
 	switch (outcome) {
 		case "sent":
-			return { title: "Sent", timeout: 6_000 };
+			return { title: to ? `Sent to ${to}` : "Sent", timeout: 6_000 };
 		case "unclear":
 			return {
 				title: "Send status unclear",

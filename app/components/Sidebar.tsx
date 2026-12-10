@@ -41,7 +41,7 @@ function NavRow({ to, name, icon, unread, attentionCount, active }: { to: string
 	</NavLink>;
 }
 
-function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: { mailbox: Mailbox; expanded: boolean; toggle(): void; single: boolean; backgroundReady: boolean }) {
+function MailboxFolders({ mailbox, expanded, toggle, open, single, backgroundReady }: { mailbox: Mailbox; expanded: boolean; toggle(): void; open(): void; single: boolean; backgroundReady: boolean }) {
 	const { folder } = useParams();
 	const [params] = useSearchParams();
 	const labelId = params.get("label_id");
@@ -56,12 +56,16 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 	const inFolder = folder ?? Folders.INBOX;
 
 	return <section className="grid gap-0.5">
-		{!single && <Button variant="ghost" className="w-full min-w-0 justify-start" aria-expanded={expanded} onClick={toggle}>
-			{expanded ? <CaretDownIcon size={15} /> : <CaretRightIcon size={15} className="rtl:rotate-180" />}
-			{/* Every address shares the domain, so the name before the @ is the part that never truncates. */}
-			<span dir="ltr" className="flex min-w-0 flex-1 text-start"><span className="max-w-full shrink-0 truncate">{mailbox.email.split("@")[0]}</span><span className="min-w-0 truncate text-kumo-subtle">@{mailbox.email.split("@")[1]}</span></span>
-			{!expanded && Boolean(unread) && <span className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread ${unread === 1 ? "conversation" : "conversations"}`}>{unread}</span>}
-		</Button>}
+		{/* The name opens the mailbox's Inbox; only the caret shows or hides its folders. */}
+		{!single && <div className="flex min-w-0 items-center">
+			<Button variant="ghost" shape="square" size="sm" aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} folders of ${mailbox.email}`} onClick={toggle}
+				icon={expanded ? <CaretDownIcon size={15} /> : <CaretRightIcon size={15} className="rtl:rotate-180" />} />
+			<NavLink to={mailboxPath(mailbox.id)} onClick={open} className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-2 focus-visible:outline-kumo-ring">
+				{/* Every address shares the domain, so the name before the @ is the part that never truncates. */}
+				<span dir="ltr" className="flex min-w-0 flex-1 text-start"><span className="max-w-full shrink-0 truncate">{mailbox.email.split("@")[0]}</span><span className="min-w-0 truncate text-kumo-subtle">@{mailbox.email.split("@")[1]}</span></span>
+				{!expanded && Boolean(unread) && <span className="text-xs tabular-nums text-kumo-subtle" aria-label={`${unread} unread ${unread === 1 ? "conversation" : "conversations"}`}>{unread}</span>}
+			</NavLink>
+		</div>}
 		{expanded && <div className={`grid gap-0.5 ${single ? "" : "ps-2"}`}>
 			{folders.map(([id, Icon]) => <NavRow key={id} to={mailboxPath(mailbox.id, id)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} unread={UNCOUNTED.has(id) ? undefined : known.get(id)?.unreadCount} attentionCount={id === Folders.OUTBOX ? outbox?.failed : undefined} />)}
 			{custom.map((row) => <NavRow key={row.id} to={mailboxPath(mailbox.id, row.id)} icon={<FolderSimpleIcon size={15} />} name={row.name} unread={row.unreadCount} />)}
@@ -77,7 +81,7 @@ function MailboxFolders({ mailbox, expanded, toggle, single, backgroundReady }: 
 	</section>;
 }
 
-function AccountMenu({ email, name, loading }: { email: string; name?: string; loading: boolean }) {
+function AccountMenu({ email, name, loading }: { email: string; name?: string | null; loading: boolean }) {
 	const phone = useIsPhone();
 	const [open, setOpen] = useState(false);
 	const signOut = () => document.querySelector<HTMLFormElement>("#mail-sign-out")?.requestSubmit();
@@ -91,7 +95,8 @@ function AccountMenu({ email, name, loading }: { email: string; name?: string; l
 			<Button variant="ghost" aria-expanded={open} className="w-full justify-start" onClick={() => setOpen(!open)}>{identity}</Button>
 		</> : <DropdownMenu open={open} onOpenChange={setOpen}>
 			<DropdownMenu.Trigger render={<Button variant="ghost" className="w-full justify-start">{identity}</Button>} />
-			<DropdownMenu.Content side="top" align="start">
+			{/* Beside the sidebar, never over Settings and Team above it. */}
+			<DropdownMenu.Content side="inline-end" align="end">
 				<DropdownMenu.Item onClick={signOut}>Sign out</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu>}
@@ -101,6 +106,7 @@ function AccountMenu({ email, name, loading }: { email: string; name?: string; l
 export default function Sidebar({ backgroundReady }: { backgroundReady: boolean }) {
 	const { mailboxId } = useParams();
 	const { pathname, search } = useLocation();
+	// A mailbox's folders stay as the person left them: going to a mailbox opens it, and only its caret closes it.
 	const [expansion, setExpansion] = useState<Record<string, boolean>>({});
 	const { data: actor } = useCurrentActor();
 	const boxes = useMailboxes();
@@ -112,8 +118,11 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 	const mine = ordered.filter((box) => box.mine !== false);
 	const team = ordered.filter((box) => box.mine === false);
 	const selected = mailboxId ?? actor?.mailbox;
+	const arrived = pathname.startsWith("/mailbox/") ? mailboxId : actor?.mailbox;
+	if (arrived && expansion[arrived] === undefined) setExpansion((current) => ({ ...current, [arrived]: true }));
 	const ready = actor && !boxes.isPending;
-	const folderList = (box: Mailbox) => <MailboxFolders key={box.id} mailbox={box} backgroundReady={backgroundReady} expanded={ordered.length === 1 || (expansion[box.id] ?? selected === box.id)} toggle={() => setExpansion((current) => ({ ...current, [box.id]: !(current[box.id] ?? selected === box.id) }))} single={ordered.length === 1} />;
+	const folderList = (box: Mailbox) => <MailboxFolders key={box.id} mailbox={box} backgroundReady={backgroundReady} expanded={ordered.length === 1 || Boolean(expansion[box.id])}
+		toggle={() => setExpansion((current) => ({ ...current, [box.id]: !current[box.id] }))} open={() => { setExpansion((current) => ({ ...current, [box.id]: true })); close(); }} single={ordered.length === 1} />;
 	return <>
 		<div className="flex items-center justify-between gap-2 px-4 py-4">
 			<BrandLogo />
@@ -147,6 +156,6 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 			{actor?.role === "ADMIN" && <NavRow to="/team/people" name="Team" icon={<UsersIcon size={17} />} active={pathname.startsWith("/team")} />}
 		</nav>
 		{/* Drawn at its full height before the account arrives, so nothing above it moves when it does. */}
-		<AccountMenu key={pathname + search} email={actor?.email ?? ""} name={own.data?.settings?.fromName} loading={!actor || own.isPending} />
+		<AccountMenu key={pathname + search} email={actor?.email ?? ""} name={own.data?.settings?.fromName ?? actor?.name} loading={!actor} />
 	</>;
 }

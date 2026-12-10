@@ -113,18 +113,27 @@ export function localizeComposeSignature(bodyHtml: string, context = ""): string
 
 function includesUnmarkedSignature(bodyHtml: string, signatureText: string) {
 	const normalize = (value: string) => value.toLowerCase().replace(/&nbsp;|\s+/g, " ").trim();
-	// Require a multi-line footer and a block or break boundary, never just a matching name in the body.
-	const footer = normalize(escapeHtml(normalizePlainText(signatureText)));
-	if (!footer || !/\n/.test(signatureText.trim())) return false;
-	const lines = authoredContent(bodyHtml).replace(/<br\b[^>]*>|<\/(?:div|p)\s*>/gi, "\n").replace(/<[^>]*>/g, "").trim();
-	return lines.split("\n").some((_, index, all) => index > 0 && normalize(all.slice(index).join(" ")) === footer);
+	const expected = normalizePlainText(escapeHtml(signatureText)).split("\n").map(normalize).filter(Boolean);
+	if (!expected.length) return false;
+	const lines = authoredContent(bodyHtml).replace(/<br\b[^>]*>|<\/(?:div|p)\s*>/gi, "\n").replace(/<[^>]*>/g, "").trim().split("\n").map(normalize);
+	const exact = (tail: string[]) => tail.join("\n") === expected.join("\n");
+	const closing = (line: string) => ENGLISH_CLOSE.test(line) || ARABIC_CLOSE.test(line);
+	return lines.some((_, index) => {
+		if (!index || !lines.slice(0, index).some(Boolean)) return false;
+		const tail = lines.slice(index).filter(Boolean);
+		if (expected.length > 1 && exact(tail)) return true;
+		if (expected.length === 1 && !lines[index - 1] && exact(tail)) return true;
+		if (!tail[0] || !closing(tail[0])) return false;
+		return exact(tail.slice(1)) || !!expected[0] && closing(expected[0]) &&
+			tail.length > 1 && tail.slice(1).join("\n") === expected.slice(1).join("\n");
+	});
 }
 
 export function renderComposeSignature(text: string, logo?: SignatureLogo): string {
 	const body = escapeHtml(normalizePlainText(text)).replace(/\n/g, "<br>");
-	if (!logo) return `<div ${MAIL_SIGNATURE_MARKER} dir="auto" style="text-align:start">${body}</div>`;
+	if (!logo) return `<div ${MAIL_SIGNATURE_MARKER} dir="auto" style="margin-top:1em;text-align:start">${body}</div>`;
 	const image = `<img data-mail-signature-logo="v1" src="${escapeHtml(logo.url)}" alt="${escapeHtml(logo.alt)}" width="48" height="48" style="display:inline-block;width:48px;height:48px;border:0">`;
-	return `<div ${MAIL_SIGNATURE_MARKER} dir="auto" style="margin-top:8px;text-align:start"><p>${body}<br>${image}</p></div>`;
+	return `<div ${MAIL_SIGNATURE_MARKER} dir="auto" style="margin-top:1em;text-align:start"><p>${body}<br>${image}</p></div>`;
 }
 
 export function extractComposeSignature(bodyHtml: string): string | null {

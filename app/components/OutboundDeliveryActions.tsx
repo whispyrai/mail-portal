@@ -129,7 +129,7 @@ export default function OutboundDeliveryActions({
 					type="button"
 					onClick={performAction}
 					disabled={isPending}
-					className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-kumo-line bg-kumo-elevated px-3 text-xs font-semibold text-kumo-default shadow-sm transition-colors hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
+					className="inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-kumo-line bg-kumo-elevated px-3 text-xs font-semibold text-kumo-default shadow-sm transition-colors hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
 				>
 					{action.kind === "cancel" ? (
 						<XCircleIcon size={15} />

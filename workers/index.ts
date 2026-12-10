@@ -77,6 +77,7 @@ import { actorFromSession } from "./lib/activity";
 import { Folders } from "../shared/folders";
 import type { Env } from "./types";
 import {
+	mailboxDisplayName,
 	provisionMailbox,
 	requireMailbox,
 	type MailboxContext,
@@ -224,13 +225,14 @@ app.get("/manifest.webmanifest", (c: AppContext) => {
 });
 
 // Who am I — drives the SPA header (account, admin link, sign out).
-app.get("/api/v1/me", (c: AppContext) => {
+app.get("/api/v1/me", async (c: AppContext) => {
 	const session = c.get("session");
 	if (!session) return c.json({ error: "Unauthorized" }, 401);
 	return c.json({
 		email: session.email,
 		role: session.role,
 		mailbox: session.mailbox,
+		name: await mailboxDisplayName(c.env, session.mailbox),
 	});
 });
 

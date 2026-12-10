@@ -9,6 +9,7 @@ import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { isUnread } from "~/components/EmailRow";
 import { useSteadyOrder } from "~/hooks/useSteadyOrder";
 import { handledToday, useRowOverrides } from "~/queries/emails";
+import { useWarmBriefs } from "~/queries/ai";
 import { get } from "~/services/api-request";
 import type { mailApi } from "../../shared/mail-api";
 import { InboxZero } from "./inbox-zero";
@@ -53,6 +54,7 @@ export default function AllInboxes() {
 		const email = override(asEmail(row));
 		return email && (tab !== "needs-reply" || email.ai_label === "needs_reply") ? [{ mailboxId: row.mailboxId, email }] : [];
 	}), hitKey, tab);
+	useWarmBriefs(hits.flatMap(({ mailboxId: box, email }) => email.ai_label === "needs_reply" ? [{ mailboxId: box, conversationId: email.conversation_id ?? email.thread_id ?? email.id, latestMessageId: email.id }] : []));
 	const openConversation = useOpenConversation();
 	const rows = useCrossList(hits, {
 		bulk: keys,

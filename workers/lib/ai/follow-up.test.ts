@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { mailboxMigrations } from "../../durableObject/migrations.ts";
 import { applySqliteMigrations } from "../../testing/sqlite-migrations.test.ts";
-import { describeFollowUp, followUpPageSql, followUpResolvedSql, prepareFollowUpText } from "./follow-up.ts";
+import { describeFollowUp, followUpPageSql, followUpResolvedSql, followUpWaitingSql, prepareFollowUpText } from "./follow-up.ts";
 
 test("Follow Up uses the latest sent message and leaves out replies, bounces and machine reports", () => {
 	const db = new DatabaseSync(":memory:");
@@ -17,6 +17,9 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 	sent("waiting", "amanda@example.org");
 	sent("replied-elsewhere", "Ana Lee <ana@example.org>");
 	sent("same-correspondent", "Ana Lee <ana@example.org>", "Different sales outreach");
+	sent("multi", "Ana Lee <ana@example.org>, bad@example.org");
+	sent("referenced", "alex@example.org");
+	sent("auto-thread", "out@example.org");
 	sent("responded", "prospect@example.org");
 	sent("bounced", "invalid@example.org");
 	sent("report", "engineers@example.com", "Weekly log report");
@@ -38,16 +41,33 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 	insert.run("vacation", "waiting", "inbox", later, "amanda@example.org", "rep@example.com", "On vacation", "I am away until Monday.");
 	db.prepare("UPDATE emails SET raw_headers = ? WHERE id = 'vacation'").run(JSON.stringify([{ key: "Auto-Submitted", value: "auto-replied" }]));
 	insert.run("unrelated", "other", "inbox", later, "ana@example.org", "rep@example.com", "Other project", "Different conversation.");
+	db.prepare("UPDATE emails SET message_id = 'reference@example.com' WHERE id = 'referenced'").run();
+	insert.run("references-only", "other", "inbox", later, "alex@example.org", "rep@example.com", "Re: Sales outreach", "Let's discuss.");
+	db.prepare("UPDATE emails SET email_references = ? WHERE id = 'references-only'").run(JSON.stringify(["older@example.com", "<reference@example.com>"]));
+	insert.run("auto-subject", "auto-thread", "inbox", later, "out@example.org", "rep@example.com", "Re: Out of Office: Sales outreach", "I'm away.");
+	insert.run("auto-header", "auto-thread", "inbox", later, "out@example.org", "rep@example.com", "Re: Sales outreach", "I'm away.");
+	db.prepare("UPDATE emails SET raw_headers = ? WHERE id = 'auto-header'").run(JSON.stringify([{ key: "X-AutoResponse", value: "yes" }]));
+	insert.run("partial-dsn", "multi", "inbox", later, "mailer-daemon@example.com", "rep@example.com", "Undeliverable", "Final-Recipient: rfc822; bad@example.org\r\n\r\nOriginal To: ana@example.org, bad@example.org");
 
 	insert.run("reply", "responded", "archive", later, "prospect@example.org", "rep@example.com", "Re: Sales outreach", "Yes.");
 	insert.run("dsn", "delivery-failures", "inbox", later, "mailer-daemon@example.com", "rep@example.com",
 		"Delivery Status Notification (Failure)", "An error occurred while trying to deliver the mail to the following recipients:\r\nFinal-Recipient: rfc822; <INVALID@example.org>\r\n");
 	sent("unrelated-bounce", "invalid@example.org", "A different email");
 	const queue = db.prepare(followUpPageSql).all(later, null, 0, "", 10).map((row) => row.conversation_id);
-	assert.deepEqual(queue, ["waiting"]);
+	assert.deepEqual(queue, ["auto-thread", "multi", "replied-elsewhere", "same-correspondent", "waiting"]);
 	const resolved = db.prepare(`SELECT e.id FROM emails e WHERE folder_id='sent' AND
 		${followUpResolvedSql("e", "e.thread_id")} ORDER BY id`).all().map(({ id }) => id);
-	assert.deepEqual(resolved, ["bounced", "legacy", "replied-elsewhere", "responded", "same-correspondent", "support", "unrelated-bounce"]);
+	assert.deepEqual(resolved, ["bounced", "legacy", "referenced", "responded", "support", "unrelated-bounce"]);
+	db.close();
+});
+
+test("Follow Up SQL fits the Durable Object expression depth of 100", () => {
+	const db = new DatabaseSync(":memory:");
+	applySqliteMigrations(db, mailboxMigrations);
+	// node:sqlite allows depth 1000; 900 levels of NOT leave the Durable Object's 100.
+	const prepareInDurableObject = (sql: string) => db.prepare(`SELECT ${"NOT ".repeat(900)}(${sql})`);
+	prepareInDurableObject(`SELECT count(*) FROM (${followUpPageSql})`);
+	prepareInDurableObject(`SELECT ${followUpWaitingSql("e", "e.thread_id", "NULL")} FROM emails e`);
 	db.close();
 });
 
@@ -56,7 +76,7 @@ test("Follow Up derives the correspondent from To or the greeting, not the sende
 		follow_up_name: "Amanda Lee", follow_up_company: "Brokerage",
 	});
 	assert.deepEqual(describeFollowUp("sales@example.org", "Hi Rocky Real Estate team,\n\nI'm reaching out"), {
-		follow_up_name: null, follow_up_company: "Rocky Real Estate",
+		follow_up_name: "Rocky Real Estate", follow_up_company: null,
 	});
 });
 

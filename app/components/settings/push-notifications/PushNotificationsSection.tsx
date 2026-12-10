@@ -1,5 +1,5 @@
 import { Button, Switch } from "@cloudflare/kumo";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useForegroundMailAlerts } from "~/hooks/useForegroundMailAlerts";
 import { usePushSubscription } from "~/hooks/pwa/usePushSubscription";
 import { waitForServiceWorkerReady } from "~/hooks/pwa/service-worker-ready";
@@ -24,6 +24,8 @@ const unblock = (platform: string) => platform === "ios"
 	: "Your browser is blocking notifications from Mail. Click the icon at the left of the address bar, open Site settings and set Notifications to Allow. Then come back and click Try again.";
 
 const denied = () => "Notification" in window && Notification.permission === "denied";
+
+const unchanging = () => () => {};
 
 const standalone = () => window.matchMedia("(display-mode: standalone)").matches ||
 	"standalone" in navigator && navigator.standalone === true;
@@ -117,12 +119,14 @@ export function PushNotificationsSection({ mailboxId, email }: { mailboxId: stri
 		}
 	}
 
-	const environment = detectPwaInstallEnvironment();
+	// The browser in hand is known only in the browser; the server's page leaves the line empty rather than guess.
+	const platform = useSyncExternalStore(unchanging, () => detectPwaInstallEnvironment().platform, () => null);
+	const browser = useSyncExternalStore(unchanging, () => detectPwaInstallEnvironment().browser, () => null);
 	const on = enabled && !blocked;
 	return <>
 		<Section heading="Notifications">
 			<Switch label="Notify me about new mail from people" checked={on} disabled={busy} onCheckedChange={(next) => void change(next)} className={on ? undefined : "border-kumo-subtle bg-kumo-fill"} />
-			<p role="status" className={`text-sm ${blocked ? "text-kumo-warning" : "text-kumo-subtle"}`}>{busy ? status.checking : blocked ? unblock(environment.platform) : on ? status[readiness] : "Notifications are off on this device."}</p>
+			<p role="status" className={`text-sm ${blocked ? "text-kumo-warning" : "text-kumo-subtle"}`}>{busy ? status.checking : blocked ? unblock(platform ?? "unknown") : on ? status[readiness] : "Notifications are off on this device."}</p>
 			{/* Allowed in the browser's settings, the person comes back here and tries again. */}
 			{blocked && !busy && <div><Button variant="secondary" onClick={() => void change(true)}>Try again</Button></div>}
 			{on && readiness === "foreground" && canSubscribe && <div><Button variant="secondary" disabled={busy} onClick={() => void change(true)}>Enable browser notifications</Button></div>}
@@ -131,8 +135,8 @@ export function PushNotificationsSection({ mailboxId, email }: { mailboxId: stri
 		</Section>
 		<Section heading="Mail App">
 			{installed ? <p className="text-sm text-kumo-subtle">Mail is installed on this device.</p> :
-				<InstallGuidance environment={environment} installPromptAvailable={Boolean(prompt)} onInstall={() => void installMailApp()} />}
-			{enabled && !installed && environment.platform === "ios" && hasVapidKey && <p className="text-sm text-kumo-subtle">Open Mail from your Home Screen to allow browser notifications.</p>}
+				<InstallGuidance environment={platform && browser ? { platform, browser } : null} installPromptAvailable={Boolean(prompt)} onInstall={() => void installMailApp()} />}
+			{enabled && !installed && platform === "ios" && hasVapidKey && <p className="text-sm text-kumo-subtle">Open Mail from your Home Screen to allow browser notifications.</p>}
 		</Section>
 	</>;
 }

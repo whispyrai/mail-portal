@@ -16,3 +16,17 @@ export function splitSubjectPrefix(subject: string): [prefix: string, rest: stri
 	const match = /^(?:\s*(?:re|fwd?|aw|رد)\s*:)+\s*/iu.exec(subject);
 	return match && match[0].length < subject.length ? [match[0].trim(), subject.slice(match[0].length)] : ["", subject];
 }
+
+/** Text cut into runs, every odd entry Arabic (with the spaces, digits and marks between its words), so a line read left to right can isolate each Arabic run right to left. */
+export function splitArabicRuns(text: string): string[] {
+	return text.split(/(\p{Script=Arabic}(?:[^\p{Script=Latin}]*\p{Script=Arabic})?)/u);
+}
+
+/**
+ * The direction a subject's line reads in: from its "Re:" or "Fwd:" left to right ("رد:" right to left), so
+ * "Re: متابعة عرض Whispyr" reads in the order it was written, "Re:" first and "Whispyr" last.
+ */
+export function subjectDir(subject: string): "ltr" | "rtl" | "auto" {
+	const [prefix] = splitSubjectPrefix(subject);
+	return !prefix ? "auto" : /\p{Script=Arabic}/u.test(prefix) ? "rtl" : "ltr";
+}

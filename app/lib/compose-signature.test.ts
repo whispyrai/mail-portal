@@ -21,7 +21,7 @@ const quotedReply =
 	'<blockquote data-mail-quoted-reply="v1">On Monday, a@example.com wrote:<br>Original</blockquote>';
 
 test("AI context contains only authored content, never signatures or forwarded mail", () => {
-	const signature = '<div data-mail-signature="v1" dir="auto" style="text-align:start">Hesham<br>Wiser</div>';
+	const signature = '<div data-mail-signature="v1" dir="auto" style="margin-top:1em;text-align:start">Hesham<br>Wiser</div>';
 	const forwarded =
 		'<div data-mail-forwarded-message="v1"><p>Original message</p></div>';
 	assert.equal(
@@ -42,12 +42,12 @@ test("plain-text signatures normalize newlines and escape hostile markup", () =>
 		renderComposeSignature(
 			"Hesham & Team\r\n<script>alert(\"x\")</script>\rIt\'s safe",
 		),
-		'<div data-mail-signature="v1" dir="auto" style="text-align:start">Hesham &amp; Team<br>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;<br>It&#39;s safe</div>',
+		'<div data-mail-signature="v1" dir="auto" style="margin-top:1em;text-align:start">Hesham &amp; Team<br>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;<br>It&#39;s safe</div>',
 	);
 });
 
 test("an AI draft replaces only the written part, keeping the sign-off and forwarded block", () => {
-	const signature = '<div data-mail-signature="v1" dir="auto" style="text-align:start">Hesham<br>Wiser</div>';
+	const signature = '<div data-mail-signature="v1" dir="auto" style="margin-top:1em;text-align:start">Hesham<br>Wiser</div>';
 	const forwarded = '<div data-mail-forwarded-message="v1"><p>Original</p></div>';
 	const current = `<p>Old authored text</p>${signature}${forwarded}`;
 	const draft = "<p>AI replacement</p>";
@@ -62,7 +62,7 @@ test("manual insertion preserves authored and forwarded content and refuses a du
 	const inserted = insertComposeSignatureManually(edited, "Hesham", "forward");
 	assert.deepEqual(inserted, {
 		bodyHtml:
-			'<p data-user="yes">My exact edit</p><div data-mail-signature="v1" dir="auto" style="text-align:start">Hesham</div>' +
+			'<p data-user="yes">My exact edit</p><div data-mail-signature="v1" dir="auto" style="margin-top:1em;text-align:start">Hesham</div>' +
 			forward,
 		inserted: true,
 		reason: "inserted",
@@ -89,7 +89,7 @@ test("delayed settings insert only into pristine content and otherwise offer a m
 		{
 			action: "insert",
 			bodyHtml:
-				'<p>Reply seed</p><div data-mail-signature="v1" dir="auto" style="text-align:start">Team</div>',
+				'<p>Reply seed</p><div data-mail-signature="v1" dir="auto" style="margin-top:1em;text-align:start">Team</div>',
 		},
 	);
 	const edited = "<p>User typed & kept this byte-for-byte</p>";
@@ -123,7 +123,7 @@ test("delayed settings insert only into pristine content and otherwise offer a m
 		}),
 		{ action: "none", bodyHtml: edited, reason: "disabled" },
 	);
-	const signed = '<p>Body</p><div data-mail-signature="v1" dir="auto" style="text-align:start">Team</div>';
+	const signed = '<p>Body</p><div data-mail-signature="v1" dir="auto" style="margin-top:1em;text-align:start">Team</div>';
 	assert.deepEqual(
 		planDelayedComposeSignature({
 			bodyHtml: signed,
@@ -159,7 +159,7 @@ test("forward signatures are inserted immediately before the stable forwarded-me
 		insertComposeSignature(`<p>My note</p>${forwarded}`, "Team", "forward"),
 		{
 			bodyHtml:
-				'<p>My note</p><div data-mail-signature="v1" dir="auto" style="text-align:start">Team</div>' +
+				'<p>My note</p><div data-mail-signature="v1" dir="auto" style="margin-top:1em;text-align:start">Team</div>' +
 				forwarded,
 			inserted: true,
 			reason: "inserted",
@@ -169,7 +169,7 @@ test("forward signatures are inserted immediately before the stable forwarded-me
 		'<div data-mail-forwarded-message="v1"><div data-mail-signature="v1">Sender signature</div></div>';
 	assert.equal(
 		insertComposeSignature(quotedSignature, "My signature", "forward").bodyHtml,
-		'<div data-mail-signature="v1" dir="auto" style="text-align:start">My signature</div>' + quotedSignature,
+		'<div data-mail-signature="v1" dir="auto" style="margin-top:1em;text-align:start">My signature</div>' + quotedSignature,
 	);
 });
 
@@ -182,7 +182,7 @@ test("new and reply modes insert once at the bottom while Draft mode is a no-op"
 	for (const mode of modes) {
 		assert.deepEqual(insertComposeSignature("<p>Hello</p>", "Team", mode), {
 			bodyHtml:
-				'<p>Hello</p><div data-mail-signature="v1" dir="auto" style="text-align:start">Team</div>',
+				'<p>Hello</p><div data-mail-signature="v1" dir="auto" style="margin-top:1em;text-align:start">Team</div>',
 			inserted: true,
 			reason: "inserted",
 		});
@@ -202,7 +202,7 @@ test("new and reply modes insert once at the bottom while Draft mode is a no-op"
 });
 
 test("marked signatures can be detected, extracted, and completely removed", () => {
-	const signature = '<div data-mail-signature="v1" dir="auto" style="text-align:start">Hesham<br>Wiser</div>';
+	const signature = '<div data-mail-signature="v1" dir="auto" style="margin-top:1em;text-align:start">Hesham<br>Wiser</div>';
 	const body = `<p>Hello</p>${signature}<p>Middle</p>${signature}`;
 	assert.equal(hasComposeSignature(body), true);
 	assert.equal(extractComposeSignature(body), signature);
@@ -282,4 +282,12 @@ test("a restored legacy multiline signature is not appended a second time", () =
 		bodyHtml: authored, inserted: false, reason: "duplicate",
 	});
 	assert.equal(insertComposeSignature("<p>Tell Alex Morgan.</p>", "Best regards,\nAlex Morgan\nCompany", "new").inserted, true);
+});
+
+test("Undo or edits that flatten an Arabic footer do not append its configured version", () => {
+	const html = "<p>شكرا جزيلا على رسالتك</p><p>مع أطيب التحيات،<br>Alex Morgan<br>Company</p>";
+	assert.equal(insertComposeSignature(html, "Best regards,\nAlex Morgan\nCompany", "new").inserted, false);
+	const short = "<p>My reply.</p><p><br></p><p>alex</p>";
+	assert.equal(insertComposeSignature(short, "alex", "new").inserted, false);
+	assert.equal(insertComposeSignature("<p>Tell alex.</p>", "alex", "new").inserted, true);
 });

@@ -44,10 +44,12 @@ function followUp(db, cutoff) {
 }
 
 function automaticMail({ subject, raw_headers }) {
-	if (/^(?:automatic reply|auto-reply|out of (?:the )?office)/i.test(subject ?? "")) return true;
+	if (/^(?:re:\s*)?(?:automatic repl|automated repl|auto[- ]repl|auto[- ]response|out of (?:the )?office)/i.test(subject?.trim() ?? "")) return true;
 	try {
 		return (JSON.parse(raw_headers ?? "[]") ?? []).some(({ key, value }) =>
-			key?.toLowerCase() === "auto-submitted" && /^auto-/i.test(value?.trim() ?? ""));
+			(/^auto-submitted$/i.test(key) && /^(?!no$).+/i.test(value?.trim() ?? "")) ||
+			(/^x-auto-?(?:reply|respond|response)$/i.test(key)) ||
+			(/^precedence$/i.test(key) && /^(?:bulk|list|junk|auto[-_]reply)$/i.test(value?.trim() ?? "")));
 	} catch { return false; }
 }
 
@@ -56,22 +58,23 @@ function exclusion(db, row) {
 	if (to.length && to.every((address) => address.split("@").at(-1) === row.sender.split("@").at(-1))) return "internal";
 	if (/log review|whispyr-crm-backend|connector.*live test|deploy self-test|^inbound test |^fwd:.*دعوة تفويض/i.test(row.subject ?? "")) return "machine";
 	const sourceId = messageId(row.message_id);
-	if (db.prepare(`SELECT in_reply_to, thread_id, subject, raw_headers FROM emails
-		WHERE date >= ? AND id != ? AND folder_id IN ('inbox', 'archive') AND sender != ? COLLATE NOCASE`)
-		.all(row.latest_at, row.id, row.sender).some((mail) => {
-			if (automaticMail(mail)) return false;
-			const ref = messageId(mail.in_reply_to);
-			return mail.thread_id === row.conversation_id ||
-				(sourceId && ref && (ref === sourceId || sesProviderMessageId(ref) === sourceId));
-		})) return "answered";
-	const laterMail = db.prepare(`SELECT sender, subject, body, raw_headers, category FROM emails
-		WHERE date >= ? AND folder_id IN ('inbox', 'archive', 'updates') AND sender IS NOT NULL`).all(row.latest_at);
-	const recipients = new Set(to.map((address) => address.toLowerCase()));
-	if (laterMail.some((mail) => mail.category === "people" && recipients.has(mail.sender.toLowerCase()) &&
-		!automaticMail(mail))) return "contact-replied";
-	if (laterMail.some((mail) => /^(?:mailer-daemon|postmaster)@/i.test(mail.sender) &&
-		/^(?:delivery status notification.*failure|undeliver|mail delivery fail)/i.test(mail.subject ?? "") &&
-		(mail.body?.toLowerCase().match(/[\w.+%-]+@[\w.-]+\.[\p{L}]{2,}/gu) ?? []).some((email) => recipients.has(email)))) return "bounced";
+	const laterMail = db.prepare(`SELECT sender, in_reply_to, email_references, thread_id, subject, body, raw_headers FROM emails
+		WHERE date >= ? AND id != ? AND folder_id NOT IN ('sent','draft','outbox','spam','suspicious','_cancelled_outbound')
+		AND sender != ? COLLATE NOCASE`).all(row.latest_at, row.id, row.sender);
+	if (laterMail.some((mail) => {
+		if (automaticMail(mail) || /^(?:mailer-daemon|postmaster|no-?reply)@/i.test(mail.sender)) return false;
+		let refs = [];
+		try { refs = JSON.parse(mail.email_references ?? "[]"); } catch {}
+		return mail.thread_id === row.conversation_id || (sourceId && [mail.in_reply_to, ...(Array.isArray(refs) ? refs : [])].some((value) => {
+			const ref = messageId(value);
+			return ref && (ref === sourceId || sesProviderMessageId(ref) === sourceId);
+		}));
+	})) return "answered";
+	const bounced = new Set(laterMail.filter((mail) => /^(?:mailer-daemon|postmaster)@/i.test(mail.sender) &&
+		/^(?:delivery status notification.*failure|undeliver|mail delivery fail|delivery incomplete)/i.test(mail.subject ?? "")
+		&& (!/^delivery incomplete/i.test(mail.subject) || /permanent/i.test(mail.body)))
+		.flatMap(({ body }) => body?.toLowerCase().match(/[\w.+%-]+@[\w.-]+\.[\p{L}]{2,}/gu) ?? []));
+	if (to.length && to.every((email) => bounced.has(email.toLowerCase()))) return "bounced";
 	if (db.prepare(`SELECT 1 FROM emails WHERE folder_id = 'sent' AND id != ? AND recipient = ? COLLATE NOCASE
 		AND subject = ? COLLATE NOCASE AND body = ? AND date >= ? AND julianday(date) < julianday(?) + 1 LIMIT 1`)
 		.get(row.id, row.recipient, row.subject, row.body, row.latest_at, row.latest_at)) return "duplicate";
@@ -122,7 +125,7 @@ test("real-v3 Sent Waiting recall across mailboxes, through every Follow Up page
 					const falsePositives = waiting.filter((row) => actual.has(row.conversation_id))
 						.flatMap((row) => {
 							const reason = exclusion(db, row);
-							return ["answered", "contact-replied", "bounced"].includes(reason) ? [{ id: row.id, reason }] : [];
+							return ["answered", "bounced"].includes(reason) ? [{ id: row.id, reason }] : [];
 						});
 					const eligible = db.prepare(`SELECT f.conversation_id FROM conversation_folders f JOIN conversations c ON c.id = f.conversation_id
 						JOIN emails e ON e.id = f.latest_email_id WHERE f.folder_id = 'sent' AND f.latest_at <= ?
@@ -145,13 +148,12 @@ test("real-v3 Sent Waiting recall across mailboxes, through every Follow Up page
 							&& /^Your CRM might be costing you deals/i.test(subject)
 							&& parseRecipientText(recipient).some((mail) => anchors.has(mail.split("@").at(-1))));
 						assert.equal(outreach.length, anchors.size);
-						for (const row of outreach) if (!actual.has(row.conversation_id)) {
-							const reason = exclusion(db, row);
-							assert(["contact-replied", "bounced"].includes(reason), `Missing genuine June 7 outreach: ${row.id} (${reason})`);
-							t.diagnostic(`June 7 anchor removed as ${reason}`);
+						for (const row of outreach) {
+							const domain = parseRecipientText(row.recipient).find((mail) => anchors.has(mail.split("@").at(-1))).split("@").at(-1);
+							assert(actual.has(row.conversation_id), `Missing June 7 outreach to ${domain}: ${exclusion(db, row)}`);
+							t.diagnostic(`June 7 anchor present: ${domain}`);
 						}
 						t.diagnostic(`Follow-up sample: ${JSON.stringify(prepareFollowUpText(outreach[0]))}`);
-
 					}
 				} finally { db.close(); }
 			}

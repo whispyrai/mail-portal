@@ -162,7 +162,7 @@ export default function PersonRelationshipBrief({
 						<div className="px-4 py-6 sm:px-5">
 							<p className="text-sm font-medium text-kumo-default">A brief is available only when you ask for it.</p>
 							<p className="mt-1 text-sm leading-6 text-kumo-subtle">AI will review bounded eligible mail and return cited guidance. Nothing will be drafted or sent.</p>
-							<button type="button" onClick={() => request(false)} className="mt-3 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Generate relationship brief</button>
+							<button type="button" onClick={() => request(false)} className="mt-3 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-on-brand hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Generate relationship brief</button>
 						</div>
 					) : response.state === "unavailable" ? (
 						<div className="px-4 py-6 sm:px-5" role="status">

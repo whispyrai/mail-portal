@@ -1,6 +1,6 @@
-import { Tooltip } from "@cloudflare/kumo";
 import { UsersIcon } from "@phosphor-icons/react";
 import { recipientName } from "~/lib/recipient-input";
+import { Address } from "~/components/ui/Address";
 import { useConversationPresence } from "~/queries/presence";
 import { normalizedAddress, parseRecipientText, sendableRecipients } from "../../../shared/recipient-addresses.ts";
 
@@ -10,7 +10,7 @@ function Person({ address, outside }: { address: string; outside: boolean }) {
 	const name = recipientName(address);
 	return (
 		<span>
-			{name ? <span dir="auto">{name}</span> : <Tooltip content={address} asChild><span dir="ltr" tabIndex={0} className="inline-block max-w-full truncate align-bottom">{address}</span></Tooltip>}
+			{name ? <span dir="auto">{name}</span> : <Address address={address} className="inline-block max-w-full align-bottom" />}
 			{outside && <span className="text-kumo-warning"> (outside)</span>}
 		</span>
 	);

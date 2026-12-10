@@ -219,7 +219,7 @@ function SendWatch({ send }: { send: PendingSend }) {
 		if (outcome === "sent") {
 			if (sentAtRef.current === null) {
 				sentAtRef.current = Date.now();
-				show(sendOutcomeToast("sent"));
+				show(sendOutcomeToast("sent", send.to));
 				refreshMailbox();
 			}
 			// A bounce that has not come back within the minute is no longer waited for here.

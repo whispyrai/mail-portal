@@ -23,7 +23,7 @@ import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import { companyOf, formatSenderLabel, recipientOf } from "~/lib/mail-participants";
 import { formatListDate, getSnippetText } from "~/lib/utils";
 import { formatRelative } from "~/lib/zoned-time";
-import { splitSubjectPrefix } from "~/lib/bidi";
+import { splitArabicRuns, splitSubjectPrefix, subjectDir } from "~/lib/bidi";
 import { triageTarget, useRestoreEmail, useSetConversationRead, useTriage, useUpdateEmail } from "~/queries/emails";
 import { useConversationPresence } from "~/queries/presence";
 import type { Email } from "~/types";
@@ -189,7 +189,7 @@ export default function EmailRow({
 				{...swipe.handlers}
 				onMouseDown={(event) => event.shiftKey && event.preventDefault()}
 				style={swipe.offset ? { transform: `translateX(${swipe.offset}px)` } : undefined}
-				className={`relative flex min-w-0 items-center gap-2.5 bg-inherit py-2 ps-2 pe-1 @xl:ps-3 ${keyboardTarget ? "ring-2 ring-inset ring-kumo-ring" : ""} ${swipe.offset ? "" : "transition-transform"}`}
+				className={`relative flex min-w-0 items-center gap-2.5 bg-inherit py-2 ps-2 ${menu.length ? "pe-1" : "pe-3"} @xl:ps-3 ${keyboardTarget ? "ring-2 ring-inset ring-kumo-ring has-[[data-row-open]:focus-visible]:ring-0" : ""} ${swipe.offset ? "" : "transition-transform"}`}
 			>
 				{onCheck && (
 					<Checkbox
@@ -235,10 +235,11 @@ export default function EmailRow({
 				<button
 					type="button"
 					data-row-open
+					// One ring at a time: this button's own while it has focus, the row's for j and k otherwise.
 					className="flex min-w-0 w-full flex-col gap-0.5 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 				>
 					<span className="flex w-full min-w-0 items-baseline gap-1.5 text-sm">
-						<span dir="auto" className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "@xl:max-w-[60%]" : ""}`}>
+						<span dir={subjectDir(email.subject ?? "")} className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "@xl:max-w-[60%]" : ""}`}>
 							{email.subject ? <SubjectText subject={email.subject} highlight={highlight} /> : "No subject"}
 						</span>
 						{snippet && <SnippetLine text={snippet} highlight={highlight} className="hidden flex-1 text-kumo-subtle @xl:flex" />}
@@ -335,7 +336,7 @@ const firstName = (address: string) => {
 function SwipeReveal({ offset }: { offset: number }) {
 	const archiving = offset > 0 === (document.dir !== "rtl");
 	return (
-		<div aria-hidden="true" className={`absolute inset-0 -z-10 flex items-center px-4 text-kumo-inverse ${archiving ? "justify-start bg-kumo-success" : "justify-end bg-kumo-brand"}`}>
+		<div aria-hidden="true" className={`absolute inset-0 -z-10 flex items-center px-4 text-kumo-on-brand ${archiving ? "justify-start bg-kumo-success" : "justify-end bg-kumo-brand"}`}>
 			{archiving ? <ArchiveIcon size={20} /> : <ClockIcon size={20} />}
 		</div>
 	);
@@ -389,8 +390,13 @@ function useSwipe({ enabled, onStartToEnd, onEndToStart }: { enabled: boolean; o
 	};
 }
 
-/** A subject with its "Re:" isolated, so an Arabic subject reads right to left with the prefix whole at its start. */
-function SubjectText({ subject, highlight }: { subject: string; highlight: (text: string) => ReactNode }) {
+/**
+ * A subject with its "Re:" isolated. Its line reads in the prefix's direction (`subjectDir`), and each Arabic run
+ * after it is isolated right to left, so "Re: متابعة عرض Whispyr" keeps the order it was written in.
+ */
+export function SubjectText({ subject, highlight = (text) => text }: { subject: string; highlight?: (text: string) => ReactNode }) {
 	const [prefix, rest] = splitSubjectPrefix(subject);
-	return <>{prefix && <><bdi dir="ltr">{prefix}</bdi> </>}{highlight(rest)}</>;
+	if (!prefix) return highlight(rest);
+	return <><bdi>{prefix}</bdi> {splitArabicRuns(rest).map((run, index) =>
+		index % 2 ? <bdi key={index} dir="rtl">{highlight(run)}</bdi> : <Fragment key={index}>{highlight(run)}</Fragment>)}</>;
 }

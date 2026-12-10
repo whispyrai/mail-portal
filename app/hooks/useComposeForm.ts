@@ -966,10 +966,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
 			): Promise<OutboundEnqueueResponse> => {
 				const finalSnapshot = snapshotRef.current;
 				const recipients = sendableRecipients(finalSnapshot);
-				const signature = signatureSnapshotRef.current ?? signatureSettings?.signature;
-				const html = localizeComposeSignature(signature?.enabled
-					? insertComposeSignature(finalSnapshot.body, signature.text, "new", signature.logo).bodyHtml
-					: finalSnapshot.body);
+
 				const sendPayload = {
 					source_draft_id: draft.identity?.id,
 					source_draft_version: draft.identity?.version,
@@ -978,7 +975,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
 					bcc: toEmailListValue(recipients.bcc),
 					from,
 					subject: finalSnapshot.subject,
-					html,
+					html: finalSnapshot.body,
 					attachments: draft.attachmentRefs,
 					...(!leftOriginMailbox && composeOptions.correctsEmailId ? {
 						corrects_email_id: composeOptions.correctsEmailId,
@@ -1059,7 +1056,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
         mode: composeOptions.mode,
         conversationId: composeOptions.mode === "new" || !composeOptions.originalEmail ? undefined
           : composeOptions.originalEmail.conversation_id ?? composeOptions.originalEmail.thread_id ?? composeOptions.originalEmail.id,
-        to: sendingTo(composeOptions.mode !== "forward" ? composeOptions.originalEmail?.sender_name : undefined, to),
+        to: sendingTo(composeOptions.mode !== "forward" ? composeOptions.originalEmail : undefined, to, cc, bcc),
       });
       finishClose();
     } catch (sendError) {
@@ -1188,9 +1185,12 @@ function replyHeaders(original: { message_id?: string | null; email_references?:
 }
 
 /** The first name of who a send goes to, as its toast names it: the person answered, else the first address. */
-function sendingTo(answered: string | null | undefined, to: string): string | undefined {
-  const first = answered?.trim().split(/\s+/)[0] || parseRecipientText(to)[0]?.replace(/<.*$/, "").trim();
-  if (!first) return undefined;
-  const others = parseRecipientText(to).length - 1;
-  return others > 0 ? `${first} and ${others} more` : first;
+/** Who a send goes to, as the countdown names it: the person answered by name when it goes to them, and how many more. */
+function sendingTo(answered: { sender: string; sender_name?: string | null } | null | undefined, ...fields: string[]): string | undefined {
+  const recipients = fields.flatMap((field) => parseRecipientText(field));
+  if (!recipients.length) return undefined;
+  const answeredName = answered?.sender_name?.trim().split(/\s+/)[0];
+  const first = answeredName && recipients.some((address) => address.toLowerCase() === answered!.sender.trim().toLowerCase()) ? answeredName : recipients[0]!;
+  const others = recipients.length - 1;
+  return others > 0 ? `${first} and ${others} ${others === 1 ? "other" : "others"}` : first;
 }

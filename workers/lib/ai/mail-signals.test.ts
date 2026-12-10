@@ -26,6 +26,14 @@ test("automated notices do not get briefs", () => {
 	assert.equal(qualifiesForBrief([mail, mail, mail]), false);
 });
 
+test("a two-line email or a short exchange reads itself and gets no Brief", () => {
+	const ask = { sender: "sara.adel@buyers.example", subject: "New Cairo 2 bed, near 90th", body: "Hi, do you have anything with 2 bedrooms ready to move near the 90th? Thanks, Sara" };
+	assert.equal(qualifiesForBrief([ask]), false);
+	assert.equal(qualifiesForBrief([ask, { ...ask, sender: "contact@wiserchat.ai", body: "Yes, what budget do you have in mind?" }]), false);
+	assert.equal(qualifiesForBrief([ask, ask, ask, ask]), true);
+	assert.equal(qualifiesForBrief([{ ...ask, body: "We agreed the west rota goes out on Sunday. ".repeat(14) }]), true);
+});
+
 test("the observed work-mail login and receipt senders go to Updates", () => {
 	assert.equal(isMachineMail({ sender: "access@workos-mail.com", subject: "Sign in to Axiom" }), true);
 	assert.equal(isMachineMail({ sender: "upcoming-invoice@wispr.ai", subject: "Your upcoming invoice" }), true);

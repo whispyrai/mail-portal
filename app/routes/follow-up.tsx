@@ -40,7 +40,11 @@ export default function FollowUp() {
 		mutationFn: ({ mailboxId, conversation_id }: Row) => mailApi.dismissFollowUp(mailboxId, conversation_id),
 		onSuccess: (_, row) => cache.setQueryData<InfiniteData<Page>>(key, (previous) => previous && ({
 			...previous,
-			pages: previous.pages.map((page) => ({ ...page, items: page.items.filter((item) => item.mailboxId !== row.mailboxId || item.conversation_id !== row.conversation_id) })),
+			pages: previous.pages.map((page) => ({
+				...page,
+				items: page.items.filter((item) => item.mailboxId !== row.mailboxId || item.conversation_id !== row.conversation_id),
+				...(page.total !== undefined && { total: Math.max(0, page.total - 1) }),
+			})),
 		})),
 		onError: (error) => toast.add({ title: "Follow-up could not be dismissed", description: error.message, variant: "error" }),
 	});
@@ -54,7 +58,10 @@ export default function FollowUp() {
 	const reading = Boolean(opened.conversationId);
 	const openConversation = useOpenConversation();
 	const keys = useCrossList(rows.map(({ row, email }) => ({ mailboxId: row.mailboxId, email })), { bulk: NONE, open: (hit) => openConversation(hit.mailboxId, hit.email.folder_id ?? "sent", hit.email) });
-	return <MailListPage title="Follow Up" description="Mail you sent at least three days ago that’s still waiting for a reply.">
+	const total = query.data?.pages[0]?.total;
+	return <MailListPage title="Follow Up" description={total === undefined || !rows.length
+		? "Mail you sent at least three days ago that’s still waiting for a reply."
+		: `${total} ${total === 1 ? "conversation" : "conversations"} you sent at least three days ago ${total === 1 ? "is" : "are"} still waiting for a reply.`}>
 		{query.isPending ? <SkeletonRows /> : query.isError && !query.data ? <ErrorState title="Follow Up Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} />
 			: !rows.length ? <EmptyState title="You Are Caught Up" icon={<ClockCountdownIcon size={20} />} />
 			: <div role="list" aria-label="Conversations waiting for a reply">{rows.map(({ row, email }) => {

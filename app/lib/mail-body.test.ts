@@ -7,10 +7,10 @@ test("a plain-text message keeps every line, blank lines included, each with its
 	assert.equal(html, `<div dir="auto">Hi,</div><div dir="auto">I&#39;ll send it today.</div><div><br></div><div dir="auto">زياد</div>`);
 });
 
-test("a long Arabic clause inside an English line wraps as its own right-to-left box; a short one stays inline", () => {
+test("an Arabic sentence inside an English line is its own right-to-left line; a short phrase stays inline", () => {
 	assert.equal(
 		plainTextToHtml("Hi Rawan, أول لقطة كويسة بس ممكن نشيل؟ I left the notes."),
-		`<div dir="auto">Hi Rawan, <span dir="rtl" style="display:inline-block">أول لقطة كويسة بس ممكن نشيل؟</span> I left the notes.</div>`,
+		`<div dir="auto">Hi Rawan,</div><div dir="rtl">أول لقطة كويسة بس ممكن نشيل؟</div><div dir="auto">I left the notes.</div>`,
 	);
 	assert.equal(plainTextToHtml("Thanks, شكرا جزيلا"), `<div dir="auto">Thanks, شكرا جزيلا</div>`);
 	assert.equal(plainTextToHtml("أول لقطة كويسة cutdown بس"), `<div dir="auto">أول لقطة كويسة cutdown بس</div>`);

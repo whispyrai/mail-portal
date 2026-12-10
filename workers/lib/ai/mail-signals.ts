@@ -104,10 +104,11 @@ export function rulePeopleLabel(mail: SignalMail & { body: string }, outgoing: b
 	return undefined;
 }
 
+/** A Brief earns its place only on a conversation that takes longer to read than the Brief: never a two-line email or a test. */
 export function qualifiesForBrief(messages: Array<SignalMail & { body: string }>) {
-	return !messages.some((mail) => senderTrust(mail) === "suspected_phishing") &&
-		messages.some((mail) => !isMachineMail(mail) &&
-			(messages.length >= 2 || mail.body.length >= 1300 || (mail.body.length >= 45 && REQUEST.test(mail.body))));
+	const people = messages.filter((mail) => !isMachineMail(mail));
+	return !messages.some((mail) => senderTrust(mail) === "suspected_phishing") && people.length > 0 &&
+		(people.length >= 4 || people.reduce((length, mail) => length + mail.body.trim().length, 0) >= 600);
 }
 
 

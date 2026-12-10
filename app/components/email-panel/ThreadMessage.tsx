@@ -8,6 +8,7 @@ import {
 	ArrowBendUpLeftIcon,
 	ArrowBendUpRightIcon,
 	CaretUpIcon,
+	CheckIcon,
 	CodeIcon,
 	DotsThreeIcon,
 	PaperPlaneTiltIcon,
@@ -19,6 +20,7 @@ import {
 import { useEffect, useState } from "react";
 import EmailAttachmentList from "~/components/EmailAttachmentList";
 import { Moment } from "~/components/ui/Moment";
+import { Address } from "~/components/ui/Address";
 import { useNotice } from "~/components/ui/notice";
 import { Initials, PersonChip } from "~/components/ui/PersonChip";
 import { SnippetLine } from "~/components/SnippetLine";
@@ -59,15 +61,20 @@ interface ThreadMessageProps {
 	/** Set on a message we sent: Fix and resend opens the composer on its content with this address selected. */
 	onFixDelivery?: (badAddress: string) => void;
 	bodyState?: EmailBodyLoadState;
+	/** A reply this person just sent has left: said quietly beside its time. */
+	sent?: boolean;
 }
 
 function Avatar({ isDraft, sender }: { isDraft?: boolean; sender: string }) {
 	return <Initials name={isDraft ? "Draft" : sender} />;
 }
 
-function MessageTime({ date }: { date: string }) {
+function MessageTime({ date, sent }: { date: string; sent?: boolean }) {
 	const iso = toIsoDate(date);
-	return iso ? <Moment date={new Date(iso)} className="text-xs text-kumo-subtle" /> : null;
+	return <>
+		{sent && <span className="inline-flex shrink-0 items-center gap-1 text-xs text-kumo-subtle"><CheckIcon size={12} weight="bold" aria-hidden="true" />Sent ·</span>}
+		{iso ? <Moment date={new Date(iso)} className="text-xs text-kumo-subtle" /> : null}
+	</>;
 }
 
 const FOCUS_RING = "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring";
@@ -91,6 +98,7 @@ export default function ThreadMessage({
 	onReported,
 	onFixDelivery,
 	bodyState,
+	sent,
 }: ThreadMessageProps) {
 	const [translated, setTranslated] = useState(false);
 	const reader = readerLanguage();
@@ -136,7 +144,7 @@ export default function ThreadMessage({
 						<span dir="auto" className="w-40 shrink-0 truncate text-sm font-medium text-kumo-default max-sm:w-auto max-sm:max-w-[45%]">{senderLabel}</span>
 						<SnippetLine text={text} highlight={isolateLtrRuns} className="flex flex-1 text-sm text-kumo-subtle" />
 					</button>
-					<MessageTime date={email.date} />
+					<MessageTime date={email.date} sent={sent} />
 				</div>
 				{failure && <div className="px-4 md:ps-17 md:pe-6">{failure}</div>}
 			</div>
@@ -188,7 +196,7 @@ export default function ThreadMessage({
 								</Button>
 							</Tooltip>
 						)}
-						<MessageTime date={email.date} />
+						<MessageTime date={email.date} sent={sent} />
 						{actions.length > 0 && (
 							<PanelMenu label="Message actions" hint="More for this message" icon={<DotsThreeIcon size={16} weight="bold" />} title="This message" items={actions} />
 						)}
@@ -270,7 +278,8 @@ function Sender({ label, address, mailboxId, showAddress, isSelf, isDraft }: { l
 			) : (
 				<span dir="auto" className="truncate text-sm font-medium text-kumo-default">{label}</span>
 			)}
-			{showAddress && address && <Tooltip content={address} asChild><span dir="ltr" tabIndex={0} className="min-w-0 max-w-full truncate text-xs text-kumo-subtle">{address}</span></Tooltip>}
+			{/* Shown whole, wrapping where it must: the domain is what tells a lookalike apart, so it is never cut. */}
+			{showAddress && address && <Address address={address} className="min-w-0 max-w-full text-xs text-kumo-subtle" />}
 			{isDraft && <Badge variant="outline">Draft</Badge>}
 		</span>
 	);
@@ -283,7 +292,7 @@ function Addresses({ list }: { list: string }) {
 	const shown = open ? all : all.slice(0, 3);
 	return (
 		<dd dir="ltr" className="min-w-0 text-start">
-			{shown.map((address, index) => <Tooltip key={index} content={address} asChild><span tabIndex={0} className="me-1 inline-block max-w-full truncate align-bottom">{address}{index < shown.length - 1 ? "," : ""}</span></Tooltip>)}
+			{shown.map((address, index) => <span key={index} className="me-1 inline-block max-w-full align-bottom"><Address address={address} />{index < shown.length - 1 ? "," : ""}</span>)}
 			{!open && all.length > 3 && (
 				<button type="button" onClick={() => setOpen(true)} className="ms-1 rounded-sm font-medium text-kumo-default hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
 					+{all.length - 3} more

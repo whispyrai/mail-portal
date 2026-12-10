@@ -1,4 +1,5 @@
 import { type InfiniteData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { ApiError, apiRequest, mailboxPath } from "../../shared/api-request.ts";
 import type { CrossMailboxRow } from "../../shared/conversation.ts";
 
@@ -7,7 +8,7 @@ export type AiHeld = { state: "budget_paused" | "unsupported"; message: string }
 
 export type AiDraft = { state: "ready"; body: string; text: string; subject?: string; notes: { label: string; value: string }[] };
 export const followUpKey = ["follow-up"] as const;
-export type FollowUpPage = { items: CrossMailboxRow[]; nextCursor: string | null };
+export type FollowUpPage = { items: CrossMailboxRow[]; nextCursor: string | null; total?: number };
 type Regeneration = { regeneration?: { id: string; previous?: string } };
 export type AiDraftRequest =
 	| ({ kind: "reply" | "follow-up"; conversationId: string; messageId?: string; threadMailboxId?: string } & Regeneration)
@@ -66,8 +67,28 @@ export function useConversationBrief(mailboxId: string | undefined, conversation
 		},
 		enabled: Boolean(mailboxId && conversationId),
 		staleTime: (query) => query.state.data?.state === "timed_out" ? 0 : Number.POSITIVE_INFINITY,
+		// New mail in the same conversation keeps the Brief on screen while it is rewritten, so nothing blinks out and back.
+		placeholderData: (previous, previousQuery) => previousQuery?.queryKey[3] === conversationId ? previous : undefined,
 		retry: false,
 	});
+}
+
+/** A list's conversations waiting on a reply are the ones opened next: their Briefs are written while the list is read, so each opens whole. */
+export function useWarmBriefs(conversations: { mailboxId: string; conversationId: string; latestMessageId: string }[]) {
+	const queryClient = useQueryClient();
+	const first = conversations.slice(0, 6);
+	const key = first.map((entry) => `${entry.mailboxId}/${entry.conversationId}/${entry.latestMessageId}`).join();
+	useEffect(() => {
+		if (!first.length) return;
+		const timer = window.setTimeout(() => {
+			for (const { mailboxId, conversationId, latestMessageId } of first) void queryClient.prefetchQuery({
+				queryKey: [...aiKeys.brief(mailboxId, conversationId), latestMessageId],
+				queryFn: ({ signal }) => aiApi.brief(mailboxId, conversationId, signal),
+				staleTime: Number.POSITIVE_INFINITY,
+			});
+		}, 1_500);
+		return () => window.clearTimeout(timer);
+	}, [key]);
 }
 
 export function useCorrectBrief() {

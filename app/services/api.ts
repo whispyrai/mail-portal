@@ -43,7 +43,7 @@ const api = {
 			"/api/v1/config",
 		),
 	getCurrentActor: (opts?: { signal?: AbortSignal }) =>
-		get<{ email: string; role: string; mailbox: string }>("/api/v1/me", opts),
+		get<{ email: string; role: string; mailbox: string; name: string | null }>("/api/v1/me", opts),
 
 	listLabels: (mailboxId: string) =>
 		get<{ labels: Label[] }>(`/api/v1/mailboxes/${mailboxId}/labels`),

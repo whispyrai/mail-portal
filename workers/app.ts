@@ -87,6 +87,8 @@ declare module "react-router" {
       env: Env;
       ctx: ExecutionContext;
     };
+    /** The signed-in person, so the first paint already carries their name. */
+    session?: SessionClaims;
   }
 }
 
@@ -272,6 +274,7 @@ app.all("*", (c) => {
   if (path === "/" && !isAppHost(host)) return landingPage(c);
   return requestHandler(c.req.raw, {
     cloudflare: { env: c.env, ctx: c.executionCtx as ExecutionContext },
+    session: c.get("session"),
   });
 });
 

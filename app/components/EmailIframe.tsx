@@ -107,6 +107,8 @@ function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: At
 		USE_PROFILES: { html: true },
 		ADD_ATTR: ["target"],
 		FORBID_ATTR: ["data-mail-cid", "data-attachment-id", "data-remote-image-drawn", "data-remote-image-blocked"],
+		// A sender's web font or stylesheet never loads in the frame (its policy forbids it): asking would only log errors.
+		FORBID_TAGS: ["link"],
 		FORCE_BODY: true,
 	});
 	const content = template.content;
@@ -119,7 +121,7 @@ function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: At
 	// A frame sized to its content has the content as its viewport; a 100vh box would pin it screen-tall.
 	// The body always sits on a white sheet, so a sender's dark-mode rules (pale text) never apply and light ones always do.
 	for (const style of content.querySelectorAll("style")) {
-		style.textContent = withoutViewportHeights(style.textContent ?? "").replace(/prefers-color-scheme\s*:\s*(dark|light)/gi,
+		style.textContent = withoutViewportHeights(style.textContent ?? "").replace(/@import[^;]*;/gi, "").replace(/prefers-color-scheme\s*:\s*(dark|light)/gi,
 			(_, scheme: string) => (scheme.toLowerCase() === "dark" ? "max-width: -1px" : "min-width: 0px"));
 	}
 	for (const element of content.querySelectorAll("[style]")) {
@@ -134,6 +136,8 @@ function prepareBody(body: string, imagesAllowed: boolean, inlineAttachments: At
 	} else {
 		linkifyTextNodes(content);
 	}
+	// A link with no words (a tracker's hidden link, or one around an image not loaded) would underline a space: a stray dot.
+	for (const link of content.querySelectorAll<HTMLElement>("a")) if (!link.textContent?.trim()) link.style.setProperty("text-decoration", "none", "important");
 
 	let hasImages = content.querySelector("[background]") !== null ||
 		[...content.querySelectorAll("style, [style]")].some((element) =>

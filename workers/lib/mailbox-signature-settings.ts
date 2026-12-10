@@ -1,4 +1,4 @@
-import { extractSentSignature, mailWritingText, type SentWriting } from "./ai/writing.ts";
+import { extractSentSignature, type SentWriting } from "./ai/writing.ts";
 import {
 	MAILBOX_SIGNATURE_LIMITS,
 	displaySignatureName,
@@ -129,13 +129,7 @@ export function learnMailboxSignature(newestFirst: SentWriting[], address: strin
 		seen.add(thread);
 		return true;
 	}).slice(0, 8);
-	const newest = extractSentSignature(recent.slice(0, 4), address);
-	const previous = extractSentSignature(recent.slice(4), address);
-	const learned = newest && newest === previous ? newest : extractSentSignature(newestFirst, address);
-	const bareName = /^[\p{Ll}]+$/u.test(learned);
-	if (!bareName) return learned;
-	// A repeated first-name fragment shouldn't displace a complete signature from the same history.
-	const fuller = extractSentSignature(newestFirst.filter(({ body }) =>
-		mailWritingText(body).split("\n").at(-1)?.trim().toLowerCase() !== learned.toLowerCase()), address);
-	return /^[\p{Ll}]+$/u.test(fuller) ? "" : fuller;
+	const newest = extractSentSignature(recent.slice(0, 4), address, 3);
+	const previous = extractSentSignature(recent.slice(4), address, 3);
+	return newest && newest === previous ? newest : extractSentSignature(newestFirst, address);
 }

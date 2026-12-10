@@ -186,7 +186,7 @@ export default function PersonDetail({
 					<p className="mt-2 text-sm leading-6 text-kumo-subtle">Access may have changed, or the request could not be completed.</p>
 					<div className="mt-4 flex flex-wrap justify-center gap-2">
 						{showBack ? <button type="button" onClick={onBack} className="rounded-md border border-kumo-line px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Back to people</button> : null}
-						<button type="button" onClick={() => void detail.refetch()} className="rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
+						<button type="button" onClick={() => void detail.refetch()} className="rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-on-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Try again</button>
 					</div>
 				</div>
 			</div>
@@ -234,7 +234,7 @@ export default function PersonDetail({
 						</p>
 					</div>
 					<div className="flex flex-wrap gap-2">
-						<button type="button" onClick={() => startCompose({ mode: "new", initialTo: person.address })} className="inline-flex items-center justify-center gap-2 rounded-md bg-kumo-brand px-3 text-sm font-medium text-kumo-inverse hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
+						<button type="button" onClick={() => startCompose({ mode: "new", initialTo: person.address })} className="inline-flex items-center justify-center gap-2 rounded-md bg-kumo-brand px-3 text-sm font-medium text-kumo-on-brand hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
 							<EnvelopeSimpleIcon size={17} aria-hidden="true" />
 							Compose
 						</button>

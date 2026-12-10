@@ -48,13 +48,14 @@ export function rtlClause(line: string): { start: number; end: number } | null {
 	const match = [...line.matchAll(RTL_RUN)].find((run) => isClause(run[0]));
 	return match ? { start: match.index!, end: match.index! + match[0].length } : null;
 }
-// Inside an English line, a long clause wraps as one right-to-left box, read top to bottom, instead of its pieces
-// trading ends across the English line breaks.
-const boxed = (run: string) => isClause(run) ? `<span dir="rtl" style="display:inline-block">${run}</span>` : run;
+const lineHtml = (line: string) => linkPieces(line)
+	.map((piece) => (piece.href ? `<a href="${escapeHtml(piece.href)}">${escapeHtml(piece.text)}</a>` : escapeHtml(piece.text)))
+	.join("");
 
 /**
  * A plain-text message as HTML: every line its own block with its own direction, so an Arabic line, an English
- * signature and a quoted line each read the right way, blank lines kept, and links live.
+ * signature and a quoted line each read the right way, blank lines kept, and links live. An Arabic sentence written
+ * inside an English line is its own right-to-left line between the English around it, at every width.
  */
 export function plainTextToHtml(text: string): string {
 	return text
@@ -62,13 +63,16 @@ export function plainTextToHtml(text: string): string {
 		.split("\n")
 		.map((line) => {
 			if (!line.trim()) return "<div><br></div>";
-			const ltr = startsLtr(line);
-			const html = linkPieces(line)
-				.map((piece) => (piece.href
-					? `<a href="${escapeHtml(piece.href)}">${escapeHtml(piece.text)}</a>`
-					: ltr ? escapeHtml(piece.text).replace(RTL_RUN, boxed) : escapeHtml(piece.text)))
-				.join("");
-			return `<div dir="auto">${html}</div>`;
+			const blocks: string[] = [];
+			let rest = line;
+			for (let clause = rtlClause(rest); clause; clause = rtlClause(rest)) {
+				const before = rest.slice(0, clause.start).trim();
+				if (before) blocks.push(`<div dir="auto">${lineHtml(before)}</div>`);
+				blocks.push(`<div dir="rtl">${lineHtml(rest.slice(clause.start, clause.end))}</div>`);
+				rest = rest.slice(clause.end).trim();
+			}
+			if (rest) blocks.push(`<div dir="auto">${lineHtml(rest)}</div>`);
+			return blocks.join("");
 		})
 		.join("");
 }

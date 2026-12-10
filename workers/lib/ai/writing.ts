@@ -66,7 +66,8 @@ function observedLanguages(value: string, samples: SentWriting[]) {
 type StoredVoice = { atSendCount: number; card: VoiceCard; edited: boolean; qualified?: true };
 
 export function mailWritingText(value: string) {
-	const text = decodeHtmlEntities(value.replace(/<(head|style|script|blockquote)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+	// A body read in part can stop inside its <style>: what is left of it is markup, never words.
+	const text = decodeHtmlEntities(value.replace(/<(head|style|script|blockquote)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi, "")
 		.replace(/<br\b[^>]*>|<\/(?:div|li|tr|h[1-6])\s*>/gi, "\n")
 		.replace(/<\/p\s*>/gi, "\n\n").replace(/<(?:\/?[a-z][\w:-]*(?=[\s/>])|!)[^>]*>/gi, ""))
 		.replace(/[\u00ad\u034f\u200b\ufeff]/g, "")
@@ -173,15 +174,16 @@ export async function learnVoice(
 const DRAFT_CLOSE = /^(?:best(?: regards)?|kind regards|warm regards|regards|cheers|thanks(?: again)?|thank you|sincerely|many thanks|مع التحية|تحياتي|شكرا|شكراً)[,،.!]*$/iu;
 
 /** Offer a recurring, explicitly separated footer from this mailbox's sent writing. */
-export function extractSentSignature(samples: SentWriting[], mailbox = ""): string {
+export function extractSentSignature(samples: SentWriting[], mailbox = "", minThreads = 2): string {
 	const local = mailbox.split("@")[0]?.toLowerCase().split(/[._-]/)[0];
 	const seen = new Map<string, { text: string; threads: Set<string> }>();
 	for (const { body, threadId, id } of samples) {
-		const lines = mailWritingText(body).split("\n").map((line) => line.trim()).filter(Boolean);
+		const prose = mailWritingText(body);
+		const lines = prose.split("\n").map((line) => line.trim()).filter(Boolean);
 		let start = lines.length - 1;
 		while (start > 0 && !DRAFT_CLOSE.test(lines[start]!) && lines[start] !== "--") start--;
 		const final = lines.at(-1);
-		const firstNameOnly = local && local.length > 2 && final?.toLowerCase() === local && lines.length > 1;
+		const firstNameOnly = local && local.length > 2 && final?.toLowerCase() === local && prose.endsWith(`\n\n${final}`);
 		if (firstNameOnly && start < 1) start = lines.length - 1;
 		const nameLine = local && local.length > 2 ? lines.map((line) => line.toLowerCase().split(/\s+/)[0]).lastIndexOf(local) : -1;
 		if (start === 0 && nameLine > 0 && lines.length - nameLine <= 5) start = nameLine;
@@ -194,6 +196,6 @@ export function extractSentSignature(samples: SentWriting[], mailbox = ""): stri
 		item.threads.add(threadId || id);
 		seen.set(key, item);
 	}
-	return [...seen.values()].filter((item) => item.threads.size >= 2)
+	return [...seen.values()].filter((item) => item.threads.size >= minThreads)
 		.sort((a, b) => b.threads.size - a.threads.size)[0]?.text ?? "";
 }

@@ -54,8 +54,15 @@ test("personal defaults use a proper name while shared defaults use the company"
 
 test("a lowercase first-name fragment does not displace a complete signature", () => {
 	const samples = Array.from({ length: 31 }, (_, i) => ({
-		id: String(i), subject: "", recipients: "", body: `Here are the notes for our next meeting.\n\n${i < 7 ? "sam" : "Best regards,\nSam Lee\nThe company"}`,
+		id: String(i), subject: "", recipients: "", body: `Here are the notes for our next meeting.\n\n${i < 3 ? "sam" : "Best regards,\nSam Lee\nThe company"}`,
 	}));
 	assert.equal(learnMailboxSignature(samples, "sam@example.com"), "Best regards,\nSam Lee\nThe company");
 	assert.match(learnMailboxSignature(samples.slice(5), "sam@example.com"), /Sam Lee/);
+});
+
+test("a consistent recent first-name sign-off wins over an older long footer", () => {
+	const samples = Array.from({ length: 28 }, (_, i) => ({
+		id: String(i), subject: "", recipients: "", body: `Here are the notes for our next meeting.\n\n${i < 8 ? "sam" : "Best regards,\nSam Lee\nThe company"}`,
+	}));
+	assert.equal(learnMailboxSignature(samples, "sam@example.com"), "sam");
 });

@@ -26,6 +26,9 @@
      nothing while the keyboard is up. Use pb-safe, never local maths. */
   --spacing-inset-bottom: max(calc(env(safe-area-inset-bottom, 0px) - 18px - env(keyboard-inset-height, 0px)), 0px);
 
+  /* Text on a brand or status fill, in both modes; kumo-inverse is the ink on kumo-contrast (a ticked box). */
+  --text-color-kumo-on-brand: #ffffff;
+
   /* Every AI affordance wears this one purple (law 3.6); light and dark from the mode. */
   --color-ai: light-dark(#5b3fc4, #b9a6ff);
 

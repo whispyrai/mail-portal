@@ -3,7 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
-import { describeFollowUp, followUpPageSql, followUpWaitingSql } from "../lib/ai/follow-up.ts";
+import { describeFollowUp, followUpCandidatesSql, followUpContactMatchesSql, followUpPageSql, followUpWaitingSql } from "../lib/ai/follow-up.ts";
 import { isMachineMail, listSenderTrust } from "../lib/ai/mail-signals.ts";
 import { conversationBrief } from "../lib/ai/conversation.ts";
 import { threadEvidence } from "../lib/ai/thread.ts";
@@ -1104,7 +1104,7 @@ export class MailboxDO extends DurableObject<Env> {
 			SELECT ${CONVERSATION_ROW_COLUMNS}, page.latest_at,
 				substr(COALESCE(e.body, ''), 1, 2000) AS follow_up_opening,
 				(SELECT related.sender_name FROM emails related
-					WHERE related.sender = e.recipient COLLATE NOCASE AND related.sender_name IS NOT NULL
+					WHERE ${followUpContactMatchesSql('related.sender', 'e.recipient')} AND related.sender_name IS NOT NULL
 						AND trim(related.sender_name) <> '' AND related.folder_id NOT IN ('sent', 'spam', 'suspicious')
 					ORDER BY related.date DESC LIMIT 1) AS follow_up_contact
 			FROM page JOIN emails e ON e.id = page.latest_email_id JOIN conversations c ON c.id = page.conversation_id
@@ -1116,6 +1116,13 @@ export class MailboxDO extends DurableObject<Env> {
         Math.min(Math.max(page.limit, 1), 100),
       ),
     ]);
+  }
+
+  async countFollowUp(now: number): Promise<number> {
+    return this.ctx.storage.sql.exec<{ total: number }>(
+      `SELECT count(*) AS total ${followUpCandidatesSql}`,
+      new Date(now - FOLLOW_UP_AFTER_MS).toISOString(),
+    ).one().total;
   }
 
   /** Take a conversation off Follow Up until we write in it again. */

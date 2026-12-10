@@ -1,4 +1,4 @@
-import { Button, Input, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
+import { Button, Input, useKumoToastManager } from "@cloudflare/kumo";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
@@ -19,6 +19,7 @@ import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { setThemePreference } from "~/lib/theme";
 import { writingVoiceSample } from "~/lib/writing-voice-sample";
 import { useMailbox, useMailboxes, useUpdateMailbox } from "~/queries/mailboxes";
+import { Address } from "~/components/ui/Address";
 import { accountKey, useAccount, useCurrentActor } from "~/queries/shell";
 import { type VoiceCard, voiceFields, writingApi } from "~/queries/writing-settings";
 import Rules from "./automations";
@@ -43,7 +44,7 @@ function useSavePreferences() {
 	});
 }
 
-function Account({ own, email }: { own: string; email: string }) {
+function Account({ own, email, signedInAs }: { own: string; email: string; signedInAs?: string | null }) {
 	const account = useAccount();
 	const box = useMailbox(own);
 	const update = useUpdateMailbox();
@@ -52,15 +53,15 @@ function Account({ own, email }: { own: string; email: string }) {
 	const toast = useKumoToastManager();
 	const [editing, setEditing] = useState<"name" | "password" | null>(null);
 	const refresh = () => { void cache.invalidateQueries({ queryKey: accountKey }); };
-	const name = box.data?.settings?.fromName;
+	const name = box.data?.settings?.fromName ?? signedInAs;
 	return <>
 		<Section heading="Name">
-			{box.isError ? <ErrorState title="Name Could Not Load" onRetry={() => void box.refetch()} /> : !box.data ? <SkeletonRows count={1} label="Loading your name" /> : editing === "name" ? <SubmitForm cancel={() => setEditing(null)} saved="Name saved" submit={async (data) => {
+			{box.isError ? <ErrorState title="Name Could Not Load" onRetry={() => void box.refetch()} /> : !box.data && !name ? <SkeletonRows count={1} label="Loading your name" /> : editing === "name" ? <SubmitForm cancel={() => setEditing(null)} saved="Name saved" submit={async (data) => {
 				await update.mutateAsync({ mailboxId: own, settings: { fromName: String(data.get("name")).trim() } });
 				void cache.invalidateQueries({ queryKey: ["mailbox-signature-settings", own] });
 				setEditing(null);
 			}}><Input name="name" label="Name on your email" defaultValue={name ? displaySignatureName(name) : ""} dir="auto" required maxLength={100} /></SubmitForm> :
-				<div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0">{name && <p dir="auto" className="font-medium">{name}</p>}<Tooltip content={email} asChild><p dir="ltr" tabIndex={0} className="truncate text-start text-sm text-kumo-subtle">{email}</p></Tooltip></div><Button variant="secondary" onClick={() => setEditing("name")}>Edit name</Button></div>}
+				<div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0">{name && <p dir="auto" className="font-medium">{name}</p>}<p className="text-start text-sm text-kumo-subtle"><Address address={email} /></p></div><Button variant="secondary" onClick={() => setEditing("name")}>Edit name</Button></div>}
 		</Section>
 		<Section heading="Password">
 			{editing === "password" ? <SubmitForm label="Change password" cancel={() => setEditing(null)} saved="Password changed" submit={async (data) => {
@@ -95,12 +96,13 @@ function Appearance() {
 		["dark", "Dark", "Use a dark background."],
 	] as const;
 	if (account.isError) return <ErrorState title="Appearance Could Not Load" description="Your saved theme could not be opened." onRetry={() => void account.refetch()} />;
-	if (!account.data) return <SkeletonRows count={3} />;
+	// The choices are known before the saved one arrives: they show at once, and the saved one ticks when it lands.
+	const chosen = save.isPending ? save.variables.theme : account.data?.preferences.theme;
 	return <Section heading="Theme">
-		<fieldset disabled={save.isPending} className="grid gap-1">
+		<fieldset disabled={save.isPending || !account.data} className="grid gap-1">
 			<legend className="sr-only">Theme</legend>
-			{options.map(([value, name, description]) => <label key={value} className={`flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 ${(save.isPending ? save.variables.theme : account.data.preferences.theme) === value ? "bg-kumo-tint" : ""}`}>
-				<input className="mt-1 accent-kumo-brand" type="radio" name="theme" value={value} checked={(save.isPending ? save.variables.theme : account.data.preferences.theme) === value} onChange={() => save.mutate({ theme: value as Theme })} />
+			{options.map(([value, name, description]) => <label key={value} className={`flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 ${chosen === value ? "bg-kumo-tint" : ""}`}>
+				<input className="mt-1 accent-kumo-brand" type="radio" name="theme" value={value} checked={chosen === value} onChange={() => save.mutate({ theme: value as Theme })} />
 				<span className="grid gap-0.5"><span className="text-sm font-medium">{name}</span><span className="text-sm text-kumo-subtle">{description}</span></span>
 			</label>)}
 		</fieldset>
@@ -170,10 +172,11 @@ export default function Settings() {
 	const picker = ["writing", "rules"].includes(tab);
 	return <MailPage title="Settings" tabs={tabs} active={tab} onTab={(next) => navigate(`/settings/${next}`)}>
 		{actor.isError ? <ErrorState title="Settings Could Not Load" onRetry={() => void actor.refetch()} /> : !actor.data || !mailboxId ? <SkeletonRows count={5} /> : <>
-			<div className={`mx-auto w-full max-w-3xl px-4 py-4 md:px-6 ${tab === "rules" ? "flex h-full min-h-0 flex-col" : ""}`}>
-				{picker && boxes.data && boxes.data.length > 1 && <div className={tab === "rules" ? "shrink-0 px-4 py-3 md:px-6" : "mb-4"}><Select label="Mailbox" className="max-w-sm" options={boxes.data.map((box) => ({ value: box.id, label: box.email }))} value={mailboxId} onChange={(value) => { const next = new URLSearchParams(params); next.set("mailbox", value); setParams(next); }} /></div>}
+			{/* Rules brings its own edge padding, so every tab's content starts at the same left edge. */}
+			<div className={`mx-auto w-full max-w-3xl py-4 ${tab === "rules" ? "flex h-full min-h-0 flex-col" : "px-4 md:px-6"}`}>
+				{picker && boxes.data && boxes.data.length > 1 && <div className={tab === "rules" ? "shrink-0 px-4 sm:px-6" : "mb-4"}><Select label="Mailbox" className="max-w-sm" options={boxes.data.map((box) => ({ value: box.id, label: box.email }))} value={mailboxId} onChange={(value) => { const next = new URLSearchParams(params); next.set("mailbox", value); setParams(next); }} /></div>}
 				{tab === "rules" && <div className="min-h-0 flex-1"><Rules key={mailboxId} mailboxId={mailboxId} /></div>}
-				{tab === "account" && <Account own={actor.data.mailbox} email={actor.data.email} />}
+				{tab === "account" && <Account own={actor.data.mailbox} email={actor.data.email} signedInAs={actor.data.name} />}
 				{tab === "appearance" && <Appearance />}
 				{tab === "writing" && <Writing key={mailboxId} mailboxId={mailboxId} />}
 				{tab === "notifications" && <PushNotificationsSection mailboxId={actor.data.mailbox} email={actor.data.email} />}

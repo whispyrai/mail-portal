@@ -198,12 +198,15 @@ test("personal settings go into the draft without thin samples, and shared draft
 	assert.doesNotMatch(JSON.stringify(f.prompts[1]), /Cheers|photographs from the apartment/);
 });
 
+const briefContext = `The launch has several workstreams, and the details are currently scattered between the planning and operations teams. The latest review covered the staging environment, the event checklist, the equipment handoff and staffing for rehearsals. Operations has the old checklist and would like a clean copy before the people on site start their walkthrough. The contacts for the rehearsal are different from the contacts for the public launch. Please keep track of the open decisions here so that the person taking over this conversation doesn't have to look up all of the earlier planning notes. The final instructions should be clear to the people running the rehearsal.`;
+const withBriefContext = (mail: typeof thread[number]) => ({ ...mail, body: `${mail.body}\n\n${briefContext}` });
+
 test("briefs invalidate on new mail, citations are validated, Updates skip inference, and translation reopens cached", async () => {
 	const cited = (id: string) => ({
 		about: { text: "A demo", citations: [id] }, owedByUs: null, owedByThem: null, next: null,
 	});
 	const f = fixture([cited("1"), cited("4"), "English translation"]);
-	const old = [...thread, { ...thread[0], id: "two" }, { ...thread[0], id: "three" }];
+	const old = [withBriefContext(thread[0]), { ...thread[0], id: "two" }, { ...thread[0], id: "three" }];
 	assert.equal(await conversationBrief(f.env, mailboxId, "one", thread), null);
 	assert.equal(await classifyPeopleConversation(f.env, { mailboxId, category: "updates", newest: thread[0], outgoing: false }), null);
 	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", old), cited("one"));
@@ -223,13 +226,18 @@ test("authored style text keeps formatting but drops the prior correspondent's q
 	), "H.,\n\nGot it.\n\nThanks");
 });
 
+test("a body read in part never hands its unfinished stylesheet to the AI as words", async () => {
+	const { mailWritingText } = await import("./writing.ts");
+	assert.equal(mailWritingText("<p>Hello Hesham,</p><style>.content-td blockquote + * { margin-top: 10px !important; }"), "Hello Hesham,");
+});
+
 test("Brief edits preserve sources and unedited fields, can be undone, and expire on new mail", async () => {
 	const cited = (text: string, id = "1") => ({
 		about: { text, citations: [id] }, owedByUs: null, owedByThem: null, next: null,
 	});
 	const original = { ...cited("Before"), owedByThem: { text: "Send the agreed details.", citations: ["2"] } };
 	const f = fixture([original, cited("After", "4")]);
-	const messages = [...thread, { ...thread[0], id: "two" }, { ...thread[0], id: "three" }];
+	const messages = [withBriefContext(thread[0]), { ...thread[0], id: "two" }, { ...thread[0], id: "three" }];
 	const before = { ...original, about: { text: "Before", citations: ["one"] }, owedByThem: { text: "Send the agreed details.", citations: ["two"] } };
 	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), before);
 	await writeBriefCorrection(f.env, mailboxId, "one", { edits: { about: "Focus on the demo" }, through: "three", previous: null });
@@ -256,7 +264,7 @@ test("refining preserves the selected footer and new drafts deduplicate only a t
 test("Arabic list markers do not invent facts and an Arabic name in English does not change translation direction", async () => {
 	const text = "١. هل يناسبك الاجتماع؟\n۲. هل تفضل مكالمة؟";
 	const f = fixture([reply(text), "ترجمة"]);
-	assert.equal((await makeDraft(f.env, { ...draftInput, thread })).text, text);
+	assert.equal((await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, body: "هل تناسبك مكالمة مع الفريق بخصوص المشروع؟" }] })).text, text);
 	assert.equal((await translateMessage(f.env, mailboxId, { ...thread[0]!, body: "Hi أحمد, can we please talk next week?" })).language, "ar");
 });
 
@@ -348,15 +356,16 @@ test("candidate drafts settle the charge and report neurons from the recorded to
 	assert.equal(usage.features.find((f) => f.feature === "writing_draft")?.neurons, predicted);
 });
 
-test("replying after a teammate asked a question shows waiting instead of drafting another ask", async () => {
-	const f = fixture([]);
-	await assert.rejects(makeDraft(f.env, { ...draftInput, signature: "Writer", thread: [
-		thread[0]!,
+test("an explicit draft after a teammate asked a question writes a nudge instead of re-asking it", async () => {
+	const f = fixture([reply("Hi Amanda,\n\nJust checking back on the dates we discussed. Is this still on your list?")]);
+	const draft = await makeDraft(f.env, { ...draftInput, signature: "Writer", thread: [
+		{ ...thread[0]!, senderName: "Amanda" },
 		{ ...thread[0]!, id: "two", sender: "teammate@example.com", authored: true, body: "Which date works?", folderId: "sent", recipient: "prospect@example.com" },
-	] }), /waiting on them/);
+	] });
+	assert.match(draft.text, /happy to pick it back up/);
+	assert.doesNotMatch(draft.text, /Which date works/);
 	assert.equal(f.calls(), 0);
 });
-
 test("signature suggestion requires the same closing on different authored threads", async () => {
 	const { extractSentSignature } = await import("./writing.ts");
 	const make = (id: string, threadId: string, body: string) => ({ id, threadId, body, subject: "", recipients: "" });
@@ -487,7 +496,7 @@ test("a follow-up uses the sent ask and its recipient without waiting for a mode
 		{ id: "notice", sender: "mailer-daemon@example.com", subject: "Receipt", body: "Automatic notice" },
 	] });
 	assert.match(draft.text, /^Hello Sara,/);
-	assert.match(draft.text, /about the brochure\.$/);
+	assert.match(draft.text, /about the brochure\. If this is still on your list/);
 	assert.equal(f.calls(), 0);
 });
 
@@ -510,14 +519,14 @@ test("Arabic drafts retry if the claim check leaves only a greeting", async () =
 	assert.doesNotMatch(answer.text, /هنكون على تواصل/);
 });
 
-test("an Arabic reply does not echo the recipient or use their Latin name", async () => {
+test("an Arabic reply does not echo the recipient and keeps their name as written", async () => {
 	const incoming = "أهلاً زياد، عندي اقتراح صغير للمشروع الجديد. عندكم وقت نتكلم عن تفاصيله؟";
 	const f = fixture([
 		reply(incoming),
 		reply("أهلاً Salma،\n\nممكن نتكلم عن تفاصيل المشروع. إيه الوقت اللي يناسبك؟"),
 	]);
 	const result = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, senderName: "Salma", body: incoming }] });
-	assert.equal(result.text, "أهلاً،\n\nممكن نتكلم عن تفاصيل المشروع. إيه الوقت اللي يناسبك؟");
+	assert.equal(result.text, "أهلاً يا Salma،\n\nممكن نتكلم عن تفاصيل المشروع. إيه الوقت اللي يناسبك؟");
 	assert.equal(f.calls(), 2);
 });
 
@@ -551,7 +560,7 @@ test("Brief keeps a concrete split decision and drops a repeated action", async 
 		owedByUs: { text: "Send the checklist", citations: ["3"] },
 		next: { text: "Send the checklist tomorrow", citations: ["3"] } }]);
 	const brief = await conversationBrief(f.env, mailboxId, "split", [
-		{ ...thread[0]!, id: "1", body: "We have two workstreams to discuss." },
+		withBriefContext({ ...thread[0]!, id: "1", body: "We have two workstreams to discuss." }),
 		{ ...thread[0]!, id: "2", body: "The test track is approved, and the rollout is on hold until July." },
 		{ ...thread[0]!, id: "3", sender: mailboxId, folderId: "sent", body: "I'll send the checklist tomorrow." },
 	]);
@@ -571,7 +580,7 @@ test("Brief keeps our quote and drops a payment suggestion with no cited invoice
 		owedByThem: { text: "Pay EGP 465,000", citations: ["1"] },
 		next: { text: "Follow up on payment", citations: ["2"] } }]);
 	const brief = await conversationBrief(f.env, mailboxId, "quote", [
-		{ ...thread[0]!, id: "1", body: "Could you send a quotation?" },
+		withBriefContext({ ...thread[0]!, id: "1", body: "Could you send a quotation?" }),
 		{ ...thread[0]!, id: "2", sender: mailboxId, folderId: "sent", subject: "Production quotation", body: "Our quote is EGP 465,000 before VAT." },
 		{ ...thread[0]!, id: "3", body: "Thanks, received." },
 	]);
@@ -615,15 +624,20 @@ test("reply to an address confirmation from the addressed mailbox, without guess
 	assert.equal(f.calls(), 1);
 });
 
-test("an unanswered Arabic reply keeps showing waiting after regeneration", async () => {
-	const f = fixture([]);
+test("an unanswered Arabic inquiry gets a nudge on draft and regenerate", async () => {
+	const f = fixture([
+		reply("أهلاً يا أحمد،\n\nلسه بتدور على شقة قريبة من المدرسة؟"),
+		reply("أهلاً يا أحمد،\n\nحبيت أتابع معاك لو موضوع الشقة لسه مطروح."),
+	]);
 	const input = { ...draftInput, shared: true, thread: [
-		{ ...thread[0]!, body: "محتاج شقة قريبة من المدرسة." },
+		{ ...thread[0]!, senderName: "أحمد", body: "محتاج شقة قريبة من المدرسة." },
 		{ id: "sent", sender: mailboxId, body: "إيه الميزانية اللي تناسبك؟", subject: "شقة", folderId: "sent", recipient: "prospect@example.com" },
 	] };
-	await assert.rejects(makeDraft(f.env, input), /مستنية رد الطرف التاني/);
-	await assert.rejects(makeDraft(f.env, { ...input, request: { ...input.request, regeneration: { id: crypto.randomUUID() } } }), /مستنية رد الطرف التاني/);
-	assert.equal(f.calls(), 0);
+	const first = await makeDraft(f.env, input);
+	const next = await makeDraft(f.env, { ...input, request: { ...input.request, regeneration: { id: crypto.randomUUID(), previous: first.text } } });
+	assert.match(first.text, /^أهلاً يا أحمد،/u);
+	assert.doesNotMatch(first.text + next.text, /الميزانية/u);
+	assert.notEqual(next.text, first.text);
 });
 
 test("pricing policies are passed to the checked model rather than replaced by a canned reply", async () => {
@@ -664,7 +678,7 @@ test("a Brief drops any earlier tasks when the newest substantive response close
 		owedByUs: { text: "Send the form.", citations: ["1"] }, owedByThem: null, next: null,
 	}]);
 	const current = await conversationBrief(f.env, mailboxId, "closed", [
-		{ ...thread[0]!, id: "asked", body: "Can you send us the final form?" },
+		withBriefContext({ ...thread[0]!, id: "asked", body: "Can you send us the final form?" }),
 		{ ...thread[0]!, id: "closed", body: "We corrected the address. No further action is required." },
 		{ ...thread[0]!, id: "survey", subject: "Re: Rate your conversation", body: "Please rate your conversation." },
 	]);
@@ -680,7 +694,7 @@ test("a Brief never suggests replying to our own outbound, and excludes self-tes
 		next: { text: "Respond to the sender.", citations: ["2"] },
 	}]);
 	const current = await conversationBrief(f.env, mailboxId, "report", [
-		{ ...thread[0]!, id: "them", body: "Here is the draft wording for the launch report." },
+		withBriefContext({ ...thread[0]!, id: "them", body: "Here is the draft wording for the launch report." }),
 		{ ...thread[0]!, id: "us", sender: mailboxId, recipient: "prospect@example.com", folderId: "sent", body: "Could you confirm the wording by Thursday?" },
 	]);
 	assert.equal(current?.owedByUs, null);
@@ -750,7 +764,7 @@ test("receipt of something sent to another address, our awareness and our decisi
 		{ ...thread[0]!, body: "I just invited this: colleague@example.com. Can you accept the invite and sign in?" },
 	] };
 	assert.equal((await makeDraft(f.env, input)).text, "Hi Tola,\n\nThanks for the invite.");
-	assert.match(JSON.stringify(f.prompts[1]), /nothing we wrote supports \\"We have received the invitation for colleague@example\\"/);
+	assert.match(JSON.stringify(f.prompts[1]), /nothing we wrote supports.*We have received the invitation for colleague@example/);
 	const aware = "Hi Ant,\n\nThanks for the heads up. We are aware that the project is a test environment, so the pause is fine for now.";
 	const g = fixture([reply(aware), reply(aware)]);
 	const notice = { ...draftInput, thread: [{ ...thread[0]!, body: "Your project has been inactive for 7 days and is scheduled to be paused. Reply if you have questions." }] };
@@ -762,6 +776,29 @@ test("receipt of something sent to another address, our awareness and our decisi
 	const k = fixture([reply(needs), reply(needs)]);
 	const pitch = { ...draftInput, thread: [{ ...thread[0]!, body: "We provide fully managed support teams. Would you be available for a quick call tomorrow?" }] };
 	assert.equal((await makeDraft(k.env, pitch)).text, "Hi Julia,\n\nThanks for sharing details about your managed teams.");
+});
+
+test("a guess at why something happened is a claim, so it goes unless the thread says it", async () => {
+	const guess = "Hi Claude,\n\nThanks for the update. I see the application was declined, likely due to verification issues.";
+	const f = fixture([reply(guess), reply(guess)]);
+	const declined = { ...draftInput, thread: [{ ...thread[0]!, body: "We couldn't approve your application. An application is usually declined because the company falls outside that window, or because we couldn't verify it." }] };
+	assert.equal((await makeDraft(f.env, declined)).text, "Hi Claude,\n\nThanks for the update.");
+	assert.match(JSON.stringify(f.prompts[1]), /nothing we wrote supports.*likely due to/);
+	const arabic = "أهلاً سارة،\n\nشكراً على التحديث. غالباً بسبب التحقق من البيانات.";
+	const g = fixture([reply(arabic), reply(arabic)]);
+	const arabicNotice = { ...draftInput, thread: [{ ...thread[0]!, body: "للأسف لم نتمكن من قبول طلبكم هذه المرة. شكراً لاهتمامكم." }] };
+	assert.doesNotMatch((await makeDraft(g.env, arabicNotice)).text, /بسبب/);
+});
+
+test("holding a badge or a booth at an event is our claim, so a broadcast never gets one invented", async () => {
+	const broadcast = { ...draftInput, thread: [{ ...thread[0]!, body: "Tomorrow is your last chance. No badge yet? Grab it in seconds through the app, then head straight to Hall 1." }] };
+	const badge = "Hi FDC team,\n\nThanks for the reminder about tomorrow. I have a badge ready to go.";
+	const f = fixture([reply(badge), reply(badge)]);
+	assert.equal((await makeDraft(f.env, broadcast)).text, "Hi FDC team,\n\nThanks for the reminder about tomorrow.");
+	const booth = "Hi FDC team,\n\nThanks for the reminder about tomorrow. Do you have a booth number for WiserChat?";
+	const g = fixture([reply(booth), reply("Hi FDC team,\n\nThanks for the reminder about tomorrow.")]);
+	assert.equal((await makeDraft(g.env, broadcast)).text, "Hi FDC team,\n\nThanks for the reminder about tomorrow.");
+	assert.match(JSON.stringify(g.prompts[1]), /role our side never asked for/);
 });
 
 test("a refusal in a clause that drops its subject is still checked as our claim", async () => {
@@ -805,4 +842,87 @@ test("a held reply can acknowledge the document they sent without offering to do
 		{ ...thread[0]!, body: "Can you review the attached design brief and send us a proposal?" },
 	] };
 	assert.equal((await makeDraft(f.env, input)).text, "Hi,\n\nThanks for sending the brief.");
+});
+
+test("translation preserves exact durations separately from ordinals", async () => {
+	const f = fixture(["Remove ⟦DURATION1⟧ after the second title, then wait ⟦DURATION2⟧."]);
+	const result = await translateMessage(f.env, mailboxId, { ...thread[0]!,
+		body: "شيل الثانيتين بعد التايتل التاني وبعدين استنى ٣ دقائق." });
+	assert.equal(result.text, "Remove the two seconds after the second title, then wait 3 minutes.");
+});
+
+test("customer replies cannot give the vendor instructions for its own account", async () => {
+	const f = fixture([
+		reply("Hi Alex,\n\nI recommend checking your billing settings."),
+		reply("Hi Alex,\n\nCould you confirm the refund went back to the original payment method?"),
+	]);
+	const draft = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, sender: "support@vendor.example",
+		senderName: "Alex", body: "We processed the refund on your account." }] });
+	assert.match(draft.text, /Could you confirm the refund/);
+	assert.doesNotMatch(draft.text, /your billing settings/i);
+});
+
+test("a concrete ask omitted by the first draft is included on retry", async () => {
+	const first = "Hi Noor,\n\nWhich times work for a demo for your team of 15 to discuss monthly and annual billing?";
+	const second = "Hi Noor,\n\nWhich times suit your 15-person team for a demo? Let's cover the per-seat cost and your question about monthly versus annual billing there.";
+	const finding = { retry: "The draft missed the question about cost per seat." };
+	const f = fixture([reply(first), reply(second)], [finding, finding]);
+	const draft = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, senderName: "Noor",
+		body: "What is the per-seat price for 15 people? Do you bill monthly or annually?" }] });
+	assert.match(draft.text, /15-person.*per-seat.*monthly versus annual/s);
+});
+
+test("a plain-text model response still goes through the full draft checks", async () => {
+	const f = fixture([
+		"Hi Alex,\n\nWe have flats available at the requested price.",
+		"Hi Alex,\n\nWhat price range should we use to narrow the search?",
+	]);
+	const draft = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, senderName: "Alex",
+		body: "Are any flats available in the city center?" }] });
+	assert.match(draft.text, /What price range/);
+	assert.doesNotMatch(draft.text, /flats available/);
+});
+
+test("an available demo stays a useful next step when the model cannot cover the scope and alternatives", async () => {
+	const f = fixture([]);
+	const draft = await makeDraft(f.env, { ...draftInput, company: COMPANY_NOTES.whispyr,
+		thread: [{ ...thread[0]!, senderName: "Noor",
+			body: "We have 21 people. What is the license cost and do we pay weekly or monthly?" }],
+	});
+	assert.match(draft.text, /team of 21/);
+	assert.match(draft.text, /license cost/);
+	assert.match(draft.text, /monthly or weekly billing/);
+	assert.match(draft.text, /What times work/);
+});
+
+test("an unconfirmed conditional scenario can be used as an agenda, never as a feature claim", async () => {
+	const f = fixture([]);
+	const draft = await makeDraft(f.env, { ...draftInput, signature: "Writer", thread: [
+		{ ...thread[0]!, id: "ours", sender: mailboxId, recipient: "prospect@example.com", folderId: "sent", body: "Would a short demo be useful?" },
+		{ ...thread[0]!, senderName: "Noor", body: "If a conversation already exists in our inbox does the import open another thread?" },
+	] });
+	assert.match(draft.text, /check whether the import would open another thread when a conversation already exists in your inbox/);
+	assert.doesNotMatch(draft.text, /Could you confirm/);
+});
+
+test("a shared mailbox acknowledging an unsolicited pitch does not imply interest, rejection, or a budget", async () => {
+	const f = fixture([]);
+	const draft = await makeDraft(f.env, { ...draftInput, shared: true, company: COMPANY_NOTES.wiser,
+		thread: [{ ...thread[0]!, senderName: "Amy", subject: "Trade publication featured listing",
+			body: "I came across your product. We offer a sponsored listing in our trade publication. Are you interested?" }] });
+	assert.match(draft.text, /Hi Amy,/);
+	assert.match(draft.text, /featured listing/);
+	assert.doesNotMatch(draft.text, /interested|review|budget|we (?:can|will)|\?/i);
+	assert.equal(f.calls(), 0);
+});
+
+test("an event app update does not establish an exhibitor or sponsor role", async () => {
+	const f = fixture([
+		reply("Hi Lina,\n\nDo you have a code to register our team as an exhibitor?"),
+		reply("Hi Lina,\n\nThanks for the update about the event app."),
+	]);
+	const draft = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, senderName: "Lina",
+		body: "We've launched the event app. Use it to view the agenda and download your badge." }] });
+	assert.match(draft.text, /update about the event app/);
+	assert.doesNotMatch(draft.text, /exhibitor/);
 });

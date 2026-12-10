@@ -10,7 +10,7 @@ import {
 	FolderSimpleIcon,
 	ArrowsVerticalIcon,
 } from "@phosphor-icons/react";
-import { useQueries } from "@tanstack/react-query";
+import { skipToken, useQueries } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
 import type { MailCommand } from "~/lib/mail-keyboard";
@@ -269,7 +269,22 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		pendingMessageFocusRef.current = null;
 	}, [currentEmailId, allMessages.length, expandedMessages, email?.thread_id, threadRepliesFetched, isInlineComposing]);
 
+	// A reply just sent stays in view, open, and says "Sent" once it has left: it never just vanishes with its countdown.
+	const pendingSends = useUIStore((state) => state.pendingSends);
+	const sendsHere = pendingSends.filter((send) => allMessages.some((message) => message.id === send.emailId));
+	const sendDeliveries = useQueries({ queries: sendsHere.map((send) => ({ queryKey: ["outbound", send.mailboxId, "send", send.deliveryId], queryFn: skipToken })) });
+	const leftAt = new Set(sendsHere.filter((_, index) => (sendDeliveries[index]?.data as { status?: string } | null | undefined)?.status === "sent").map((send) => send.emailId));
+	const shownSendsRef = useRef(new Set<string>());
+	useEffect(() => {
+		const fresh = sendsHere.map((send) => send.emailId).filter((id) => !shownSendsRef.current.has(id));
+		if (!fresh.length) return;
+		for (const id of fresh) shownSendsRef.current.add(id);
+		pendingMessageFocusRef.current = fresh.at(-1)!;
+		setExpandedMessages((current) => new Set([...current, ...fresh]));
+	}, [sendsHere.map((send) => send.emailId).join()]);
+
 	const conversationId = email ? (email.conversation_id ?? email.thread_id ?? email.id) : undefined;
+	useEffect(() => { if (email) document.title = email.subject || "(no subject)"; }, [email?.subject, emailId]);
 	// The Brief lands with the conversation: the thread waits a moment for it once, on opening. A Brief still being
 	// written after that holds its own space, so nothing under the reader ever moves.
 	const showsBrief = !isDraftFolder && !isOutboxFolder && Boolean(conversationId);
@@ -635,6 +650,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 								onReported={closePanel}
 								onFixDelivery={sentByUs ? fixDelivery(message) : undefined}
 								bodyState={externalBodyQueriesById.get(message.id)}
+								sent={leftAt.has(message.id)}
 							/>
 						);
 					})}
