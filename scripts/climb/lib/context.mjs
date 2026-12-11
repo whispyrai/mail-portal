@@ -35,6 +35,7 @@ export function createContext({ evidence, snapshot, log }) {
 
 	const ctx = {
 		log,
+		snapshot,
 		build,
 		evidence(...parts) {
 			const dir = join(evidence, ...parts);

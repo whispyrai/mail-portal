@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { z } from "zod";
 import { ATTACHMENT_LIMITS } from "../../shared/attachments.ts";
+import { composedHtml, composedText } from "../../shared/html-text.ts";
 import {
 	bulkAdmissionFingerprint,
 	bulkPersonalizedHtmlValidationError,
@@ -53,7 +54,10 @@ const BulkSendBody = z
 			.max(ATTACHMENT_LIMITS.maxFiles)
 			.optional(),
 	})
-	.strict();
+	.strict()
+	// Each copy goes out the way a single message from the composer does: the HTML as the writer saw it, and the plain
+	// part read from that HTML (workers/lib/schemas.ts).
+	.transform((data) => data.html === undefined ? data : { ...data, html: composedHtml(data.html), text: composedText(data.html) });
 
 function logBulkRoute(
 	level: "info" | "warn" | "error",
@@ -481,34 +485,6 @@ export async function handleCreateBulkJob(c: AppContext) {
 					...(result.jobId ? { jobId: result.jobId } : {}),
 				},
 				rejectedStatus,
-			);
-		}
-		if (result.status === "capacity") {
-			const retrySeconds = Math.max(
-				1,
-				Math.min(86_400, Math.ceil((result.retryAt - Date.now()) / 1_000)),
-			);
-			c.header("Retry-After", String(retrySeconds));
-			logBulkRoute("info", {
-				operation: "bulk_admission",
-				route: "create",
-				mailboxId,
-				actorUserId: session.sub,
-				operationId: parsed.data.operationId,
-				result: "capacity",
-				reason: result.reason,
-				retryDecision: "retry_after",
-				httpStatus: 429,
-				durationMs: Date.now() - startedAt,
-			});
-			return c.json(
-				{
-					error: result.error,
-					code: result.code,
-					reason: result.reason,
-					retryAt: new Date(result.retryAt).toISOString(),
-				},
-				429,
 			);
 		}
 		logBulkRoute("info", {

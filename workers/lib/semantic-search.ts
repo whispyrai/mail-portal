@@ -21,7 +21,7 @@ const EXCLUDED_FOLDERS = new Set<string>([
 	Folders.DRAFT,
 	Folders.OUTBOX,
 	Folders.TRASH,
-	Folders.SPAM,
+	Folders.JUNK,
 ]);
 
 export type SemanticMessageSource = {

@@ -4,7 +4,7 @@ export type BulkRequest = {
 	operationId: string;
 	subject: string;
 	displaySubject?: string;
-	text: string;
+	html: string;
 	recipients: Record<string, string>[];
 	attachmentUploadIds: string[];
 };
@@ -22,12 +22,20 @@ export type BulkProgress = {
 	failed: number;
 	enqueued?: number;
 	errors?: { email: string; error: string }[];
+	ratePerSecond: number;
+	/** When every queued recipient will have gone out at the configured SES rate. */
+	etaAt: string | null;
+	/** SES asked this mailbox to wait; sending resumes on its own then. */
+	pausedUntil: string | null;
+	finishedAt: string | null;
 };
 
-const path = (id: string) => `${mailboxPath(id)}/bulk`;
+const path = (id: string) => `/api/v1/mailboxes/${encodeURIComponent(id)}/bulk`;
 const operation = (mailbox: string, id: string) => `${mailboxPath(mailbox)}/bulk/operations/${encodeURIComponent(id)}`;
 
 export const bulkSend = {
+	firstLines: (mailbox: string, message: string, recipients: { email: string; name?: string }[]) =>
+		apiRequest<{ lines: { email: string; line: string | null }[] }>("POST", `${path(mailbox)}/first-lines`, { message, recipients }),
 	recover: (mailbox: string, id: string) => apiRequest<Reserved | Admitted>("GET", operation(mailbox, id)),
 	retry: (mailbox: string, id: string) => apiRequest<void>("POST", `${mailboxPath(mailbox)}/outbound-deliveries/${encodeURIComponent(id)}/retry`, {}),
 	progress: (mailbox: string, jobId: string, page: number) => apiRequest<BulkProgress>("GET", `${mailboxPath(mailbox)}/bulk/${encodeURIComponent(jobId)}?page=${page}`),

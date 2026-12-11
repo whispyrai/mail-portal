@@ -310,13 +310,6 @@ export class DuplicateRiskAcknowledgementRequiredError extends Error {
 	}
 }
 
-export class OutboundRetryCapacityError extends Error {
-	constructor() {
-		super("This Mailbox has the maximum safe bulk backlog.");
-		this.name = "OutboundRetryCapacityError";
-	}
-}
-
 export class OutboundIdempotencyConflictError extends Error {
 	readonly reason: "command_mismatch" | "legacy_idempotency_unverifiable";
 

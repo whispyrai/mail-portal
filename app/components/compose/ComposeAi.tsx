@@ -6,8 +6,9 @@ import { Link } from "react-router";
 import { hasAiAuthoredContent } from "~/lib/compose-signature";
 import { replaceEditorBody } from "~/components/RichTextEditor";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
-import { type AiDraft, type AiDraftRequest, type AiRefineAction, isAiHeld, useAiDraft } from "~/queries/ai";
+import { type AiDraft, type AiDraftRequest, type AiRefineAction, useAiDraft, useDraftAvailability } from "~/queries/ai";
 import { useCurrentActor } from "~/queries/shell";
+import { ComposeOwnerBlank } from "./ComposeOwnerBlank";
 import { ApiError } from "../../../shared/api-request.ts";
 
 const REWRITES: { action: AiRefineAction; label: string }[] = [
@@ -53,6 +54,8 @@ export default function ComposeAi({
 	const admin = useCurrentActor().data?.role === "ADMIN";
 	const [prompt, setPrompt] = useState("");
 	const [held, setHeld] = useState<string | null>(null);
+	const [writeAnyway, setWriteAnyway] = useState(false);
+	const [automaticallyAbstained, setAutomaticallyAbstained] = useState(false);
 	const [paused, setPaused] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [undo, setUndo] = useState<{ before: string; beforeSubject?: string } | null>(null);
@@ -62,13 +65,22 @@ export default function ComposeAi({
 	const [busy, setBusy] = useState(false);
 	const previousDraft = useRef<string>(undefined);
 	const [hasDrafted, setHasDrafted] = useState(false);
-	const asksPrompt = request !== null && request("").kind === "new";
+	const fullRequest = request?.("");
+	const asksPrompt = fullRequest?.kind === "new";
+	const availability = useDraftAvailability(mailboxId, fullRequest, !autoStart);
+	const replyAvailable = !automaticallyAbstained && (autoStart || fullRequest?.kind !== "reply" ||
+		availability.data?.availability === "manual" || availability.data?.availability === "automatic");
+	const shouldPrefill = autoStart || availability.data?.availability === "automatic";
 
 	useEffect(() => {
 		if (!editor) return;
 		const read = () => {
 			const { from, to, empty } = editor.state.selection;
-			const text = empty ? "" : editor.state.doc.textBetween(from, to, "\n").trim();
+			let containsBlank = false;
+			if (!empty) editor.state.doc.nodesBetween(from, to, (node) => {
+				if (node.type.name === ComposeOwnerBlank.name) containsBlank = true;
+			});
+			const text = empty || containsBlank ? "" : editor.state.doc.textBetween(from, to, "\n").trim();
 			setSelection(text ? { from, to, text } : null);
 		};
 		editor.on("selectionUpdate", read);
@@ -117,6 +129,7 @@ export default function ComposeAi({
 		const live = () => pending.current === controller && !editor.isDestroyed;
 		setBusy(true);
 		setHeld(null);
+		setWriteAnyway(false);
 		const timer = window.setTimeout(() => {
 			if (!live()) return;
 			cancel();
@@ -126,7 +139,12 @@ export default function ComposeAi({
 			const result = await draft.mutateAsync({ mailboxId, request: input, signal: controller.signal });
 			if (!live()) return;
 			pending.current = null;
-			if (isAiHeld(result)) {
+			if (result.state !== "ready") {
+				if (input.kind === "reply" && input.automatic) {
+					if (result.state === "nothing_to_answer") setAutomaticallyAbstained(true);
+					return;
+				}
+				setWriteAnyway(result.state === "nothing_to_answer" && result.canWriteAnyway);
 				setPaused(result.state === "budget_paused");
 				setHeld(result.message);
 				return;
@@ -148,11 +166,11 @@ export default function ComposeAi({
 		}
 	};
 
-	const draftWhole = (text: string, automatic = false) => {
+	const draftWhole = (text: string, automatic = false, force = false) => {
 		if (!request) return;
 		setAsking(false);
 		const requested = request(text);
-		const input = automatic && requested.kind === "reply" ? { ...requested, automatic: true } : requested;
+		const input = requested.kind === "reply" ? { ...requested, automatic, writeAnyway: force } : requested;
 		if (input.kind === "refine") return;
 		if (!automatic) setHasDrafted(true);
 		void run(hasDrafted || previousDraft.current ? { ...input, regeneration: { id: crypto.randomUUID(), previous: previousDraft.current?.slice(0, 2200) } } : input, (html, subject) => {
@@ -171,7 +189,7 @@ export default function ComposeAi({
 	};
 
 	useEffect(() => {
-		if (!autoStart || started.current || !request || asksPrompt || !editor || hasAiAuthoredContent(body)) return;
+		if (!shouldPrefill || started.current || !request || asksPrompt || !editor || hasAiAuthoredContent(body)) return;
 		// The inline editor can remount while the From identity and saved draft are restored.
 		const start = window.setTimeout(() => {
 			if (editor.isDestroyed || hasAiAuthoredContent(editor.getHTML())) return;
@@ -179,10 +197,10 @@ export default function ComposeAi({
 			draftWhole("", true);
 		}, 120);
 		return () => window.clearTimeout(start);
-	}, [autoStart, editor]);
+	}, [shouldPrefill, editor]);
 
 	// Nothing to draft (a forward) and nothing selected: the control waits until there is text to rewrite.
-	if (!request && !selection && !undo && !held && !busy) return null;
+	if ((!request || !replyAvailable) && !selection && !undo && !held && !busy) return null;
 
 	// One name for the one AI door: it drafts, drafts again, or (with text selected) offers rewrites of it.
 	const label = busy ? "Writing…" : "Draft with AI";
@@ -220,7 +238,7 @@ export default function ComposeAi({
 	return (
 		// Its pieces flow into the composer's foot; the notice and the prompt take their own row under it.
 		<div ref={controls} className="contents">
-			<span role="status" className="sr-only">{busy ? "Writing and checking the draft." : ""}</span>
+			<span role="status" className="sr-only">{busy ? "Writing the draft." : ""}</span>
 			{selection && !phone ? (
 				<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 					<DropdownMenu.Trigger render={trigger} />
@@ -236,7 +254,7 @@ export default function ComposeAi({
 					</DropdownMenu.Content>
 				</DropdownMenu>
 			) : (
-				trigger
+				(replyAvailable || selection ? trigger : null)
 			)}
 			{phone && (
 				<Sheet open={menuOpen} onOpenChange={setMenuOpen} title="Rewrite the Selected Text">
@@ -279,7 +297,7 @@ export default function ComposeAi({
 
 			{held && (
 				<p role="status" dir="auto" className="order-last min-w-0 basis-full text-xs text-ai">
-					{held}
+					{held}{writeAnyway && <button type="button" className="ms-2 underline" onClick={() => draftWhole("", false, true)}>Write anyway</button>}
 				</p>
 			)}
 			{asking && (

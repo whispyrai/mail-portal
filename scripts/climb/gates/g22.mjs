@@ -144,7 +144,7 @@ export default {
 				const account = brand.manifest.accounts.find((a) => a.email === box.owner);
 				const history = brand.history(box.address);
 				return { brand, box, account, history, profile: { name: account?.name ?? box.name, signature: signature(box) },
-					part: lib.qualifiesForLearnedVoice(history) ? "writer" : "settings" };
+					part: (history.usable >= 10 && history.threads >= 5 && history.proseFamilies >= 2) ? "writer" : "settings" };
 			}));
 			const shared = profiles.flatMap((brand) => brand.manifest.mailboxes.all.filter((box) => box.shared).map((box) => ({
 				brand, box, part: "shared",
@@ -167,7 +167,7 @@ export default {
 						continue;
 					}
 					const received = brand.cases(box.address);
-					const replyable = received.filter(({ thread }) => lib.isReplyableDraftMail(thread.at(-1)));
+					const replyable = received.filter(({ thread }) => lib.isReplyableDraftMail(thread.at(-1), box.address));
 					const data = replyable.slice(0, amount);
 					const company = await lib.readCompanyNotes(brand.env);
 					const isWriter = part === "writer";
@@ -178,22 +178,12 @@ export default {
 					const samples = history?.samples.filter((m) => !holdIds.has(m.id) && distinctFromThreads(m)).slice(0, 40) ?? [];
 					const peers = isWriter ? people.filter((p) => p !== person && p.account?.name !== account?.name && p.history.samples.length >= 3)
 						.sort((a, b) => b.history.proseFamilies - a.history.proseFamilies).slice(0, 2) : [];
-					let voice;
 					let unavailable;
 					if (!account?.userId) unavailable = "no active actor";
 					else if (received.length < 5) unavailable = "fewer than five real received threads";
 					else if (data.length < 5) unavailable = "fewer than five replyable threads in an eligible mailbox";
 					else if (isWriter && peers.length !== 2) unavailable = "fewer than two real distractor writers";
 					else if (isWriter && heldOut.length < 3) unavailable = "fewer than three independent reference samples";
-					else if (part !== "shared") {
-						try {
-							voice = await lib.learnVoice(brand.env, box.address, account.userId,
-								{ total: history.sentCount, samples }, history);
-							if (isWriter && voice.source !== "sent") unavailable = "no learned voice";
-						} catch {
-							unavailable = "voice card unavailable";
-						}
-					}
 					for (const model of models) {
 						const batch = { model, sender: box.address, part, coverage: history && {
 							usable: history.usable, threads: history.threads, proseFamilies: history.proseFamilies,
@@ -209,11 +199,10 @@ export default {
 							])) : undefined;
 							const input = {
 								request: { kind: "reply", conversationId: id, messageId: thread.at(-1).id }, mailboxId: box.address, actorUserId: account.userId,
-								company, voice: voice?.card ?? null, voiceSource: !voice?.edited && samples.length ? "sent" : voice?.source,
-								examples: voice?.examples.length ? voice.examples : !voice?.edited ? samples : [],
+								company, examples: samples,
 								signature: profile.signature, senderName: part === "shared" ? undefined : profile.name, thread, model, shared: part === "shared",
 							};
-							cases.push({ batch, expected, writers, input, brand, index, order, explicitSettings: voice?.edited ? voice.card : null });
+							cases.push({ batch, expected, writers, input, brand, index, order, explicitSettings: null });
 						});
 					}
 				}

@@ -223,7 +223,6 @@ export interface MailboxFeed {
 	nextCursor: string;
 	counts?: {
 		folders: { id: string; name: string; unreadCount: number }[];
-		inbox: Record<"people" | "updates", { conversations: number; unread: number }>;
 		outbox: { pending: number; failed: number };
 	};
 	presence: PresenceEntry[];

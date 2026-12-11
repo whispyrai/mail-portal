@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { mailboxMigrations } from "../../durableObject/migrations.ts";
 import { applySqliteMigrations } from "../../testing/sqlite-migrations.test.ts";
-import { describeFollowUp, followUpPageSql, followUpResolvedSql, followUpWaitingSql, prepareFollowUpText } from "./follow-up.ts";
+import { describeFollowUp, followUpPageSql, followUpResolvedSql, followUpWaitingSql } from "./follow-up.ts";
 
 test("Follow Up uses the latest sent message and leaves out replies, bounces and machine reports", () => {
 	const db = new DatabaseSync(":memory:");
@@ -82,12 +82,18 @@ test("Follow Up derives the correspondent from To or the greeting, not the sende
 	});
 });
 
-
-test("the first follow-up is ready without inference and uses the original greeting and topic", () => {
-	const draft = prepareFollowUpText({ subject: "Re: CRM for Rocky Real Estate",
-		body: "Dear Kiran,\n\nWould you like a demo of the CRM?" });
-	assert.match(draft, /^Dear Kiran,\n\n/);
-	assert.match(draft, /following up on my last email about a CRM demo/);
-	assert.doesNotMatch(draft, /CRM for Rocky Real Estate/);
-	assert.doesNotMatch(draft, /Best|Warm regards/);
+test("a campaign copy is never waiting on a reply", () => {
+	const db = new DatabaseSync(":memory:");
+	applySqliteMigrations(db, mailboxMigrations);
+	const at = "2026-01-01T10:00:00Z";
+	const insert = db.prepare(`INSERT INTO emails (id, thread_id, folder_id, date, sender, recipient, subject, body) VALUES (?, ?, 'sent', ?, 'rep@example.com', ?, 'Viewings', 'Hi,\nWe now book viewings for you.')`);
+	insert.run("personal", "personal", at, "amanda@example.org");
+	insert.run("campaign", "campaign", at, "lead@example.org");
+	const columns = db.prepare("PRAGMA table_info(outbound_deliveries)").all() as { name: string; notnull: number; dflt_value: unknown; pk: number }[];
+	const values: Record<string, unknown> = { id: "d1", email_id: "campaign", idempotency_key: "k1", kind: "bulk" };
+	for (const column of columns) if (column.notnull && column.dflt_value === null && !(column.name in values)) values[column.name] = /_at$|_until$/.test(column.name) ? at : column.name === "status" ? "sent" : column.name === "actor_kind" ? "user" : column.name === "source" ? "compose" : "x";
+	db.prepare(`INSERT INTO outbound_deliveries (${Object.keys(values).join(", ")}) VALUES (${Object.keys(values).map(() => "?").join(", ")})`).run(...(Object.values(values) as string[]));
+	const queue = db.prepare(followUpPageSql).all("2026-01-03T10:00:00Z", null, 0, "", 10).map((row) => row.conversation_id);
+	assert.deepEqual(queue, ["personal"]);
+	db.close();
 });

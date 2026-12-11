@@ -93,15 +93,12 @@ export function searchOptionsFromUrl(url: URL): MailSearchOptions {
 	if (dateStart && dateEnd && Date.parse(dateStart) >= Date.parse(dateEnd)) {
 		invalid("The start date must be earlier than the end date");
 	}
-	const labelId = params.get("label_id")?.trim();
-	if (labelId && labelId.length > 128) invalid("label_id is too long");
 	const from = mergeValues(parsed.from, repeated(params, "from"));
 	const to = mergeValues(parsed.to, repeated(params, "to"));
 	const subject = mergeValues(parsed.subject, repeated(params, "subject"));
 	const filename = mergeValues(parsed.filename, repeated(params, "filename"));
 	const folder = mergeValues(parsed.folder, repeated(params, "folder"));
 	const isRead = optionalBoolean(params, "is_read") ?? parsed.is_read;
-	const isStarred = optionalBoolean(params, "is_starred") ?? parsed.is_starred;
 	const hasAttachment =
 		optionalBoolean(params, "has_attachment") ?? parsed.has_attachment;
 
@@ -116,9 +113,7 @@ export function searchOptionsFromUrl(url: URL): MailSearchOptions {
 		...(dateStart ? { date_start: dateStart } : {}),
 		...(dateEnd ? { date_end: dateEnd } : {}),
 		...(isRead !== undefined ? { is_read: isRead } : {}),
-		...(isStarred !== undefined ? { is_starred: isStarred } : {}),
 		...(hasAttachment ? { has_attachment: true } : {}),
-		...(labelId ? { label_id: labelId } : {}),
 		...(sortColumn ? { sortColumn } : {}),
 		...(sortDirection ? { sortDirection } : {}),
 		page,

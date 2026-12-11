@@ -30,7 +30,7 @@ test("semantic eligibility includes active history and custom folders only", () 
 	for (const folder of [Folders.INBOX, Folders.SENT, Folders.SNOOZED, Folders.ARCHIVE, "clients"]) {
 		assert.equal(semanticMessageEligible(folder), true, folder);
 	}
-	for (const folder of [Folders.DRAFT, Folders.OUTBOX, Folders.TRASH, Folders.SPAM, "_cancelled_outbound", ""]) {
+	for (const folder of [Folders.DRAFT, Folders.OUTBOX, Folders.TRASH, Folders.JUNK, "_cancelled_outbound", ""]) {
 		assert.equal(semanticMessageEligible(folder), false, folder);
 	}
 });

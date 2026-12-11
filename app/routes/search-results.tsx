@@ -24,7 +24,7 @@ const AttachmentPreviewDialog = lazy(() => import("~/components/attachments/Atta
 
 const tabs = [{ label: "Conversations", value: "conversations" }, { label: "Files", value: "files" }];
 const pageSize = 25;
-const bulkActions = new Set<BulkAction>(["archive", "trash", "read", "unread", "star"]);
+const bulkActions = new Set<BulkAction>(["archive", "trash", "read", "unread"]);
 
 // The operators the search parser reads; "Re:" in a pasted subject is text, not a filter.
 const FILTER_TOKEN = /^(?:from|to|subject|filename|in|is|has|after|before):/i;
@@ -138,7 +138,7 @@ export default function Search() {
 				{tab === "conversations" ? <>
 					<BatchTriageToolbar loadedCount={hits.length} totalCount={total} selectedCount={rows.picked.length} selecting={rows.selecting} allowed={bulkActions}
 						onToggleAll={rows.toggleAll} onClear={rows.clear} onAction={rows.runBulk}
-						moveTargets={[]} onMove={() => {}} onMakeRule={rows.makeRule} scope={scope} />
+						onMakeRule={rows.makeRule} scope={scope} />
 					<div role="list" aria-label="Matching conversations">
 					{hits.map((hit) => <CrossMailboxRow key={hitKey(hit)} email={hit.email} showMailbox mailboxId={hit.mailboxId} folderId={hit.email.folder_id ?? "inbox"}
 						checked={rows.selection.has(hitKey(hit))} onCheck={(range) => rows.check(hit, range)} keyboardTarget={rows.cursor === hitKey(hit) && opened.conversationId !== hit.email.id}

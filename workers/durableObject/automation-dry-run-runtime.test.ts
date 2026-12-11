@@ -83,7 +83,7 @@ test("MailboxDO selects one Automation dry-run winner and replays it after a lat
 			name: "Invoices",
 			match: "all",
 			conditions: [{ kind: "every_incoming" }],
-			actions: [{ kind: "star" }],
+			actions: [{ kind: "move_to_folder", folderId: "archive" }],
 			stopProcessing: false,
 		};
 		const created = await request<{ rule: { id: string; revision: number; draftVersion: number } }>(

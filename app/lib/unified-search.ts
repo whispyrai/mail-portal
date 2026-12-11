@@ -16,7 +16,7 @@ export async function searchMailbox(mailboxId: string, query: string, timezone: 
 		const email = lexical ?? (semantic && {
 			id: semantic.messageId, conversation_id: semantic.conversationId, folder_id: semantic.folderId,
 			subject: semantic.subject, sender: semantic.counterparty, date: semantic.date, snippet: semantic.excerpt,
-			recipient: "", read: true, starred: false,
+			recipient: "", read: true,
 		});
 		if (!email) return [];
 		const reason = semantic?.source === "attachment" ? `File · ${semantic.attachmentFilename} · ${semantic.excerpt}` :
@@ -49,7 +49,6 @@ export function searchFilterTokens(filters: AiSearchFilters): string[] {
 		...filters.subject.map((v) => `subject:${term(v)}`), ...filters.filename.map((v) => `filename:${term(v)}`),
 		...filters.folders.map((v) => `in:${term(v)}`),
 		...(filters.isRead == null ? [] : [filters.isRead ? "is:read" : "is:unread"]),
-		...(filters.isStarred ? ["is:starred"] : []),
 		...(filters.hasAttachment ? ["has:attachment"] : []),
 		...(filters.after ? [`after:${filters.after}`] : []), ...(filters.before ? [`before:${filters.before}`] : []),
 	];

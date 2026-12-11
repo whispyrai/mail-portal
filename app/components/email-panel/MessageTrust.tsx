@@ -1,7 +1,6 @@
 import { Button } from "@cloudflare/kumo";
 import { ShieldCheckIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Folders } from "shared/folders";
 import { useConfirm } from "~/components/ui/Confirm";
 import { useNotice } from "~/components/ui/notice";
 import api from "~/services/api";
@@ -55,28 +54,27 @@ export function useReportPhishing(mailboxId: string, messageId: string, onReport
 					notice.failed("Couldn't undo the phishing report", error);
 				}
 			} : undefined;
-			notice.done("Reported and moved to Suspicious.", undo ? () => { void undo(); } : undefined);
+			notice.done("Reported and moved to Junk.", undo ? () => { void undo(); } : undefined);
 			onReported?.();
 		},
 	});
 	return () => ask({
 		title: "Report Phishing?",
-		description: "Move this message to Suspicious, with its links and replies turned off.",
+		description: "Move this message to Junk, with its links and replies turned off.",
 		confirmLabel: "Report phishing",
 		action: async () => { await report.mutateAsync(); },
 	});
 }
 
-export default function MessageTrust({ mailboxId, messageId, folderId, onReported }: {
+export default function MessageTrust({ mailboxId, messageId, onReported }: {
 	mailboxId: string;
 	messageId: string;
-	folderId?: string | null;
 	onReported?(): void;
 }) {
 	const { trust } = useMessageTrust(mailboxId, messageId);
 	const report = useReportPhishing(mailboxId, messageId, onReported);
 	if (trust === "reported") return <p className="flex items-center gap-1.5 text-xs text-kumo-subtle">
-		<WarningCircleIcon size={16} aria-hidden="true" /> {folderId === Folders.SPAM ? "In Spam" : "Reported as phishing"}
+		<WarningCircleIcon size={16} aria-hidden="true" /> Reported as phishing
 	</p>;
 	if (trust === "verified_meta_policy") return <p className="flex items-center gap-1.5 text-xs font-medium text-kumo-warning">
 		<ShieldCheckIcon size={16} aria-hidden="true" /> Verified Meta policy notice

@@ -61,11 +61,9 @@ const SavedViewFiltersSchema = z
     dateStart: isoDate.optional(),
     dateEnd: isoDate.optional(),
     isRead: z.boolean().optional(),
-    isStarred: z.boolean().optional(),
     // The existing mailbox search supports presence, not absence. Reject false
     // so a stored filter can never silently broaden when applied.
     hasAttachment: z.literal(true).optional(),
-    labelId: boundedText(128).optional(),
   })
   .strict();
 

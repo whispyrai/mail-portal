@@ -44,6 +44,8 @@ type Ctx = Context<{ Bindings: Env; Variables: { session?: SessionClaims } }>;
 /** Scopes advertised in OAuth metadata and enforced by every MCP tool. */
 export { MCP_SCOPES } from "../lib/mcp-authorization";
 
+const ADMIN_ONLY = "Only admins can connect an AI assistant to mail.";
+
 // ── /authorize (GET): authenticate the user, then show consent ──────
 
 export async function authorizeGet(c: Ctx) {
@@ -71,6 +73,7 @@ export async function authorizeGet(c: Ctx) {
 		const returnTo = url.pathname + url.search;
 		return c.redirect(`/login?returnTo=${encodeURIComponent(returnTo)}`, 302);
 	}
+	if (session.role !== "ADMIN") return c.html(renderError(brand, ADMIN_ONLY), 403);
 
 	const client = await c.env.OAUTH_PROVIDER.lookupClient(oauthReq.clientId);
 	const txn = await signAuthTxn(oauthReq, c.env.JWT_SECRET);
@@ -123,6 +126,7 @@ export async function authorizePost(c: Ctx) {
 	if (!user || user.is_active !== 1) {
 		return c.html(renderError(brand, "Your account is not active."), 403);
 	}
+	if (user.role !== "ADMIN") return c.html(renderError(brand, ADMIN_ONLY), 403);
 
 	const grantedScopes = oauthReq.scope.length
 		? oauthReq.scope
@@ -158,7 +162,7 @@ export async function resolveLegacyBearer(
 ): Promise<ResolveExternalTokenResult | null> {
 	const env = input.env as Env;
 	const user = await getUserByMcpTokenHash(env, await hashToken(input.token));
-	if (!user || user.is_active !== 1) return null;
+	if (!user || user.is_active !== 1 || user.role !== "ADMIN") return null;
 	return {
 		props: {
 			userId: user.id,

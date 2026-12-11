@@ -1,7 +1,7 @@
-import { Button, Checkbox, DropdownMenu, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
+import { Button, Checkbox, DropdownMenu, Tooltip } from "@cloudflare/kumo";
 import {
-	ArchiveIcon,
 	ArrowCounterClockwiseIcon,
+	CheckIcon,
 	ClockIcon,
 	DotsThreeIcon,
 	EnvelopeOpenIcon,
@@ -9,7 +9,6 @@ import {
 	PaperclipIcon,
 	ShieldCheckIcon,
 	ShieldWarningIcon,
-	StarIcon,
 	TrashIcon,
 	WarningOctagonIcon,
 } from "@phosphor-icons/react";
@@ -27,17 +26,13 @@ import { splitArabicRuns, splitSubjectPrefix, subjectDir } from "~/lib/bidi";
 import { triageTarget, useRestoreEmail, useSetConversationRead, useTriage, useUpdateEmail } from "~/queries/emails";
 import { useConversationPresence } from "~/queries/presence";
 import type { Email } from "~/types";
-import type { AiLabel } from "../../shared/conversation";
+import { laterDone, laterPresets } from "~/lib/later-time";
 
 const LaterDialog = lazy(() => import("~/components/LaterDialog"));
 
-/** Each triage label in its own colour, so a list can be scanned by colour: the reading header uses the same. */
-export const AI_LABEL: Record<AiLabel, [name: string, colour: string]> = {
-	needs_reply: ["Needs Reply", "bg-kumo-warning-tint text-kumo-warning"],
-	waiting: ["Waiting", "bg-kumo-brand/10 text-kumo-brand"],
-	fyi: ["FYI", "bg-kumo-fill text-kumo-strong"],
-};
 const SWIPE_COMMIT = 0.3;
+/** How long a committed swipe slides the row out before it leaves the list. */
+const SWIPE_OUT_MS = 150;
 /** Short text in a row aligns with the column whatever its own direction; long text still truncates at its own end. */
 const OWN_DIRECTION = "[text-align:match-parent]";
 /** A click on one of these is its own; anywhere else on the row opens the conversation. */
@@ -52,17 +47,16 @@ function rowActions(folderId: string) {
 		archive: plain && ![Folders.SENT, Folders.TRASH, Folders.ARCHIVE, Folders.SNOOZED].includes(folderId as never),
 		later: plain && ![Folders.TRASH, Folders.SNOOZED].includes(folderId as never),
 		read: plain && folderId !== Folders.SENT,
-		star: folderId !== Folders.OUTBOX,
 		trash: plain && folderId !== Folders.TRASH,
 		restore: folderId === Folders.TRASH,
-		phishing: plain && ![Folders.SENT, Folders.TRASH, Folders.SPAM, Folders.SUSPICIOUS].includes(folderId as never),
+		phishing: plain && ![Folders.SENT, Folders.TRASH, Folders.JUNK].includes(folderId as never),
 	};
 }
 
 /**
  * The one conversation row, used by every list of mail (a mailbox folder, All Inboxes, Waiting on them, Later, search).
  * It tells its story on its face and carries its own actions: a menu at every width, quick actions on hover,
- * and swipes on touch (start to end archives, end to start opens Later).
+ * and swipes on touch (start to end is Done, end to start is Later until tomorrow morning; both offer Undo).
  */
 type RowProps = {
 	email: Email;
@@ -86,10 +80,10 @@ type RowProps = {
 	note?: ReactNode;
 	/** Which mailbox (and folder) a row in a list across mailboxes lives in, quiet at the end of the sender line. */
 	where?: ReactNode;
+	/** One action the list adds to the row, at the end of its second line so the row keeps the list's columns. */
 	action?: ReactNode;
-	/** The label every row of this list has (the Needs Reply tab): the tab says it once, so no row repeats it. */
-	listLabel?: AiLabel;
-	correspondent?: { address: string; name: string };
+	/** Who a row of our own mail is with, when the list knows better than the To line (and their company, said like a sender's). */
+	correspondent?: { address: string; name: string; company?: string | null };
 	/** Called once the row leaves this list through its own action (archive, later, delete). */
 	onLeave?(): void;
 };
@@ -110,7 +104,6 @@ export default function EmailRow({
 	note,
 	where,
 	action,
-	listLabel,
 	correspondent,
 	onLeave,
 }: RowProps) {
@@ -119,7 +112,6 @@ export default function EmailRow({
 	const updateEmail = useUpdateEmail();
 	const setConversationRead = useSetConversationRead();
 	const restore = useRestoreEmail();
-	const toast = useKumoToastManager();
 	const [laterOpen, setLaterOpen] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const presence = useConversationPresence(shared ? mailboxId : undefined, email.conversation_id ?? email.thread_id ?? email.id);
@@ -130,18 +122,25 @@ export default function EmailRow({
 	const senderAddress = sentTo?.address ?? email.sender;
 	const primaryName = sentTo?.name ?? formatSenderLabel({ sender: email.sender, sender_name: email.sender_name }).text;
 	const participants = sender.text.split(", ");
-	const company = sentTo ? null : companyOf(email.sender, sender.text, mailboxId);
+	const company = correspondent ? correspondent.company ?? null : sentTo ? null : companyOf(email.sender, sender.text, mailboxId);
 	const nameParts = participants.length > 1 ? participants.map((name, index) => <Fragment key={index}>
 		{index > 0 && ", "}<bdi dir="auto">{name}</bdi>
 	</Fragment>) : undefined;
-	const excerpt = getSnippetText(email.snippet, 160);
-	const snippet = excerpt.trim() === email.subject.trim() ? "" : excerpt;
 	const count = email.thread_count ?? 1;
+	// The Brief's line says what is open in a conversation; one message says it in its own words, and the snippet
+	// stands in until a Brief is ready.
+	const excerpt = (count > 1 && email.brief_line) || getSnippetText(email.snippet, 160);
+	const snippet = excerpt.trim() === email.subject.trim() ? "" : excerpt;
 	const target = triageTarget(email, folderId);
 	const reportPhishing = useReportPhishing(mailboxId, email.id, onLeave);
 
 	const archive = () => {
-		void triage({ mailboxId, targets: [target], kind: "archive", done: "Archived" });
+		void triage({ mailboxId, targets: [target], kind: "archive", done: "Done" });
+		onLeave?.();
+	};
+	const laterTomorrow = () => {
+		const at = (laterPresets().find((preset) => preset.label === "Tomorrow") ?? laterPresets()[0])!.at;
+		void triage({ mailboxId, targets: [target], kind: "later", until: at.toISOString(), done: laterDone(at) });
 		onLeave?.();
 	};
 	const trash = () => {
@@ -152,18 +151,14 @@ export default function EmailRow({
 		if (target.conversationId) setConversationRead.mutate({ mailboxId, emailId: email.id, conversationId: target.conversationId, folderId, read: unread });
 		else updateEmail.mutate({ mailboxId, id: email.id, data: { read: unread } });
 	};
-	const toggleStar = () => updateEmail.mutate({ mailboxId, id: email.id, data: { starred: !email.starred } }, {
-		onSuccess: () => toast.add({ title: email.starred ? "Star removed" : "Conversation starred" }),
-	});
 
-	const swipe = useSwipe({ enabled: phone && (actions.archive || actions.later), onStartToEnd: actions.archive ? archive : undefined, onEndToStart: actions.later ? () => setLaterOpen(true) : undefined });
+	const swipe = useSwipe({ enabled: phone && (actions.archive || actions.later), onStartToEnd: actions.archive ? archive : undefined, onEndToStart: actions.later ? laterTomorrow : undefined });
 
 	const handled = shared ? handledLine(email, presence) : null;
 	const quick = [
-		actions.archive && { key: "archive", label: "Archive", hint: "E", icon: <ArchiveIcon size={16} />, run: archive },
+		actions.archive && { key: "archive", label: "Done", hint: "E", icon: <CheckIcon size={16} />, run: archive },
 		actions.later && { key: "later", label: "Later", hint: "H", icon: <ClockIcon size={16} />, run: () => setLaterOpen(true) },
 		actions.read && { key: "read", label: unread ? "Mark read" : "Mark unread", hint: "U", icon: unread ? <EnvelopeOpenIcon size={16} /> : <EnvelopeSimpleIcon size={16} />, run: toggleRead },
-		actions.star && { key: "star", label: email.starred ? "Unstar" : "Star", hint: "S", icon: <StarIcon size={16} weight={email.starred ? "fill" : "regular"} />, run: toggleStar },
 		actions.trash && { key: "trash", label: "Move to Trash", hint: "#", icon: <TrashIcon size={16} />, run: trash },
 		folderId === Folders.ARCHIVE && { key: "inbox", label: "Move to Inbox", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => { void triage({ mailboxId, targets: [target], kind: "move", toFolderId: Folders.INBOX, done: "Moved to Inbox" }); onLeave?.(); } },
 		actions.restore && { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => restore.mutate({ mailboxId, id: email.id }) },
@@ -173,7 +168,7 @@ export default function EmailRow({
 		...(menuExtra ?? []),
 		...(actions.phishing && !sentTo ? [{ key: "phishing", label: "Report phishing", icon: <WarningOctagonIcon size={16} />, run: reportPhishing }] : []),
 	];
-	const hoverActions = trailing || phone ? [] : quick.filter(({ key }) => ["archive", "later", "read", "star"].includes(key));
+	const hoverActions = trailing || phone ? [] : quick.filter(({ key }) => ["archive", "later", "read"].includes(key));
 
 	return (
 		<div
@@ -193,8 +188,8 @@ export default function EmailRow({
 			<div
 				{...swipe.handlers}
 				onMouseDown={(event) => event.shiftKey && event.preventDefault()}
-				style={swipe.offset ? { transform: `translateX(${swipe.offset}px)` } : undefined}
-				className={`relative flex min-w-0 items-center gap-2.5 bg-inherit py-2 ps-2 ${menu.length ? "pe-1" : "pe-3"} @xl:ps-3 ${keyboardTarget ? "ring-2 ring-inset ring-kumo-ring has-[[data-row-open]:focus-visible]:ring-0" : ""} ${swipe.offset ? "" : "transition-transform"}`}
+				style={swipe.offset ? { transform: `translateX(${swipe.offset}px)`, ...(swipe.leaving ? { transition: `transform ${SWIPE_OUT_MS}ms ease-in` } : {}) } : undefined}
+				className={`relative flex min-w-0 touch-pan-y items-center gap-2.5 bg-inherit py-2 ps-2 ${menu.length ? "pe-1" : "pe-3"} @xl:ps-3 ${keyboardTarget ? "ring-2 ring-inset ring-kumo-ring has-[[data-row-open]:focus-visible]:ring-0" : ""} ${swipe.offset ? "" : "transition-transform"}`}
 			>
 				{onCheck && (
 					<Checkbox
@@ -210,7 +205,7 @@ export default function EmailRow({
 				<Initials name={primaryName} className={unread ? "bg-kumo-brand/15 text-kumo-brand" : undefined} />
 				<div className="grid min-w-0 flex-1 gap-0.5">
 					<span className="flex w-full min-w-0 items-center gap-1.5">
-						{(email.sender_trust === "suspected_phishing" || (email.sender_trust === "reported" && folderId === Folders.SUSPICIOUS)) && (
+						{(email.sender_trust === "suspected_phishing" || (email.sender_trust === "reported" && folderId === Folders.JUNK)) && (
 							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-danger-tint px-1.5 py-px text-2xs font-medium text-kumo-danger"><ShieldWarningIcon size={12} aria-hidden="true" />{email.sender_trust === "reported" ? "Reported phishing" : "Suspected phishing"}</span>
 						)}
 						{email.sender_trust === "verified_meta" && (
@@ -218,9 +213,6 @@ export default function EmailRow({
 						)}
 						{email.sender_trust === "verified_meta_policy" && (
 							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-warning-tint px-1.5 py-px text-2xs font-semibold text-kumo-warning"><ShieldCheckIcon size={12} aria-hidden="true" />Verified policy notice</span>
-						)}
-						{email.sender_trust !== "suspected_phishing" && email.sender_trust !== "reported" && email.ai_label && email.ai_label !== listLabel && (
-							<span className={`shrink-0 rounded-sm px-1.5 py-px text-2xs font-semibold ${AI_LABEL[email.ai_label][1]}`}>{AI_LABEL[email.ai_label][0]}</span>
 						)}
 						{sentTo && !correspondent && <span className="shrink-0 text-sm text-kumo-subtle">To</span>}
 						{senderAddress && folderId !== Folders.OUTBOX
@@ -237,12 +229,13 @@ export default function EmailRow({
 						    under the date instead, so neither is cut to a letter. */}
 						{where && <span className="hidden min-w-0 shrink-[100] items-baseline gap-1 overflow-hidden whitespace-nowrap ps-2 text-xs text-kumo-subtle @xl:flex">{where}</span>}
 					</span>
+				<span className="flex min-w-0 items-center gap-2">
 				<button
 					type="button"
 					data-row-open
 					// One ring at a time: this button's own while it has focus, the row's for j and k otherwise. Its ring is an
 					// outline drawn inside its edge, so the row's clipping and the preview's text never cut it.
-					className="flex min-w-0 w-full flex-col gap-0.5 rounded-sm text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-kumo-ring"
+					className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-sm text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-kumo-ring"
 				>
 					<span className="flex w-full min-w-0 items-baseline gap-1.5 text-sm">
 						<span dir={subjectDir(email.subject ?? "")} className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "@xl:max-w-[60%]" : ""}`}>
@@ -254,12 +247,12 @@ export default function EmailRow({
 					{handled && <span dir="auto" className="truncate text-xs text-kumo-subtle @xl:hidden">{handled}</span>}
 					{note}
 				</button>
-				</div>
 				{action}
+				</span>
+				</div>
 				<div className={`relative flex shrink-0 flex-col items-end justify-center ${hoverActions.length ? "@2xl:min-w-30" : ""}`}>
 					<span className={`flex items-center gap-1.5 text-xs text-kumo-subtle ${hoverActions.length ? "@2xl:pointer-fine:group-hover:invisible" : ""}`}>
 						{email.has_attachments && <PaperclipIcon size={14} role="img" aria-label="Has attachments" />}
-						{email.starred && <StarIcon size={14} weight="fill" className="text-kumo-warning" aria-label="Starred" />}
 						{trailing ?? <Moment passive date={new Date(email.date)} short={formatListDate(email.date)} className={unread ? "font-semibold text-kumo-default" : ""} />}
 					</span>
 					{where && <span className="flex max-w-24 min-w-0 items-baseline gap-1 overflow-hidden whitespace-nowrap text-xs text-kumo-subtle @xl:hidden">{where}</span>}
@@ -340,17 +333,21 @@ const firstName = (address: string) => {
 };
 
 function SwipeReveal({ offset }: { offset: number }) {
-	const archiving = offset > 0 === (document.dir !== "rtl");
+	const done = offset > 0 === (document.dir !== "rtl");
 	return (
-		<div aria-hidden="true" className={`absolute inset-0 -z-10 flex items-center px-4 text-kumo-on-brand ${archiving ? "justify-start bg-kumo-success" : "justify-end bg-kumo-brand"}`}>
-			{archiving ? <ArchiveIcon size={20} /> : <ClockIcon size={20} />}
+		<div aria-hidden="true" className={`absolute inset-0 -z-10 flex items-center px-4 text-kumo-on-brand ${done ? "justify-start bg-kumo-success" : "justify-end bg-kumo-brand"}`}>
+			{done ? <CheckIcon size={20} /> : <ClockIcon size={20} />}
 		</div>
 	);
 }
 
-/** A horizontal swipe on touch: past a third of the row it commits, otherwise it springs back. */
+/**
+ * A horizontal swipe on touch: past a third of the row it commits and the row slides out in 150 ms before its action
+ * runs; short of that it springs back.
+ */
 function useSwipe({ enabled, onStartToEnd, onEndToStart }: { enabled: boolean; onStartToEnd?: () => void; onEndToStart?: () => void }) {
 	const [offset, setOffset] = useState(0);
+	const [leaving, setLeaving] = useState(false);
 	const start = useRef<{ x: number; y: number; width: number; horizontal: boolean | null } | null>(null);
 	const swipedRef = useRef(false);
 	const swiped = () => {
@@ -358,10 +355,11 @@ function useSwipe({ enabled, onStartToEnd, onEndToStart }: { enabled: boolean; o
 		swipedRef.current = false;
 		return was;
 	};
-	if (!enabled) return { offset: 0, handlers: {}, swiped };
+	if (!enabled) return { offset: 0, leaving: false, handlers: {}, swiped };
 	const sign = () => (document.dir === "rtl" ? -1 : 1);
 	return {
 		offset,
+		leaving,
 		swiped,
 		handlers: {
 			onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
@@ -370,7 +368,7 @@ function useSwipe({ enabled, onStartToEnd, onEndToStart }: { enabled: boolean; o
 			},
 			onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
 				const from = start.current;
-				if (!from) return;
+				if (!from || leaving) return;
 				const dx = event.clientX - from.x;
 				if (from.horizontal === null && Math.hypot(dx, event.clientY - from.y) > 8) from.horizontal = Math.abs(dx) > Math.abs(event.clientY - from.y);
 				if (!from.horizontal) return;
@@ -383,8 +381,15 @@ function useSwipe({ enabled, onStartToEnd, onEndToStart }: { enabled: boolean; o
 				start.current = null;
 				swipedRef.current = Boolean(from?.horizontal);
 				if (from && Math.abs(offset) > from.width * SWIPE_COMMIT) {
-					if (offset * sign() > 0) onStartToEnd?.();
-					else onEndToStart?.();
+					const run = offset * sign() > 0 ? onStartToEnd : onEndToStart;
+					setLeaving(true);
+					setOffset(Math.sign(offset) * from.width);
+					setTimeout(() => {
+						run?.();
+						setLeaving(false);
+						setOffset(0);
+					}, SWIPE_OUT_MS);
+					return;
 				}
 				setOffset(0);
 			},

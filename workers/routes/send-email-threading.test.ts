@@ -16,7 +16,6 @@ function sendWith(headers: Record<string, unknown>) {
 	const enqueued: Array<{ snapshot: { threadId: string } }> = [];
 	const stub = {
 		async resolveOutboundReplay() { return { status: "none" as const }; },
-		async checkSendRateLimit() { return null; },
 		async recordOutboundPromotionIntent() { return true; },
 		async queueAttachmentCleanup() {},
 		async resolveCanonicalThreadId(ids: string[]) { return resolveUnambiguousThreadReference(ids, stored); },

@@ -5,9 +5,8 @@ const SERVER_DELAY_MS = 1_500;
 
 const ACTIONS = [
 	{ name: "archive", key: "e", leaves: true },
-	{ name: "star", key: "s" },
 	{ name: "read", key: "u" },
-	{ name: "move", panel: true, leaves: true },
+	{ name: "done", panel: true, leaves: true },
 ];
 
 /** Time from the user's input until the row leaves the list or its state changes (class-only focus and selection styling ignored), measured inside the page. */
@@ -32,7 +31,7 @@ const watchRow = (page, id, leaves) => page.evaluate(([emailId, leaves]) => {
 
 export default {
 	title: "Triage feel",
-	threshold: `e, s, read and move change the row within ${LIMIT_MS} ms, before the server replies (writes held ${SERVER_DELAY_MS} ms, then 500)`,
+	threshold: `e, read and Done change the row within ${LIMIT_MS} ms, before the server replies (writes held ${SERVER_DELAY_MS} ms, then 500)`,
 	async run(ctx) {
 		const app = await ctx.app();
 		const outcomes = [];
@@ -46,7 +45,7 @@ export default {
 					const row = page.locator("[data-email-id]").nth(2);
 					id = await row.getAttribute("data-email-id");
 					await row.click();
-					await page.getByRole("button", { name: "Move to folder" }).click();
+					await page.getByRole("button", { name: "Close", exact: true }).waitFor();
 				} else {
 					await page.keyboard.press("j");
 					await page.waitForTimeout(300);
@@ -56,9 +55,9 @@ export default {
 				const held = await failNext(page, (request) => !/message-viewer-reports|change-feed/.test(request.url()), { delayMs: SERVER_DELAY_MS });
 				await watchRow(page, id, action.leaves);
 				if (action.panel) {
-					const spam = page.getByRole("button", { name: "Spam", exact: true });
-					await spam.evaluate((button) => button.addEventListener("pointerdown", () => document.dispatchEvent(new Event("climb-g11-input")), { once: true }));
-					await spam.click();
+					const done = page.locator("button[aria-keyshortcuts=E]:not([data-email-id] *)");
+					await done.evaluate((button) => button.addEventListener("pointerdown", () => document.dispatchEvent(new Event("climb-g11-input")), { once: true }));
+					await done.click();
 				} else await page.keyboard.press(action.key);
 				await page.waitForFunction(() => window.__g11.changedAt !== null, null, { timeout: SERVER_DELAY_MS + 3_000 }).catch(() => {});
 				const { inputAt, changedAt } = await page.evaluate(() => window.__g11);

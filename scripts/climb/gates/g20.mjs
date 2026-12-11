@@ -5,7 +5,7 @@ import { copyRepo, run, work } from "../lib/runtime.mjs";
 // Frozen at v0 (2026-12-08): neither count may grow.
 const BASELINE = { sourceRegexTests: 123, filesOver800Lines: 47 };
 const BRANDS = ["whispyr", "wiser", "marquista", "1997visuals"];
-const VERIFIERS = ["test:playwright:folder-create", "test:playwright:attachment-retry", "test:playwright:email-body", "test:playwright:polish-journey"];
+const VERIFIERS = ["test:playwright:attachment-retry", "test:playwright:email-body", "test:playwright:polish-journey"];
 
 function sourceFiles(root) {
 	return ["app", "workers", "shared", "scripts"].flatMap((dir) => readdirSync(join(root, dir), { recursive: true }).filter((path) => /\.(ts|tsx|mjs)$/.test(path)).map((path) => join(root, dir, path)));

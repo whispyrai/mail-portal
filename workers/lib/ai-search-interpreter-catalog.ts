@@ -27,12 +27,5 @@ export function readAiSearchInterpreterCatalog(
 		InternalFolders.RETIRED_OUTBOUND,
 		limit,
 	)];
-	const labels = [...sql.exec<CatalogRow>(
-		`SELECT id, name
-		 FROM labels
-		 ORDER BY id ASC, name ASC
-		 LIMIT ?1`,
-		limit,
-	)];
-	return { folders, labels };
+	return { folders };
 }

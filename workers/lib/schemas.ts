@@ -16,7 +16,8 @@ import { RECIPIENT_MEMORY_LIMITS } from "../../shared/recipient-suggestions.ts";
 import { ATTACHMENT_LIMITS } from "../../shared/attachments.ts";
 import { decodeBase64Url } from "../../shared/base64url.ts";
 import { isSesAttachmentContentId } from "./ses-attachment.ts";
-import { composedHtml, htmlToText } from "../../shared/html-text.ts";
+import { ownerBlankCount, ownerBlankMessage } from "../../shared/owner-blanks.ts";
+import { composedHtml, composedText } from "../../shared/html-text.ts";
 
 // ── TypeScript Interfaces ──────────────────────────────────────────
 
@@ -29,7 +30,6 @@ export interface EmailMetadata {
 	bcc?: string | null;
 	date: string;
 	read: boolean;
-	starred: boolean;
 	in_reply_to?: string | null;
 	email_references?: string | null;
 	thread_id?: string | null;
@@ -203,17 +203,16 @@ export const SendEmailRequestSchema = z
 			path: ["source_draft_version"],
 		},
 	)
+	.superRefine(({ html }, context) => {
+		const blanks = ownerBlankCount(html ?? "");
+		if (blanks) context.addIssue({ code: "custom", path: ["html"], message: ownerBlankMessage(blanks) });
+	})
 	.transform((data) => ({
 		...data,
 		html: data.html === undefined ? undefined : composedHtml(data.html),
 		// The plain part is read from the HTML that goes out, so the two always say the same thing.
 		text: data.html ? composedText(data.html) : data.text,
 	}));
-
-/** The plain part of composed HTML: one line per paragraph, as the composer shows it. */
-export function composedText(html: string): string {
-	return htmlToText(html.replace(/<\/p>\s*<p\b[^>]*>/gi, "<br>"));
-}
 
 export const SendEmailResponseSchema = z.object({
 	deliveryId: z.string(),

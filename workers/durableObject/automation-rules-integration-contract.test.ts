@@ -64,5 +64,4 @@ test("winning rule actions finalize inside the lease-owned transaction callback"
 		/automation\.finalizeClaim\(claim, plan, \(ownedPlan\) => \{[\s\S]*?applyAutomationActionPlan/u,
 	);
 	assert.match(durableObject, /activity\.actor[\s\S]*?activity\.metadata/u);
-	assert.match(durableObject, /getAutomationTargetUsage/u);
 });

@@ -166,9 +166,6 @@ export async function handleSendEmail(c: AppContext) {
 			? await stub.resolveCanonicalThreadId([...(references ?? []), ...(in_reply_to ? [in_reply_to] : [])])
 			: null) ||
 		messageId;
-	const rateLimitError = await stub.checkSendRateLimit();
-	if (rateLimitError) return c.json({ error: rateLimitError }, 429);
-
 	const resolved = await resolveAndPromoteAttachments(
 		c.env.BUCKET,
 		stub,

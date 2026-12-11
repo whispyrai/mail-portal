@@ -7,10 +7,8 @@ test("catalog projection reads identity only, excludes internal folders, and cha
 	const database = new DatabaseSync(":memory:");
 	database.exec(`
 		CREATE TABLE folders (id TEXT PRIMARY KEY, name TEXT NOT NULL);
-		CREATE TABLE labels (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT);
 		INSERT INTO folders VALUES ('sent', 'Sent'), ('inbox', 'Inbox'),
 			('_cancelled_outbound', 'Retired');
-		INSERT INTO labels VALUES ('label-vip', 'VIP', 'red');
 	`);
 	const before = database.prepare("SELECT total_changes() AS value").get() as {
 		value: number;
@@ -23,15 +21,11 @@ test("catalog projection reads identity only, excludes internal folders, and cha
 			return database.prepare(query).all(...bindings) as T[];
 		},
 	});
-	assert.deepEqual({
-		folders: catalog.folders.map((row) => ({ ...row })),
-		labels: catalog.labels.map((row) => ({ ...row })),
-	}, {
+	assert.deepEqual({ folders: catalog.folders.map((row) => ({ ...row })) }, {
 		folders: [
 			{ id: "inbox", name: "Inbox" },
 			{ id: "sent", name: "Sent" },
 		],
-		labels: [{ id: "label-vip", name: "VIP" }],
 	});
 	const after = database.prepare("SELECT total_changes() AS value").get() as {
 		value: number;

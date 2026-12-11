@@ -1,3 +1,5 @@
+import { extractAiAuthoredContent } from "~/lib/compose-signature";
+import { ownerBlankCount, ownerBlankMessage } from "../../shared/owner-blanks.ts";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
@@ -45,6 +47,7 @@ import RichTextEditor from "./RichTextEditor";
 import ComposeAttachments, { AttachButton } from "./ComposeAttachments";
 import RecipientCombobox from "./RecipientCombobox";
 import ComposeAi from "./compose/ComposeAi";
+import { BulkRecipients, BulkReview, useBulkCompose } from "./compose/BulkCompose";
 import SendButton from "./compose/SendButton";
 import { ReplyingNow, WhoGetsIt } from "./compose/WhoGetsIt";
 import { Select } from "./ui/Select";
@@ -182,6 +185,13 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   // the writer still has to choose or confirm.
   const focusesBody =
     composeOptions.mode === "reply" || composeOptions.mode === "reply-all";
+  // "To many people": the same message, a copy for each person, queued in the background.
+  const [bulkMode, setBulkMode] = useState(Boolean(composeOptions.bulk));
+  const [reviewingBulk, setReviewingBulk] = useState(false);
+  useEffect(() => {
+    setBulkMode(Boolean(composeOptions.bulk));
+    setReviewingBulk(false);
+  }, [composeOptions]);
 
   const {
     to,
@@ -228,7 +238,10 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     retryAttachment,
     isUploading,
     hasAttachmentIssue,
-  } = useComposeForm(mailboxId, folder);
+  } = useComposeForm(mailboxId, folder, { bulk: bulkMode });
+  const bulk = useBulkCompose({ mailboxId: originMailboxId ?? "", subject, body, attachments });
+  const trackCampaign = useUIStore((state) => state.trackCampaign);
+  const canSendToMany = composeOptions.mode === "new" && !isInline;
   const recipientValues = useMemo(() => ({ to, cc, bcc }), [to, cc, bcc]);
   const original = composeOptions.originalEmail ?? null;
   const conversationId = original?.conversation_id ?? original?.thread_id ?? null;
@@ -341,7 +354,8 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   const inlineSurfaceRef = useRef<HTMLElement>(null);
   const fileDragDepthRef = useRef(0);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
-  const sendBlocked = isSending || isResolvingClose || isUploading || hasAttachmentIssue;
+  const blanksLeft = ownerBlankCount(extractAiAuthoredContent(body));
+  const sendBlocked = isSending || isResolvingClose || isUploading || hasAttachmentIssue || blanksLeft > 0;
   const sendButtonLabel = isSending
     ? "Sending…"
     : isUploading
@@ -554,6 +568,15 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
           // The composer says what is missing in its own words and points at the field, never the browser's pop-up.
           noValidate
           onSubmit={(e) => {
+            if (blanksLeft > 0) {
+              e.preventDefault();
+              return;
+            }
+            if (bulkMode) {
+              e.preventDefault();
+              if (!sendBlocked && bulk.ready.length > 0 && subject.trim()) setReviewingBulk(true);
+              return;
+            }
             if (recipientProblem({ to, cc, bcc })) document.getElementById("compose-to")?.focus();
             const scheduledFor = scheduledForRef.current;
             scheduledForRef.current = undefined;
@@ -592,11 +615,13 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
               />
             )}
 
-            {showRecipientFields ? (
+            {bulkMode ? (
+              <BulkRecipients bulk={bulk} editor={editor} onOnePerson={() => setBulkMode(false)} disabled={isSending || isResolvingClose} />
+            ) : showRecipientFields ? (
               <>
                 {recipientField(
                   "to",
-                  (!showCc || !showBcc) && (
+                  (!showCc || !showBcc || canSendToMany) && (
                     <>
                       {!showCc && (
                         <Button type="button" variant="ghost" size="xs" tabIndex={-1} aria-keyshortcuts="Control+Shift+C Meta+Shift+C" onClick={() => revealRecipientField("cc")}>
@@ -606,6 +631,11 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                       {!showBcc && (
                         <Button type="button" variant="ghost" size="xs" tabIndex={-1} aria-keyshortcuts="Control+Shift+B Meta+Shift+B" onClick={() => revealRecipientField("bcc")}>
                           Bcc
+                        </Button>
+                      )}
+                      {canSendToMany && (
+                        <Button type="button" variant="ghost" size="xs" tabIndex={-1} onClick={() => setBulkMode(true)}>
+                          To many people
                         </Button>
                       )}
                     </>
@@ -625,7 +655,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
               </div>
             )}
 
-            {replyAllOffer && (
+            {replyAllOffer && !bulkMode && (
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-kumo-subtle">
                 <span className="min-w-0">
                   {replyAllOffer.missing.length === 1
@@ -681,9 +711,19 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
               visible conversation, and the line being typed is kept above it. Notices raised meanwhile sit on top of it. */}
           <div className={`flex shrink-0 flex-col gap-2 border-t border-kumo-line bg-kumo-base px-4 py-2.5 pb-safe sm:px-6 ${isInline ? "sticky bottom-0 z-10" : ""}`}>
             <ToastSlot rank={3} />
+            {blanksLeft > 0 && <p role="status" className="text-sm text-kumo-default">{ownerBlankMessage(blanksLeft)}</p>}
             {isInline && showRecipientFields && <WhoGetsIt to={to} cc={cc} bcc={bcc} mailboxAddress={originMailboxId ?? ""} />}
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <SendButton
+              {bulkMode ? (
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={sendBlocked || bulk.ready.length === 0 || !subject.trim() || Boolean(bulk.writing)}
+                  className="basis-full sm:basis-auto"
+                >
+                  {bulk.writing ? "Writing first lines…" : isUploading ? "Uploading…" : "Review and send"}
+                </Button>
+              ) : <SendButton
                 label={sendButtonLabel}
                 loading={isSending}
                 disabled={sendBlocked}
@@ -692,7 +732,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                   composeFormRef.current?.requestSubmit();
                 }}
                 className="basis-full sm:basis-auto"
-              />
+              />}
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                 <AttachButton onAddFiles={addFiles} disabled={fileTransfersDisabled} />
                 {originMailboxId && (
@@ -735,6 +775,19 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
         </form>
       </ComposeChrome>
       {isInline && originMailboxId && <ReportReplying mailboxId={originMailboxId} conversationId={conversationId} />}
+      {bulkMode && (
+        <BulkReview
+          bulk={bulk}
+          open={reviewingBulk}
+          onOpenChange={setReviewingBulk}
+          fromLabel={originMailboxId ?? ""}
+          onQueued={({ jobId, total }) => {
+            trackCampaign({ mailboxId: originMailboxId ?? "", jobId, total, subject: subject.trim() });
+            setReviewingBulk(false);
+            void discardAndClose(true);
+          }}
+        />
+      )}
 
       <Dialog.Root
         open={isMissingAttachmentWarningOpen}

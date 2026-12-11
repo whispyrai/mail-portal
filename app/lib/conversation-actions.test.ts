@@ -73,14 +73,6 @@ test("keeps singleton rows on the existing per-email mutation seam", () => {
 
 test("names the failed write so a reverted optimistic update explains itself", () => {
 	assert.equal(
-		updateEmailFailureTitle({ starred: true }),
-		"Couldn’t star the conversation",
-	);
-	assert.equal(
-		updateEmailFailureTitle({ starred: false }),
-		"Couldn’t remove the star",
-	);
-	assert.equal(
 		updateEmailFailureTitle({ read: true }),
 		"Couldn’t mark the conversation as read",
 	);
@@ -89,7 +81,7 @@ test("names the failed write so a reverted optimistic update explains itself", (
 		"Couldn’t mark the conversation as unread",
 	);
 	assert.equal(
-		updateEmailFailureTitle({ labels: ["x"] }),
+		updateEmailFailureTitle({ subject: "x" }),
 		"Couldn’t update the conversation",
 	);
 	assert.equal(updateEmailFailureTitle(undefined), "Couldn’t update the conversation");

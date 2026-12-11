@@ -36,9 +36,6 @@ export function searchFilterSummary(query: string): SearchFilterSummaryGroup[] {
 			...(parsed.is_read === undefined
 				? []
 				: [parsed.is_read ? "Read" : "Unread"]),
-			...(parsed.is_starred === undefined
-				? []
-				: [parsed.is_starred ? "Starred" : "Unstarred"]),
 			...(parsed.has_attachment ? ["Has attachment"] : []),
 		],
 		"all",
@@ -60,11 +57,7 @@ export type AiSearchReviewValidation =
 	| { ok: true; parsed: ParsedSearch }
 	| { ok: false; error: string };
 
-export function validateAiSearchReview(
-	query: string,
-	labelId: string | null,
-	authorizedLabelIds: readonly string[],
-): AiSearchReviewValidation {
+export function validateAiSearchReview(query: string): AiSearchReviewValidation {
 	if (containsUnsafeAiSearchText(query)) {
 		return {
 			ok: false,
@@ -80,14 +73,6 @@ export function validateAiSearchReview(
 			error: error instanceof Error ? error.message : "Search query is invalid.",
 		};
 	}
-	if (!parsed.query && !labelId) {
-		return { ok: false, error: "Enter a search query or choose a label." };
-	}
-	if (labelId && !authorizedLabelIds.includes(labelId)) {
-		return {
-			ok: false,
-			error: "That label is no longer available. Interpret the request again.",
-		};
-	}
+	if (!parsed.query) return { ok: false, error: "Enter a search query." };
 	return { ok: true, parsed };
 }

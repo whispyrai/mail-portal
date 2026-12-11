@@ -23,7 +23,7 @@ type Queued = { conversation_id: string; email_id: string; outgoing: number; att
  * every live inbound and accepted outbound message). Returns true while work remains.
  * A paused budget leaves the conversation unlabelled; a failing message is dropped after three tries.
  */
-export async function processAiLabelQueue(env: Env, sql: SqlStorage, mailboxId: string, warmBrief?: (conversationId: string) => void): Promise<boolean> {
+export async function processAiLabelQueue(env: Env, sql: SqlStorage, mailboxId: string, warmBrief?: (conversationId: string) => void, warmDraft?: (conversationId: string, emailId: string) => void): Promise<boolean> {
 	const batch = sql.exec<Queued>(`
 		SELECT q.conversation_id, q.email_id, q.outgoing, q.attempts, e.category, c.ai_label_email_id AS latest, e.sender_name AS senderName, e.raw_headers AS rawHeaders,
 			COALESCE(e.sender, '') AS sender, COALESCE(e.subject, '') AS subject, substr(COALESCE(e.body, ''), 1, 6000) AS body
@@ -45,6 +45,7 @@ export async function processAiLabelQueue(env: Env, sql: SqlStorage, mailboxId: 
 			});
 			sql.exec("UPDATE conversations SET ai_label = ?, ai_label_at = ? WHERE id = ? AND ai_label_email_id = ?", result?.label ?? null, new Date().toISOString(), item.conversation_id, item.email_id);
 			done();
+			if (!item.outgoing && result?.label === "needs_reply") warmDraft?.(item.conversation_id, item.email_id);
 		} catch (error) {
 			if (error instanceof AiPaused || item.attempts + 1 >= MAX_ATTEMPTS) done();
 			else sql.exec("UPDATE ai_label_queue SET attempts = attempts + 1 WHERE conversation_id = ? AND email_id = ?", item.conversation_id, item.email_id);

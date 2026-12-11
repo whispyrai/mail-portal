@@ -56,7 +56,7 @@ interface ThreadMessageProps {
 	onAction?: (action: MessageAction) => void;
 	/** The reader clicked, focused or typed in this message: it is the one being read. */
 	onActivate?: () => void;
-	/** Report phishing moved this message to Spam. */
+	/** Report phishing moved this message to Junk. */
 	onReported?: () => void;
 	/** Set on a message we sent: Fix and resend opens the composer on its content with this address selected. */
 	onFixDelivery?: (badAddress: string) => void;
@@ -199,7 +199,7 @@ export default function ThreadMessage({
 						)}
 						<MessageTime date={email.date} sent={sent} />
 						{actions.length > 0 && (
-							<PanelMenu label="Message actions" hint="More for this message" icon={<DotsThreeIcon size={16} weight="bold" />} title="This message" items={actions} />
+							<PanelMenu label="Message actions" hint="More for this message" icon={<DotsThreeIcon size={16} weight="bold" />} title="This Message" items={actions} />
 						)}
 						{!isSoleMessage && (
 							<Tooltip content="Collapse" side="bottom" asChild>
@@ -238,7 +238,7 @@ export default function ThreadMessage({
 
 				<div className="md:ms-10.5">
 					{failure}
-					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} messageId={email.id} folderId={email.folder_id} onReported={onReported} />}
+					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} messageId={email.id} onReported={onReported} />}
 					<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} onActivate={onActivate} linksOff={unsafe} />
 					{/* The translation sits under the message as written; the original never leaves the screen. */}
 					{shownTranslation !== null && (

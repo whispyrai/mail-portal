@@ -1,4 +1,4 @@
-// Machine gates G1-G22 of the mail portal climb scorecard.
+// Machine gates G1-G24 of the mail portal climb scorecard.
 // node scripts/climb/gates.mjs [--only G1,G9] [--state <snapshot dir>] --out <file>
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -17,7 +17,7 @@ if (!values.out) {
 }
 
 // Order matters only for shared state: read-only gates on the fixture mailbox run before the ones that change it.
-const order = ["G14", "G19", "G10", "G12", "G1", "G3", "G3R", "G16", "G15", "G17", "G18", "G9", "G13", "G11", "G2", "G4", "G5", "G7", "G6", "G8", "G21", "G22", "G20"];
+const order = ["G14", "G19", "G10", "G12", "G1", "G3", "G3R", "G16", "G15", "G17", "G18", "G9", "G13", "G11", "G24", "G2", "G4", "G5", "G7", "G6", "G8", "G21", "G22", "G23", "G20"];
 const only = values.only ? new Set(values.only.split(",").map((id) => id.trim().toUpperCase())) : null;
 const out = resolve(values.out);
 const ctx = createContext({ evidence: join(dirname(out), "gates"), snapshot: values.state && resolve(values.state), log: (line) => console.error(`  ${line}`) });

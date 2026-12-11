@@ -56,10 +56,6 @@ type MailboxSearchStub = {
 	}) => Promise<unknown>;
 };
 
-type RateLimitStub = {
-	checkSendRateLimit: () => Promise<string | null>;
-};
-
 type OutboundEnqueueStub = {
 	resolveOutboundReplay: (input: {
 		idempotencyKey: string;
@@ -943,9 +939,6 @@ export async function toolSendReply(
 		return outboundConflictResult(replay.reason);
 	}
 	const command = { ...legacyCommand, commandFingerprint: intentFingerprint };
-	const rateLimitError = await (stub as unknown as RateLimitStub)
-		.checkSendRateLimit();
-	if (rateLimitError) return { error: rateLimitError };
 	const { messageId } = generateMessageId(fromDomain);
 	const outboundStub = stub as unknown as OutboundEnqueueStub;
 	let result;
@@ -1030,9 +1023,6 @@ export async function toolSendEmail(
 	if (replay.status === "conflict") {
 		return outboundConflictResult(replay.reason);
 	}
-	const rateLimitError = await (stub as unknown as RateLimitStub)
-		.checkSendRateLimit();
-	if (rateLimitError) return { error: rateLimitError };
 	const { messageId } = generateMessageId(fromDomain);
 	const outboundStub = stub as unknown as OutboundEnqueueStub;
 	let result;

@@ -31,7 +31,7 @@ export async function searchWithAi(env: Env, input: {
 	}
 	const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 	const parsed = interpretDatedFileQuery(query, localDate) ?? interpretDatedMailQuery(query, localDate);
-	const interpreted = parsed ? { state: "parsed" as const, query: serializeAiSearchFilters(parsed), filters: parsed, labelId: null }
+	const interpreted = parsed ? { state: "parsed" as const, query: serializeAiSearchFilters(parsed), filters: parsed }
 		: isPlainLanguageMailSearch(query)
 		? await runAiSearchInterpreter(createAiSearchInterpreterRuntime(env, { stub, actorUserId, mailboxId }), {
 			actorUserId, mailboxId, request: parseAiSearchInterpreterRequest({ intent: query.trim(), timezone }),
@@ -42,7 +42,6 @@ export async function searchWithAi(env: Env, input: {
 	url.searchParams.set("q", ready?.query ?? query);
 	url.searchParams.set("page", String(page));
 	url.searchParams.set("limit", String(limit));
-	if (ready?.labelId) url.searchParams.set("label_id", ready.labelId);
 	const options = searchOptionsFromUrl(url);
 	if (personalInbox) options.folder = ["inbox"];
 	if (input.files) options.has_attachment = true;
@@ -72,8 +71,8 @@ export async function rankMailboxSearchPage<S extends { mailboxId: string; messa
 ) {
 	const [rows, totalCount] = await Promise.all([search.searchEmails(options), search.countSearchResults(options)]);
 	const isConstrained = Boolean(options.from?.length || options.to?.length || options.subject?.length ||
-		options.filename?.length || options.folder?.length || options.label_id || options.has_attachment ||
-		options.is_read !== undefined || options.is_starred !== undefined || options.date_start || options.date_end);
+		options.filename?.length || options.folder?.length || options.has_attachment ||
+		options.is_read !== undefined || options.date_start || options.date_end);
 	const lexicalIds = new Set(rows.map((r) => r.id));
 	const semantic = await (async () => {
 		if (isConstrained ? !rows.length : totalCount > 0 && page !== 1) return [];

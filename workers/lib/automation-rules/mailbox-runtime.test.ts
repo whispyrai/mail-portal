@@ -15,23 +15,13 @@ import {
 function fixture() {
 	const database = new DatabaseSync(":memory:");
 	database.exec(`
-		CREATE TABLE folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, is_deletable INTEGER NOT NULL);
 		CREATE TABLE emails (
 		 id TEXT PRIMARY KEY, folder_id TEXT NOT NULL, thread_id TEXT, sender TEXT, subject TEXT,
-		 date TEXT, starred INTEGER, recipient_memory_origin TEXT, previous_folder_id TEXT, trashed_at TEXT
+		 date TEXT, recipient_memory_origin TEXT, previous_folder_id TEXT, trashed_at TEXT
 		);
 		CREATE TABLE attachments (
 		 id TEXT PRIMARY KEY, email_id TEXT NOT NULL, filename TEXT NOT NULL, disposition TEXT
 		);
-		CREATE TABLE labels (id TEXT PRIMARY KEY);
-		CREATE TABLE email_labels (
-		 email_id TEXT NOT NULL, label_id TEXT NOT NULL, created_at TEXT NOT NULL,
-		 PRIMARY KEY(email_id, label_id)
-		);
-		INSERT INTO folders VALUES
-		 ('inbox', 'Inbox', 0), ('archive', 'Archive', 0), ('project', 'Project', 1),
-		 ('_cancelled_outbound', 'Internal', 1);
-		INSERT INTO labels VALUES ('finance'), ('vip');
 	`);
 	const sql: AutomationRulesSql = {
 		exec<T extends Record<string, ArrayBuffer | string | number | null>>(
@@ -45,40 +35,29 @@ function fixture() {
 	return { database, sql };
 }
 
-test("planning context uses the exact current Inbox scope and fully-satisfied labels", () => {
+test("planning context uses the exact current Inbox scope", () => {
 	const { database, sql } = fixture();
 	database.exec(`
 		INSERT INTO emails VALUES
-		 ('m1', 'inbox', 'thread-1', 'Sender@Example.com', 'Invoice', '2026-07-12T10:00:00.000Z', 0, 'live_inbound', NULL, NULL),
-		 ('m2', 'inbox', 'thread-1', 'sender@example.com', 'Re: Invoice', '2026-07-12T10:01:00.000Z', 0, 'live_inbound', NULL, NULL);
+		 ('m1', 'inbox', 'thread-1', 'Sender@Example.com', 'Invoice', '2026-07-12T10:00:00.000Z', 'live_inbound', NULL, NULL),
+		 ('m2', 'inbox', 'thread-1', 'sender@example.com', 'Re: Invoice', '2026-07-12T10:01:00.000Z', 'live_inbound', NULL, NULL);
 		INSERT INTO attachments VALUES ('a1', 'm1', 'diagram.png', 'inline');
-		INSERT INTO email_labels VALUES
-		 ('m1', 'finance', '2026-07-12T10:00:00.000Z'),
-		 ('m2', 'finance', '2026-07-12T10:00:00.000Z'),
-		 ('m1', 'vip', '2026-07-12T10:00:00.000Z');
 	`);
 	const context = readAutomationPlanningContext(sql, "m1");
 	assert.ok(context);
 	assert.deepEqual(context.snapshot.attachments, [
 		{ filename: "diagram.png", disposition: "inline" },
 	]);
-	assert.deepEqual(context.currentInboxScope, {
-		conversationMessageIds: ["m1", "m2"],
-		existingLabelIds: ["finance"],
-		triggerIsStarred: false,
-	});
-	assert.deepEqual(context.availableLabelIds, ["finance", "vip"]);
-	assert.deepEqual(context.availableMoveFolderIds, ["archive", "project"]);
+	assert.deepEqual(context.currentInboxScope, { conversationMessageIds: ["m1", "m2"] });
 	database.close();
 });
 
-test("one finalized plan applies labels, trigger star, move, and attributed activity", () => {
+test("one finalized plan archives the Inbox conversation with attributed activity", () => {
 	const { database, sql } = fixture();
 	database.exec(`
 		INSERT INTO emails VALUES
-		 ('m1', 'inbox', 'thread-1', 'sender@example.com', 'Invoice', '2026-07-12T10:00:00.000Z', 0, 'live_inbound', NULL, NULL),
-		 ('m2', 'inbox', 'thread-1', 'sender@example.com', 'Re: Invoice', '2026-07-12T10:01:00.000Z', 0, 'live_inbound', NULL, NULL);
-		INSERT INTO email_labels VALUES ('m1', 'vip', '2026-07-12T10:00:00.000Z');
+		 ('m1', 'inbox', 'thread-1', 'sender@example.com', 'Invoice', '2026-07-12T10:00:00.000Z', 'live_inbound', NULL, NULL),
+		 ('m2', 'inbox', 'thread-1', 'sender@example.com', 'Re: Invoice', '2026-07-12T10:01:00.000Z', 'live_inbound', NULL, NULL);
 	`);
 	const context = readAutomationPlanningContext(sql, "m1");
 	assert.ok(context);
@@ -95,11 +74,9 @@ test("one finalized plan applies labels, trigger star, move, and attributed acti
 		state: "applied",
 		evaluatedCount: 1,
 		matchedCount: 1,
-		appliedCount: 3,
+		appliedCount: 1,
 		stoppedByRuleId: null,
-		applyLabels: [{ labelId: "vip", ruleId: "rule-label", ruleVersion: 2 }],
-		star: { ruleId: "rule-star", ruleVersion: 3 },
-		move: { folderId: "project", ruleId: "rule-move", ruleVersion: 4 },
+		move: { folderId: "archive", ruleId: "rule-move", ruleVersion: 4 },
 		results: [],
 	} satisfies AutomationActionPlan;
 	const activity: unknown[] = [];
@@ -107,20 +84,11 @@ test("one finalized plan applies labels, trigger star, move, and attributed acti
 
 	assert.deepEqual(
 		JSON.parse(JSON.stringify(
-			database.prepare("SELECT email_id, label_id FROM email_labels ORDER BY email_id").all(),
+			database.prepare("SELECT id, folder_id FROM emails ORDER BY id").all(),
 		)),
 		[
-			{ email_id: "m1", label_id: "vip" },
-			{ email_id: "m2", label_id: "vip" },
-		],
-	);
-	assert.deepEqual(
-		JSON.parse(JSON.stringify(
-			database.prepare("SELECT id, folder_id, starred FROM emails ORDER BY id").all(),
-		)),
-		[
-			{ id: "m1", folder_id: "project", starred: 1 },
-			{ id: "m2", folder_id: "project", starred: 0 },
+			{ id: "m1", folder_id: "archive" },
+			{ id: "m2", folder_id: "archive" },
 		],
 	);
 	assert.deepEqual(
@@ -128,11 +96,7 @@ test("one finalized plan applies labels, trigger star, move, and attributed acti
 			item.action,
 			item.actor.id,
 		]),
-		[
-			["label_applied", "rule-label"],
-			["email_updated", "rule-star"],
-			["email_moved", "rule-move"],
-		],
+		[["email_moved", "rule-move"]],
 	);
 	database.close();
 });
@@ -141,10 +105,10 @@ test("dry-run candidates are newest live inbound Messages from only the last thi
 	const { database, sql } = fixture();
 	database.exec(`
 		INSERT INTO emails VALUES
-		 ('newer', 'inbox', NULL, 'a@example.com', 'Newer', '2026-07-12T10:00:00.000Z', 0, 'live_inbound', NULL, NULL),
-		 ('older', 'archive', NULL, 'b@example.com', 'Older', '2026-07-11T10:00:00.000Z', 0, 'live_inbound', NULL, NULL),
-		 ('imported', 'inbox', NULL, 'c@example.com', 'Imported', '2026-07-12T11:00:00.000Z', 0, 'admin_import', NULL, NULL),
-		 ('expired', 'inbox', NULL, 'd@example.com', 'Expired', '2026-05-01T10:00:00.000Z', 0, 'live_inbound', NULL, NULL);
+		 ('newer', 'inbox', NULL, 'a@example.com', 'Newer', '2026-07-12T10:00:00.000Z', 'live_inbound', NULL, NULL),
+		 ('older', 'archive', NULL, 'b@example.com', 'Older', '2026-07-11T10:00:00.000Z', 'live_inbound', NULL, NULL),
+		 ('imported', 'inbox', NULL, 'c@example.com', 'Imported', '2026-07-12T11:00:00.000Z', 'admin_import', NULL, NULL),
+		 ('expired', 'inbox', NULL, 'd@example.com', 'Expired', '2026-05-01T10:00:00.000Z', 'live_inbound', NULL, NULL);
 	`);
 	const contexts = readAutomationDryRunContexts(sql, Date.parse("2026-07-12T12:00:00.000Z"));
 	assert.deepEqual(contexts.map((context) => context.snapshot.messageId), ["newer", "older"]);
@@ -160,13 +124,11 @@ test("maximum Conversation action batch stays inside a bounded SQLite budget", (
 	const insertedAt = "2026-07-12T10:00:00.000Z";
 	const insertMessage = database.prepare(`
 		INSERT INTO emails VALUES (?, 'inbox', 'thread-maximum', 'sender@example.com',
-		 'Invoice', ?, 0, 'live_inbound', NULL, NULL)
+		 'Invoice', ?, 'live_inbound', NULL, NULL)
 	`);
 	for (let message = 0; message < 200; message += 1) {
 		insertMessage.run(`maximum-${message}`, insertedAt);
 	}
-	const insertLabel = database.prepare("INSERT INTO labels(id) VALUES (?)");
-	for (let label = 0; label < 20; label += 1) insertLabel.run(`maximum-label-${label}`);
 	const planning = readAutomationPlanningContext(sql, "maximum-0");
 	assert.ok(planning);
 	const claim = {
@@ -182,24 +144,14 @@ test("maximum Conversation action batch stays inside a bounded SQLite budget", (
 		state: "applied",
 		evaluatedCount: 1,
 		matchedCount: 1,
-		appliedCount: 22,
+		appliedCount: 1,
 		stoppedByRuleId: null,
-		applyLabels: Array.from({ length: 20 }, (_, label) => ({
-			labelId: `maximum-label-${label}`,
-			ruleId: "maximum-rule",
-			ruleVersion: 1,
-		})),
-		star: { ruleId: "maximum-rule", ruleVersion: 1 },
 		move: { folderId: "archive", ruleId: "maximum-rule", ruleVersion: 1 },
 		results: [],
 	} satisfies AutomationActionPlan;
 	const started = performance.now();
 	applyAutomationActionPlan(sql, claim, planning, plan, () => undefined);
 	const elapsedMs = performance.now() - started;
-	assert.equal(
-		database.prepare("SELECT COUNT(*) AS count FROM email_labels").get()?.count,
-		4_000,
-	);
 	assert.equal(
 		database.prepare("SELECT COUNT(*) AS count FROM emails WHERE folder_id = 'archive'").get()?.count,
 		200,

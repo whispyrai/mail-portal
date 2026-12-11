@@ -1,44 +1,6 @@
 import { Button, Dialog } from "@cloudflare/kumo";
 import { KeyboardIcon, XIcon } from "@phosphor-icons/react";
-
-const SHORTCUT_GROUPS: ReadonlyArray<{
-	label: string;
-	items: ReadonlyArray<readonly [string, string]>;
-}> = [
-	{
-		label: "Move through mail",
-		items: [
-			["J / K", "Next / previous conversation"],
-			["Enter", "Open conversation"],
-			["Esc", "Close the current surface"],
-		],
-	},
-	{
-		label: "Work with mail",
-		items: [
-			["C", "Compose"],
-			["R", "Reply"],
-			["A", "Reply all"],
-			["F", "Forward"],
-			["E", "Archive"],
-			["#", "Move to Trash"],
-			["U", "Mark read / unread"],
-			["S", "Star / unstar"],
-			["H", "Later"],
-			["/", "Search mail"],
-		],
-	},
-	{
-		label: "Go to",
-		items: [
-			["G then I", "Inbox"],
-			["G then S", "Sent"],
-			["G then D", "Drafts"],
-			["G then A", "Archive"],
-			["?", "Show this guide"],
-		],
-	},
-];
+import { SHORTCUT_GROUPS } from "~/lib/mail-shortcuts";
 
 /** The keyboard shortcuts guide, opened with "?". */
 export default function MailShortcutGuide({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) {
@@ -78,7 +40,7 @@ export default function MailShortcutGuide({ open, onOpenChange }: { open: boolea
 								{group.label}
 							</h2>
 							<dl className="space-y-2.5">
-								{group.items.map(([keys, label]) => (
+								{group.items.map(({ keys, label }) => (
 									<div key={keys} className="flex items-center justify-between gap-3">
 										<dt className="text-sm text-kumo-strong">{label}</dt>
 										<dd>

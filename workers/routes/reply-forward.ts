@@ -36,7 +36,6 @@ import {
 } from "../lib/outbound-command-fingerprint.ts";
 
 type AppContext = Context<MailboxContext>;
-type RateLimitStub = { checkSendRateLimit: () => Promise<string | null> };
 
 function recipientList(value: string | string[] | undefined): string[] {
 	if (!value) return [];
@@ -214,12 +213,6 @@ export async function handleReplyEmail(c: AppContext) {
 	}
 
 	const { messageId } = generateMessageId(fromDomain);
-
-	const rateLimitError = await (stub as unknown as RateLimitStub)
-		.checkSendRateLimit();
-	if (rateLimitError) {
-		return c.json({ error: rateLimitError }, 429);
-	}
 
 	const resolved = await resolveAndPromoteAttachments(
 		c.env.BUCKET,
@@ -453,12 +446,6 @@ export async function handleForwardEmail(c: AppContext) {
 	await resolveOriginalEmail(stub, rawOriginal);
 
 	const { messageId } = generateMessageId(fromDomain);
-
-	const rateLimitError = await (stub as unknown as RateLimitStub)
-		.checkSendRateLimit();
-	if (rateLimitError) {
-		return c.json({ error: rateLimitError }, 429);
-	}
 
 	const resolved = await resolveAndPromoteAttachments(
 		c.env.BUCKET,

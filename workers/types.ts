@@ -15,6 +15,9 @@ export interface Env extends Cloudflare.Env {
   // Dedicated bearer secret for authenticated SES EventBridge API Destination
   // callbacks. It must not be reused as a user or session credential.
   SES_EVENT_WEBHOOK_SECRET: string;
+  // The SES account's maximum send rate (messages per second, its MaxSendRate in AWS_REGION). A plain var in
+  // wrangler.jsonc; bulk sending paces itself to it (workers/lib/bulk-pace.ts).
+  SES_MAX_SEND_RATE: Cloudflare.Env["SES_MAX_SEND_RATE"];
   // Set only by the dev server (vite.config.ts): where the practice SES listens.
   PRACTICE_SES_URL?: string;
   CREDENTIAL_RECOVERY_PAYLOAD_KEY_V1: string;

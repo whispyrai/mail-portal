@@ -38,17 +38,6 @@ function deliveryError(c: AppContext, error: unknown) {
 	) {
 		return c.json({ error: message }, 409);
 	}
-	if (name === "OutboundRetryCapacityError") {
-		c.header("Retry-After", "60");
-		return c.json(
-			{
-				error:
-					"This Mailbox has the maximum safe bulk backlog. Wait for current jobs to progress.",
-				code: "bulk_capacity_reached",
-			},
-			429,
-		);
-	}
 	if (name === "OutboundDeliveryIntegrityError") {
 		return c.json(
 			{

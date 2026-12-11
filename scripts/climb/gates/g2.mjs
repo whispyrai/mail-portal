@@ -12,19 +12,16 @@ const ACTIONS = [
 	{ name: "archive", key: "e" },
 	{ name: "trash", key: "#" },
 	{ name: "read", key: "u", sameRow: true },
-	{ name: "star", key: "s", sameRow: true },
-	{ name: "move", panel: async (page) => {
-		await page.getByRole("button", { name: "Move to folder" }).click();
-		await page.getByRole("button", { name: "Spam", exact: true }).click();
-	} },
+	{ name: "done", panel: (page) => page.locator("button[aria-keyshortcuts=E]:not([data-email-id] *)").click() },
 	{ name: "delete", panel: async (page) => {
-		await page.locator("button[aria-label='Move to Trash']:not([data-email-id] *)").first().click();
+		await page.getByRole("button", { name: "More actions" }).click();
+		await page.getByRole("group", { name: "This Conversation" }).getByRole("button", { name: "Move to Trash" }).click();
 	} },
 ];
 
 export default {
 	title: "No silent failures",
-	threshold: "a forced 500 on archive, trash, move, delete, read and star: 6 of 6 show a plain message and restore the row within 1 s",
+	threshold: "a forced 500 on archive, trash, read, Done and delete from the open conversation: 5 of 5 show a plain message and restore the row within 1 s",
 	async run(ctx) {
 		const app = await ctx.app();
 		const outcomes = [];
@@ -38,7 +35,7 @@ export default {
 					const row = page.locator("[data-email-id]").nth(2);
 					id = await row.getAttribute("data-email-id");
 					await row.click();
-					await page.getByRole("button", { name: "Move to folder" }).waitFor();
+					await page.getByRole("button", { name: "Close", exact: true }).waitFor();
 				} else {
 					await page.keyboard.press("j");
 					await page.waitForTimeout(200);

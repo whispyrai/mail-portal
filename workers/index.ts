@@ -2,7 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { isMailCategory, type ConversationListRow } from "../shared/conversation";
+import type { ConversationListRow } from "../shared/conversation";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
@@ -15,13 +15,13 @@ import {
 	handleMoveEmail,
 	handleRestoreEmail,
 } from "./routes/email-lifecycle";
-import { handleCreateFolder, handleDeleteFolder } from "./routes/folders";
 import { handleSaveDraft } from "./routes/drafts";
 import { sharedMailboxAdminApp } from "./routes/shared-mailbox-admin";
 import { savedViewsApp } from "./routes/saved-views";
 import { laterRoutes } from "./routes/later";
 import { adminAlertRoutes } from "./routes/admin-alerts";
 import { mailListRoutes, withHandlerNames } from "./routes/mail-lists";
+import { inboxRoutes } from "./routes/inbox";
 import { teamRoutes } from "./routes/team";
 import { feedRoutes } from "./routes/feed";
 import { mailAiRoutes } from "./lib/ai/routes";
@@ -60,14 +60,8 @@ import {
 	handleRecoverBulkOperation,
 	handleReserveBulkOperation,
 } from "./routes/bulk-api.ts";
+import { handleBulkFirstLines } from "./routes/bulk-first-lines.ts";
 import { handleBatchTriage } from "./routes/batch-triage";
-import {
-	handleCreateLabel,
-	handleDeleteLabel,
-	handleListLabels,
-	handleMutateLabels,
-	handleUpdateLabel,
-} from "./routes/labels";
 import { pwaManifestFor, resolveBrand } from "./routes/brand";
 import { mailboxAccess, unregisterMailbox } from "./lib/mailbox-access";
 import { provisionAccount } from "./lib/account-provisioning";
@@ -75,7 +69,6 @@ import { hashPassword } from "./lib/auth";
 import { getUserByEmail, setUserPassword } from "./lib/users";
 import { accountLifecycle } from "./lib/account-lifecycle-runtime.ts";
 import { actorFromSession } from "./lib/activity";
-import { Folders } from "../shared/folders";
 import type { Env } from "./types";
 import {
 	mailboxDisplayName,
@@ -244,6 +237,7 @@ app.route("/", savedViewsApp);
 app.route("/", laterRoutes);
 app.route("/", adminAlertRoutes);
 app.route("/", mailListRoutes);
+app.route("/", inboxRoutes);
 app.route("/", teamRoutes);
 app.route("/", feedRoutes);
 app.route("/", accountRoutes);
@@ -439,7 +433,6 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 	const folder = c.req.query("folder");
 	const thread_id = c.req.query("thread_id");
 	const threaded = boolQuery(c, "threaded");
-	const label_id = c.req.query("label_id");
 	const page = intQuery(c, "page");
 	const limit = intQuery(c, "limit");
 	const sortColumn = c.req.query("sortColumn") as any;
@@ -449,30 +442,15 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 		| undefined;
 	const stub = c.var.mailboxStub;
 
-	if (threaded && folder === Folders.INBOX && boolQuery(c, "needs_reply")) {
-		// Needs Reply is read whole, newest first (an Inbox row's date is its newest message): machine mail loses a stale mark on the way out, so the count is what shows.
-		const rows: ConversationListRow[] = [];
-		for (;;) {
-			const last = rows.at(-1);
-			const page = await stub.getInboxPage({ category: null, needsReply: true, at: last?.date ?? null, ties: true, after: last?.conversation_id ?? "", limit: 100 });
-			rows.push(...page);
-			if (page.length < 100) break;
-		}
-		const emails = rows.filter((row) => row.ai_label === "needs_reply");
-		return c.json({ emails: await withHandlerNames(c.env, emails, c.var.authorizedMailboxId), totalCount: emails.length });
-	}
 	if (threaded && folder) {
-		const rawCategory = c.req.query("category");
-		const category = isMailCategory(rawCategory) ? rawCategory : undefined;
 		const [emails, totalCount] = await Promise.all([
-			stub.getThreadedEmails({ folder, label_id, category, page, limit }),
-			stub.countThreadedEmails(folder, label_id, category),
+			stub.getThreadedEmails({ folder, page, limit }),
+			stub.countThreadedEmails(folder),
 		]);
 		return c.json({ emails: await withHandlerNames(c.env, emails as ConversationListRow[], c.var.authorizedMailboxId), totalCount });
 	}
 	const emails = await stub.getEmails({
 		folder,
-		label_id,
 		thread_id,
 		page,
 		limit,
@@ -480,19 +458,13 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 		sortDirection,
 	});
 	if (folder) {
-		const totalCount = await stub.countEmails({ folder, label_id, thread_id });
+		const totalCount = await stub.countEmails({ folder, thread_id });
 		return c.json({ emails, totalCount });
 	}
 	return c.json(emails);
 });
 
 app.post("/api/v1/mailboxes/:mailboxId/triage-batch", handleBatchTriage);
-
-app.get("/api/v1/mailboxes/:mailboxId/labels", handleListLabels);
-app.post("/api/v1/mailboxes/:mailboxId/labels", handleCreateLabel);
-app.put("/api/v1/mailboxes/:mailboxId/labels/:labelId", handleUpdateLabel);
-app.delete("/api/v1/mailboxes/:mailboxId/labels/:labelId", handleDeleteLabel);
-app.post("/api/v1/mailboxes/:mailboxId/label-mutations", handleMutateLabels);
 
 app.post("/api/v1/mailboxes/:mailboxId/emails", handleSendEmail);
 
@@ -507,13 +479,10 @@ app.get("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
 });
 
 app.put("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
-	const { read, starred } = (await c.req.json()) as {
-		read?: boolean;
-		starred?: boolean;
-	};
+	const { read } = (await c.req.json()) as { read?: boolean };
 	const email = await c.var.mailboxStub.updateEmail(
 		c.req.param("id")!,
-		{ read, starred },
+		{ read },
 		actorFromSession(c.get("session")),
 	);
 	return email ? c.json(email) : c.json({ error: "Email not found" }, 404);
@@ -587,6 +556,7 @@ app.post(
 // -- Bulk send (mail merge, F-06) -----------------------------------
 
 app.post("/api/v1/mailboxes/:mailboxId/bulk", handleCreateBulkJob);
+app.post("/api/v1/mailboxes/:mailboxId/bulk/first-lines", handleBulkFirstLines);
 app.post(
 	"/api/v1/mailboxes/:mailboxId/bulk/operations/:operationId/reserve",
 	handleReserveBulkOperation,
@@ -602,15 +572,5 @@ app.get("/api/v1/mailboxes/:mailboxId/bulk/:jobId", handleGetBulkJob);
 app.get("/api/v1/mailboxes/:mailboxId/folders", async (c: AppContext) =>
 	c.json(await c.var.mailboxStub.getFolders()),
 );
-
-app.post("/api/v1/mailboxes/:mailboxId/folders", handleCreateFolder);
-
-app.put("/api/v1/mailboxes/:mailboxId/folders/:id", async (c: AppContext) => {
-	const { name } = (await c.req.json()) as { name: string };
-	const f = await c.var.mailboxStub.updateFolder(c.req.param("id")!, name);
-	return f ? c.json(f) : c.json({ error: "Folder not found" }, 404);
-});
-
-app.delete("/api/v1/mailboxes/:mailboxId/folders/:id", handleDeleteFolder);
 
 export { app };

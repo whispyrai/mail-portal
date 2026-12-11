@@ -39,7 +39,7 @@ const definition = {
 	name: "Everything",
 	match: "all",
 	conditions: [{ kind: "every_incoming" }],
-	actions: [{ kind: "star" }],
+	actions: [{ kind: "move_to_folder", folderId: "archive" }],
 	stopProcessing: false,
 };
 
@@ -93,7 +93,7 @@ function fixture() {
 					activeDefinition: null, draftDefinition: definition,
 					createdBy: "admin-member", createdAt: "2026-07-12T10:00:00.000Z",
 					updatedBy: "admin-member", updatedAt: "2026-07-12T10:00:00.000Z",
-					archivedBy: null, archivedAt: null, targetHealth: "ready",
+					archivedBy: null, archivedAt: null,
 					lastRunAt: null, lastMatchedAt: null,
 				},
 				rulesetGeneration: 0,

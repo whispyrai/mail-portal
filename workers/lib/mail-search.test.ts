@@ -10,7 +10,7 @@ import { SearchQueryError } from "../../shared/mail-search.ts";
 // stand-in silently drifts from it, and a projection can then select a column
 // that does not exist in production without a single test noticing.
 const EMAIL_COLUMNS =
-	"id, folder_id, subject, sender, recipient, cc, bcc, date, read, starred, " +
+	"id, folder_id, subject, sender, recipient, cc, bcc, date, read, " +
 	"body, in_reply_to, email_references, thread_id, snooze_source_folder_id, snoozed_until";
 
 function database() {
@@ -37,9 +37,9 @@ test("mail search ANDs free-text terms across mail fields and attachment filenam
 	db.exec(`
 		INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
 			('both', 'inbox', 'Renewal ready', 'alice@example.com', 'team@example.com', NULL, NULL,
-			 '2026-07-10T10:00:00.000Z', 0, 0, 'Please review the final package', NULL, NULL, 't1', NULL, NULL),
+			 '2026-07-10T10:00:00.000Z', 0, 'Please review the final package', NULL, NULL, 't1', NULL, NULL),
 			('one', 'inbox', 'Renewal only', 'bob@example.com', 'team@example.com', NULL, NULL,
-			 '2026-07-11T10:00:00.000Z', 0, 0, 'No file here', NULL, NULL, 't2', NULL, NULL);
+			 '2026-07-11T10:00:00.000Z', 0, 'No file here', NULL, NULL, 't2', NULL, NULL);
 		INSERT INTO attachments (id, email_id, filename, mimetype, size)
 			VALUES ('a1', 'both', 'signed-proposal.pdf', 'application/pdf', 1024);
 		INSERT INTO email_body_objects (id, email_id, part_index, content_type, charset, r2_key, byte_length)
@@ -60,9 +60,9 @@ test("filename filters return matching mail and an executable total count", () =
 	db.exec(`
 		INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
 			('matching', 'inbox', 'Terms', 'alice@example.com', 'team@example.com', NULL, NULL,
-			 '2026-07-10T10:00:00.000Z', 0, 0, 'Please review', NULL, NULL, 't1', NULL, NULL),
+			 '2026-07-10T10:00:00.000Z', 0, 'Please review', NULL, NULL, 't1', NULL, NULL),
 			('other', 'inbox', 'Notes', 'bob@example.com', 'team@example.com', NULL, NULL,
-			 '2026-07-11T10:00:00.000Z', 0, 0, 'Unrelated', NULL, NULL, 't2', NULL, NULL);
+			 '2026-07-11T10:00:00.000Z', 0, 'Unrelated', NULL, NULL, 't2', NULL, NULL);
 		INSERT INTO attachments (id, email_id, filename, mimetype, size) VALUES
 			('a1', 'matching', 'signed-terms.pdf', 'application/pdf', 2048),
 			('a2', 'other', 'meeting-notes.txt', 'text/plain', 64);
@@ -79,7 +79,7 @@ test("ordinary search executes the complete public 32-token query limit", () => 
 	const terms = Array.from({ length: 32 }, (_, index) => `term${index + 1}`);
 	const insert = db.prepare(`INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
 		('all-terms', 'inbox', 'Complete query', 'alice@example.com', 'team@example.com', NULL, NULL,
-		 '2026-07-10T10:00:00.000Z', 0, 0, ?, NULL, NULL, 't1', NULL, NULL)`);
+		 '2026-07-10T10:00:00.000Z', 0, ?, NULL, NULL, 't1', NULL, NULL)`);
 	insert.run(terms.join(" "));
 
 	const result = run(db, { terms });
@@ -106,11 +106,11 @@ test("mail search treats repeated structured values as OR and different filters 
 	db.exec(`
 		INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
 			('alice', 'inbox', 'Renewal', 'alice@example.com', 'team@example.com', NULL, NULL,
-			 '2026-07-10T10:00:00.000Z', 0, 0, 'A', NULL, NULL, 't1', NULL, NULL),
+			 '2026-07-10T10:00:00.000Z', 0, 'A', NULL, NULL, 't1', NULL, NULL),
 			('bob', 'archive', 'Renewal', 'bob@example.com', 'team@example.com', NULL, NULL,
-			 '2026-07-09T10:00:00.000Z', 0, 0, 'B', NULL, NULL, 't2', NULL, NULL),
+			 '2026-07-09T10:00:00.000Z', 0, 'B', NULL, NULL, 't2', NULL, NULL),
 			('carol', 'inbox', 'Renewal', 'carol@example.com', 'team@example.com', NULL, NULL,
-			 '2026-07-11T10:00:00.000Z', 0, 0, 'C', NULL, NULL, 't3', NULL, NULL);
+			 '2026-07-11T10:00:00.000Z', 0, 'C', NULL, NULL, 't3', NULL, NULL);
 	`);
 	const result = run(db, {
 		from: ["alice", "bob"],
@@ -126,11 +126,11 @@ test("mail search ranks a subject hit first, then ties by arrival, with stable p
 	db.exec(`
 		INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
 			('a', 'inbox', 'Status', 'one@example.com', 'team@example.com', NULL, NULL,
-			 '2026-07-10T10:00:00.000Z', 0, 0, 'apollo', NULL, NULL, 't1', NULL, NULL),
+			 '2026-07-10T10:00:00.000Z', 0, 'apollo', NULL, NULL, 't1', NULL, NULL),
 			('b', 'inbox', 'Status', 'two@example.com', 'team@example.com', NULL, NULL,
-			 '2026-07-10T10:00:00.000Z', 0, 0, 'apollo', NULL, NULL, 't2', NULL, NULL),
+			 '2026-07-10T10:00:00.000Z', 0, 'apollo', NULL, NULL, 't2', NULL, NULL),
 			('older-subject', 'inbox', 'Apollo launch', 'three@example.com', 'team@example.com', NULL, NULL,
-			 '2026-07-01T10:00:00.000Z', 0, 0, 'details', NULL, NULL, 't3', NULL, NULL);
+			 '2026-07-01T10:00:00.000Z', 0, 'details', NULL, NULL, 't3', NULL, NULL);
 	`);
 	assert.deepEqual(
 		run(db, { terms: ["apollo"] }).rows.map((row) => row.id),
@@ -146,7 +146,7 @@ test("mail search centers snippets on the first body match and escapes LIKE wild
 	const body = `${"preface ".repeat(30)}100% complete with signed terms${" suffix".repeat(20)}`;
 	const insert = db.prepare(`INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
 		(?, 'inbox', ?, 'one@example.com', 'team@example.com', NULL, NULL,
-		 '2026-07-10T10:00:00.000Z', 0, 0, ?, NULL, NULL, 't1', NULL, NULL)`);
+		 '2026-07-10T10:00:00.000Z', 0, ?, NULL, NULL, 't1', NULL, NULL)`);
 	insert.run("literal", "Progress", body);
 	insert.run("wildcard-trap", "Anything", "This should not match");
 
@@ -162,7 +162,7 @@ test("a search preview is clean text, never head, style or markup", () => {
 	const body = `<html><head><style>.x{color:red}</style><title>Mailer</title></head><body><p>Hello &amp; welcome.</p><p>${"filler ".repeat(30)}The invoice is attached.</p></body></html>`;
 	db.prepare(`INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
 		('html', 'inbox', 'Billing', 'one@example.com', 'team@example.com', NULL, NULL,
-		 '2026-07-10T10:00:00.000Z', 0, 0, ?, NULL, NULL, 't1', NULL, NULL)`).run(body);
+		 '2026-07-10T10:00:00.000Z', 0, ?, NULL, NULL, 't1', NULL, NULL)`).run(body);
 	const snippet = String(run(db, { terms: ["invoice"] }).rows[0]?.snippet);
 	assert.match(snippet, /The invoice is attached\./);
 	assert.doesNotMatch(snippet, /[<>{}]|color|Mailer|&amp;/);
@@ -174,7 +174,7 @@ test("mail search centers on a later term when the first term matches only the s
 	const body = `${"opening ".repeat(35)}signed agreement${" closing".repeat(20)}`;
 	const insert = db.prepare(`INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
 		('message', 'inbox', 'Renewal', 'one@example.com', 'team@example.com', NULL, NULL,
-		 '2026-07-10T10:00:00.000Z', 0, 0, ?, NULL, NULL, 't1', NULL, NULL)`);
+		 '2026-07-10T10:00:00.000Z', 0, ?, NULL, NULL, 't1', NULL, NULL)`);
 	insert.run(body);
 	const result = run(db, { terms: ["renewal", "signed agreement"] });
 	assert.match(String(result.rows[0]?.snippet), /signed agreement/);
@@ -207,7 +207,7 @@ test("long values and punctuation-only values plan without a pattern limit", () 
 	db.exec(`
 		INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
 			('long', 'inbox', 'Note', 'one@example.com', 'team@example.com', NULL, NULL,
-			 '2026-07-10T10:00:00.000Z', 0, 0, '${"a".repeat(120)} tail', NULL, NULL, 't1', NULL, NULL);
+			 '2026-07-10T10:00:00.000Z', 0, '${"a".repeat(120)} tail', NULL, NULL, 't1', NULL, NULL);
 	`);
 	assert.deepEqual(run(db, { terms: ["a".repeat(120)] }).rows.map((row) => row.id), ["long"]);
 	assert.deepEqual(run(db, { terms: ["%%%"] }).rows, []);
@@ -273,9 +273,9 @@ test("Arabic search folds letter forms and finds a word behind its article and p
 	db.exec(`
 		INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
 			('cairo', 'inbox', 'زيارة الموقع', 'mona@brand.example', 'team@example.com', NULL, NULL,
-			 '2026-07-10T10:00:00.000Z', 0, 0, '<p>نلتقي بالقاهرة يوم الأحد</p>', NULL, NULL, 'a1', NULL, NULL),
+			 '2026-07-10T10:00:00.000Z', 0, '<p>نلتقي بالقاهرة يوم الأحد</p>', NULL, NULL, 'a1', NULL, NULL),
 			('admin', 'inbox', 'العاصمة الإدارية', 'omar@brand.example', 'team@example.com', NULL, NULL,
-			 '2026-07-09T10:00:00.000Z', 0, 0, 'تسليمات جديدة', NULL, NULL, 'a2', NULL, NULL);
+			 '2026-07-09T10:00:00.000Z', 0, 'تسليمات جديدة', NULL, NULL, 'a2', NULL, NULL);
 	`);
 	const ids = (query: string) => run(db, { query }).rows.map((row) => row.id);
 	assert.deepEqual(ids("القاهرة"), ["cairo"]);
@@ -333,17 +333,17 @@ test("migration reconnects a legacy Sent SES message to its real reply before gr
 test("conversation search prefers a subject with more matching words and keeps quarantine separate", () => {
 	const db = database();
 	db.exec(`
-		INSERT OR REPLACE INTO folders (id, name) VALUES ('suspicious', 'Suspicious');
+		INSERT OR REPLACE INTO folders (id, name) VALUES ('spam', 'Junk');
 		INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
 			('receipt', 'inbox', 'Vendor receipt', 'payments@example.com', 'team@example.com', NULL, NULL,
-			 '2026-08-03T10:00:00.000Z', 0, 0, 'Support payment method', NULL, NULL, 't1', NULL, NULL),
+			 '2026-08-03T10:00:00.000Z', 0, 'Support payment method', NULL, NULL, 't1', NULL, NULL),
 			('support', 'inbox', 'Payment method question', 'vendor@example.com', 'team@example.com', NULL, NULL,
-			 '2026-08-01T10:00:00.000Z', 0, 0, 'Vendor support', NULL, NULL, 't2', NULL, NULL),
-			('fake', 'suspicious', 'Vendor support payment method', 'fake@example.com', 'team@example.com', NULL, NULL,
-			 '2026-08-05T10:00:00.000Z', 0, 0, 'Lookalike', NULL, NULL, 't3', NULL, NULL);
+			 '2026-08-01T10:00:00.000Z', 0, 'Vendor support', NULL, NULL, 't2', NULL, NULL),
+			('fake', 'spam', 'Vendor support payment method', 'fake@example.com', 'team@example.com', NULL, NULL,
+			 '2026-08-05T10:00:00.000Z', 0, 'Lookalike', NULL, NULL, 't3', NULL, NULL);
 	`);
 	const search = { query: "Vendor support payment method", groupByConversation: true, excludeSpam: true };
 	assert.deepEqual(run(db, search).rows.map(({ id }) => id), ["support", "receipt"]);
-	assert.deepEqual(run(db, { ...search, folder: ["suspicious"] }).rows.map(({ id }) => id), ["fake"]);
+	assert.deepEqual(run(db, { ...search, folder: ["spam"] }).rows.map(({ id }) => id), ["fake"]);
 	db.close();
 });

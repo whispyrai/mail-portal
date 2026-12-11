@@ -22,7 +22,7 @@ const view: SavedViewRecord = {
   ownerUserId: "usr_1",
   mailboxAddress: "support@example.com",
   name: "Urgent unread",
-  filters: { folder: "inbox", isRead: false, labelId: "label_urgent" },
+  filters: { folder: "inbox", isRead: false },
   sort: { column: "date", direction: "DESC" },
   createdAt: 10,
   updatedAt: 10,
@@ -84,7 +84,7 @@ test("saved view routes require a signed-in owner", async () => {
   assert.equal(response.status, 401);
 });
 
-test("list and use return owner-safe definitions and a non-broadening label query", async () => {
+test("list and use return owner-safe definitions and their search parameters", async () => {
   let usedBy = "";
   const app = testApp({
     operations: operations({
@@ -106,7 +106,7 @@ test("list and use return owner-safe definitions and a non-broadening label quer
         id: "view_1",
         mailboxAddress: "support@example.com",
         name: "Urgent unread",
-        filters: { folder: "inbox", isRead: false, labelId: "label_urgent" },
+        filters: { folder: "inbox", isRead: false },
         sort: { column: "date", direction: "DESC" },
         createdAt: 10,
         updatedAt: 10,
@@ -120,10 +120,10 @@ test("list and use return owner-safe definitions and a non-broadening label quer
   );
   assert.equal(used.status, 200);
   assert.equal(usedBy, "usr_1");
-  assert.equal(
+  assert.deepEqual(
     ((await used.json()) as { searchParams: Record<string, string> })
-      .searchParams.label_id,
-    "label_urgent",
+      .searchParams,
+    { folder: "inbox", is_read: "false", sortColumn: "date", sortDirection: "DESC" },
   );
 });
 

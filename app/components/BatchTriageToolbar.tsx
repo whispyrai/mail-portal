@@ -3,7 +3,7 @@ import { lazy, Suspense, type ReactNode } from "react";
 
 const SelectedTriageActions = lazy(() => import("./SelectedTriageActions"));
 
-export type BulkAction = "archive" | "later" | "read" | "unread" | "star" | "trash";
+export type BulkAction = "archive" | "later" | "read" | "unread" | "trash";
 
 /**
  * The bar over a list: select every conversation it counts, loaded or not, then act on the whole selection at once.
@@ -18,9 +18,6 @@ export default function BatchTriageToolbar({
 	onToggleAll,
 	onClear,
 	onAction,
-	moveTargets,
-	onMove,
-	labelControl,
 	onMakeRule,
 	scope,
 }: {
@@ -34,9 +31,6 @@ export default function BatchTriageToolbar({
 	onToggleAll(): void;
 	onClear(): void;
 	onAction(action: BulkAction): void;
-	moveTargets: { id: string; name: string }[];
-	onMove(folderId: string): void;
-	labelControl?: ReactNode;
 	/** Present when the selection is all from one sender. */
 	onMakeRule?: () => void;
 	/** A control that narrows the list (which mailbox a search covers), at the bar's end while nothing is selected. */
@@ -56,8 +50,8 @@ export default function BatchTriageToolbar({
 				{selecting && selectedCount > 0 ? "Selecting…" : some ? `${selectedCount} selected` : `${totalCount} conversation${totalCount === 1 ? "" : "s"}`}
 			</span>
 			{some && <Suspense><SelectedTriageActions
-				allowed={allowed} onClear={onClear} onAction={onAction} moveTargets={moveTargets}
-				onMove={onMove} labelControl={labelControl} onMakeRule={onMakeRule}
+				allowed={allowed} onClear={onClear} onAction={onAction}
+				onMakeRule={onMakeRule}
 			/></Suspense>}
 			{scope && !some && <div className="ms-auto min-w-0">{scope}</div>}
 		</div>

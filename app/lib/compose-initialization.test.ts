@@ -15,7 +15,6 @@ const original = {
 	body: "<p>Hello <strong>team</strong></p>",
 	date: "2026-07-11T09:00:00.000Z",
 	read: false,
-	starred: false,
 	attachments: [],
 };
 

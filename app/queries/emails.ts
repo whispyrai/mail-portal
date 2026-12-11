@@ -10,6 +10,7 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
 } from "@tanstack/react-query";
 import { projectEmailList } from "~/lib/email-list-projection";
 import { holdFolderCounts } from "~/lib/folder-counts";
@@ -44,7 +45,7 @@ const listKey = (mailboxId: string, params: Record<string, string>) =>
 /** A folder's conversations, newest first, endlessly scrolled, with this tab's optimistic changes laid over. The one change feed refreshes it; nothing polls. */
 export function useEmailList(
   mailboxId: string | undefined,
-  params: { folder: string; label_id?: string; category?: string; needs_reply?: string },
+  params: { folder: string },
   enabled = true,
 ) {
   const query = { ...params, threaded: "true", limit: String(LIST_PAGE_SIZE) };
@@ -55,7 +56,7 @@ export function useEmailList(
   );
   const select = useCallback(
     (data: EmailListData) => applyOverrides(data, mailboxId, params),
-    [version, mailboxId, params.folder, params.category, params.label_id, params.needs_reply],
+    [version, mailboxId, params.folder],
   );
   return useInfiniteQuery({
     queryKey: mailboxId ? listKey(mailboxId, query) : ["emails", "_disabled"],
@@ -145,7 +146,7 @@ const bump = () => {
 /** Conversations a send of ours is answering right now: they read as Waiting from Send on, as the server says while the reply sits in the Outbox. */
 const answering = new Set<string>();
 const answered = (email: Email): Email =>
-  email.ai_label === "needs_reply" && answering.has(email.conversation_id ?? email.thread_id ?? email.id) ? { ...email, ai_label: "waiting" } : email;
+  email.ai_label !== "waiting" && answering.has(email.conversation_id ?? email.thread_id ?? email.id) ? { ...email, ai_label: "waiting" } : email;
 
 /** Mark a conversation answered until the returned call: Undo or a failed send brings its label back as it was. */
 export function markAnswering(conversationId: string): () => void {
@@ -166,15 +167,12 @@ export function useRowOverrides() {
   };
 }
 
-function applyOverrides(data: EmailListData, mailboxId?: string, list?: { folder: string; label_id?: string; category?: string; needs_reply?: string }): EmailListData {
+function applyOverrides(data: EmailListData, mailboxId?: string, list?: { folder: string }): EmailListData {
   if (overrides.size === 0 && answering.size === 0) return data;
   const loaded = new Set(data.pages.flatMap((page) => page.emails.map((email) => email.id)));
   let goneElsewhere = 0;
   for (const [id, row] of leaving) {
     if (loaded.has(id) || row.mailboxId !== mailboxId || row.folderId !== list?.folder) continue;
-    if (list.category && row.email?.category !== list.category) continue;
-    if (list.needs_reply && row.email?.ai_label !== "needs_reply") continue;
-    if (list.label_id && !row.email?.labels?.some((label) => label.id === list.label_id)) continue;
     goneElsewhere++;
   }
   return {
@@ -182,9 +180,7 @@ function applyOverrides(data: EmailListData, mailboxId?: string, list?: { folder
     pages: projectEmailList(data.pages, (email) => {
       const change = overrides.get(email.id);
       const row = change ? change(email) : email;
-      const shown = row && answered(row);
-      // The Needs Reply list keeps only what still needs one.
-      return shown && (!list?.needs_reply || shown.ai_label === "needs_reply") ? shown : null;
+      return row && answered(row);
     }, goneElsewhere),
   };
 }
@@ -363,6 +359,27 @@ export function useThreadReplies(
   });
 }
 
+/**
+ * A conversation opened by a link starts loading with the page, not after the panel's code and its first read arrive:
+ * the message, then its thread, straight into the caches the panel reads.
+ */
+export function prefetchConversation(qc: QueryClient, mailboxId: string, emailId: string): Promise<unknown> {
+  return qc.fetchQuery<Email>({
+    queryKey: queryKeys.emails.detail(mailboxId, emailId),
+    queryFn: ({ signal }) => api.getEmail(mailboxId, emailId, { signal }) as Promise<Email>,
+  }).then((email) => {
+    const threadId = email.thread_id ?? email.id;
+    return qc.prefetchQuery<Email[]>({
+      queryKey: queryKeys.emails.thread(mailboxId, threadId),
+      queryFn: async ({ signal }) => {
+        const emails = (await api.getThread(mailboxId, threadId, { signal })) as Email[];
+        for (const each of emails) if (!each.body_external) qc.setQueryData(queryKeys.emails.detail(mailboxId, each.id), each);
+        return emails;
+      },
+    });
+  }, () => undefined);
+}
+
 // ---------- Mutations ----------
 
 /** Invalidate both the email lists and folder counts after a write settles. */
@@ -391,7 +408,7 @@ export function useUpdateEmail() {
     }: {
       mailboxId: string;
       id: string;
-      data: Partial<Pick<Email, "read" | "starred">>;
+      data: Partial<Pick<Email, "read">>;
     }) => api.updateEmail(mailboxId, id, data),
     onMutate: ({ mailboxId, id, data }) => {
       const rollbackRows = overrideRows([id], (email) => ({
@@ -649,7 +666,7 @@ export function useTriage() {
     const to = request.kind === "archive" ? Folders.ARCHIVE : request.kind === "trash" ? Folders.TRASH : request.kind === "move" ? request.toFolderId : undefined;
     const restores = parts.map((part) => holdFolderCounts(part.mailboxId, stays ? [] : part.targets.flatMap((target) => {
       // A folder counts unread conversations, and the Inbox only those on its People tab.
-      const unread = (folder: string) => Number(Boolean(target.unreadCount) && !(folder === Folders.INBOX && target.row?.category === "updates"));
+      const unread = (folder: string) => Number(Boolean(target.unreadCount));
       return [{ folder: target.folderId, count: -unread(target.folderId) }, ...(to ? [{ folder: to, count: unread(to) }] : [])];
     })));
     const isLater = request.kind === "later";

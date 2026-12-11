@@ -20,7 +20,6 @@ const catalog = normalizeAiSearchCatalog({
 		{ id: "sent", name: "Sent" },
 		{ id: "inbox", name: "Inbox" },
 	],
-	labels: [{ id: "label-vip", name: "VIP" }],
 });
 
 const filters = {
@@ -32,7 +31,6 @@ const filters = {
 	filename: [],
 	folders: ["inbox"],
 	isRead: false,
-	isStarred: null,
 	hasAttachment: true,
 	after: "2026-07-01",
 	before: "2026-08-01",
@@ -42,7 +40,6 @@ function output(overrides: Record<string, unknown> = {}) {
 	return JSON.stringify({
 		status: "ready",
 		filters,
-		labelId: "label-vip",
 		...overrides,
 	});
 }
@@ -53,39 +50,33 @@ test("catalog identity is bounded, sorted, exact, and fingerprinted by names and
 			{ id: "inbox", name: "Inbox" },
 			{ id: "sent", name: "Sent" },
 		],
-		labels: [{ id: "label-vip", name: "VIP" }],
 	});
 	const first = await snapshotAiSearchCatalog(catalog);
 	const reordered = await snapshotAiSearchCatalog({
 		folders: [...catalog.folders].reverse(),
-		labels: catalog.labels,
 	});
 	const renamed = await snapshotAiSearchCatalog({
-		folders: catalog.folders,
-		labels: [{ id: "label-vip", name: "Priority" }],
+		folders: [{ id: "inbox", name: "Priority" }, { id: "sent", name: "Sent" }],
 	});
 	assert.equal(first.fingerprint, reordered.fingerprint);
 	assert.notEqual(first.fingerprint, renamed.fingerprint);
 	assert.match(first.fingerprint, /^asic:v1:[a-f0-9]{64}$/);
 	assert.throws(() => normalizeAiSearchCatalog({
 		folders: [{ id: " inbox ", name: "Inbox" }],
-		labels: [],
 	}));
 	assert.throws(() => normalizeAiSearchCatalog({
 		folders: [{ id: 'folder"unsafe', name: "Inbox" }],
-		labels: [],
 	}));
 	assert.throws(() => normalizeAiSearchCatalog({
 		folders: [{ id: "inbox", name: "Invoice\u202Efdp.exe" }],
-		labels: [],
 	}));
 	assert.throws(() => normalizeAiSearchCatalog({
 		folders: Array.from({ length: 51 }, (_, index) => ({
 			id: `folder-${index}`,
 			name: `Folder ${index}`,
 		})),
-		labels: [],
 	}));
+	assert.throws(() => normalizeAiSearchCatalog({ folders: [], labels: [] }));
 });
 
 test("model envelope contains only fixed policy, local date, intent, and bounded catalogs", () => {
@@ -99,7 +90,8 @@ test("model envelope contains only fixed policy, local date, intent, and bounded
 	assert.match(messages[0]!.content, /Your role is to produce the plan/);
 	assert.match(messages[1]!.content, /Unread proposals from Sam last week/);
 	assert.match(messages[1]!.content, /2026-07-12/);
-	assert.match(messages[1]!.content, /label-vip/);
+	assert.match(messages[1]!.content, /"id":"sent"/);
+	assert.doesNotMatch(messages[0]!.content, /label|starred/i);
 	assert.doesNotMatch(messages[1]!.content, /messageBody|snippet|attachmentContent/);
 	assert.equal(
 		localDateForTimezone(Date.parse("2026-07-11T22:30:00.000Z"), "Africa/Cairo"),
@@ -109,13 +101,12 @@ test("model envelope contains only fixed policy, local date, intent, and bounded
 
 test("the largest accepted catalog still fits the complete model envelope", () => {
 	const entries = (prefix: string) =>
-		Array.from({ length: 25 }, (_, index) => ({
+		Array.from({ length: 50 }, (_, index) => ({
 			id: `${prefix}-${String(index).padStart(2, "0")}-${"a".repeat(120)}`.slice(0, 128),
 			name: `${index}${"&".repeat(99)}`.slice(0, 100),
 		}));
 	const maximum = normalizeAiSearchCatalog({
 		folders: entries("folder"),
-		labels: entries("label"),
 	});
 	const messages = buildAiSearchInterpreterModelMessages({
 		intent: "&".repeat(AI_SEARCH_INTERPRETER_LIMITS.intentChars),
@@ -136,7 +127,6 @@ test("ready model output compiles through canonical Search v2 and production pla
 		state: "generated",
 		query:
 			'proposal "signed terms" from:sam@example.com in:inbox is:unread has:attachment after:2026-07-01 before:2026-08-01',
-		labelId: "label-vip",
 		filters,
 		requiresReview: true,
 	});
@@ -149,11 +139,9 @@ test("ready model output compiles through canonical Search v2 and production pla
 test("model output is closed and rejects unknown catalog IDs, markup, empty, and unplannable filters", () => {
 	const invalid = [
 		JSON.stringify({ status: "ambiguous", reason: "model prose" }),
-		output({ labelId: "missing-label" }),
 		output({ filters: { ...filters, folders: ["missing-folder"] } }),
 		output({ filters: { ...filters, terms: ["<b>proposal</b>"] } }),
 		output({
-			labelId: null,
 			filters: {
 				...filters,
 				terms: [],
@@ -184,32 +172,6 @@ test("model output is closed and rejects unknown catalog IDs, markup, empty, and
 		parseAiSearchInterpreterModelOutput('{"status":"unsupported"}', catalog).response,
 		{ state: "unsupported" },
 	);
-});
-
-test("label-only is ready but an empty all-mail interpretation fails closed", () => {
-	const emptyFilters = {
-		terms: [], phrases: [], from: [], to: [], subject: [], filename: [], folders: [],
-		isRead: null, isStarred: null, hasAttachment: false, after: null, before: null,
-	};
-	assert.deepEqual(
-		parseAiSearchInterpreterModelOutput(JSON.stringify({
-			status: "ready",
-			filters: emptyFilters,
-			labelId: "label-vip",
-		}), catalog).response,
-		{
-			state: "generated",
-			query: "",
-			labelId: "label-vip",
-			filters: emptyFilters,
-			requiresReview: true,
-		},
-	);
-	assert.throws(() => parseAiSearchInterpreterModelOutput(JSON.stringify({
-		status: "ready",
-		filters: emptyFilters,
-		labelId: null,
-	}), catalog), AiSearchInterpreterValidationError);
 });
 
 test("cache key covers private identity, local date, timezone, model, and catalog freshness", async () => {

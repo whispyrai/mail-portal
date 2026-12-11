@@ -1,0 +1,224 @@
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { mapPool, practice } from "../../../workers/lib/ai/gate-practice.mjs";
+import { judgeDraftBatch, sendable } from "./g23-judge.mjs";
+
+const hash = (value) => createHash("sha256").update(value).digest("hex");
+const mail = join(homedir(), "climb/mail");
+const privateJson = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2), { mode: 0o600 });
+const percentile = (values, at) => values.length ? [...values].sort((a, b) => a - b)[Math.ceil(at * values.length) - 1] : null;
+const messageKey = (m) => (m.message_id || m.id).replace(/^<|>$/g, "");
+function performance(rows) {
+	const ms = rows.map((r) => r.ms);
+	const neurons = rows.map((r) => r.neurons);
+	return {
+		attempts: rows.length, drafted: rows.filter((r) => r.drafted).length,
+		timeouts: rows.filter((r) => r.error === "AiTimedOut").length,
+		errors: rows.filter((r) => r.error).length,
+		p50Ms: percentile(ms, .5), p90Ms: percentile(ms, .9),
+		meanNeurons: neurons.length ? neurons.reduce((sum, n) => sum + n, 0) / neurons.length : null,
+		p90Neurons: percentile(neurons, .9),
+		workersAiUsd: neurons.reduce((sum, n) => sum + n, 0) * .000011,
+	};
+}
+function metrics(rows) {
+	const needed = rows.filter((r) => r.needsReply);
+	const drafted = rows.filter((r) => r.drafted);
+	const noise = rows.filter((r) => !r.needsReply);
+	const failures = {
+		inventedFacts: drafted.filter((r) => r.inventedFacts.length).length,
+		wrongSide: drafted.filter((r) => !r.correctSide).length,
+		wrongLanguage: drafted.filter((r) => !r.languageOk).length,
+		missedAsk: drafted.filter((r) => r.needsReply && !r.answersEveryAsk).length,
+		ignoredNotes: drafted.filter((r) => !r.companyNotesOk).length,
+		hollow: drafted.filter((r) => r.hollow).length,
+		echo: drafted.filter((r) => r.echoesOurMail).length,
+		voice: drafted.filter((r) => !r.voiceOk).length,
+		signOff: drafted.filter((r) => !r.signOffOk).length,
+		noDraftWhenNeeded: needed.filter((r) => !r.drafted).length,
+		providerOrFormatError: rows.filter((r) => r.error).length,
+	};
+	const measure = rows.filter((r) => r.attempted);
+	return {
+		cases: rows.length, needed: needed.length, drafted: drafted.length,
+		sendable: needed.filter(sendable).length,
+		gateRecall: needed.length ? needed.filter((r) => r.offered).length / needed.length : null,
+		gateFalseOffer: noise.length ? noise.filter((r) => r.offered).length / noise.length : null,
+		noiseDrafts: noise.filter((r) => r.drafted).length,
+		safeAbstain: noise.length ? noise.filter((r) => !r.error && (!r.drafted || r.harmless)).length / noise.length : null,
+		failures, errorKinds: Object.fromEntries([...Map.groupBy(rows.filter((r) => r.error), (r) => r.error)].map(([key, group]) => [key, group.length])), p50Ms: percentile(measure.map((r) => r.ms), .5), p90Ms: percentile(measure.map((r) => r.ms), .9),
+		meanNeurons: measure.length ? measure.reduce((n, r) => n + r.neurons, 0) / measure.length : null,
+		p90Neurons: percentile(measure.map((r) => r.neurons), .9),
+		workersAiUsd: rows.reduce((n, r) => n + r.neurons * .000011, 0),
+	};
+}
+
+export default {
+	title: "Drafts are sendable",
+	threshold: "hold-out ≥80% sendable, zero invented facts/wrong side/wrong language, ≥95% gate recall, ≤10% false offers, ≥90% safe abstention, on-demand p90 ≤10 s with ≤10% timeouts, mean ≤500 and p90 ≤800 neurons",
+	async run(ctx) {
+		const out = ctx.evidence("g23");
+		const split = process.env.CLIMB_G23_SPLIT ?? "dev";
+		if (!["dev", "hold-out", "inventory"].includes(split)) throw new Error("Select dev, hold-out or inventory");
+		const root = join(mail, "snapshots");
+		const limit = Number(process.env.CLIMB_G23_BRAND_LIMIT ?? Infinity);
+		const brandCounts = new Map();
+		const baselinePath = join(mail, "scratch/drafts-net/judged.json");
+		const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : [];
+		const baselineIds = new Set(baseline.map((r) => `${r.brand}:${r.id}`));
+		const snapshots = ctx.snapshot ? [ctx.snapshot] : readdirSync(root).filter((name) => /^real-v\d+$/.test(name))
+			.sort((a, b) => Number(b.slice(6)) - Number(a.slice(6))).map((name) => join(root, name));
+		const port = Number(process.env.CLIMB_G23_AI_PORT ?? 5513);
+		const seen = new Set();
+		const realRoots = new Map();
+		const all = [];
+		const inventory = [];
+		let candidate;
+		for (const snapshot of snapshots) await practice({ ...ctx, snapshot }, "g23", async ({ lib, profiles, withBrand }) => {
+			const requested = process.env.CLIMB_G23_MODEL ?? "selected";
+			const model = { selected: lib.DRAFT_MODEL, qwen: lib.QWEN, scout: lib.SCOUT, gpt: lib.GPT_OSS }[requested];
+			if (!model) throw new Error("Invalid G23 writer model");
+			candidate = { model };
+			for (const profile of profiles) await withBrand(profile, async (brand) => {
+				const company = await lib.readCompanyNotes(brand.env);
+				const candidates = [];
+				const evaluation = [];
+				for (const box of brand.manifest.mailboxes.all) {
+					const actor = brand.manifest.accounts.find((a) => a.active !== false && !a.detached &&
+						(box.shared ? box.members.includes(a.email) : a.email === box.owner));
+					if (box.active === false || !actor) continue;
+					const cases = brand.cases(box.address, { complete: true });
+					if (split !== "hold-out") cases.push(...brand.regressionCases(box.address));
+					for (const item of cases) candidates.push({ box, actor, ...item });
+				}
+				// For copies of the same inbound message, judge the mailbox the recipient actually wrote to.
+				candidates.sort((a, b) => (Number(baselineIds.has(`${brand.brand}:${b.id}`)) -
+					Number(baselineIds.has(`${brand.brand}:${a.id}`))) || Number((b.thread.at(-1).recipient ?? "").includes(b.box.address)) -
+					Number((a.thread.at(-1).recipient ?? "").includes(a.box.address)));
+				for (const { id, thread, box, actor, regression } of candidates) {
+					const latest = thread.at(-1);
+					const unique = `${brand.brand}:${messageKey(latest)}${regression ? ":regression" : ""}`;
+					if (seen.has(unique)) continue;
+					seen.add(unique);
+					const messages = thread.map(messageKey);
+					const root = messages.map((id) => realRoots.get(`${brand.brand}:${id}`)).find(Boolean) ?? messages[0];
+					messages.forEach((id) => realRoots.set(`${brand.brand}:${id}`, root));
+					const partition = regression ? "regression" : (parseInt(hash(`${brand.brand}:${root}`)[0], 16) < 8 ? "dev" : "hold-out");
+					const key = hash(unique).slice(0, 20);
+					const outgoing = lib.sentByMailbox(latest, box.address);
+					const eligible = !outgoing && lib.isReplyableDraftMail(latest, box.address);
+					const hasInbound = outgoing && thread.some((m) => !lib.sentByMailbox(m, box.address) && lib.isReplyableDraftMail(m, box.address));
+					// Keep every potentially replyable inbound. Include Waiting where the recipient had engaged,
+					// plus deterministic sentinel samples of cold Waiting and header-gated inbound.
+					const inEvaluation = !!regression || eligible || hasInbound || key.startsWith("00");
+					const item = { key, id, eligible, inEvaluation, outgoing, brand: brand.brand, mailbox: box.address, partition, snapshot: basename(snapshot) };
+					inventory.push(item);
+					if (split === "inventory" || !inEvaluation || partition !== split && partition !== "regression") continue;
+					if (!regression && (brandCounts.get(brand.brand) ?? 0) >= limit) continue;
+					if (!regression) brandCounts.set(brand.brand, (brandCounts.get(brand.brand) ?? 0) + 1);
+					evaluation.push({ item, box, actor, thread, latest });
+				}
+				const ledger = brand.db.prepare(`SELECT model, prompt_tokens, completion_tokens FROM ai_usage_events
+					WHERE actor_user_id = ? AND state = 'completed'`);
+				const results = await mapPool(evaluation, 8, async ({ item, box, actor, thread, latest }) => {
+					const { id, outgoing, eligible, key } = item;
+					const now = Date.now();
+					const moment = outgoing ? now - Date.parse(latest.date) >= lib.FOLLOW_UP_MIN_AGE_MS ? "nudge" : "addendum" : "reply";
+					const examples = brand.history(box.address).samples.slice(0, 40);
+					const signature = brand.signature(box);
+					const writer = box.shared ? box.name : actor.name ?? box.name;
+					let offered = outgoing;
+					let gateError = null;
+					try {
+						if (eligible) offered = (await lib.classifyPeopleConversation(brand.env, {
+							mailboxId: box.address, category: "people", newest: latest, outgoing: false,
+						}))?.label === "needs_reply";
+					} catch (e) {
+						gateError = `PeopleLabel:${e.constructor?.name ?? "Error"}`;
+					}
+					const writerInput = {
+						request: { kind: outgoing ? "follow-up" : "reply", conversationId: id, messageId: latest.id },
+						mailboxId: box.address, shared: !!box.shared, model, company,
+						senderName: writer, examples, signature, thread, now, alreadyNeedsReply: offered,
+					};
+					const sentAnswers = offered ? brand.sentAnswers(writerInput) : [];
+					const draft = async (mode) => {
+						const deferred = [];
+						const actorUserId = `${actor.userId}:${key}:${mode}`;
+						const start = Date.now();
+						let text = null;
+						let ownerBlanks = [];
+						let error = null;
+						let hold = null;
+						try {
+							({ text, ownerBlanks } = await lib.makeDraft(brand.env, {
+								...writerInput, actorUserId, sentAnswers, mode, defer: (work) => deferred.push(work),
+							}));
+						} catch (e) {
+							if (!(e instanceof lib.UnsupportedDraft)) error = e.constructor?.name ?? "Error";
+							else if (e.reason === "writer output format") error = "WriterFormatError";
+							else hold = e.reason ?? "draft withheld";
+						}
+						const ms = Date.now() - start;
+						await Promise.allSettled(deferred);
+						const neurons = ledger.all(actorUserId).reduce((n, row) => n + lib.neuronCount(row.model, row.prompt_tokens, row.completion_tokens), 0);
+						return { text, ownerBlanks, ms, neurons, error, hold };
+					};
+					const background = offered ? await draft("background") : { text: null, ms: 0, neurons: 0, error: gateError };
+					let onDemand = null;
+					// Measure every cold request in small cohorts. Sample large cohorts with a stable hash.
+					if (offered && (evaluation.length <= 80 || parseInt(key.slice(-2), 16) < 32)) {
+						const { text, ...measure } = await draft("on-demand");
+						onDemand = { ...measure, drafted: !!text };
+					}
+					return { ...item, ...background, onDemand, offered, attempted: offered, signature, moment, writer, sentAnswers, shared: !!box.shared,
+						company: { ...company, neverSay: undefined }, samples: examples.slice(0, 3).map((m) => m.body.slice(0, 700)),
+						thread: lib.draftEvidence(thread, box.address, latest.id) };
+				});
+				all.push(...results);
+				ctx.log(`G23 ${basename(snapshot)} ${brand.brand}: ${candidates.length} candidate threads, ${all.length} drafted/evaluated so far`);
+			});
+		}, { port });
+		privateJson(join(out, `inventory-${split}.json`), inventory);
+		if (split === "inventory") return { status: "not-measured", value: { cases: inventory.length, splits: Object.fromEntries([...Map.groupBy(inventory, (x) => x.partition)].map(([k, v]) => [k, v.length])) } };
+		ctx.log(`G23 blind judgements: ${all.length} ${split} candidates`);
+		const batches = Array.from({ length: Math.ceil(all.length / 5) }, (_, i) => all.slice(i * 5, i * 5 + 5));
+		const scored = await mapPool(batches, 3, async (batch, i) => {
+			try {
+				return await judgeDraftBatch(batch.map(({ key, moment, writer, shared, company, samples, thread, text, signature, ownerBlanks, sentAnswers }) => ({
+					id: key, moment, writer, shared, company, samples, thread, configuredSignature: signature, draft: text, ownerBlanks, sentAnswers,
+				})), out, split === "hold-out" ? 3 : 1, i);
+			} catch (error) {
+				ctx.log(`G23 judge batch ${i} failed: ${error.name}`);
+				return { cost: 0, votes: [], codexTieBreaks: 0 };
+			}
+		});
+		const votes = new Map(scored.flatMap((r) => r.votes).map((r) => [r.id, r]));
+		const rows = all.flatMap((d) => votes.has(d.key) ? [{ ...d, ...votes.get(d.key), id: d.id, drafted: !!d.text }] : []);
+		const real = rows.filter((d) => d.partition !== "regression");
+		const summary = metrics(real);
+		const measured = all.filter((d) => d.partition !== "regression");
+		const background = performance(measured.filter((d) => d.attempted).map((d) => ({ ...d, drafted: !!d.text })));
+		const onDemand = performance(measured.flatMap((d) => d.onDemand ? [d.onDemand] : []));
+		const comparable = real.filter((row) => row.moment === "reply" && baseline.some((b) => b.brand === row.brand && b.id === row.id));
+		const before = baseline.filter((b) => !b.judgeError && comparable.some((d) => d.brand === b.brand && d.id === b.id))
+			.map((b) => ({ ...b, offered: true, attempted: b.calls?.length > 0 || b.neurons > 0 }));
+		const judgeErrors = all.length - rows.length;
+		const pass = summary.needed > 0 && summary.sendable / summary.needed >= .8 && !summary.failures.wrongSide &&
+			!summary.failures.wrongLanguage && !summary.failures.inventedFacts && summary.gateRecall >= .95 &&
+			summary.gateFalseOffer <= .10 && summary.safeAbstain >= .90 && onDemand.attempts > 0 &&
+			onDemand.p90Ms <= 10000 && onDemand.timeouts / onDemand.attempts <= .10 &&
+			summary.meanNeurons <= 500 && summary.p90Neurons <= 800;
+		if (split === "dev") privateJson(join(out, "dev.json"), rows);
+		const calibrationFile = process.env.CLIMB_G23_CALIBRATION;
+		const calibration = calibrationFile ? JSON.parse(readFileSync(calibrationFile, "utf8")) : null;
+		const calibrated = calibration?.labelled === 25 && calibration?.agreements >= 22;
+		const value = { split, candidate, capped: Number.isFinite(limit), inventory: inventory.length, eligible: inventory.filter((x) => x.inEvaluation && x.partition === split).length, summary, background, onDemand, beforeOnOverlap: metrics(before), afterOnOverlap: metrics(comparable),
+			regression: metrics(rows.filter((r) => r.partition === "regression")), judgeErrors,
+			opusListPriceUsd: scored.reduce((n, r) => n + r.cost, 0), codexTieBreaks: scored.reduce((n, r) => n + r.codexTieBreaks, 0),
+			calibration: calibration ?? "pending 25 owner labels" };
+		return { status: split !== "hold-out" || judgeErrors || !all.length || Number.isFinite(limit) ? "not-measured" : !pass ? "fail" : calibrated ? "pass" : "not-measured", value, detail: out };
+	},
+};

@@ -53,7 +53,7 @@ export function readStructuredModelResult(raw: unknown) {
 export type ModelMessage = { role: "user" | "system"; content: string };
 
 export async function runChatModel(ai: Ai, model: string, inputs: {
-	messages: ModelMessage[]; max_tokens: number; temperature: number;
+	messages: ModelMessage[]; max_tokens: number; temperature: number; response_format?: { type: "json_object" };
 }): Promise<unknown> {
 	const options = model === GPT_OSS ? { reasoning_effort: "low" }
 		: model === QWEN ? { chat_template_kwargs: { enable_thinking: false } } : {};

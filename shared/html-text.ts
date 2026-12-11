@@ -77,3 +77,8 @@ export function composedHtml(html: string): string {
 				: `<p style="margin:0"${attributes}>`,
 		);
 }
+
+/** The plain part of composed HTML: one line per paragraph, as the composer shows it. */
+export function composedText(html: string): string {
+	return htmlToText(html.replace(/<\/p>\s*<p\b[^>]*>/gi, "<br>"));
+}

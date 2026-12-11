@@ -40,7 +40,7 @@ const EXCLUDED_FOLDERS = new Set<string>([
 	Folders.DRAFT,
 	Folders.OUTBOX,
 	InternalFolders.RETIRED_OUTBOUND,
-	Folders.SPAM,
+	Folders.JUNK,
 	Folders.TRASH,
 ]);
 
@@ -331,7 +331,7 @@ export function createMailPeopleProjector(input: {
 			Folders.DRAFT,
 			Folders.OUTBOX,
 			InternalFolders.RETIRED_OUTBOUND,
-			Folders.SPAM,
+			Folders.JUNK,
 			Folders.TRASH,
 			cursorDate,
 			cursorId,

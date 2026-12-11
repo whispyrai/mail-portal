@@ -5,6 +5,7 @@
 import { isMachineMail, senderTrust } from "../lib/ai/mail-signals.ts";
 import { sesProviderMessageId } from "../lib/thread-reference.ts";
 import { foldArabicSql } from "../../shared/arabic-search.ts";
+import { oneListMigrations } from "./migrations-one-list.ts";
 
 const latestForTriage = (conversation: string) => `SELECT e.id FROM emails e
 	WHERE COALESCE(e.thread_id, e.id) = +${conversation}
@@ -3071,4 +3072,11 @@ export const mailboxMigrations: Migration[] = [
 		},
 	},
 
+	...oneListMigrations,
+	{
+		// emails_conversation_insert ends by updating the conversation whose latest message is the new one; without
+		// this index every new message read every conversation, and a campaign adds one conversation per recipient.
+		name: "55_index_conversation_latest_email",
+		sql: txn(`CREATE INDEX IF NOT EXISTS idx_conversations_latest_email ON conversations(latest_email_id);`),
+	},
 ];

@@ -1,21 +1,17 @@
 import { apiRequest, mailboxPath } from "./api-request.ts";
-import type { CrossMailboxRow, LaterItem, LaterMutationStatus, MailCategory } from "./conversation.ts";
+import type { CrossMailboxRow, InboxBundle, InboxSections, LaterItem, LaterMutationStatus } from "./conversation.ts";
 import type { DeliveryFailure } from "./delivery-failure.ts";
 import type { FeedRequest, MailboxFeed } from "./mailbox-change-feed.ts";
 
-type CategoryCounts = Record<MailCategory, { conversations: number; unread: number }>;
-
-/** The cross-mailbox lists, Later, Waiting on them, delivery failures and the one change feed. */
+/** The one Inbox, Later, Waiting on them, delivery failures and the one change feed. */
 export const mailApi = {
-	allInboxes: (input: { category?: MailCategory; cursor?: string | null; limit?: number } = {}) =>
-		apiRequest<{ items: CrossMailboxRow[]; counts: CategoryCounts; nextCursor: string | null }>(
-			"GET",
-			`/api/v1/inbox?${new URLSearchParams({
-				...(input.category ? { category: input.category } : {}),
-				...(input.cursor ? { cursor: input.cursor } : {}),
-				...(input.limit ? { limit: String(input.limit) } : {}),
-			})}`,
-		),
+	inbox: (mailbox?: string | null) =>
+		apiRequest<InboxSections>("GET", `/api/v1/inbox${mailbox ? `?${new URLSearchParams({ mailbox })}` : ""}`),
+	inboxRows: (items: InboxBundle["items"]) =>
+		apiRequest<{ items: CrossMailboxRow[] }>("POST", "/api/v1/inbox/rows", { items }),
+	/** Allow or Block a new sender for good; `decision: null` undoes it, putting back what Block moved. */
+	decideSender: (input: { address: string; decision: "allowed" | "blocked" | null; restore?: Record<string, string[]> }) =>
+		apiRequest<{ moved: Record<string, string[]> }>("POST", "/api/v1/senders", input),
 
 	stopWaiting: (mailboxId: string, conversationId: string) =>
 		apiRequest<{ dismissed: true }>("POST", `${mailboxPath(mailboxId)}/waiting/dismiss`, { conversationId }),

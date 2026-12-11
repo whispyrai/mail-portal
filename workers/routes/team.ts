@@ -191,7 +191,6 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 const MAILBOX_ACTIONS: Record<string, string> = {
 	outbound_provider_accepted: "Sent mail",
 	teammate_replied: "Replied",
-	brief_corrected: "Corrected the Brief",
 	outbound_cancelled_recovered_as_draft: "Cancelled a send",
 	draft_created: "Started a draft",
 	draft_discarded: "Discarded a draft",
@@ -241,8 +240,7 @@ async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
 		return events.flatMap((event) => {
 			let action = MAILBOX_ACTIONS[event.action];
 			if (event.action === "email_updated") {
-				if (event.starred !== null && event.starred !== undefined) action = event.starred ? "Starred mail" : "Unstarred mail";
-				else if (event.read !== null && event.read !== undefined) action = event.read ? "Marked mail read" : "Marked mail unread";
+				if (event.read !== null && event.read !== undefined) action = event.read ? "Marked mail read" : "Marked mail unread";
 			}
 			const actorEmail = emailByActor.get(event.actor_id);
 			return action && actorEmail ? [{

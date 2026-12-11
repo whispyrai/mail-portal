@@ -81,7 +81,7 @@ test("read and eligible-folder changes preserve current evidence without vector 
 	insertMessage(state.database, "message-1", "inbox", "Stable authored evidence");
 	await state.index.prepare();
 	const vectorId = String(state.database.prepare("SELECT vector_id FROM semantic_chunks").get()?.vector_id);
-	state.database.prepare("UPDATE emails SET read = 1, starred = 1 WHERE id = ?").run("message-1");
+	state.database.prepare("UPDATE emails SET read = 1 WHERE id = ?").run("message-1");
 	await state.index.prepare();
 	assert.equal(state.database.prepare("SELECT vector_id FROM semantic_chunks").get()?.vector_id, vectorId);
 	assert.equal(state.index.resolveCandidates([{ vectorId, score: 0.8 }]).length, 1);

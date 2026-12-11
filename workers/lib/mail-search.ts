@@ -21,7 +21,6 @@ export interface MailSearchOptions {
 	query?: string;
 	terms?: string[];
 	phrases?: string[];
-	label_id?: string;
 	folder?: string | string[];
 	from?: string | string[];
 	to?: string | string[];
@@ -30,7 +29,6 @@ export interface MailSearchOptions {
 	date_start?: string;
 	date_end?: string;
 	is_read?: boolean;
-	is_starred?: boolean;
 	has_attachment?: boolean;
 	sortColumn?: unknown;
 	sortDirection?: unknown;
@@ -107,11 +105,9 @@ interface NormalizedSearch {
 	subject: string[];
 	filename: string[];
 	folder: string[];
-	labelId?: string;
 	dateStart?: string;
 	dateEnd?: string;
 	isRead?: boolean;
-	isStarred?: boolean;
 	hasAttachment: boolean;
 	excludeSpam: boolean;
 }
@@ -147,9 +143,6 @@ function mergeParsed(options: MailSearchOptions): NormalizedSearch {
 			`Search cannot contain more than ${MAIL_SEARCH_LIMITS.tokens} terms`,
 		);
 	}
-	if (options.label_id && options.label_id.trim().length > 128) {
-		throw new SearchQueryError("QUERY_TOO_LARGE", "Label filter is too long");
-	}
 	for (const [label, date] of [
 		["Start date", options.date_start ?? parsed?.date_start],
 		["End date", options.date_end ?? parsed?.date_end],
@@ -166,11 +159,9 @@ function mergeParsed(options: MailSearchOptions): NormalizedSearch {
 		subject: boundedValues(options.subject ?? parsed?.subject, "Subject filter"),
 		filename: boundedValues(options.filename ?? parsed?.filename, "Filename filter"),
 		folder: boundedValues(options.folder ?? parsed?.folder, "Folder filter"),
-		labelId: options.label_id?.trim() || undefined,
 		dateStart: options.date_start ?? parsed?.date_start,
 		dateEnd: options.date_end ?? parsed?.date_end,
 		isRead: options.is_read ?? parsed?.is_read,
-		isStarred: options.is_starred ?? parsed?.is_starred,
 		hasAttachment: Boolean(options.has_attachment ?? parsed?.has_attachment),
 		excludeSpam: options.excludeSpam ?? false,
 	};
@@ -203,7 +194,7 @@ function fragments(search: NormalizedSearch, params: Parameters) {
 	// The search index never holds retired outbound copies.
 	const conditions = fts ? [] : [`e.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}'`];
 	if (fts === false) conditions.push("0");
-	if (search.excludeSpam && !search.folder.length) conditions.push(`e.folder_id NOT IN ('${Folders.SPAM}', '${Folders.SUSPICIOUS}')`);
+	if (search.excludeSpam && !search.folder.length) conditions.push(`e.folder_id <> '${Folders.JUNK}'`);
 	if (search.excludeSpam && !search.folder.length) conditions.push(`e.folder_id <> '${Folders.DRAFT}'`);
 	if (search.folder.length) {
 		const folderClauses = search.folder.map((folder) => {
@@ -215,17 +206,9 @@ function fragments(search: NormalizedSearch, params: Parameters) {
 			WHERE search_folder.id = e.folder_id AND (${folderClauses.join(" OR ")})
 		)`);
 	}
-	if (search.labelId) {
-		const parameter = params.add(search.labelId);
-		conditions.push(`EXISTS (
-			SELECT 1 FROM email_labels search_label
-			WHERE search_label.email_id = e.id AND search_label.label_id = ${parameter}
-		)`);
-	}
 	if (search.dateStart) conditions.push(`e.date >= ${params.add(search.dateStart)}`);
 	if (search.dateEnd) conditions.push(`e.date < ${params.add(search.dateEnd)}`);
 	if (search.isRead !== undefined) conditions.push(`e.read = ${params.add(search.isRead ? 1 : 0)}`);
-	if (search.isStarred !== undefined) conditions.push(`e.starred = ${params.add(search.isStarred ? 1 : 0)}`);
 	if (search.hasAttachment) {
 		conditions.push("EXISTS (SELECT 1 FROM attachments has_attachment WHERE has_attachment.email_id = e.id)");
 	}
@@ -295,7 +278,6 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 		recipient: "e.recipient",
 		subject: "e.subject",
 		read: "e.read",
-		starred: "e.starred",
 	};
 	const order = selectedSort
 		? `${sortColumns[selectedSort.column]} ${selectedSort.direction}, e.id ASC`
@@ -368,7 +350,7 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 	const dataSql = `
 		WITH ${candidates}
 		SELECT e.id, ${ranked ? "hits.relevance" : "0"} AS search_relevance, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date,
-			e.read, e.starred, e.in_reply_to, e.email_references,
+			e.read, e.in_reply_to, e.email_references,
 			${hasAttachmentsSql("e")} AS has_attachments,
 			e.thread_id, e.folder_id, e.raw_headers, e.snooze_source_folder_id, e.snoozed_until,
 			c.id AS conversation_id, c.ai_label,

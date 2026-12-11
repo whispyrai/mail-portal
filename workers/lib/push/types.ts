@@ -28,7 +28,7 @@ export type PushPayload = {
 
 /** An admin alert rides the same push path; its id takes the place of the email id and it opens the Team alerts. */
 export const ALERT_PUSH_PREFIX = "alert-";
-export const ALERT_PUSH_CLICK_URL = "/team/alerts";
+export const ALERT_PUSH_CLICK_URL = "/team/health";
 
 const PUSH_PAYLOAD_KEYS = ["title", "body", "icon", "badge", "clickUrl", "data"];
 const UNSAFE_PUSH_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u;

@@ -116,6 +116,19 @@ export function identitySignOff(address: string) {
 	return lines ? ["Best regards,", ...lines].join("\n") : undefined;
 }
 
+const ARABIC_SIGN_OFF_NAMES = new Map([
+	["hesham@whispyrcrm.com", "هشام"],
+	["zeyad@whispyrcrm.com", "زياد"],
+	["rawan@marquista.co", "روان"],
+	["ahmed@wiserchat.ai", "أحمد"],
+	["ibrahem@wiserchat.ai", "إبراهيم"],
+	["zeinab@1997visuals.com", "زينب"],
+]);
+
+export function arabicSignOffName(address: string) {
+	return ARABIC_SIGN_OFF_NAMES.get(address.toLowerCase());
+}
+
 export function defaultMailboxSignature(input: {
 	address: string;
 	fromName?: unknown;

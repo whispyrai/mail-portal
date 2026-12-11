@@ -306,7 +306,7 @@ export const savedViews = sqliteTable(
     name: text("name").notNull(),
     filter_json: text("filter_json").notNull(),
     sort_column: text("sort_column", {
-      enum: ["date", "sender", "recipient", "subject", "read", "starred"],
+      enum: ["date", "sender", "recipient", "subject", "read"],
     }).notNull(),
     sort_direction: text("sort_direction", { enum: ["ASC", "DESC"] }).notNull(),
     created_at: integer("created_at").notNull(),

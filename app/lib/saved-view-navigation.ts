@@ -1,6 +1,5 @@
 import {
   SAVED_VIEW_SORT_COLUMNS,
-  type SavedViewFilters,
   type SavedViewSort,
 } from "../../shared/saved-views.ts";
 
@@ -29,22 +28,12 @@ function hasExplicitSort(searchParams: URLSearchParams): boolean {
   );
 }
 
-function labelFilter(
-  searchParams: URLSearchParams,
-): Pick<SavedViewFilters, "labelId"> {
-  const labelId = searchParams.get("label_id")?.trim();
-  return labelId ? { labelId } : {};
-}
-
 export function definitionFromFolderView(input: {
   folder: string;
   searchParams: URLSearchParams;
 }) {
   return {
-    filters: {
-      folder: input.folder,
-      ...labelFilter(input.searchParams),
-    },
+    filters: { folder: input.folder },
     sort: sortFromParams(input.searchParams),
   };
 }
@@ -56,7 +45,6 @@ export function definitionFromSearchView(input: {
   return {
     filters: {
 		...(input.query.trim() ? { searchQuery: input.query.trim() } : {}),
-      ...labelFilter(input.searchParams),
 		...(!hasExplicitSort(input.searchParams)
 			? { useDefaultSearchOrder: true as const }
 			: {}),

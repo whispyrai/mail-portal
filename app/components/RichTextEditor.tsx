@@ -36,6 +36,7 @@ import {
 } from "~/lib/compose-inline-images";
 import { InlineImagePreviewRegistry } from "~/lib/inline-image-preview-registry";
 import { extractAiAuthoredContent, MAIL_SIGNATURE_ATTRIBUTE } from "~/lib/compose-signature";
+import { ComposeOwnerBlank } from "./compose/ComposeOwnerBlank";
 import { MailMarkedBlock } from "./MailMarkedBlock";
 import { ManagedInlineImage } from "./ManagedInlineImage";
 
@@ -185,6 +186,7 @@ export default function RichTextEditor({
 			// StarterKit brings Underline and Link; registering them again makes TipTap warn and doubles their shortcuts.
 			StarterKit.configure({ link: { openOnClick: false }, paragraph: { HTMLAttributes: { dir: "auto", style: "margin-block:0" } }, heading: { HTMLAttributes: { dir: "auto" } } }),
 			MailMarkedBlock,
+			ComposeOwnerBlank,
 			BlankLineDirection,
 			TextAlign.configure({ types: ["heading", "paragraph"] }),
 				ManagedInlineImage.configure({

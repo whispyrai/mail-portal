@@ -50,7 +50,7 @@ async function calibrate(brand, lib, models) {
 	};
 	const accounts = brand.manifest.accounts.filter((a) => a.active !== false && !a.detached);
 	const datasets = accounts.map((account) => ({ account, cases: brand.cases(account.email), history: brand.history(account.email) }));
-	const { account, cases: data, history } = datasets.find((d) => lib.qualifiesForLearnedVoice(d.history) && d.cases.length)
+	const { account, cases: data, history } = datasets.find((d) => d.history.samples.length >= 10 && d.cases.length)
 		?? datasets.find((d) => d.cases.length) ?? datasets[0];
 	const { email: mailboxId, userId: actorUserId } = account;
 	const brandBrief = datasets.flatMap((d) => d.cases.map((c) => ({ ...c, mailboxId: d.account.email })))
@@ -62,8 +62,6 @@ async function calibrate(brand, lib, models) {
 	const query = "find PDF attachments from last month";
 	const args = { mailboxId, actorUserId };
 	const company = await lib.readCompanyNotes(brand.env);
-	const voice = await repeat("writing_voice", () => lib.learnVoice(brand.env, mailboxId, actorUserId,
-		{ total: history.sentCount, samples: history.samples.slice(0, 40) }, history), (x) => !!x?.card);
 	if (ambiguous) await repeat("people_label", () => lib.classifyPeopleConversation(brand.env, { mailboxId, newest: ambiguous, category: "people", outgoing: false }), (x) => x?.citation === ambiguous.id);
 	if (brandBrief) await repeat("conversation_brief", () => lib.conversationBrief(brand.env, brandBrief.mailboxId, brandBrief.id, brandBrief.thread, defer), (x) => !!x?.about?.citations.length);
 	if (arabic) await repeat("message_translation", () => lib.translateMessage(brand.env, mailboxId, arabic), (x) => !!x?.text);
@@ -74,13 +72,13 @@ async function calibrate(brand, lib, models) {
 	const markdown = pdf && await repeat("semantic_document_markdown", () => lib.createWorkersAiSemanticRichDocumentConverter(brand.env, mailboxId).convert(pdf), (x) => !!x?.trim());
 	if (markdown) await repeat("semantic_attachment_index", () => call("semantic_attachment_index", markdown.slice(0, 3000)), (x) => x[0]?.length === lib.VECTOR_DIMENSIONS);
 	const searchDeps = lib.createAiSearchInterpreterRuntime(brand.env, {
-		stub: { async getAiSearchInterpreterCatalog() { return { folders: [{ id: "inbox", name: "Inbox" }], labels: [] }; } }, ...args,
+		stub: { async getAiSearchInterpreterCatalog() { return { folders: [{ id: "inbox", name: "Inbox" }] }; } }, ...args,
 	});
 	await repeat("search_interpreter", () => lib.runAiSearchInterpreter(searchDeps, { ...args, request: { intent: query, timezone: "Africa/Cairo" } }), (x) => x?.state === "generated" || x?.state === "cached");
 	const signature = brand.signature(brand.manifest.mailboxes.all.find((b) => b.address === mailboxId));
 	const sample = data.find(({ thread }) => lib.isReplyableDraftMail(thread.at(-1)));
-	const sentSample = data.find(({ thread }) => thread.some((mail) => mail.folderId === "sent" && mail.sender.toLowerCase() === mailboxId));
-	const draftParams = { ...args, company, voice: voice?.card ?? null, voiceSource: voice?.source, examples: voice?.examples ?? [],
+	const sentSample = brand.cases(mailboxId, { complete: true }).find(({ thread }) => lib.sentByMailbox(thread.at(-1), mailboxId));
+	const draftParams = { ...args, company, examples: history.samples.slice(0, 40),
 		signature, shared: false, defer };
 	const draftCosts = [];
 	const draft = (label, input) => repeat(label, async () => {
@@ -95,7 +93,7 @@ async function calibrate(brand, lib, models) {
 	const newRequest = { kind: "new", prompt: "Write a quick introduction and ask if they'd like to discuss their needs." };
 	for (const model of models) {
 		await draft(`writing_draft:${model}`, { model, thread: sample?.thread ?? [],
-			request: sample ? { kind: "reply", conversationId: sample.id } : newRequest });
+			request: sample ? { kind: "reply", conversationId: sample.id, automatic: true } : newRequest });
 		if (sentSample) await draft(`followup:${model}`, { model, thread: sentSample.thread, request: { kind: "follow-up", conversationId: sentSample.id } });
 		if (sample) await draft(`new:${model}`, { model, thread: [], request: newRequest });
 	}
@@ -103,18 +101,17 @@ async function calibrate(brand, lib, models) {
 		request: { kind: "refine", action: "shorter", text: "Thanks for getting in touch. Would you have time for a short conversation to talk through what you need?" },
 	}), (x) => !!x?.text);
 	return { brand: brand.brand, ledger: rows().slice(started), draftCosts, repeats, misses, rejected, activity: brand.activity(),
-		activeMailboxCount: brand.activeMailboxCount, people: accounts.length, learnedWriters: datasets.filter((d) => lib.qualifiesForLearnedVoice(d.history)).length, counts: brand.month(), storedVectors: Object.values(brand.manifest.counts).reduce((a, b) => a + b, 0) + brand.attachmentCount(),
+		activeMailboxCount: brand.activeMailboxCount, people: accounts.length, counts: brand.month(), storedVectors: Object.values(brand.manifest.counts).reduce((a, b) => a + b, 0) + brand.attachmentCount(),
 		attachments: brand.attachmentCount(), usage: await lib.readAiUsage(brand.env) };
 }
 
 const assumptions = {
 	window: "Busiest rolling 30-day window per brand by human sends plus People arrivals. Active human-owned mailboxes and shared mailboxes with an active member; real mail only. Windows are aligned for a conservative shared daily credit.",
 	headroom: 3,
-	drafts: "One paid draft (including its checks and retries) and one rewrite per human sent message, before headroom. The first Follow Up draft is prepared without a model call.",
+	drafts: "One background draft per inbound survivor of the header and People rules (including every ambiguous arrival), one Waiting draft and one on-demand draft per human sent message, plus one refinement per sent message, before headroom.",
 	labels: "Paid only for messages the runtime rules cannot classify.",
 	briefs: "One first open for every qualifying incoming People message, even if nobody opens it.",
 	translations: "One translation per predominantly Arabic People message.",
-	voice: "Initial fit per eligible writer plus one refit for every 25 human sends.",
 	search: "One natural-language search per human send or five People arrivals, whichever is greater. One interpretation per mailbox searched. Assumes every search also embeds the query.",
 	index: "All live inbound plus human sent messages and indexed attachments. Existing stored vectors counted without headroom; writes and queries with headroom.",
 	cache: "Reopen with unchanged content is free. Projection uses the highest measured neuron count per feature and model within a brand, or the highest other-brand sample if none exists. Draft costs include any retries and claim checks for that draft.",
@@ -138,14 +135,13 @@ function replay(brands, model, lib) {
 			return match.length ? Math.max(...match.map((r) => r.neurons)) : null;
 		};
 		const boxes = Math.max(1, brand.people + (brand.brand === "wiser" ? 2 : 0));
-		const calls = brand.activity.days.map(({ sent, inbound, people, ambiguous, briefs, translations, files }, day) => {
+		const calls = brand.activity.days.map(({ sent, inbound, people, ambiguous, briefs, translations, files, draftArrivals }) => {
 			const searchCount = Math.max(sent, people / 5);
 			searches += searchCount * boxes * assumptions.headroom;
 			return {
 				people_label: ambiguous, semantic_message_index: inbound + sent,
 				semantic_attachment_index: files, semantic_document_markdown: files,
-				writing_voice: Number(brand.learnedWriters > 0) * (sent / 25 + (day === 0 ? brand.learnedWriters : 0)),
-				writing_draft: sent, draft_refinement: sent, conversation_brief: briefs, message_translation: translations,
+				writing_draft: draftArrivals + 2 * sent, draft_refinement: sent, conversation_brief: briefs, message_translation: translations,
 				search_interpreter: searchCount * boxes, semantic_query_embedding: searchCount,
 			};
 		});

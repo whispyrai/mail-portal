@@ -1,6 +1,5 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { personalHistory } from "./voice-history.ts";
 import { Folders } from "../../../shared/folders.ts";
 import { listSenderTrust } from "./mail-signals.ts";
 import type { Env } from "../../types.ts";
@@ -9,17 +8,16 @@ import { draftBodyHtml, getFullEmail, getMailboxStub } from "../email-helpers.ts
 import { resolveLiveSessionUser } from "../live-session.ts";
 import { LiveReadAuthorizationError, LiveReadAuthorizationUnavailableError, runLiveAuthorizedRead } from "../live-authorized-read.ts";
 import { runLiveMailboxAuthorizedRead } from "../live-mailbox-authorization.ts";
-import { identitySignOff, normalizeEffectiveSignature } from "../mailbox-signature-settings.ts";
 import { searchWithAi } from "../semantic-unified-search.ts";
 import { SearchQueryError } from "../../../shared/mail-search.ts";
-import { threadEvidence, writingBody, type MailEvidenceRow } from "./thread.ts";
+import { writingBody } from "./thread.ts";
+import { prepareMailboxDraft, readDraftGreeting, readDraftThread, replyAvailability, writeDraftGreeting } from "./prepare-draft.ts";
 import { conversationBrief, translateMessage } from "./conversation.ts";
-import { draftSchema, makeDraft, UnsupportedDraft } from "./drafts.ts";
+import { draftSchema, NothingToAnswer, UnsupportedDraft } from "./drafts.ts";
 import { readAiUsage } from "./projection.ts";
 import { AiPaused, AiTimedOut, aiDeadline } from "./usage.ts";
 import {
-	briefEditsSchema, companySchema, extractSentSignature, learnVoice, mailWritingText, readBriefCorrection, readCompanyNotes, voiceSchema, writeBriefCorrection, writeCompanyNotes,
-	writeVoiceCard, type SentWritingHistory,
+	companySchema, readCompanyNotes, writeCompanyNotes,
 } from "./writing.ts";
 
 type AiRouteContext = { Bindings: Env; Variables: { session?: SessionClaims; authorizedMailboxId: string } };
@@ -65,6 +63,7 @@ function adminAccess(c: AiContext) {
 const errors = (error: Error, c: AiContext) => {
 	if (error instanceof AiTimedOut) return c.json({ error: "Couldn’t write this one. Try again." }, 504);
 	if (error instanceof AiPaused) return c.json({ state: "budget_paused", message: error.message }, 200);
+	if (error instanceof NothingToAnswer) return c.json({ state: "nothing_to_answer", message: error.message, canWriteAnyway: error.canWriteAnyway }, 200);
 	if (error instanceof UnsupportedDraft) return c.json({ state: "unsupported", message: error.message }, 200);
 	if (error instanceof SearchQueryError) return c.json({ error: error.message, code: error.code }, 400);
 	if (error instanceof AiRequestError) return c.json({ error: error.message }, error.status);
@@ -89,114 +88,65 @@ async function mailbox<T>(c: AiContext, callback: (scope: {
 	});
 }
 
-type MailStub = ReturnType<typeof getMailboxStub>;
-async function historyFrom(stub: MailStub, actor: string) {
-	return stub.getOwnSentWriting(actor);
-}
+export const threadFrom = readDraftThread;
 
+const draftThread = (c: AiContext, from: string, mailboxId: string, actor: string, id: string) => {
+	const read = () => readDraftThread(getMailboxStub(c.env, from), id, c.env);
+	return from === mailboxId ? read() : runLiveMailboxAuthorizedRead(c.env, {
+		mailboxId: from, userId: actor, sessionVersion: c.var.session?.sessionVersion,
+	}, read);
+};
 
-export async function threadFrom(stub: MailStub, id: string, env?: Env) {
-	const mails: MailEvidenceRow[] = await stub.getThreadWritingRows(id);
-	const list = mails.length ? mails : [await getFullEmail(stub, id)].filter((mail) => mail !== null);
-	if (!list.length) throw new AiRequestError(404, "Conversation was not found");
-	return threadEvidence(stub, list, env);
-}
+mailboxRoutes.get("/conversations/:id/draft-availability", async (c) => {
+	const from = c.req.query("threadMailboxId")?.toLowerCase();
+	const availability = await mailbox(c, async (scope) => {
+		const source = from || scope.id;
+		const thread = await draftThread(c, source, scope.id, scope.actor, c.req.param("id"));
+		const result = await replyAvailability(c.env, source, thread, c.req.query("messageId"));
+		return result === "automatic" && source !== scope.id ? "manual" : result;
+	});
+	return c.json({ availability }, 200, { "cache-control": "no-store" });
+});
 
-type DraftScope = { id: string; actor: string; owner: string | null; shared: boolean; stub: MailStub };
-
-async function prepareDraft(
-	env: Env, scope: DraftScope, request: z.output<typeof draftSchema>, sessionVersion: number | undefined,
-	defer?: (work: Promise<unknown>) => void,
-	timing?: (stage: string, ms: number) => void,
-	signal?: AbortSignal,
-) {
-	const started = Date.now();
-	const { id, actor, owner, shared, stub } = scope;
-	const threadId = "conversationId" in request ? request.conversationId : undefined;
-	const threadMailboxId = "threadMailboxId" in request ? request.threadMailboxId?.toLowerCase() ?? id : id;
-	const threadRead = () => threadId ? threadFrom(getMailboxStub(env, threadMailboxId), threadId, env) : [];
-	const [company, history, thread, settings] = await Promise.all([
-		readCompanyNotes(env),
-		owner && request.kind !== "refine" && !(request.kind === "follow-up" && !request.regeneration)
-			? personalHistory(env, stub, id, owner) : null,
-		threadMailboxId === id ? threadRead() : runLiveMailboxAuthorizedRead(env, {
-			mailboxId: threadMailboxId, userId: actor, sessionVersion,
-		}, async () => threadRead()),
-		env.BUCKET.get(`mailboxes/${id}.json`).then((object) => object?.json<{ signature?: unknown; fromName?: string }>()),
-	]);
-	const signature = normalizeEffectiveSignature(settings?.signature);
-	const voice = history && owner ? await learnVoice(env, id, owner, history, undefined, defer) : null;
-	const sourced = history?.samples.map((sample) => ({ ...sample, body: mailWritingText(sample.body) }))
-		.filter(({ body }) => body.length >= 15) ?? [];
-	const extracted = identitySignOff(id) ?? (owner && !signature.text ? extractSentSignature(sourced, id) : "");
-	const senderName = settings?.fromName?.trim() || thread.find((mail) => mail.sender.toLowerCase() === id)?.senderName ||
-		(!shared ? id.split("@")[0]?.replace(/[._-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()) : undefined);
-	timing?.("context", Date.now() - started);
-	return makeDraft(env, { timing, defer, signal, request, mailboxId: id, actorUserId: actor, shared, company, senderName,
-		voice: voice?.card ?? null, voiceSource: !voice?.edited && sourced.length ? "sent" : voice?.source,
-		examples: voice?.examples.length ? voice.examples : !voice?.edited ? sourced : [],
-		signature: signature.enabled ? signature.text : extracted, thread, threadMailboxId });
-}
+const greetingInput = z.object({ greeting: z.string().trim().max(80).refine((value) => !/[\r\n]/u.test(value)) });
+mailboxRoutes.get("/greeting", async (c) => c.json(await mailbox(c, async ({ id, owner, actor }) => ({
+	greeting: await readDraftGreeting(c.env, id) ?? "",
+	canManage: owner === actor || await adminAccess(c)(),
+}))));
+mailboxRoutes.put("/greeting", async (c) => {
+	const { greeting } = await jsonInput(c, greetingInput);
+	return c.json(await mailbox(c, async ({ id, owner, actor }) => {
+		if (owner !== actor && !await adminAccess(c)()) throw new AiRequestError(403, "Administrator access is required");
+		return { greeting: await writeDraftGreeting(c.env, id, greeting), canManage: true };
+	}));
+});
 
 mailboxRoutes.post("/draft", async (c) => {
 	const request = await jsonInput(c, draftSchema);
-	const deadline = AbortSignal.timeout(28_000);
-	const timing = new Map<string, number>();
-	const result = await aiDeadline(mailbox(c, (scope) => prepareDraft(c.env, scope, request, c.var.session?.sessionVersion,
-		(work) => c.executionCtx.waitUntil(work.catch(() => undefined)),
-		(stage, ms) => timing.set(stage, (timing.get(stage) ?? 0) + ms),
-		AbortSignal.any([c.req.raw.signal, deadline]))), 28_000).catch((error) => {
-		if (deadline.aborted) throw new AiTimedOut();
-		throw error;
-	});
-	return c.json({ state: "ready", ...result, body: draftBodyHtml(result.text) }, 200, { "cache-control": "no-store",
-		"server-timing": [...timing].map(([stage, ms]) => `${stage};dur=${ms}`).join(", ") });
+	const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(12_000)]);
+	const result = await aiDeadline(mailbox(c, async (scope) => {
+		const thread = "conversationId" in request
+			? await draftThread(c, request.threadMailboxId?.toLowerCase() || scope.id, scope.id, scope.actor, request.conversationId)
+			: [];
+		return prepareMailboxDraft(c.env, scope, request, thread, signal, false,
+			(work) => c.executionCtx.waitUntil(work.catch(() => undefined)));
+	}), 12_000);
+	return c.json({ state: "ready", ...result, body: draftBodyHtml(result.text, result.ownerBlanks) }, 200, { "cache-control": "no-store" });
 });
 
-mailboxRoutes.get("/voice", async (c) => {
-	const result = await mailbox(c, async ({ id, owner, shared, stub }) => {
-		if (shared || !owner) return { state: "company", card: null };
-		const history = await personalHistory(c.env, stub, id, owner);
-		const { card, source, edited } = await learnVoice(c.env, id, owner, history);
-		return { state: "ready", card, source, edited };
+const brief = (fresh: boolean) => async (c: AiContext) => {
+	const id = c.req.param("id")!;
+	const result = await mailbox(c, async (scope) => {
+		const value = await conversationBrief(c.env, scope.id, id, await threadFrom(scope.stub, id, c.env),
+			(work) => c.executionCtx.waitUntil(work.catch(() => undefined)), false, fresh);
+		if (value) await scope.stub.setBriefLine(id, value.about.text);
+		return value;
 	});
-	return c.json(result);
-});
-mailboxRoutes.put("/voice", async (c) => {
-	const card = await jsonInput(c, voiceSchema);
-	const result = await mailbox(c, async ({ id, actor, owner, shared, stub }) => {
-		if (shared || actor !== owner) throw new AiRequestError(403, "Shared mailboxes use company writing notes");
-		const { total } = await historyFrom(stub, actor);
-		await writeVoiceCard(c.env, id, actor, total, card);
-		return { state: "ready", card, source: "settings", edited: true };
-	});
-	return c.json(result);
-});
-mailboxRoutes.get("/conversations/:id/brief", async (c) => {
-	const id = c.req.param("id");
-	const brief = await mailbox(c, async (scope) => conversationBrief(c.env, scope.id, id, await threadFrom(scope.stub, id, c.env),
-		(work) => c.executionCtx.waitUntil(work.catch(() => undefined))));
-	return c.json(brief ? { state: "ready", brief } : { state: "not_needed" });
-});
-mailboxRoutes.put("/conversations/:id/brief/correction", async (c) => {
-	const id = c.req.param("id");
-	const { edits, latest } = await jsonInput(c, z.object({ edits: briefEditsSchema.nullable(), latest: z.string().min(1) }));
-	const brief = await mailbox(c, async (scope) => {
-		const messages = await threadFrom(scope.stub, id, c.env);
-		const through = messages.at(-1)?.id;
-		if (through !== latest) throw new AiRequestError(409, "New mail arrived. Reopen Fix Brief to edit the latest version.");
-		const stored = await readBriefCorrection(c.env, scope.id, id);
-		const current = stored && (!stored.through || stored.through === latest) ? stored : null;
-		await writeBriefCorrection(c.env, scope.id, id, {
-			through: latest,
-			edits: edits ? { ...current?.edits, ...edits } : current?.previous ?? null,
-			...(edits ? { previous: current?.edits ?? null } : {}),
-		});
-		await scope.stub.recordBriefCorrection(scope.actor, id);
-		return conversationBrief(c.env, scope.id, id, messages, (work) => c.executionCtx.waitUntil(work.catch(() => undefined)));
-	});
-	return c.json(brief ? { state: "ready", brief } : { state: "not_needed" });
-});
+	return c.json(result ? { state: "ready", brief: result } : { state: "not_needed" });
+};
+mailboxRoutes.get("/conversations/:id/brief", brief(false));
+// "Not right": write the Brief again from the mail.
+mailboxRoutes.post("/conversations/:id/brief", brief(true));
 mailboxRoutes.post("/messages/:id/translate", async (c) => {
 	const id = c.req.param("id");
 	const { target } = await jsonInput(c, z.object({ target: z.enum(["en", "ar"]).optional() }));
@@ -225,10 +175,10 @@ mailboxRoutes.post("/messages/:id/report-phishing", async (c) => {
 		if (!message || !message.folder_id || message.folder_id === Folders.SENT || message.folder_id === Folders.DRAFT) {
 			throw new AiRequestError(404, "Message was not found");
 		}
-		if (message.folder_id !== Folders.SUSPICIOUS && await stub.moveEmail(id, Folders.SUSPICIOUS, { kind: "user", id: actor }) !== true) {
+		if (message.folder_id !== Folders.JUNK && await stub.moveEmail(id, Folders.JUNK, { kind: "user", id: actor }) !== true) {
 			throw new AiRequestError(400, "Move the message out of Later before reporting it");
 		}
-		return message.folder_id === Folders.SUSPICIOUS ? null : message.folder_id;
+		return message.folder_id === Folders.JUNK ? null : message.folder_id;
 	});
 	return c.json({ state: "reported", previousFolderId });
 });

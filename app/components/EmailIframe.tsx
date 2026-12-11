@@ -114,6 +114,14 @@ export default function EmailIframe({
 			modeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-mode"] });
 			measure();
 			showImages(doc);
+			// WebKit sends no resize observations out of a frame without scripts while its pictures arrive, so until they
+			// are all in, the page checks the height itself once per frame.
+			let watching = 0;
+			const watchPictures = () => {
+				if (Math.ceil(root.getBoundingClientRect().top + root.scrollHeight) !== reportedHeight) measure();
+				watching = [...doc.images].some((image) => !image.complete) ? requestAnimationFrame(watchPictures) : 0;
+			};
+			watchPictures();
 
 			// Keys pressed while reading reach the mail shortcuts as if pressed on the page.
 			doc.addEventListener("keydown", (event) => {
@@ -144,6 +152,7 @@ export default function EmailIframe({
 			detachFrame = () => {
 				frameController.abort();
 				cancelAnimationFrame(pending);
+				cancelAnimationFrame(watching);
 				resizeObserver.disconnect();
 				modeObserver.disconnect();
 			};

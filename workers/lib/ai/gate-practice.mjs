@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -66,9 +66,11 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 			stdin: {
 				resolveDir: repo,
 				contents: [
-					...["drafts", "writing", "conversation", "usage", "projection", "mail-signals", "model-rates", "follow-up", "replyable-mail"].map((name) =>
+					...["drafts", "draft-language", "sent-answers", "writing", "conversation", "usage", "projection", "mail-signals", "model-rates", "follow-up", "replyable-mail"].map((name) =>
 						`export * from "./workers/lib/ai/${name}.ts";`),
 					'export { stripHtmlToText, textToHtml } from "./workers/lib/email-helpers.ts";',
+					'export { foldArabicSql } from "./shared/arabic-search.ts";',
+					'export { attachmentNames } from "./workers/lib/ai/thread.ts";',
 					'export { insertComposeSignature, renderComposeSignature } from "./app/lib/compose-signature.ts";',
 					'export { COMPANY_NOTES } from "./workers/lib/prompts.ts";',
 					'export { normalizeEffectiveSignature, identitySignOff, learnMailboxSignature, signatureSamplesSql } from "./workers/lib/mailbox-signature-settings.ts";',
@@ -104,6 +106,16 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 		return await fn({ lib, profiles, withBrand, runDir });
 	} finally {
 		await close();
+		if (gate === "g23" && process.env.CLIMB_G23_SPLIT === "hold-out") {
+			const callFile = join(runDir, "ai-calls.jsonl");
+			if (existsSync(callFile)) {
+				const meters = readFileSync(callFile, "utf8").trim().split("\n").filter(Boolean).map((line) => {
+					const { reply: _reply, errors: _errors, ...meter } = JSON.parse(line);
+					return JSON.stringify(meter);
+				});
+				writeFileSync(callFile, meters.join("\n") + "\n", { mode: 0o600 });
+			}
+		}
 	}
 }
 
@@ -144,11 +156,12 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 	};
 	const unescape = (v) => (v ?? "").replace(/^<|>$/g, "");
 	const clean = (sql, m) => {
-		if (m.body) return { ...m, body: lib.mailWritingText(m.body) };
+		const attachmentNames = lib.attachmentNames(sql.prepare("SELECT filename, disposition FROM attachments WHERE email_id=? ORDER BY rowid").all(m.id));
+		if (m.body) return { ...m, attachmentNames, body: lib.mailWritingText(m.body) };
 		const parts = sql.prepare(`SELECT r2_key FROM email_body_objects WHERE email_id=?
 			ORDER BY content_type='text/html' DESC, part_index`).all(m.id);
 		const body = parts.map(({ r2_key }) => blobPath(r2_key)).find(Boolean);
-		return { ...m, body: body ? lib.mailWritingText(readFileSync(body, "utf8")) : "" };
+		return { ...m, attachmentNames, body: body ? lib.mailWritingText(readFileSync(body, "utf8")) : "" };
 	};
 	const corpus = JSON.parse(readFileSync(manifest.corpus, "utf8"));
 	const topUps = new Set(Object.values(manifest.keys ?? {}).filter((m) => m.source === "top-up").map((m) => m.messageId));
@@ -168,17 +181,17 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 			n: rows.filter((m) => ids.has(unescape(m.message_id)) || anchors.has(m.id)).length,
 		})).sort((a, b) => b.n - a.n)[0];
 		if (!match?.n && ids.size) throw new Error(`Seed mailbox missing for ${email}`);
-		return match?.n ? [[email, { sql: match.sql, real: (m) => ids.has(unescape(m.message_id)) || anchors.has(m.id) }]] : [];
+		return match?.n ? [[email, { sql: match.sql, hasDraftSearchIndex: false, real: (m) => ids.has(unescape(m.message_id)) || anchors.has(m.id) }]] : [];
 	}));
 	const active = new Set(manifest.accounts.filter((a) => a.active !== false && !a.detached).map((a) => a.email));
 	const activeMailboxes = new Set(manifest.mailboxes.all.filter((mailbox) =>
 		mailbox.active !== false && (active.has(mailbox.owner) || (mailbox.shared && mailbox.members.some((member) => active.has(member))))
 	).map(({ address }) => address));
 	const activity = () => {
-		const empty = () => ({ sent: 0, inbound: 0, people: 0, ambiguous: 0, briefs: 0, translations: 0, files: 0 });
+		const empty = () => ({ sent: 0, inbound: 0, people: 0, ambiguous: 0, briefs: 0, translations: 0, draftArrivals: 0, files: 0 });
 		const days = new Map();
 		const tables = new Map([...boxes].map(([address, { sql }]) => [address, {
-			sql, messages: sql.prepare(`SELECT id, subject, sender, sender_name AS senderName, raw_headers AS rawHeaders, body, thread_id
+			sql, messages: sql.prepare(`SELECT id, subject, sender, sender_name AS senderName, raw_headers AS rawHeaders, folder_id AS folderId, recipient, body, thread_id
 				FROM emails WHERE message_id IN (?, ?) ORDER BY date DESC LIMIT 1`),
 			files: sql.prepare("SELECT COUNT(*) AS n FROM attachments WHERE email_id=?"),
 			thread: sql.prepare("SELECT COUNT(*) AS n FROM emails WHERE thread_id=?"),
@@ -205,7 +218,9 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 				day.inbound++;
 				if (lib.isMachineMail(mail)) continue;
 				day.people++;
-				if (lib.rulePeopleLabel(mail, false) === undefined) day.ambiguous++;
+				const rule = lib.rulePeopleLabel(mail, false);
+				if (rule === undefined) day.ambiguous++;
+				if (lib.isReplyableDraftMail(mail, mailbox) && (rule === "needs_reply" || rule === undefined)) day.draftArrivals++;
 				if (mail.body.length >= 1300 || (mail.thread_id && box.thread.get(mail.thread_id).n >= 3)) day.briefs++;
 				if (lib.arabicText(mail.body)) day.translations++;
 			}
@@ -221,6 +236,32 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 	return {
 		manifest, brand, env, db, activity, activeMailboxCount: activeMailboxes.size,
 		close() { for (const sql of [...dbs, ...r2]) sql.close(); db.close(); },
+		sentAnswers(input) {
+			const { mailboxId, shared } = input;
+			const box = boxes.get(mailboxId);
+			const owner = manifest.accounts.find(({ email }) => email === mailboxId);
+			if (!box || (!shared && !owner)) return [];
+			const query = lib.sentAnswerQuery(input, shared ? null : owner.userId);
+			if (!query) return [];
+			// Old frozen snapshots predate the mailbox FTS migration.
+			if (!box.hasDraftSearchIndex) {
+				if (!box.sql.prepare("SELECT 1 FROM sqlite_master WHERE name = 'emails_fts'").get()) {
+					box.sql.exec(`
+						CREATE TEMP TABLE email_search_docs (doc INTEGER PRIMARY KEY, email_id TEXT NOT NULL);
+						INSERT INTO email_search_docs SELECT rowid, id FROM emails WHERE folder_id <> '_cancelled_outbound';
+						CREATE VIRTUAL TABLE temp.emails_fts USING fts5(subject, sender, recipients, body, files,
+							content = '', tokenize = 'unicode61 remove_diacritics 2');
+						INSERT INTO emails_fts (rowid, subject, body)
+							SELECT rowid, ${lib.foldArabicSql("COALESCE(subject, '')")}, ${lib.foldArabicSql("COALESCE(body, '')")}
+							FROM emails WHERE folder_id <> '_cancelled_outbound';
+					`);
+				}
+				box.hasDraftSearchIndex = true;
+			}
+			return lib.readSentAnswers({
+				exec: (statement, ...params) => ({ toArray: () => box.sql.prepare(statement).all(...params) }),
+			}, query);
+		},
 		signatureSamples(mailbox) {
 			const owner = manifest.accounts.find(({ email }) => email === mailbox);
 			return boxes.get(mailbox)?.sql.prepare(lib.signatureSamplesSql).all(mailbox, owner?.userId ?? null) ?? [];
@@ -267,13 +308,22 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 				AND folder_id NOT IN ('draft', 'outbox', '_cancelled_outbound') ORDER BY date, id`)
 				.all(anchor.thread_id, anchor.id).map((row) => clean(box.sql, row));
 		},
-		cases(email) {
+		regressionCases(email) {
+			return Object.entries(manifest.keys ?? {}).flatMap(([name, entry]) => {
+				if (entry.source !== "top-up" || !/^(?:rep-(?:price|arabic|routing)|producer-brief|wiser-contract)$|mohamed|ismail|kiran|sara|mahmoud|julia|anthropic|mrsool|home.?bakery|(?:^|-)mit(?:-|$)/i.test(name)) return [];
+				const anchor = entry.emailIds?.[email];
+				const thread = anchor ? this.thread(email, anchor) : [];
+				return thread.length ? [{ id: thread[0].thread_id ?? thread[0].id, thread, regression: name }] : [];
+			});
+		},
+		cases(email, { complete = false } = {}) {
 			const box = boxes.get(email);
 			if (!box) return [];
 			const { sql, real } = box;
 			const fields = "id, subject, sender, sender_name AS senderName, recipient, body, thread_id, message_id, date, folder_id AS folderId, raw_headers AS rawHeaders";
-			const rows = sql.prepare(`SELECT ${fields} FROM emails WHERE folder_id NOT IN ('sent','draft','outbox','trash','spam')
-				AND lower(COALESCE(sender,'')) != ? ORDER BY date DESC, id DESC`).all(email);
+			const rows = sql.prepare(`SELECT ${fields} FROM emails WHERE folder_id NOT IN ('draft','outbox','trash','_cancelled_outbound')
+				AND (? OR (folder_id NOT IN ('sent','spam') AND lower(COALESCE(sender,'')) != ?))
+				ORDER BY date DESC, id DESC`).all(Number(complete), email);
 			const seen = new Set();
 			return rows.flatMap((m) => {
 				const id = m.thread_id ?? m.id;
@@ -281,7 +331,7 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 				seen.add(id);
 				const full = m.thread_id ? sql.prepare(`SELECT ${fields} FROM emails
 					WHERE thread_id=? ORDER BY date ASC, id ASC`).all(id) : [m];
-				const list = full.filter(real).map((row) => clean(sql, row));
+				const list = full.filter((row) => real(row) && !["draft", "outbox", "_cancelled_outbound"].includes(row.folderId)).map((row) => clean(sql, row));
 				const at = list.findIndex((x) => x.id === m.id);
 				return [{ id, thread: list.slice(0, at + 1) }];
 			});

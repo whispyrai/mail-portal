@@ -11,7 +11,6 @@ export type MailCommand =
 	| "archive"
 	| "trash"
 	| "toggle-unread"
-	| "toggle-star"
 	| "later"
 	| "refresh"
 	| "show-shortcuts"
@@ -62,7 +61,6 @@ const DIRECT_COMMANDS: Readonly<Record<string, MailCommand>> = {
 	e: "archive",
 	"#": "trash",
 	u: "toggle-unread",
-	s: "toggle-star",
 	h: "later",
 	"?": "show-shortcuts",
 };

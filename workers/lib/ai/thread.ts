@@ -5,10 +5,17 @@ import type { MailEvidence } from "./drafts.ts";
 import { mailWritingText } from "./writing.ts";
 
 type BodyReader = Pick<MailboxDO, "getEmailBodySource">;
+export type AttachmentName = { filename?: string | null; disposition?: string | null };
+export function attachmentNames(attachments: AttachmentName[] = []) {
+	return attachments.flatMap(({ filename, disposition }) =>
+		filename?.trim() && disposition?.toLowerCase() !== "inline" ? [filename.trim()] : []);
+}
+
 export type MailEvidenceRow = {
 	id: string; sender?: string | null; sender_name?: string | null; subject?: string | null;
 	recipient?: string | null; folder_id?: string | null; sent_by?: string | null; raw_headers?: string | null;
 	body?: string | null; body_external?: boolean; date?: string | null;
+	attachments?: AttachmentName[];
 };
 
 export async function writingBody(env: Env, stub: BodyReader, mail: { id: string; body?: string | null; body_external?: boolean }, limit = 14_000) {
@@ -33,6 +40,7 @@ export async function threadEvidence(stub: BodyReader, rows: MailEvidenceRow[], 
 		result.push(...await Promise.all(ordered.slice(i, i + 12).map(async (m, j) => ({
 			id: m.id, sender: m.sender ?? "", senderName: m.sender_name ?? undefined, subject: m.subject ?? "",
 			recipient: m.recipient ?? "", folderId: m.folder_id ?? undefined, authored: Boolean(m.sent_by),
+			attachmentNames: attachmentNames(m.attachments),
 			date: m.date ?? undefined, rawHeaders: m.raw_headers, body: env
 				? await writingBody(env, stub, m, ordered.length > 12 && i + j < ordered.length - 8 ? 1800 : 14_000)
 				: mailWritingText(m.body ?? ""),

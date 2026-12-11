@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { mailboxMigrations } from "../../workers/durableObject/migrations.ts";
-import { followUpPageSql, followUpWaitingSql, prepareFollowUpText } from "../../workers/lib/ai/follow-up.ts";
+import { followUpPageSql, followUpWaitingSql } from "../../workers/lib/ai/follow-up.ts";
 import { applySqliteMigrations } from "../../workers/testing/sqlite-migrations.test.ts";
 import { parseRecipientText } from "../../shared/recipient-addresses.ts";
 import { sesProviderMessageId } from "../../workers/lib/thread-reference.ts";
@@ -161,8 +161,6 @@ test("real-v3 Sent Waiting recall across mailboxes, through every Follow Up page
 						const responded = waiting.filter(({ recipient }) => parseRecipientText(recipient).some((mail) => answeredContacts.test(mail)));
 						assert.equal(new Set(responded.flatMap(({ recipient }) => parseRecipientText(recipient).filter((mail) => answeredContacts.test(mail)))).size, 5);
 						assert(responded.every((row) => !actual.has(row.conversation_id)));
-						const pending = waiting.find((row) => actual.has(row.conversation_id));
-						if (pending) t.diagnostic(`Prepared first-page body: ${Boolean(prepareFollowUpText(pending))}`);
 					}
 				} finally { db.close(); }
 			}

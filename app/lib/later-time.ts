@@ -27,3 +27,12 @@ export function laterPresets(now = new Date()): LaterPreset[] {
 
 /** "Later: Sun, Dec 13, 9:00 AM", the toast after setting it. */
 export const laterDone = (at: Date) => `Later: ${formatWallTime(at)}`;
+
+/** A Later time chosen outside the list (the ⌘K palette): the list's next Later command uses it instead of asking. */
+let picked: Date | null = null;
+export const pickLater = (at: Date) => { picked = at; };
+export function takePickedLater() {
+	const at = picked;
+	picked = null;
+	return at;
+}

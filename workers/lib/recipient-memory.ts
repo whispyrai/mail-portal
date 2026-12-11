@@ -28,7 +28,7 @@ const RECIPIENT_MEMORY_EXCLUDED_FOLDERS = new Set<string>([
 	Folders.DRAFT,
 	Folders.OUTBOX,
 	InternalFolders.RETIRED_OUTBOUND,
-	Folders.SPAM,
+	Folders.JUNK,
 	Folders.TRASH,
 ]);
 
@@ -164,7 +164,7 @@ export function seedRecipientInteractions(
 		Folders.DRAFT,
 		Folders.OUTBOX,
 		InternalFolders.RETIRED_OUTBOUND,
-		Folders.SPAM,
+		Folders.JUNK,
 		Folders.TRASH,
 		RECIPIENT_MEMORY_LIMITS.seedEmailRows,
 	)];

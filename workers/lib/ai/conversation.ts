@@ -1,9 +1,10 @@
 import { Folders } from "../../../shared/folders.ts";
 import type { Env } from "../../types.ts";
 import { aiContextAsUntrustedData } from "../ai-input-bounds.ts";
-import { AiPaused, cacheSelectedResponse, modelJson, modelText, runTextModel } from "./usage.ts";
-import { arabicText, type MailEvidence } from "./drafts.ts";
-import { readBriefCorrection, readCompanyNotes } from "./writing.ts";
+import { AiPaused, cacheSelectedResponse, readSelectedResponse, modelJson, modelText, runTextModel } from "./usage.ts";
+import type { MailEvidence } from "./drafts.ts";
+import { arabicText } from "./draft-language.ts";
+import { readCompanyNotes } from "./writing.ts";
 import { EXPLICIT_OWED, isMachineMail, qualifiesForBrief, REQUEST, rulePeopleLabel } from "./mail-signals.ts";
 import { z } from "zod";
 import { firstUsable } from "./hedge.ts";
@@ -36,7 +37,7 @@ const PAYMENT_DUE = /\b(?:payment (?:is )?(?:due|required|received|outstanding)|
 
 function briefSide(mail: MailEvidence, mailboxId: string) {
 	const address = (mail.sender.match(/<([^<>]+)>\s*$/)?.[1] ?? mail.sender).trim().toLowerCase();
-	return mail.authored || mail.folderId === Folders.SENT || address === mailboxId.toLowerCase() ? "us" : "them";
+	return mail.authored || (mail.folderId === Folders.SENT && address === mailboxId.toLowerCase()) ? "us" : "them";
 }
 
 function findSentQuote(messages: MailEvidence[], mailboxId: string) {
@@ -97,18 +98,13 @@ function briefExcerpt(body: string, limit: number) {
 	return selected.sort((a, b) => a.i - b.i).map(({ excerpt }) => excerpt).join("\n");
 }
 
-export async function conversationBrief(env: Env, mailboxId: string, conversationId: string, messages: MailEvidence[], defer?: (work: Promise<unknown>) => void) {
-	if (messages.some((mail) => mail.folderId === Folders.SUSPICIOUS || mail.folderId === Folders.SPAM)) return null;
+export async function conversationBrief(env: Env, mailboxId: string, conversationId: string, messages: MailEvidence[], defer?: (work: Promise<unknown>) => void, cachedOnly = false, fresh = false) {
+	if (messages.some((mail) => mail.folderId === Folders.JUNK)) return null;
 	const address = (value: string) => (value.match(/<([^<>]+)>\s*$/)?.[1] ?? value).trim().toLowerCase();
-	const newestId = messages.at(-1)?.id;
 	messages = messages.filter((mail) => !isMachineMail(mail) && (mail.body.match(SUBSTANTIVE)?.length ?? 0) > 2
 		&& !(address(mail.sender) === mailboxId.toLowerCase() && address(mail.recipient ?? "") === mailboxId.toLowerCase()));
 	if (!qualifiesForBrief(messages)) return null;
-	const [saved, company] = await Promise.all([
-		readBriefCorrection(env, mailboxId, conversationId),
-		readCompanyNotes(env),
-	]);
-	const correction = saved && (!saved.through || saved.through === newestId) ? saved : null;
+	const company = await readCompanyNotes(env);
 	const latest = messages.at(-1)!;
 	const split = recentSplitDecision(messages);
 	const quote = findSentQuote(messages, mailboxId);
@@ -128,16 +124,18 @@ export async function conversationBrief(env: Env, mailboxId: string, conversatio
 		id: m.id,
 	}));
 	const policy = { firstReplies: (company.rulesForFirstReplies ?? "").slice(0, 850) };
-	const cacheKey = [25, conversationId, evidence, policy];
+	const cacheKey = [26, conversationId, evidence, policy];
+	const identity = { feature: "selected_brief", mailboxId };
+	if (cachedOnly) return readSelectedResponse<BriefResult>(env, identity, cacheKey);
 	const sources = new Map(evidence.map((mail) => [mail.source, mail]));
 	const generate = (model?: string) => {
 		const work = runTextModel(env, { feature: "conversation_brief", mailboxId }, {
-		model, cacheVersion: cacheKey,
+		model, cacheVersion: fresh ? [cacheKey, Date.now()] : cacheKey,
 		maxTokens: 520,
 		messages: [
 			{ role: "system", content: `Summarize for the mailbox owner in ${arabic ? "Arabic, matching the conversation’s register" : "English"}. Return JSON with about, owedByUs, owedByThem and next. A filled field has {text, citations}, with a short line and one to four source numbers as strings. Each fact needs the source that states it.
 
-Read the latest messages first, then trace earlier requests, promises, decisions and deliveries. Lead About with the newest open point and its concrete detail. Once the thread is settled, lead with its outcome. Keep names, dependencies, quantities, alternative options and dates that matter. Preserve the difference between proposed, promised, sent and confirmed. In Egyptian Arabic بعت/بعتت is past while هبعت/هنبعت is future. Preserve conditions such as هبعت ... بعد ما ... تراجع.
+Start with the recipient’s latest contribution when it is still the open point. When US wrote last, summarize the open outcome or who is expected to act, taking latest US wording as evidence rather than the summary. Trace earlier requests, promises, decisions and deliveries. Lead About with the newest open point and its concrete detail. Once the thread is settled, lead with its outcome. Keep names, dependencies, quantities, alternative options and dates that matter. Preserve the difference between proposed, promised, sent and confirmed. In Egyptian Arabic بعت/بعتت is past while هبعت/هنبعت is future. Preserve conditions such as هبعت ... بعد ما ... تراجع.
 
 Track each open item separately. Use the supplied side and the words that show who agreed or was asked to act. “I owe you a replacement contact next week” is a concrete commitment by the side that wrote it. Carry that item and its timing alongside any other open items from that side. A later answer, withdrawal or actual delivery resolves the specific item it addresses. Cite the original request or promise and any newer message that changes its terms. Put unanswered requests we sent under owedByThem. Set owedByUs, owedByThem and next to null when the thread is closed. Next is an optional additional action for the mailbox owner and stays null when the next step belongs to the correspondent.
 
@@ -163,7 +161,7 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 				}
 				// A side's line rests on that side's own message, or for them, on our question they still owe an answer to.
 				if (side && !citations.some((mail) => mail?.side === side ||
-					(mail && REQUEST.test(mail.body) && !COMMITMENT.test(mail.body)))) return null;
+					(mail && mail.side !== side && REQUEST.test(mail.body) && !COMMITMENT.test(mail.body)))) return null;
 				if (side === "us" && latestSide === "us" && !citations.some((mail) =>
 					mail?.side === "us" && COMMITMENT.test(mail.body))) return null;
 				const words = (value: string) => new Set(value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
@@ -244,12 +242,13 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 		defer?.(work);
 		return work;
 	};
-	const result = await cacheSelectedResponse(env, { feature: "selected_brief", mailboxId }, cacheKey,
+	const result = await cacheSelectedResponse(env, identity, cacheKey,
 		() => firstUsable({
 			primary: () => generate(QWEN),
 			backup: () => generate(),
 			delay: 3_000, budget: 10_000,
 		}),
+		undefined, fresh,
 	).catch((error: unknown) => {
 		if (error instanceof AiPaused) throw error;
 		const direct = messages.at(-1)!;
@@ -260,16 +259,15 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 			: split ?? { text: question || excerpt || direct.subject, citations: [direct.id] };
 		return { about, owedByUs: null, owedByThem: null, next: null };
 	});
-	const edits = correction?.edits;
-	const revised = (key: "owedByUs" | "owedByThem" | "next") => {
-		if (edits?.[key] === undefined || !result[key]) return result[key];
-		return edits[key] ? { ...result[key], text: edits[key] } : null;
+	// A side shows only when it adds something the summary sentence lacks.
+	const words = (value: string) => new Set(value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+	const summary = words(result.about.text);
+	const adds = (line: BriefLine | null) => {
+		if (!line) return null;
+		const terms = [...words(line.text)];
+		return terms.filter((word) => summary.has(word)).length >= 0.8 * terms.length ? null : line;
 	};
-	return {
-		...result, about: edits?.about ? { ...result.about, text: edits.about } : result.about,
-		owedByUs: revised("owedByUs"), owedByThem: revised("owedByThem"), next: revised("next"),
-		...(edits && correction?.previous !== undefined ? { canUndo: true } : {}),
-	};
+	return { ...result, owedByUs: adds(result.owedByUs), owedByThem: adds(result.owedByThem), next: adds(result.next) };
 }
 
 export function classifyPeopleConversation(env: Env, input: { mailboxId: string; category: "people" | "updates"; newest: MailEvidence; outgoing: boolean }) {

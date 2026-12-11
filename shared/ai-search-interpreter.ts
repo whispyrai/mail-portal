@@ -45,7 +45,6 @@ export interface AiSearchFilters {
 	filename: string[];
 	folders: string[];
 	isRead: boolean | null;
-	isStarred: boolean | null;
 	hasAttachment: boolean;
 	after: string | null;
 	before: string | null;
@@ -54,7 +53,6 @@ export interface AiSearchFilters {
 export type AiSearchInterpreterReadyResponse = {
 	state: "generated" | "cached";
 	query: string;
-	labelId: string | null;
 	filters: AiSearchFilters;
 	requiresReview: true;
 };
@@ -180,7 +178,6 @@ const FILTER_KEYS = [
 	"filename",
 	"folders",
 	"isRead",
-	"isStarred",
 	"hasAttachment",
 	"after",
 	"before",
@@ -191,12 +188,8 @@ export function parseAiSearchFilters(value: unknown): AiSearchFilters {
 		throw new Error("Search filters are invalid");
 	}
 	const isRead = value.isRead;
-	const isStarred = value.isStarred;
 	if (isRead !== null && typeof isRead !== "boolean") {
 		throw new Error("Read filter is invalid");
-	}
-	if (isStarred !== null && typeof isStarred !== "boolean") {
-		throw new Error("Starred filter is invalid");
 	}
 	if (typeof value.hasAttachment !== "boolean") {
 		throw new Error("Attachment filter is invalid");
@@ -210,7 +203,6 @@ export function parseAiSearchFilters(value: unknown): AiSearchFilters {
 		filename: canonicalValues(value.filename, "Filename filters"),
 		folders: canonicalValues(value.folders, "Folder filters"),
 		isRead,
-		isStarred,
 		hasAttachment: value.hasAttachment,
 		after: canonicalDate(value.after, "After date"),
 		before: canonicalDate(value.before, "Before date"),
@@ -229,10 +221,7 @@ function filterToken(operator: string, value: string): string {
 	return `${operator}:${/\s|["\\]/u.test(value) ? quoted(value) : value}`;
 }
 
-export function serializeAiSearchFilters(
-	value: unknown,
-	options: { allowEmpty?: boolean } = {},
-): string {
+export function serializeAiSearchFilters(value: unknown): string {
 	const filters = parseAiSearchFilters(value);
 	if (filters.terms.some((term) => /\s|[":\\]/u.test(term))) {
 		throw new Error("Search terms must be single plain tokens");
@@ -246,18 +235,15 @@ export function serializeAiSearchFilters(
 		...filters.filename.map((item) => filterToken("filename", item)),
 		...filters.folders.map((item) => filterToken("in", item)),
 		...(filters.isRead === null ? [] : [`is:${filters.isRead ? "read" : "unread"}`]),
-		...(filters.isStarred === null
-			? []
-			: [`is:${filters.isStarred ? "starred" : "unstarred"}`]),
 		...(filters.hasAttachment ? ["has:attachment"] : []),
 		...(filters.after ? [`after:${filters.after}`] : []),
 		...(filters.before ? [`before:${filters.before}`] : []),
 	];
 	const query = tokens.join(" ");
-	if ((!query && !options.allowEmpty) || query.length > MAIL_SEARCH_LIMITS.queryChars) {
+	if (!query || query.length > MAIL_SEARCH_LIMITS.queryChars) {
 		throw new Error("Interpreted search is empty or too large");
 	}
-	if (query) parseSearchQuery(query);
+	parseSearchQuery(query);
 	return query;
 }
 
@@ -271,7 +257,6 @@ function parsedFiltersMatch(filters: AiSearchFilters, parsed: ParsedSearch): boo
 		filename: parsed.filename ?? [],
 		folders: parsed.folder ?? [],
 		isRead: parsed.is_read ?? null,
-		isStarred: parsed.is_starred ?? null,
 		hasAttachment: parsed.has_attachment ?? false,
 		after: parsed.date_start?.slice(0, 10) ?? null,
 		before: parsed.date_end?.slice(0, 10) ?? null,
@@ -292,27 +277,16 @@ export function parseAiSearchInterpreterResponse(
 	}
 	if (
 		(value.state !== "generated" && value.state !== "cached") ||
-		!hasExactKeys(value, ["state", "query", "labelId", "filters", "requiresReview"]) ||
+		!hasExactKeys(value, ["state", "query", "filters", "requiresReview"]) ||
 		typeof value.query !== "string" ||
 		value.query !== value.query.trim() ||
 		value.query.length > MAIL_SEARCH_LIMITS.queryChars ||
-		(value.labelId !== null &&
-			(typeof value.labelId !== "string" ||
-				!value.labelId ||
-				value.labelId !== value.labelId.trim() ||
-				value.labelId !== value.labelId.normalize("NFC") ||
-				containsUnsafeAiSearchText(value.labelId) ||
-				value.labelId.length > AI_SEARCH_INTERPRETER_LIMITS.catalogIdChars ||
-				byteLength(value.labelId) >
-					AI_SEARCH_INTERPRETER_LIMITS.catalogIdChars * 4)) ||
 		value.requiresReview !== true
 	) {
 		throw new Error("Search interpretation response is invalid");
 	}
 	const filters = parseAiSearchFilters(value.filters);
-	const canonicalQuery = serializeAiSearchFilters(filters, {
-		allowEmpty: value.labelId !== null,
-	});
+	const canonicalQuery = serializeAiSearchFilters(filters);
 	const parsed = parseSearchQuery(value.query);
 	if (value.query !== canonicalQuery || !parsedFiltersMatch(filters, parsed)) {
 		throw new Error("Search interpretation response is inconsistent");
@@ -320,7 +294,6 @@ export function parseAiSearchInterpreterResponse(
 	return {
 		state: value.state,
 		query: canonicalQuery,
-		labelId: value.labelId,
 		filters,
 		requiresReview: true,
 	};

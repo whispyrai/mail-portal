@@ -1,7 +1,9 @@
+import { ownerBlankCount, ownerBlankMessage } from "../../shared/owner-blanks.ts";
 import { validateInlineImageMappings } from "../../shared/inline-image-mappings.ts";
 import { escapeHtml } from "./email-helpers.ts";
 import { InlineImageMappingError } from "./inline-image-authority.ts";
 import { stableJson } from "./stable-json.ts";
+import { renderBulkTemplate } from "../../shared/bulk-template.ts";
 
 export const BULK_PREPARATION_MAX_AGE_MS = 10 * 60_000;
 export const BULK_STALE_WRITER_VERIFY_MS = 2 * BULK_PREPARATION_MAX_AGE_MS;
@@ -80,14 +82,8 @@ export type BulkEnqueueResult =
 				| "bulk_reservation_expired";
 			error: string;
 			jobId?: string;
-	  }
-	| {
-			status: "capacity";
-			code: "bulk_capacity_reached";
-			error: string;
-			reason: "active_backlog" | "cleanup_backlog" | "daily_limit";
-			retryAt: number;
 	  };
+
 
 export class BulkRecipientAttachmentUnavailableError extends Error {
 	constructor(filename: string) {
@@ -98,22 +94,10 @@ export class BulkRecipientAttachmentUnavailableError extends Error {
 
 export function bulkHtmlValidationError(html: string | undefined): string | null {
 	if (html === undefined) return null;
+	const blanks = ownerBlankCount(html);
+	if (blanks) return ownerBlankMessage(blanks);
 	const result = validateInlineImageMappings(html, []);
 	return result.ok ? null : result.error;
-}
-
-export function renderBulkTemplate(
-	template: string,
-	recipient: Readonly<Record<string, string>>,
-	escapeValues: boolean,
-): string {
-	return template.replace(
-		/\{\{\s*([\w.-]+)\s*\}\}/g,
-		(_full, key: string) => {
-			const value = recipient[key] ?? "";
-			return escapeValues ? escapeHtml(value) : value;
-		},
-	);
 }
 
 export function bulkPersonalizedHtmlValidationError(
@@ -123,7 +107,7 @@ export function bulkPersonalizedHtmlValidationError(
 	if (html === undefined) return null;
 	for (const recipient of recipients) {
 		const error = bulkHtmlValidationError(
-			renderBulkTemplate(html, recipient, true),
+			renderBulkTemplate(html, recipient, escapeHtml),
 		);
 		if (error) return error;
 	}

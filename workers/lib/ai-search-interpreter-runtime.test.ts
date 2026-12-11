@@ -9,7 +9,6 @@ import {
 
 const baseCatalog = {
 	folders: [{ id: "inbox", name: "Inbox" }],
-	labels: [{ id: "label-vip", name: "VIP" }],
 };
 
 const readyModelOutput = JSON.stringify({
@@ -23,12 +22,10 @@ const readyModelOutput = JSON.stringify({
 		filename: [],
 		folders: ["inbox"],
 		isRead: false,
-		isStarred: null,
 		hasAttachment: false,
 		after: null,
 		before: null,
 	},
-	labelId: "label-vip",
 });
 
 function harness(options: {
@@ -189,10 +186,7 @@ test("catalog changes during inference settle usage but return stale without cac
 	const originalRun = test.dependencies.runModel;
 	test.dependencies.runModel = async (...args) => {
 		const result = await originalRun(...args);
-		test.setCatalog({
-			folders: baseCatalog.folders,
-			labels: [{ id: "label-vip", name: "Priority" }],
-		});
+		test.setCatalog({ folders: [{ id: "inbox", name: "Priority" }] });
 		return result;
 	};
 	const result = await runAiSearchInterpreter(test.dependencies, input);

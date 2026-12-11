@@ -31,7 +31,6 @@ const AutomationRuleSchema = z.object({
 	updatedAt: timestamp,
 	archivedBy: id.nullable(),
 	archivedAt: nullableTimestamp,
-	targetHealth: z.enum(["ready", "needs_attention"]),
 	lastRunAt: nullableTimestamp,
 	lastMatchedAt: nullableTimestamp,
 }).strict();

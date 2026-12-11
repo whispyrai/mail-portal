@@ -3,13 +3,12 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 /**
- * Canonical folder ID constants.
+ * Canonical folder IDs. Every part of the stack (API routes, Durable Object, MCP, lists) references them; this module is
+ * the single source of truth. The set is fixed: there are no custom folders.
  *
- * Every part of the stack — API routes, Durable Object, MCP, agent,
- * frontend sidebar — references folder IDs. This module is the single
- * source of truth so we don't scatter magic strings everywhere.
+ * Junk is one folder for spam and impersonation alike (each row says which); it keeps the storage id "spam".
+ * Outbox holds a message only while it is on its way out: its state shows on the message, never as a list to open.
  */
-
 export const Folders = {
 	INBOX: "inbox",
 	SENT: "sent",
@@ -18,8 +17,7 @@ export const Folders = {
 	SNOOZED: "snoozed",
 	ARCHIVE: "archive",
 	TRASH: "trash",
-	SPAM: "spam",
-	SUSPICIOUS: "suspicious",
+	JUNK: "spam",
 } as const;
 
 /** Persistence-only folders that must never be addressable as mail UI state. */
@@ -33,48 +31,25 @@ export function isInternalFolderId(folderId: string | null | undefined): boolean
 
 export type FolderId = (typeof Folders)[keyof typeof Folders];
 
-/**
- * System folder IDs that appear in the sidebar (excludes spam).
- * Order here matches the sidebar display order.
- */
-export const SYSTEM_FOLDER_IDS: readonly FolderId[] = [
-	Folders.INBOX,
-	Folders.SENT,
-	Folders.DRAFT,
-	Folders.OUTBOX,
-	Folders.SNOOZED,
-	Folders.ARCHIVE,
-	Folders.TRASH,
-];
+/** The folders a person can open as a list besides the Inbox: Sent, Drafts, Archive, Trash and Junk. */
+export const LIST_FOLDER_IDS: readonly FolderId[] = [Folders.SENT, Folders.DRAFT, Folders.ARCHIVE, Folders.TRASH, Folders.JUNK];
 
-/**
- * Human-readable display names for folder IDs.
- * Used in the sidebar, search result badges, and tool descriptions.
- */
-export const FOLDER_DISPLAY_NAMES: Record<string, string> = {
+const FOLDER_DISPLAY_NAMES: Record<string, string> = {
 	[Folders.INBOX]: "Inbox",
 	[Folders.SENT]: "Sent",
 	[Folders.DRAFT]: "Drafts",
-	[Folders.OUTBOX]: "Outbox",
-	[Folders.SNOOZED]: "Snoozed",
+	[Folders.OUTBOX]: "Sending",
+	[Folders.SNOOZED]: "Later",
 	[Folders.ARCHIVE]: "Archive",
 	[Folders.TRASH]: "Trash",
-	[Folders.SPAM]: "Spam",
-	[Folders.SUSPICIOUS]: "Suspicious",
+	[Folders.JUNK]: "Junk",
 };
 
-/** Formatted string for tool parameter descriptions (agent + MCP). */
-export const FOLDER_TOOL_DESCRIPTION =
-	"Folder to list: inbox, sent, draft, outbox, snoozed, archive, trash";
+/** Formatted string for tool parameter descriptions (MCP). */
+export const FOLDER_TOOL_DESCRIPTION = "Folder to list: inbox, sent, draft, archive, trash, spam (Junk)";
 
-/** Formatted string for move-email tool descriptions. */
-export const MOVE_FOLDER_TOOL_DESCRIPTION =
-	"Target folder: inbox, sent, draft, archive, trash";
-
-/**
- * Look up a display name for a folder ID, falling back to the raw ID
- * with a capitalised first letter.
- */
 export function getFolderDisplayName(folderId: string): string {
-	return FOLDER_DISPLAY_NAMES[folderId.toLowerCase()] || folderId.charAt(0).toUpperCase() + folderId.slice(1);
+	return FOLDER_DISPLAY_NAMES[folderId.toLowerCase()] ?? folderId;
 }
+
+export const isListFolder = (value: string | undefined): value is FolderId => LIST_FOLDER_IDS.includes(value as FolderId);

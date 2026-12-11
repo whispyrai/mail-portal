@@ -209,10 +209,8 @@ const threadMessages = [
 	subject: "Quarterly launch decision",
 	recipient: mailboxId,
 	read: true,
-	starred: false,
 	body_external: false,
 	attachments: [],
-	labels: [],
 }));
 
 const conversations = [
@@ -228,7 +226,6 @@ const conversations = [
 		recipient: mailboxId,
 		date: "2026-07-26T09:00:00.000Z",
 		read: false,
-		starred: false,
 		body: null,
 		body_external: true,
 		snippet: MARKETING_RAW_SNIPPET,
@@ -236,7 +233,6 @@ const conversations = [
 		thread_count: 1,
 		thread_unread_count: 1,
 		attachments: [],
-		labels: [],
 	},
 	{
 		...threadMessages[3],
@@ -259,7 +255,6 @@ const conversations = [
 		recipient: mailboxId,
 		date: "2026-07-24T15:20:00.000Z",
 		read: true,
-		starred: false,
 		body: "<p>Please countersign the attached contract before Friday.</p>",
 		body_external: false,
 		snippet: "<p>Please countersign the attached contract before Friday.</p>",
@@ -274,7 +269,6 @@ const conversations = [
 				disposition: "attachment",
 			},
 		],
-		labels: [],
 	},
 	{
 		id: "c-named",
@@ -288,14 +282,12 @@ const conversations = [
 		recipient: mailboxId,
 		date: "2026-07-23T08:05:00.000Z",
 		read: true,
-		starred: false,
 		body: "<p>Are you free Tuesday afternoon?</p>",
 		body_external: false,
 		snippet: "Are you free Tuesday afternoon?",
 		has_attachments: false,
 		thread_count: 1,
 		attachments: [],
-		labels: [],
 	},
 	{
 		id: "c-noreply",
@@ -310,14 +302,12 @@ const conversations = [
 		recipient: mailboxId,
 		date: "2026-07-22T06:00:00.000Z",
 		read: true,
-		starred: false,
 		body: "<p>View your July statement online.</p>",
 		body_external: false,
 		snippet: "View your July statement online.",
 		has_attachments: false,
 		thread_count: 1,
 		attachments: [],
-		labels: [],
 	},
 	{
 		id: "c-long",
@@ -331,14 +321,12 @@ const conversations = [
 		recipient: mailboxId,
 		date: "2026-07-21T11:30:00.000Z",
 		read: true,
-		starred: false,
 		body: "<p>Rollout window confirmed.</p>",
 		body_external: false,
 		snippet: "Rollout window confirmed for every affected regional operations team.",
 		has_attachments: false,
 		thread_count: 1,
 		attachments: [],
-		labels: [],
 	},
 ];
 
@@ -366,6 +354,10 @@ async function installFixture(page, counters) {
 		counters.direct += 1;
 		await route.fulfill({ status: 204 });
 	});
+
+	await page.route("**/api/v1/inbox*", (route) => route.fulfill({
+		json: { needsYou: conversations.map((row) => ({ ...row, mailboxId, latest_at: row.date })), waiting: [], newSenders: [], bundles: [] },
+	}));
 
 	await page.route("**/api/v1/mailboxes/**", async (route) => {
 		const request = route.request();
@@ -458,10 +450,6 @@ async function authenticate(browser, baseUrl) {
 	await page.getByLabel("Password").fill(password);
 	await page.getByRole("button", { name: "Sign in" }).click();
 	await page.waitForURL((url) => url.pathname === "/inbox", { timeout: 30_000 });
-	await page.goto(`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox`, {
-		waitUntil: "domcontentloaded",
-	});
-	await delay(4_000);
 	const state = await context.storageState();
 	await context.close();
 	return state;
@@ -486,9 +474,7 @@ async function overflowGeometry(page) {
 }
 
 async function openInbox(page, baseUrl) {
-	await page.goto(`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox`, {
-		waitUntil: "domcontentloaded",
-	});
+	await page.goto(`${baseUrl}/inbox`, { waitUntil: "domcontentloaded" });
 	await page.locator("[data-email-id]").first().waitFor({ timeout: 20_000 });
 }
 
@@ -497,7 +483,7 @@ async function readRows(page) {
 	return page.evaluate(() =>
 		Array.from(document.querySelectorAll("[data-email-id]")).map((row) => {
 			const open = row.querySelector("[data-row-open]");
-			const sender = open?.previousElementSibling;
+			const sender = open?.parentElement?.previousElementSibling;
 				const content = open?.firstElementChild;
 			const time = row.querySelector("time");
 			return {
@@ -737,10 +723,8 @@ async function clickThreadAction(page, label) {
 		await direct.first().click();
 		return;
 	}
-	// Sub-xl the toolbar collapses actions into an overflow menu.
-	const more = page.getByRole("button", { name: /More actions|More/ }).first();
-	await more.click();
-	await page.getByRole("menuitem", { name: new RegExp(`^${label}$`) }).click();
+	await page.getByRole("button", { name: "More actions" }).click();
+	await page.getByRole("group", { name: "This Conversation" }).getByRole("button", { name: label, exact: true }).click();
 }
 
 async function clickReply(page) {
@@ -1246,7 +1230,7 @@ async function verifySendFeedback(page, baseUrl, name) {
 		return route.fulfill({ json: { emails: [{
 			id: emailId, conversation_id: emailId, folder_id: "outbox", subject,
 			sender: mailboxId, recipient: "journey-recipient@example.com", date,
-			read: true, starred: false, snippet: "Sending from the polish journey verification.",
+			read: true, snippet: "Sending from the polish journey verification.",
 		}], totalCount: 1 } });
 	});
 	try {
@@ -1272,7 +1256,7 @@ async function verifySendFeedback(page, baseUrl, name) {
 		await countdown.waitFor();
 		await save("away-mid-send");
 		await page.goBack();
-		await page.waitForURL((url) => url.pathname.startsWith("/mailbox/") && url.pathname.endsWith("/inbox"));
+		await page.waitForURL((url) => url.pathname === "/inbox");
 		const pending = (await readToasts(page)).filter((toast) => toast.text.startsWith("Sending"));
 		if (pending.length !== 1) throw new Error(`Expected one sending notice after returning, got ${pending.length}`);
 
@@ -1283,10 +1267,10 @@ async function verifySendFeedback(page, baseUrl, name) {
 		if (outlived.length) throw new Error(`The sending notice outlived its countdown: ${JSON.stringify(outlived)}`);
 		await save("resolved");
 		await notices.getByRole("button", { name: "Open Outbox" }).click();
-		await page.waitForURL((url) => url.pathname.endsWith("/outbox"));
+		await page.waitForURL((url) => url.pathname.endsWith("/sent"));
 		await page.locator("[data-row-open]", { hasText: subject }).waitFor();
-		await save("outbox");
-		record(item, name, "PASS", "Sending and Undo survive in-app navigation. The failure shows its reason and opens the right Outbox.", shots);
+		await save("sent");
+		record(item, name, "PASS", "Sending and Undo survive in-app navigation. The failure shows its reason and opens Sent with the failed send at the top.", shots);
 	} catch (error) {
 		const path = shot(name, item, "error");
 		await page.screenshot({ path }).catch(() => {});
@@ -1474,7 +1458,7 @@ async function verifyRowActivation(page, baseUrl, name) {
 	const observed = [];
 	try {
 		for (const surface of [
-			{ label: "folder", url: `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox` },
+			{ label: "inbox", url: `${baseUrl}/inbox` },
 			{ label: "search", url: `${baseUrl}/search?q=renewal` },
 		]) {
 			await page.goto(surface.url, { waitUntil: "domcontentloaded" });
@@ -1543,7 +1527,7 @@ async function verifyRowActivation(page, baseUrl, name) {
 		}
 
 		record(item, name, problems.length === 0 ? "PASS" : "FAIL", problems.length === 0
-			? `Enter opens the focused row on the folder list and on Search, and j/k carries DOM focus with the ring: ${JSON.stringify(observed)}`
+			? `Enter opens the focused row on the Inbox and on Search, and j/k carries DOM focus with the ring: ${JSON.stringify(observed)}`
 			: problems.join(" | "), shots);
 	} catch (error) {
 		const failShot = shot(name, item, "error");
@@ -1602,7 +1586,7 @@ async function verifyKeyboard(page, baseUrl, name) {
 		if (afterK !== afterJ) problems.push(`k did not step back (j=${afterJ}, jj=${afterJJ}, k=${afterK})`);
 
 		// Enter belongs to the visible Compose button at both widths.
-		const compose = page.getByRole("button", { name: "Compose", exact: true });
+		const compose = page.getByRole("button", { name: "Compose", exact: true }).filter({ visible: true }).first();
 		await compose.focus();
 		const buttonFocused = await compose.evaluate((button) => document.activeElement === button);
 		if (!buttonFocused) {
@@ -1625,7 +1609,7 @@ async function verifyKeyboard(page, baseUrl, name) {
 		}
 
 		await page.keyboard.press("Control+k");
-		const search = page.getByRole("searchbox", { name: "Search mail" });
+		const search = page.getByRole("combobox", { name: "Search mail or run an action" });
 		if (await search.evaluate((field) => field !== document.activeElement)) {
 			problems.push("Control+K did not focus Search mail");
 		}
@@ -1696,31 +1680,6 @@ async function verifyKeyboard(page, baseUrl, name) {
 		await page.screenshot({ path: failShot, fullPage: true }).catch(() => {});
 		shots.push(failShot);
 		record(item, name, "FAIL", `threw: ${formatFailure(error)}`, shots);
-	}
-}
-
-// ---------------------------------------------------------------------------
-// 7. SWEEP SPOT-CHECKS
-// ---------------------------------------------------------------------------
-
-async function verifySweeps(page, baseUrl, name) {
-	const item = "07-move-menu";
-	try {
-		await openInbox(page, baseUrl);
-		await page.locator("[data-row-open]", { hasText: "Coffee next week" }).first().click();
-		await page.getByRole("button", { name: "Move to folder", exact: true }).click();
-		const menu = page.getByRole("group", { name: "Move To", exact: true });
-		await menu.getByRole("button", { name: "Spam", exact: true }).waitFor();
-		if (await menu.getByRole("button", { name: /^(Archive|Trash)$/ }).count()) {
-			throw new Error("Move must not repeat the reader's Archive and Trash actions");
-		}
-		const geometry = await overflowGeometry(page);
-		const path = shot(name, item, "move");
-		await page.screenshot({ path });
-		const fits = geometry.document <= geometry.viewport;
-		record(item, name, fits ? "PASS" : "FAIL", fits ? "Move lists folder destinations without page overflow" : JSON.stringify(geometry), [path]);
-	} catch (error) {
-		record(item, name, "FAIL", formatFailure(error), []);
 	}
 }
 
@@ -1865,23 +1824,20 @@ async function verifyMenuCrashes(page, baseUrl, name) {
 }
 
 // ---------------------------------------------------------------------------
-// 7c. HEADER MENU ACTIVATION
+// 7c. ACCOUNT MENU
 // ---------------------------------------------------------------------------
 
 async function verifyAccountMenu(page, baseUrl, name) {
-	const item = "07c-sidebar-menus";
+	const item = "07c-account-menu";
 	try {
 		await openInbox(page, baseUrl);
 		if (name === "mobile") await page.getByRole("button", { name: "Mail menu", exact: true }).click();
-		await page.getByRole("link", { name: "Settings", exact: true }).click();
-		await page.waitForURL((url) => url.pathname === "/settings/account");
-		const path = shot(name, item, "account");
+		await page.getByRole("button", { name: /^Account menu for/ }).click();
+		await page.getByRole(name === "mobile" ? "button" : "menuitem", { name: "Settings", exact: true }).click();
+		await page.waitForURL((url) => url.pathname === "/settings/you");
+		const path = shot(name, item, "settings");
 		await page.screenshot({ path });
-		await openInbox(page, baseUrl);
-		if (name === "mobile") await page.getByRole("button", { name: "Mail menu", exact: true }).click();
-		await page.getByRole("link", { name: "Bulk Send", exact: true }).click();
-		await page.waitForURL((url) => url.pathname.endsWith("/bulk"));
-		record(item, name, "PASS", "Settings and Bulk Send open from their sidebar links", [path]);
+		record(item, name, "PASS", "Settings opens from the account menu", [path]);
 	} catch (error) {
 		record(item, name, "FAIL", formatFailure(error), []);
 	}
@@ -1939,7 +1895,7 @@ async function runViewport({ browser, baseUrl, storageState, name, viewport }) {
 		["quoted", verifyQuotedBlocks], ["images", verifyImages], ["keyboard", verifyKeyboard],
 		["rowactivation", verifyRowActivation], ["replysend", verifyInlineReplySendAttempt],
 		["undo", verifyUndo], ["send", verifySendFeedback], ["dialogguard", verifyDialogShortcutGuard],
-		["menus", verifyMenuCrashes], ["accountmenu", verifyAccountMenu], ["sweeps", verifySweeps],
+		["menus", verifyMenuCrashes], ["accountmenu", verifyAccountMenu],
 	];
 	for (const [key, verify] of scenarios) {
 		if (only && !only.has(key)) continue;

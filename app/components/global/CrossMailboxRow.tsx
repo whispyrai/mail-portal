@@ -4,7 +4,7 @@ import EmailRow, { isUnread } from "~/components/EmailRow";
 import { useSetConversationRead, useUpdateEmail } from "~/queries/emails";
 import { useCurrentActor } from "~/queries/shell";
 import { useMailboxes } from "~/queries/mailboxes";
-import type { Email, LabelColor } from "~/types";
+import type { Email } from "~/types";
 import type { ConversationListRow } from "../../../shared/conversation";
 import type { ComponentProps } from "react";
 
@@ -15,12 +15,11 @@ export function asEmail(row: ConversationListRow): Email {
 		sender: row.sender ?? "",
 		recipient: row.recipient ?? "",
 		date: row.date ?? "",
-		labels: row.labels.map((label) => ({ ...label, color: label.color as LabelColor })),
 	};
 }
 
 /** Where a hit lives, said when it is not plain inbox mail: a search finds drafts, sent and archived mail too. */
-const PLACE: Partial<Record<string, string>> = { draft: "Draft", sent: "Sent", archive: "Archived", snoozed: "Later", spam: "Spam", suspicious: "Suspicious", trash: "Trash", outbox: "Outbox" };
+const PLACE: Partial<Record<string, string>> = { draft: "Draft", sent: "Sent", archive: "Archived", snoozed: "Later", spam: "Junk", trash: "Trash", outbox: "Sending" };
 
 /**
  * A row in a list that spans mailboxes. `showMailbox` names the mailbox (and the folder, when not the inbox) quietly at

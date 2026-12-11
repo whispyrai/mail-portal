@@ -3,8 +3,8 @@ import test from "node:test";
 import { mailboxPath, searchPath } from "./mail-path.ts";
 
 test("conversation URLs preserve the real mailbox, folder, and conversation identifiers", () => {
-	assert.equal(mailboxPath("team@example.invalid", "inbox", "id/with spaces"), "/mailbox/team%40example.invalid/inbox/id%2Fwith%20spaces");
-	assert.equal(mailboxPath("team@example.invalid"), "/mailbox/team%40example.invalid/inbox");
+	assert.equal(mailboxPath("team@example.invalid", "inbox", "id/with spaces"), "/inbox/team%40example.invalid/inbox/id%2Fwith%20spaces");
+	assert.equal(mailboxPath("team@example.invalid"), "/inbox?mailbox=team%40example.invalid");
 });
 
 test("a submitted search keeps its exact operators and Arabic text in the URL", () => {

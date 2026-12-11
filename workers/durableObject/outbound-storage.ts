@@ -28,6 +28,18 @@ const OUTBOX_FOLDER_ID = "outbox";
 const SNAPSHOT_ENVELOPE_KIND = "mail-portal/outbound-snapshot";
 const SNAPSHOT_ENVELOPE_VERSION = 2;
 const PUBLIC_DELIVERY_HISTORY_LIMIT = 200;
+// A sent delivery can still need reconciliation only while its message sits in Outbox or its draft version is
+// unconsumed. Both are found from those two small folders through indexes, never from all sent history, which a
+// campaign grows by one row per recipient.
+// The unary plus keeps SQLite off the status index, which would walk every sent row.
+const sentStillInOutbox = and(
+	sql`+${schema.outboundDeliveries.status} = 'sent'`,
+	inArray(schema.outboundDeliveries.email_id, sql`(SELECT id FROM emails WHERE folder_id = ${OUTBOX_FOLDER_ID})`),
+);
+const sentWithDraftLeft = and(
+	sql`+${schema.outboundDeliveries.status} = 'sent'`,
+	inArray(schema.outboundDeliveries.source_draft_id, sql`(SELECT id FROM emails WHERE folder_id = 'draft')`),
+);
 
 type OutboundDatabase = ReturnType<typeof drizzle>;
 type DeliveryRow = typeof schema.outboundDeliveries.$inferSelect;
@@ -813,7 +825,7 @@ export class DurableObjectOutboundDeliveryTransaction implements OutboundDeliver
 			)
 			.where(
 				and(
-					eq(schema.outboundDeliveries.status, "sent"),
+					or(sentStillInOutbox, sentWithDraftLeft),
 					sql`NOT EXISTS (
 						SELECT 1 FROM outbound_acceptance_recovery AS recovery
 						WHERE recovery.delivery_id = ${schema.outboundDeliveries.id}
@@ -829,7 +841,7 @@ export class DurableObjectOutboundDeliveryTransaction implements OutboundDeliver
 						// A crash can happen after the accepted email moves to Sent but
 						// before its exact source-draft version is consumed. Keep that
 						// delivery eligible for reconciliation only while the matching
-						// draft version still exists, without scanning all sent history.
+						// draft version still exists.
 						sql`EXISTS (
 							SELECT 1
 							FROM emails AS source_draft
@@ -1030,13 +1042,16 @@ export class DurableObjectOutboundDeliveryTransaction implements OutboundDeliver
 			})
 			.from(schema.outboundDeliveries)
 			.where(
-				inArray(schema.outboundDeliveries.status, [
-					"queued",
-					"retrying",
-					"sending",
-					"sent",
-					"cancelled",
-				]),
+				or(
+					inArray(schema.outboundDeliveries.status, [
+						"queued",
+						"retrying",
+						"sending",
+						"cancelled",
+					]),
+					sentStillInOutbox,
+					sentWithDraftLeft,
+				),
 			)
 			.get();
 		return row?.next ?? null;
@@ -1154,7 +1169,6 @@ export class DurableObjectOutboundDeliveryTransaction implements OutboundDeliver
 				bcc: snapshot.bcc.join(", ") || null,
 				date: null,
 				read: 1,
-				starred: 0,
 				body: snapshot.html ?? snapshot.text ?? "",
 				in_reply_to: snapshot.inReplyTo ?? null,
 				email_references: snapshot.references

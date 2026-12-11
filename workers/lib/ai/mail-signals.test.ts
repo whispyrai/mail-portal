@@ -12,8 +12,8 @@ test("Meta is verified only with Cloudflare perimeter authentication and a Meta 
 	assert.equal(listSenderTrust({ ...mail, subject: "Your WhatsApp Business account is violating policy" }, headers), "verified_meta_policy");
 	assert.equal(listSenderTrust({ ...mail, subject: "تم تعطيل حساب واتساب للأعمال" }, headers), "verified_meta_policy");
 	assert.equal(listSenderTrust({ ...mail, subject: "What's new in WhatsApp for Business — September 2026" }, headers), "verified_meta");
-	assert.equal(listSenderTrust({ ...mail, folder_id: "suspicious" }, headers), "reported");
-	assert.equal(listSenderTrust({ ...mail, folder_id: "suspicious" }), "suspected_phishing");
+	assert.equal(listSenderTrust({ ...mail, folder_id: "spam" }, headers), "reported");
+	assert.equal(listSenderTrust({ ...mail, folder_id: "spam" }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, rawHeaders: JSON.stringify([pass]) }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, rawHeaders: JSON.stringify([start, { key: "received", value: "by attacker.invalid" }, pass]) }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, sender: "notice@facebookmail.com.attacker.invalid", rawHeaders: JSON.stringify([start, pass]) }), "suspected_phishing");
@@ -40,11 +40,11 @@ test("the observed work-mail login and receipt senders go to Updates", () => {
 	assert.equal(isMachineMail({ sender: "hello@whispyrai.com", subject: "Don't forget your tasks" }), true);
 });
 
-test("an off-domain Blue Badge alert is visible as Suspicious and cannot create an action Brief", () => {
+test("an off-domain Blue Badge alert is visible as Junk and cannot create an action Brief", () => {
 	const mail = { sender: "notice@unrelated.example", subject: "Facebook Notification: Protect Your Business",
 		body: "Activate Meta Verified Blue Badge. ".repeat(100) };
 	assert.equal(senderTrust(mail), "suspected_phishing");
-	assert.equal(listSenderTrust({ ...mail, folder_id: "suspicious" }), "suspected_phishing");
+	assert.equal(listSenderTrust({ ...mail, folder_id: "spam" }), "suspected_phishing");
 	assert.equal(qualifiesForBrief([mail, { ...mail, subject: "Hello" }, { ...mail, subject: "Re: Hello" }]), false);
 });
 
@@ -105,9 +105,19 @@ test("numbered test mail, onboarding welcomes, prefixed no-reply senders and sus
 	assert.equal(senderTrust({ sender: "ops@vendor.example", subject: "Your account will be suspended unless the invoice is paid" }), null);
 });
 
-test("an incoming lookalike goes straight to Suspicious and an ordinary reply stays in Inbox", () => {
+test("an incoming lookalike goes straight to Junk and an ordinary reply stays in Inbox", () => {
 	const mail = { sender: "support@unrelated.example", senderName: "Meta for Business", subject: "Your WhatsApp Business account is restricted" };
-	assert.equal(incomingFolder("inbox", mail), "suspicious");
+	assert.equal(incomingFolder("inbox", mail), "spam");
 	assert.equal(incomingFolder("sent", mail), "sent");
 	assert.equal(incomingFolder("inbox", { sender: "sara@example.com", subject: "Re: Project details" }), "inbox");
+});
+
+test("mail whose From domain fails DMARC at the perimeter goes to Junk; a pass or another domain's failure does not", () => {
+	const auth = (value: string) => JSON.stringify([{ key: "authentication-results", value: `mx.cloudflare.net; ${value}` }]);
+	const mail = { sender: "Schneider Williams <schneider.williams@gmail.com>", subject: "Private Investment Proposition" };
+	assert.equal(incomingFolder("inbox", { ...mail, rawHeaders: auth("spf=softfail smtp.mailfrom=nash-yug.ru; dmarc=fail header.from=gmail.com") }), "spam");
+	assert.equal(senderTrust({ ...mail, rawHeaders: auth("dmarc=fail header.from=gmail.com") }), "suspected_phishing");
+	assert.equal(incomingFolder("inbox", { ...mail, rawHeaders: auth("dmarc=pass header.from=gmail.com") }), "inbox");
+	assert.equal(incomingFolder("inbox", { ...mail, rawHeaders: auth("dmarc=fail header.from=other.example") }), "inbox");
+	assert.equal(incomingFolder("inbox", { ...mail, rawHeaders: JSON.stringify([{ key: "authentication-results", value: "relay.example; dmarc=fail header.from=gmail.com" }]) }), "inbox");
 });

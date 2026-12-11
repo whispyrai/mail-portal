@@ -223,11 +223,9 @@ function fixtureEmail({ id, sender, date, preview }) {
 		recipient: mailboxId,
 		date,
 		read: true,
-		starred: false,
 		body: `<p>${preview}</p>`,
 		body_external: true,
 		attachments: [],
-		labels: [],
 	};
 }
 
@@ -259,17 +257,22 @@ async function authenticate(browser, baseUrl) {
 	await page.getByLabel("Password").fill(password);
 	await page.getByRole("button", { name: "Sign in" }).click();
 	await page.waitForURL((url) => url.pathname === "/inbox", { timeout: 20_000 });
-	await page.goto(
-		`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox`,
-		{ waitUntil: "domcontentloaded" },
-	);
-	await delay(3_000);
 	const storageState = await context.storageState();
 	await context.close();
 	return storageState;
 }
 
+/** The one Inbox lists the fixture rows under Needs You. */
+async function routeInbox(page, rows) {
+	await page.route("**/api/v1/inbox*", (route) => route.fulfill({
+		status: 200,
+		contentType: "application/json",
+		body: JSON.stringify({ needsYou: rows.map((row) => ({ ...row, mailboxId, latest_at: row.date })), waiting: [], newSenders: [], bundles: [] }),
+	}));
+}
+
 async function installMailFixture(page, handleBody) {
+	await routeInbox(page, [selectedEmail]);
 	const mailboxPrefix = `/api/v1/mailboxes/${mailboxId}`;
 	await page.route("**/api/v1/mailboxes/**", async (route) => {
 		const request = route.request();
@@ -277,15 +280,6 @@ async function installMailFixture(page, handleBody) {
 		if (request.method() !== "GET") {
 			detail(`fixture continue ${request.method()} ${path}`);
 			await route.continue();
-			return;
-		}
-		if (path === `${mailboxPrefix}/emails`) {
-			detail(`fixture fulfill list ${path}`);
-			await route.fulfill({
-				status: 200,
-				contentType: "application/json",
-				body: JSON.stringify({ emails: [selectedEmail], totalCount: 1 }),
-			});
 			return;
 		}
 		if (path === `${mailboxPrefix}/emails/${selectedId}/body`) {
@@ -333,11 +327,9 @@ async function installViewerLayoutFixture(page) {
 		recipient: mailboxId,
 		date: "2026-07-19T10:44:00.000Z",
 		read: true,
-		starred: false,
 		body: viewerLayoutBody,
 		body_external: false,
 		attachments: [],
-		labels: [],
 		thread_count: 1,
 		thread_unread_count: 0,
 		participants: "contact@wiserchat.ai",
@@ -353,6 +345,7 @@ async function installViewerLayoutFixture(page) {
 		body: wideMailBody,
 		snippet: "Security request",
 	};
+	await routeInbox(page, [wideEmail, email]);
 	const json = (route, body) => route.fulfill({
 		status: 200,
 		contentType: "application/json",
@@ -363,10 +356,6 @@ async function installViewerLayoutFixture(page) {
 		const path = decodeURIComponent(new URL(request.url()).pathname);
 		if (request.method() !== "GET") {
 			await route.continue();
-			return;
-		}
-		if (path === `${mailboxPrefix}/emails`) {
-			await json(route, { emails: [wideEmail, email], totalCount: 2 });
 			return;
 		}
 		for (const fixture of [email, wideEmail]) {
@@ -445,6 +434,7 @@ async function installCidFixture(page, counters) {
 			},
 		],
 	};
+	await routeInbox(page, [cidEmail, hostileEmail]);
 	// The browser must never reach a sender's host itself: every remote picture goes through the image route.
 	await page.route(/^https?:\/\/[^/]+\.example\//u, async (route) => {
 		counters.direct += 1;
@@ -459,14 +449,6 @@ async function installCidFixture(page, counters) {
 		const path = decodeURIComponent(new URL(request.url()).pathname);
 		if (request.method() !== "GET") {
 			await route.continue();
-			return;
-		}
-		if (path === `${mailboxPrefix}/emails`) {
-			await route.fulfill({
-				status: 200,
-				contentType: "application/json",
-				body: JSON.stringify({ emails: [cidEmail, hostileEmail], totalCount: 2 }),
-			});
 			return;
 		}
 		if (path === `${mailboxPrefix}/emails/${selectedId}/body`) {
@@ -574,45 +556,27 @@ async function verifyEmailListRetry({ context, baseUrl, name }) {
 	const page = await context.newPage();
 	page.setDefaultTimeout(15_000);
 	observeBrowser(page, `${name} email-list-retry`);
-	const mailboxPrefix = `/api/v1/mailboxes/${mailboxId}`;
 	let allowSuccess = false;
 	let listRequests = 0;
 	try {
-		await page.route("**/api/v1/mailboxes/**", async (route) => {
-			const request = route.request();
-			const path = decodeURIComponent(new URL(request.url()).pathname);
-			if (request.method() !== "GET" || path !== `${mailboxPrefix}/emails`) {
-				await route.continue();
-				return;
-			}
-			// The inbox list carries its People/Updates tab; the shell's new-mail toast reads its own small page.
-			if (new URL(request.url()).searchParams.has("category")) listRequests += 1;
-			detail(`${name} list request ${listRequests} ${request.url()}`);
-			if (!allowSuccess) {
-				await route.fulfill({
-					status: 503,
-					contentType: "application/json",
-					body: JSON.stringify({ error: "fixture list unavailable" }),
-				});
-				return;
-			}
+		// Later routes run first: this one fails the list until Try again lets the fixture answer.
+		await routeInbox(page, [selectedEmail]);
+		await page.route("**/api/v1/inbox*", async (route) => {
+			listRequests += 1;
+			detail(`${name} list request ${listRequests} ${route.request().url()}`);
+			if (allowSuccess) return route.fallback();
 			await route.fulfill({
-				status: 200,
+				status: 503,
 				contentType: "application/json",
-				body: JSON.stringify({ emails: [selectedEmail], totalCount: 1 }),
+				body: JSON.stringify({ error: "fixture list unavailable" }),
 			});
 		});
 
-		await page.goto(
-			`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox`,
-			{ waitUntil: "domcontentloaded" },
-		);
-		const loadError = page.getByRole("alert").filter({
-			hasText: "Conversations Could Not Load",
-		});
+		await page.goto(`${baseUrl}/inbox`, { waitUntil: "domcontentloaded" });
+		const loadError = page.getByRole("alert").filter({ hasText: "Inbox Could Not Load" });
 		await loadError.waitFor();
 		assert.equal(
-			await page.getByRole("heading", { name: "Your inbox is empty" }).count(),
+			await page.getByRole("heading", { name: "Inbox Zero" }).count(),
 			0,
 			"a failed list read must not claim the inbox is empty",
 		);
@@ -647,7 +611,7 @@ async function verifyEmailListRetry({ context, baseUrl, name }) {
 }
 
 async function openConversation(page, baseUrl) {
-	const inboxUrl = `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox`;
+	const inboxUrl = `${baseUrl}/inbox`;
 	for (let attempt = 1; attempt <= 3; attempt += 1) {
 		await page.goto(inboxUrl, { waitUntil: "domcontentloaded" });
 		const open = page.locator("[data-row-open]", { hasText: subject }).first();
@@ -708,7 +672,7 @@ async function verifyViewerLayout({ context, baseUrl, name }) {
 	observeBrowser(page, `${name} viewer-layout`);
 	try {
 		await installViewerLayoutFixture(page);
-		const inboxUrl = `${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/inbox`;
+		const inboxUrl = `${baseUrl}/inbox`;
 		await page.goto(inboxUrl, { waitUntil: "domcontentloaded" });
 		await page
 			.locator("[data-row-open]", { hasText: viewerLayoutSubject }).first()
@@ -935,10 +899,10 @@ async function verifyDelayedSelected({ context, baseUrl, name }) {
 		await page.getByRole("status").filter({
 			hasText: "Loading complete message from alice@example.com…",
 		}).waitFor();
-		const unavailableForward = page.getByRole("button", {
-			name: "Forward", exact: true,
-		});
-		assert.equal(await unavailableForward.isDisabled(), true);
+		await page.getByRole("button", { name: "More actions" }).click();
+		await page.getByRole("group", { name: "This Conversation" }).getByRole("button", { name: "Forward", exact: true }).click();
+		await page.getByText("This message is still loading. Forward it again in a moment.").first().waitFor();
+		assert.equal(await page.getByLabel("Message body", { exact: true }).count(), 0);
 		assert.equal(selectedRequests, 1);
 		await page.screenshot({
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-loading.png`),
@@ -947,8 +911,6 @@ async function verifyDelayedSelected({ context, baseUrl, name }) {
 		gate.resolve();
 		await assertAuthoritativeIframe(page, selectedId, selectedFullBody, selectedPreview);
 		assert.equal(selectedRequests, 1);
-		const forward = page.getByRole("button", { name: "Forward", exact: true }).first();
-		assert.equal(await forward.isEnabled(), true);
 		await page.screenshot({
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-loaded.png`),
 		});
@@ -1016,7 +978,6 @@ async function verifyCollapseCancellation({ context, baseUrl, name }) {
 		assert.equal(errorText, "net::ERR_ABORTED");
 		assert.equal(selectedRequests, 1);
 		assert.equal(replyRequests, 1);
-		assert.equal(await page.getByRole("button", { name: "Forward", exact: true }).first().isEnabled(), true);
 		await page.screenshot({
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-collapse-abort.png`),
 		});
@@ -1071,10 +1032,6 @@ async function verifyRetryRecovery({ context, baseUrl, name }) {
 				.count(),
 			0,
 		);
-		const unavailableForward = page.getByRole("button", {
-			name: "Forward", exact: true,
-		});
-		assert.equal(await unavailableForward.isDisabled(), true);
 		assert.equal(selectedRequests, 1);
 		await page.screenshot({
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-error.png`),
@@ -1084,7 +1041,6 @@ async function verifyRetryRecovery({ context, baseUrl, name }) {
 		}).click();
 		await assertAuthoritativeIframe(page, selectedId, selectedFullBody, selectedPreview);
 		assert.equal(selectedRequests, 2);
-		assert.equal(await page.getByRole("button", { name: "Forward", exact: true }).first().isEnabled(), true);
 		await page.screenshot({
 			path: join(artifactDirectory, `email-body-${runStamp}-${name}-recovered.png`),
 		});

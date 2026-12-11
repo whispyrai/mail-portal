@@ -81,18 +81,27 @@ export async function costedCached<T>(env: Env, input: RunParams<T>): Promise<T>
 	finally { pending.delete(cacheKey); }
 }
 
-export async function cacheSelectedResponse<T>(
-	env: Env, identity: AiIdentity, key: unknown, select: () => Promise<T>, ttl?: (value: T) => number | undefined,
-) {
+async function selectedKey(identity: AiIdentity, key: unknown) {
 	const cacheScope = JSON.stringify([identity.mailboxId, identity.actorUserId]);
 	const cacheKey = await buildAiCacheKey({
 		...identity, model: "selected", tier: "cheap", promptVersion: "selected-v1", sourceVersion: "1",
 		input: [cacheScope, key],
 	});
-	const cached = await getCachedAiResponse<T>(env, { cacheKey, cacheScope });
+	return { cacheKey, cacheScope };
+}
+
+export async function readSelectedResponse<T>(env: Env, identity: AiIdentity, key: unknown) {
+	return getCachedAiResponse<T>(env, await selectedKey(identity, key));
+}
+
+export async function cacheSelectedResponse<T>(
+	env: Env, identity: AiIdentity, key: unknown, select: () => Promise<T>, ttl?: (value: T) => number | undefined, fresh = false,
+) {
+	const where = await selectedKey(identity, key);
+	const cached = fresh ? null : await getCachedAiResponse<T>(env, where);
 	if (cached !== null) return cached;
 	const value = await select();
-	await putCachedAiResponse(env, { ...identity, cacheKey, cacheScope, value, ttlMs: ttl?.(value) });
+	await putCachedAiResponse(env, { ...identity, ...where, value, ttlMs: ttl?.(value) });
 	return value;
 }
 
@@ -100,28 +109,34 @@ export class AiTimedOut extends Error {
 	constructor() { super("AI took too long"); }
 }
 
-export async function aiDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+export async function aiDeadline<T>(work: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let abort: (() => void) | undefined;
 	try {
 		return await Promise.race([work, new Promise<never>((_, reject) => {
 			timer = setTimeout(() => reject(new AiTimedOut()), ms);
+			abort = () => reject(signal?.reason);
+			if (signal?.aborted) abort();
+			else signal?.addEventListener("abort", abort, { once: true });
 		})]);
 	} finally {
 		clearTimeout(timer);
+		if (abort) signal?.removeEventListener("abort", abort);
 	}
 }
 
 export function runTextModel<T>(
 	env: Env, identity: AiIdentity,
 	input: {
-		model?: string; messages: ModelMessage[]; cacheVersion?: unknown; maxTokens: number; temperature?: number; decode(raw: unknown): T;
+		model?: string; messages: ModelMessage[]; cacheVersion?: unknown; maxTokens: number; temperature?: number; jsonObject?: boolean; decode(raw: unknown): T;
 	},
 ) {
 	const model = input.model ?? SCOUT;
 	return costedCached(env, {
-		...identity, model, key: input.cacheVersion ?? input.messages, inputTokens: new TextEncoder().encode(JSON.stringify(input.messages)).length,
+		...identity, model, key: input.cacheVersion ?? (input.jsonObject ? ["json-object", input.messages] : input.messages), inputTokens: new TextEncoder().encode(JSON.stringify(input.messages)).length,
 		maxOutputTokens: input.maxTokens, decode: input.decode,
-		run: () => runChatModel(env.AI, model, { messages: input.messages, max_tokens: input.maxTokens, temperature: input.temperature ?? 0 }),
+		run: () => runChatModel(env.AI, model, { messages: input.messages, max_tokens: input.maxTokens, temperature: input.temperature ?? 0,
+			...(input.jsonObject ? { response_format: { type: "json_object" as const } } : {}) }),
 	});
 }
 

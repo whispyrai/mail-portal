@@ -1,10 +1,11 @@
-import { Button, Dialog, DropdownMenu, Input, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
-import { BellIcon, ClockCounterClockwiseIcon, DotsThreeIcon, UsersIcon } from "@phosphor-icons/react";
+import { Button, Dialog, DropdownMenu, Input, Meter, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
+import { BellIcon, DotsThreeIcon, UsersIcon } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { data, Link, Navigate, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { data, Link, Navigate, redirect, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { teamApi } from "../../shared/team-api";
-import type { Person, PersonRole } from "../../shared/team";
+import type { AdminAlert } from "../../shared/admin-alerts";
+import type { Person, PersonRole, TeamActivity } from "../../shared/team";
 import { MailPage } from "~/components/global/MailPage";
 import { fieldsFrom, Section, SubmitForm, TextFields } from "~/components/settings/SettingsFields";
 import { useConfirm } from "~/components/ui/Confirm";
@@ -20,10 +21,7 @@ import { useCurrentActor } from "~/queries/shell";
 import { teamSettings } from "~/queries/team-settings";
 import NotFound from "./not-found";
 
-const tabs = [
-	{ value: "people", label: "People" }, { value: "shared-mailboxes", label: "Shared Mailboxes" },
-	{ value: "company", label: "Company" }, { value: "ai-usage", label: "AI Usage" }, { value: "alerts", label: "Alerts" }, { value: "activity", label: "Activity" },
-];
+const tabs = [{ value: "people", label: "People" }, { value: "company", label: "Company" }, { value: "health", label: "Health" }];
 
 const peopleKey = ["team", "people"] as const;
 const boxesKey = ["team", "mailboxes"] as const;
@@ -182,17 +180,15 @@ function SharedMailboxes() {
 	const [create, setCreate] = useState(false);
 	const rows = (boxes.data?.mailboxes ?? []).filter((row) => row.type === "SHARED");
 	return <>
-		<div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-			{boxes.data && <p className="text-sm text-kumo-subtle">{rows.length} shared {rows.length === 1 ? "mailbox" : "mailboxes"}</p>}
-			<Button variant="primary" className="w-full sm:ms-auto sm:w-auto" onClick={() => setCreate(true)}>Add shared mailbox</Button>
-		</div>
-		{boxes.isPending ? <SkeletonRows count={3} /> : boxes.isError ? <ErrorState title="Shared Mailboxes Could Not Load" onRetry={() => void boxes.refetch()} /> :
-			!rows.length ? <EmptyState title="Add a Shared Mailbox" description="Give teammates one address they can read and reply from together." icon={<UsersIcon size={20} />} /> :
-			<RecordTable label="Shared mailboxes" rows={rows} rowKey={(row) => row.id} columns={[
-				{ label: "Address", render: (row) => <TeamAddress address={row.address} /> },
-				{ label: "Members", render: (row) => row.memberCount },
-				{ label: "Actions", render: (row) => <Button variant="ghost" size="sm" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? "" : row.id)}>{selected === row.id ? "Hide members" : "View members"}</Button> },
-			]} />}
+		<Section heading="Shared Mailboxes" description="One address teammates read and reply from together.">
+			{boxes.isPending ? <SkeletonRows count={3} /> : boxes.isError ? <ErrorState title="Shared Mailboxes Could Not Load" onRetry={() => void boxes.refetch()} /> :
+				<RecordTable label="Shared mailboxes" rows={rows} rowKey={(row) => row.id} columns={[
+					{ label: "Address", render: (row) => <TeamAddress address={row.address} /> },
+					{ label: "Members", render: (row) => row.memberCount },
+					{ label: "Actions", render: (row) => <Button variant="ghost" size="sm" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? "" : row.id)}>{selected === row.id ? "Hide members" : "View members"}</Button> },
+				]} />}
+			<div><Button variant="secondary" onClick={() => setCreate(true)}>Add shared mailbox</Button></div>
+		</Section>
 		{rows.map((row) => row.id === selected && <Members key={row.id} mailboxId={row.id} address={row.address} />)}
 		{create && <AdminDialog title="Add Shared Mailbox">
 			<SubmitForm label="Add mailbox" saved="Shared mailbox added" cancel={() => setCreate(false)} submit={async (data) => {
@@ -237,67 +233,63 @@ function Company() {
 }
 
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-function Usage() {
+const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+function Spend() {
 	const query = useQuery({ queryKey: ["team", "usage"], queryFn: teamSettings.usage });
-	if (query.isError) return <ErrorState title="AI Usage Could Not Load" onRetry={() => void query.refetch()} />;
-	if (!query.data) return <SkeletonRows count={4} />;
-	const usage = query.data;
-	const month = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${usage.month}-01T00:00:00Z`));
-	return <Section heading={month}>
-		<p className="text-sm"><strong className="text-base">{money.format(usage.spentUsd)}</strong> spent of {money.format(usage.budgetUsd)} monthly budget</p>
-		<progress aria-label="Monthly AI budget used" value={Math.min(usage.spentUsd, usage.budgetUsd)} max={usage.budgetUsd} className="w-full accent-kumo-brand" />
-		<p className="text-sm text-kumo-subtle">{money.format(usage.projectedUsd)} projected this month</p>
-		{usage.paused && <p className="text-sm text-ai">AI is paused for this month’s budget.</p>}
-		<RecordTable label="AI use by feature" rows={usage.features} rowKey={(row) => row.feature} columns={[
-			{ label: "Feature", render: (row) => <span className="capitalize">{row.feature.replaceAll("_", " ")}</span> },
-			{ label: "Requests", render: (row) => row.calls.toLocaleString("en-US") },
-			{ label: "Input tokens", render: (row) => row.inputTokens.toLocaleString("en-US") },
-			{ label: "Output tokens", render: (row) => row.outputTokens.toLocaleString("en-US") },
-		]} />
+	if (query.isError) return <ErrorState title="AI Spend Could Not Load" onRetry={() => void query.refetch()} />;
+	if (!query.data) return <SkeletonRows count={2} />;
+	const { month, spentUsd, budgetUsd, projectedUsd, paused } = query.data;
+	const start = new Date(`${month}-01T00:00:00Z`);
+	const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0));
+	const today = new Date(Math.min(Date.now(), end.getTime()));
+	return <Section heading="AI Spend" description={day.formatRange(start, today)}>
+		<Meter label="Spent of the monthly budget" customValue={`${money.format(spentUsd)} of ${money.format(budgetUsd)}`} value={Math.min(spentUsd, budgetUsd)} max={budgetUsd} />
+		<p className="text-sm text-kumo-subtle">{paused ? `AI is paused until ${day.format(new Date(end.getTime() + 86_400_000))}, when the next month’s budget starts.` : `About ${money.format(projectedUsd)} by ${day.format(end)} at this pace.`}</p>
 	</Section>;
 }
 
-function Alerts() {
-	const [status, setStatus] = useState<"open" | "resolved">("open");
+type HealthRow = { id: string; at: string; alert?: AdminAlert; activity?: TeamActivity };
+
+/** Open alerts first, since they need an admin, then what admins did, newest first. */
+function Events() {
+	const alerts = useQuery({ queryKey: ["team", "alerts", "open"], queryFn: () => teamApi.alerts() });
+	const activity = useQuery({ queryKey: ["team", "activity"], queryFn: teamApi.activity });
 	const cache = useQueryClient();
 	const ask = useConfirm();
 	const toast = useKumoToastManager();
-	const query = useQuery({ queryKey: ["team", "alerts", status], queryFn: () => teamApi.alerts(status) });
-	const rows = query.data?.alerts ?? [];
-	return <>
-		<Select<"open" | "resolved"> label="Show alerts" className="mb-4 max-w-xs" value={status} options={[{ value: "open", label: "Open" }, { value: "resolved", label: "Resolved" }]} onChange={setStatus} />
-		{query.isPending ? <SkeletonRows count={4} /> : query.isError ? <ErrorState title="Alerts Could Not Load" description="The team’s alert history could not be opened." onRetry={() => void query.refetch()} /> :
-			!rows.length ? <EmptyState title={status === "open" ? "All Clear" : "Resolved Alerts"} description={status === "open" ? "Mail delivery and AI alerts appear here." : "Alerts you resolve appear here."} icon={<BellIcon size={20} />} /> :
-			<RecordTable label="Team alerts" rows={rows} rowKey={(row) => row.id} columns={[
-				{ label: "Alert", render: (row) => <><p dir="auto" className="font-semibold">{row.title}</p><p dir="auto" className="mt-1 text-sm text-kumo-subtle">{row.detail}</p></> },
-				{ label: "Last seen", render: (row) => <Moment date={new Date(row.lastSeenAt)} /> },
-				{ label: "Occurrences", render: (row) => row.occurrences },
-				...(status === "open" ? [{ label: "Actions", render: (row: typeof rows[number]) => <Button variant="ghost" size="sm" onClick={() => ask({
-					title: "Resolve Alert?", confirmLabel: "Resolve", action: async () => {
-						await teamApi.resolveAlert(row.id);
-						void cache.invalidateQueries({ queryKey: ["team", "alerts"] });
-						toast.add({ title: "Alert resolved" });
-					},
-				})}>Resolve</Button> }] : []),
+	const heading = "Alerts and Activity";
+	if (alerts.isError || activity.isError) return <Section heading={heading}><ErrorState title="Alerts and Activity Could Not Load" onRetry={() => { void alerts.refetch(); void activity.refetch(); }} /></Section>;
+	if (!alerts.data || !activity.data) return <Section heading={heading}><SkeletonRows count={4} /></Section>;
+	const rows: HealthRow[] = [
+		...alerts.data.alerts.map((alert) => ({ id: alert.id, at: alert.lastSeenAt, alert })),
+		...activity.data.entries.map((entry) => ({ id: entry.id, at: entry.at, activity: entry })),
+	];
+	const resolve = (alert: AdminAlert) => ask({
+		title: "Resolve Alert?", confirmLabel: "Resolve", action: async () => {
+			await teamApi.resolveAlert(alert.id);
+			void cache.invalidateQueries({ queryKey: ["team", "alerts"] });
+			toast.add({ title: "Alert resolved" });
+		},
+	});
+	return <Section heading={heading} description="Mail delivery and AI alerts, and what admins do in teammates’ mailboxes.">
+		{!rows.length ? <EmptyState title="All Clear" icon={<BellIcon size={20} />} /> :
+			<RecordTable label="Alerts and activity" rows={rows} rowKey={(row) => row.id} columns={[
+				{ label: "What happened", render: ({ alert, activity }) => alert
+					? <><p dir="auto" className="font-semibold">{alert.title}</p><p dir="auto" className="mt-1 text-sm text-kumo-subtle">{alert.detail}{alert.occurrences > 1 && ` · Seen ${alert.occurrences} times`}</p></>
+					: activity && <><p>{activity.action}</p>{activity.message && <Link className="text-sm text-kumo-brand hover:underline" to={mailboxPath(activity.mailbox, "open", activity.message.id)}><bdi dir="auto">{activity.message.subject}</bdi></Link>}</> },
+				{ label: "Who", width: "w-[28%]", render: ({ activity }) => activity && <><TeamAddress address={activity.actorEmail} className="block" /><span className="block text-xs text-kumo-subtle">in <TeamAddress address={activity.mailbox} /></span></> },
+				{ label: "When", width: "w-[18%]", render: (row) => <Moment date={new Date(row.at)} /> },
+				...(alerts.data.alerts.length ? [{ label: "Actions", width: "w-28", render: ({ alert }: HealthRow) => alert && <Button variant="ghost" size="sm" onClick={() => resolve(alert)}>Resolve</Button> }] : []),
 			]} />}
-	</>;
+	</Section>;
 }
 
-function Activity() {
-	const activity = useQuery({ queryKey: ["team", "activity"], queryFn: teamApi.activity });
-	if (activity.isError) return <ErrorState title="Activity Could Not Load" onRetry={() => void activity.refetch()} />;
-	if (!activity.data) return <SkeletonRows count={4} />;
-	const { entries } = activity.data;
-	if (!entries.length) return <EmptyState title="Team Activity" description="What an admin does in a teammate's mailbox, and every deactivation, shows here with the admin who did it." icon={<ClockCounterClockwiseIcon size={20} />} />;
-	return <RecordTable label="Team activity" rows={entries} rowKey={(row) => row.id} columns={[
-		{ label: "Action", render: (row) => <><p>{row.action}</p>{row.message && <Link className="text-sm text-kumo-brand hover:underline" to={mailboxPath(row.mailbox, "open", row.message.id)}><bdi dir="auto">{row.message.subject}</bdi></Link>}</> },
-		{ label: "Admin", render: (row) => <TeamAddress address={row.actorEmail} /> },
-		{ label: "Mailbox", render: (row) => <TeamAddress address={row.mailbox} /> },
-		{ label: "When", render: (row) => <Moment date={new Date(row.at)} /> },
-	]} />;
-}
+const legacyTabs = new Map([["shared-mailboxes", "people"], ["ai-usage", "health"], ["alerts", "health"], ["activity", "health"]]);
 
 export function loader({ params }: LoaderFunctionArgs) {
+	const moved = params.tab && legacyTabs.get(params.tab);
+	if (moved) return redirect(`/team/${moved}`);
 	return params.tab && !tabs.some((item) => item.value === params.tab)
 		? data(null, { status: 404 })
 		: null;
@@ -313,8 +305,8 @@ export default function Team() {
 		<div className="mx-auto w-full max-w-5xl px-4 py-4 md:px-6">
 			{actor.isPending ? <SkeletonRows count={4} /> : actor.isError ? <ErrorState title="Team Could Not Load" onRetry={() => void actor.refetch()} /> :
 				actor.data.role !== "ADMIN" ? <EmptyState title="Admins Only" description="Team settings are available to mailbox admins." icon={<UsersIcon size={20} />} action={<Link to={mailboxPath(actor.data.mailbox)} className="text-sm font-medium text-kumo-brand hover:underline">Back to Inbox</Link>} /> :
-				tab === "people" ? <People actorEmail={actor.data.email} /> : tab === "shared-mailboxes" ? <SharedMailboxes /> :
-				tab === "company" ? <Company /> : tab === "ai-usage" ? <Usage /> : tab === "activity" ? <Activity /> : <Alerts />}
+				tab === "people" ? <><People actorEmail={actor.data.email} /><SharedMailboxes /></> :
+				tab === "company" ? <Company /> : <><Spend /><Events /></>}
 		</div>
 	</MailPage>;
 }

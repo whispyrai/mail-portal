@@ -56,7 +56,7 @@ const BLOCKED_SOURCE_FOLDERS = new Set<string>([
 	Folders.DRAFT,
 	Folders.OUTBOX,
 	Folders.TRASH,
-	Folders.SPAM,
+	Folders.JUNK,
 	InternalFolders.RETIRED_OUTBOUND,
 ]);
 

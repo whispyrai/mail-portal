@@ -8,7 +8,6 @@ export default [
 		route("search/:mailboxId?/:folder?/:conversationId?", "routes/search-results.tsx"),
 		route("settings/:tab?", "routes/settings.tsx"),
 		route("team/:tab?", "routes/team.tsx"),
-		route("mailbox/:mailboxId/bulk", "routes/bulk-send.tsx"),
 		route("mailbox/:mailboxId/open/:emailId", "routes/open-message.tsx"),
 		route("mailbox/:mailboxId/emails/:folder", "routes/legacy-mailbox.tsx"),
 		route("mailbox/:mailboxId", "routes/mailbox-index.tsx"),

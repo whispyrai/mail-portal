@@ -292,7 +292,7 @@ export class EmailMCP extends McpAgent<Env, unknown, McpProps> {
 		// ── list_emails ────────────────────────────────────────────
 		this.server.tool(
 			"list_emails",
-			"List emails in a mailbox folder. Returns email metadata (id, subject, sender, recipient, date, read/starred status, thread_id).",
+			"List emails in a mailbox folder. Returns email metadata (id, subject, sender, recipient, date, read status, thread_id).",
 			{
 				mailboxId: z.string().optional().describe(MAILBOX_ARG_DESCRIPTION),
 				folder: z

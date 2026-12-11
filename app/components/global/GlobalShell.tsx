@@ -112,7 +112,8 @@ export default function GlobalShell() {
 			</div>
 			<div className="flex min-w-0 flex-1 flex-col">
 				<Header />
-				{actor?.role === "AGENT" && <NewDeviceOffer key={actor.email} email={actor.email} />}
+				{/* Offered over the list, never over a message someone came to read. */}
+				{actor?.role === "AGENT" && !conversationId && <NewDeviceOffer key={actor.email} email={actor.email} />}
 				{settled && <Suspense><ShellBackground backgroundMailbox={mailboxId ?? actor?.mailbox} mailboxId={mailboxId} route={route} isAdmin={actor?.role === "ADMIN"} /></Suspense>}
 				<main className="min-h-0 min-w-0 flex-1 overflow-hidden">
 					<Outlet />

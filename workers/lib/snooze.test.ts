@@ -71,7 +71,7 @@ test("only visible safe source folders can enter Snoozed", () => {
 		Folders.OUTBOX,
 		Folders.DRAFT,
 		Folders.TRASH,
-		Folders.SPAM,
+		Folders.JUNK,
 		Folders.SENT,
 		InternalFolders.RETIRED_OUTBOUND,
 	]) {

@@ -26,6 +26,8 @@ export interface Mailbox {
 
 export interface Email {
 	bulk_job_id?: string | null;
+	/** How many people a message sent to many people went to, while its campaign record is kept. */
+	bulk_total?: number;
 	sender_trust?: ConversationListRow["sender_trust"];
 	id: string;
 	/** Stable grouping key returned by threaded folder lists. */
@@ -42,7 +44,6 @@ export interface Email {
 	bcc?: string;
 	date: string;
 	read: boolean;
-	starred: boolean;
 	body?: string | null;
 	body_external?: boolean;
 	in_reply_to?: string | null;
@@ -60,11 +61,12 @@ export interface Email {
 	participant_names?: string;
 	needs_reply?: boolean;
 	has_draft?: boolean;
-	labels?: Label[];
 	/** People or Updates, decided on ingest. */
 	category?: MailCategory;
 	/** What the AI says the conversation needs; absent until it has looked. */
 	ai_label?: AiLabel | null;
+	/** The Brief's one line, while it still describes the newest message. */
+	brief_line?: string | null;
 	/** Who last replied in the conversation and when (shared mailboxes). */
 	last_handled_by?: string | null;
 	last_handled_name?: string | null;
@@ -72,33 +74,6 @@ export interface Email {
 	/** In a conversation: the teammate who wrote this message of ours, and whether that is the signed-in person. */
 	sent_by_name?: string | null;
 	sent_by_you?: boolean;
-}
-
-export type LabelColor =
-	| "gray" | "red" | "orange" | "yellow" | "green"
-	| "teal" | "blue" | "purple" | "pink";
-
-export interface Label {
-	id: string;
-	name: string;
-	color: LabelColor;
-	createdAt?: string;
-	updatedAt?: string;
-}
-
-export interface LabelMutationTarget {
-	emailId: string;
-	folderId: string;
-	conversationId?: string;
-}
-
-export interface LabelMutationResult {
-	status: "completed";
-	results: Array<{
-		emailId: string;
-		status: "updated" | "not_found" | "outbound_delivery_active";
-		affectedCount: number;
-	}>;
 }
 
 export interface Attachment {

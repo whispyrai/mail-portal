@@ -105,11 +105,10 @@ test("migration 26 reference rows require exact versions and block only current 
 	database.close();
 });
 
-test("Drizzle mirrors migration 26 closed states, composite references, and feed resources", () => {
+test("Drizzle mirrors migration 26 closed states and feed resources", () => {
 	const source = readFileSync(new URL("../db/schema.ts", import.meta.url), "utf8");
 	assert.match(source, /automation_rules_state_closed/);
 	assert.match(source, /automation_runs_state_closed/);
-	assert.match(source, /columns: \[table\.rule_id, table\.version\][\s\S]*?automationRuleVersions\.rule_id/);
 	assert.match(source, /"automation_rule"/);
 	assert.match(source, /"automation_run"/);
 });

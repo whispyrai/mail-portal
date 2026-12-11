@@ -120,12 +120,18 @@ export function browserSession(app, browser, viewport) {
 				const path = app.viewerRoute === "global-inbox"
 					? `/inbox/${enc(row.mailbox)}/${enc(row.folder_id)}/${enc(row.id)}`
 					: `/mailbox/${enc(row.mailbox)}/open/${enc(row.id)}`;
-				const navigated = !cold && opened % 75 !== 0 && await page.evaluate(async (path) => {
+				// The conversation being left stays drawn until the new one commits: its "earlier messages" row is not this
+				// message's, and in the same conversation this message is still drawn collapsed until the app opens it.
+				const navigated = !cold && opened % 75 !== 0 && await page.evaluate(async ({ path, id, frame }) => {
 					const router = window.__reactRouterDataRouter;
 					if (!router) return false;
+					const leaving = Array.from(document.querySelectorAll("[data-conversation-message-id]"));
 					await router.navigate(path);
+					const left = () => !leaving.some((node) => node.isConnected) || document.querySelector(`[data-conversation-message-id="${id}"]`)?.querySelector(frame);
+					const until = performance.now() + 6_000;
+					while (!left() && performance.now() < until) await new Promise(requestAnimationFrame);
 					return true;
-				}, path);
+				}, { path, id: row.id, frame: FRAME });
 				if (!navigated) {
 					// The page being left cancels its own loads and WebKit reports each one: they are its errors, not this message's.
 					await page.goto("about:blank");

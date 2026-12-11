@@ -18,7 +18,7 @@ const valid = {
 			values: ["Example.COM"],
 		},
 	],
-	actions: [{ kind: "apply_labels", labelIds: ["label_finance"] }],
+	actions: [{ kind: "move_to_folder", folderId: "archive" }],
 	stopProcessing: false,
 };
 
@@ -43,6 +43,11 @@ test("Automation Rule grammar rejects forbidden or executable behavior", () => {
 		{ ...valid, actions: [{ kind: "trash" }] },
 		{ ...valid, actions: [{ kind: "webhook", url: "https://example.com" }] },
 		{ ...valid, actions: [{ kind: "ai_classify" }] },
+		{ ...valid, actions: [{ kind: "apply_labels", labelIds: ["label_finance"] }] },
+		{ ...valid, actions: [{ kind: "star" }] },
+		{ ...valid, actions: [{ kind: "move_to_folder", folderId: "inbox" }] },
+		{ ...valid, actions: [{ kind: "move_to_folder", folderId: "custom-folder" }] },
+		{ ...valid, actions: [] },
 		{ ...valid, unknown: true },
 	]) {
 		assert.throws(() => parseAutomationRuleDefinition(forbidden), AutomationRuleContractError);
@@ -67,10 +72,10 @@ test("Every incoming Message is exclusive and explicit", () => {
 	);
 });
 
-test("each action type is unique within a deterministic Rule", () => {
+test("a Rule has exactly one action: archive", () => {
 	assert.throws(() => parseAutomationRuleDefinition({
 		...valid,
-		actions: [{ kind: "star" }, { kind: "star" }],
+		actions: [valid.actions[0], valid.actions[0]],
 	}));
 });
 

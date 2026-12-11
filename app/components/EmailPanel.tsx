@@ -2,13 +2,21 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { Button, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
+import { Button, useKumoToastManager } from "@cloudflare/kumo";
 import {
 	ArrowBendDoubleUpLeftIcon,
 	ArrowBendUpLeftIcon,
 	ArrowBendUpRightIcon,
-	FolderSimpleIcon,
+	ArrowCounterClockwiseIcon,
 	ArrowsVerticalIcon,
+	CheckIcon,
+	ClockIcon,
+	EnvelopeOpenIcon,
+	EnvelopeSimpleIcon,
+	FolderSimpleIcon,
+	KeyboardIcon,
+	TrashIcon,
+	WarningOctagonIcon,
 } from "@phosphor-icons/react";
 import { skipToken, useQueries } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -22,8 +30,9 @@ import { newestReplyAllMessage, replyAllRecipientCount } from "~/lib/reply-all-m
 import { firstName, presenceLines } from "~/components/email-panel/conversation-facts";
 import EmailPanelDialogs from "~/components/email-panel/EmailPanelDialogs";
 import EmailPanelHeader from "~/components/email-panel/EmailPanelHeader";
-import EmailPanelToolbar from "~/components/email-panel/EmailPanelToolbar";
-import { useMessageTrust } from "~/components/email-panel/MessageTrust";
+import EmailPanelToolbar, { BackButton, type ToolbarAction } from "~/components/email-panel/EmailPanelToolbar";
+import { useMessageTrust, useReportPhishing } from "~/components/email-panel/MessageTrust";
+import type { PanelMenuItem } from "~/components/email-panel/PanelMenu";
 import ThreadMessage, { type MessageAction } from "~/components/email-panel/ThreadMessage";
 import LaterDialog from "~/components/LaterDialog";
 import OutboundDeliveryActions from "~/components/OutboundDeliveryActions";
@@ -31,6 +40,7 @@ import { useConfirm } from "~/components/ui/Confirm";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { useNotice } from "~/components/ui/notice";
+import { useIsPhone } from "~/components/ui/Sheet";
 import { useUIStore, type ThreadAction } from "~/hooks/useUIStore";
 import { evaluateStoredDraftAttachments } from "~/lib/compose-attachment-policy";
 import { LogicalSendIdentity } from "~/lib/compose-send-identity";
@@ -51,14 +61,12 @@ import {
 	useUpdateEmail,
 } from "~/queries/emails";
 import { useReplyToEmail, useSaveDraft, useSendEmail } from "~/queries/compose";
-import { useFolders } from "~/queries/folders";
-import { useLabels, useMutateLabels } from "~/queries/labels";
 import { useMailbox, useMailboxes } from "~/queries/mailboxes";
 import { useConversationPresence, useReportPresence } from "~/queries/presence";
 import { useConversationBrief } from "~/queries/ai";
 import api from "~/services/api";
 import { ApiError } from "~/services/api-request";
-import type { Email, Folder, Mailbox } from "~/types";
+import type { Email, Mailbox } from "~/types";
 import { ToastSlot } from "~/components/ui/ToastSlot";
 
 function EmailPanelSkeleton() {
@@ -88,7 +96,7 @@ const BODY_WAIT_MS = 600;
 
 /** Folders a conversation can be triaged out of; Drafts and the Outbox have their own toolbars. */
 const NO_ARCHIVE = new Set<string>([Folders.ARCHIVE, Folders.SENT, Folders.TRASH]);
-const NO_LATER = new Set<string>([Folders.TRASH, Folders.SPAM]);
+const NO_LATER = new Set<string>([Folders.TRASH, Folders.JUNK]);
 
 export default function EmailPanel({ emailId, folderId: listFolder }: { emailId: string; folderId?: string }) {
 	const { mailboxId, folder: routeFolder } = useParams<{ mailboxId: string; folder: string }>();
@@ -106,9 +114,6 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const sendEmailMut = useSendEmail();
 	const replyMut = useReplyToEmail();
 	const saveDraftMut = useSaveDraft();
-	const mutateLabels = useMutateLabels();
-	const { data: labels = [] } = useLabels(mailboxId);
-	const { data: folders = [] } = useFolders(mailboxId) as { data?: Folder[] };
 	const { data: currentMailbox } = useMailbox(mailboxId) as { data?: Mailbox };
 	const { data: mailboxes = [] } = useMailboxes();
 	const { closePanel, startCompose, isComposing, composeOptions, selectedEmailId, trackSend, pendingThreadAction, clearThreadAction } = useUIStore();
@@ -116,6 +121,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const toastManager = useKumoToastManager();
 	const ask = useConfirm();
 	const notice = useNotice();
+	const phone = useIsPhone();
 	const [isSending, setIsSending] = useState(false);
 	const draftSendIdentityRef = useRef(new LogicalSendIdentity());
 	const [sourceViewEmail, setSourceViewEmail] = useState<Email | null>(null);
@@ -159,6 +165,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const replyAllTrust = useMessageTrust(mailboxId ?? "", replyAllTo?.id ?? "", !!replyAllTo && !isSelf(replyAllTo));
 	// Phishing is never answered: the bar and its keys stay off for it.
 	const latestTrust = useMessageTrust(mailboxId ?? "", latestMessage?.id ?? "", !!latestMessage && !isSelf(latestMessage));
+	const reportLatest = useReportPhishing(mailboxId ?? "", latestMessage?.id ?? "", closePanel);
 	// The Brief reads the whole conversation: it follows the newest message, never the one being read.
 	const newestAnswerableId = answerable.at(-1)?.id ?? email?.id ?? "";
 
@@ -232,26 +239,27 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 
 	const currentEmailId = email?.id;
 	const newestMessageId = allMessages.at(-1)?.id;
-	const seededSelectionRef = useRef<string | null>(null);
 	// A conversation opens at its subject and Brief; only a citation or a closed reply scrolls to a message.
 	const openingRef = useRef(false);
 	const [unfolded, setUnfolded] = useState(false);
 	// The opened message and the newest one start open, once per selection, so a later reply never re-collapses what the reader opened.
+	// Set while rendering, so the first paint of a newly opened message is already its final shape.
+	const [seeded, setSeeded] = useState<{ id?: string; newest?: string }>({});
+	if (currentEmailId && seeded.id !== currentEmailId) {
+		setSeeded({ id: currentEmailId, newest: newestMessageId });
+		setReadingId(null);
+		setUnfolded(false);
+		setExpandedMessages(new Set(newestMessageId ? [currentEmailId, newestMessageId] : [currentEmailId]));
+	} else if (currentEmailId && newestMessageId && !seeded.newest) {
+		setSeeded({ id: currentEmailId, newest: newestMessageId });
+		setExpandedMessages((current) => new Set(current).add(newestMessageId));
+	}
 	useEffect(() => {
 		if (!currentEmailId) return;
 		pendingMessageFocusRef.current = currentEmailId;
 		revealOnlyRef.current = false;
 		openingRef.current = true;
-		seededSelectionRef.current = null;
-		setReadingId(null);
-		setUnfolded(false);
-		setExpandedMessages(new Set([currentEmailId]));
 	}, [currentEmailId]);
-	useEffect(() => {
-		if (!currentEmailId || !newestMessageId || seededSelectionRef.current === currentEmailId) return;
-		seededSelectionRef.current = currentEmailId;
-		setExpandedMessages((current) => new Set(current).add(newestMessageId));
-	}, [currentEmailId, newestMessageId]);
 	// Closing the inline composer hands focus back to the newest message, so the keyboard never lands on nothing.
 	const wasInlineComposingRef = useRef(false);
 	useEffect(() => {
@@ -269,13 +277,11 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 		const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-message-id]"));
 		const target = messages.find((element) => element.dataset.conversationMessageId === pendingId);
 		if (!target) return;
-		// The phone's pinned subject covers the pane's top while a reply is open: a message lands under it, never behind it.
-		const covered = parseFloat(getComputedStyle(container).scrollPaddingTop) || 0;
 		const pane = container.getBoundingClientRect();
 		const top = target.getBoundingClientRect().top;
 		// Only this pane scrolls: scrollIntoView would also scroll the clipped frames around it and strand the reader mid-screen.
 		if (openingRef.current) container.scrollTop = 0;
-		else if (!revealOnlyRef.current || top < pane.top + covered || top > pane.bottom - 48) container.scrollTop += top - pane.top - covered;
+		else if (!revealOnlyRef.current || top < pane.top || top > pane.bottom - 48) container.scrollTop += top - pane.top;
 		target.focus({ preventScroll: true });
 		openingRef.current = false;
 		pendingMessageFocusRef.current = null;
@@ -419,11 +425,6 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 		// The row leaves the list in the first paint; the pane closes after it.
 		requestAnimationFrame(() => setTimeout(closePanel));
 	};
-	const moveTo = (destination: Folder) => {
-		const inFolder = allMessages.filter((message) => (message.folder_id ?? folderId) === folderId && !draftMessageIds.has(message.id));
-		void triage({ mailboxId, targets: inFolder.map((message, index) => ({ emailId: message.id, folderId, conversationId: null, unreadBeforeOpen: index === 0 ? openedUnread : undefined })), kind: "move", toFolderId: destination.id, done: `Moved to ${destination.name}` });
-		requestAnimationFrame(() => setTimeout(closePanel));
-	};
 	const toggleRead = () => {
 		const read = !email.read;
 		if (target.conversationId) setConversationRead.mutate({ mailboxId, emailId: email.id, conversationId: target.conversationId, folderId, read });
@@ -440,12 +441,6 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 				},
 				onError: (error) => notice.failed("Couldn't restore the conversation", error, restore),
 			},
-		);
-	const selectedLabelIds = new Set((email.labels ?? []).map((label) => label.id));
-	const toggleLabel = (labelId: string, apply: boolean) =>
-		mutateLabels.mutate(
-			{ mailboxId, labelId, action: apply ? "apply" : "remove", targets: [{ emailId: email.id, folderId }] },
-			{ onError: (error) => notice.failed("Couldn't change the label", error) },
 		);
 	const fixDelivery = (message: Email) => (badAddress: string) => {
 		const complete = withCompleteBody(message) ?? message;
@@ -571,32 +566,39 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 			: shownMessages.slice(1, -3).filter((message) => !expandedMessages.has(message.id) && !draftMessageIds.has(message.id)).map((message) => message.id),
 	);
 	if (folded.size < 2) folded.clear();
-	const moveTargets = folders
-		.filter((candidate) => candidate.id !== folderId && candidate.id !== Folders.SNOOZED && candidate.id !== Folders.DRAFT && candidate.id !== Folders.OUTBOX && candidate.id !== Folders.SENT && candidate.id !== Folders.ARCHIVE && candidate.id !== Folders.TRASH)
-		.map((candidate) => ({ key: candidate.id, label: candidate.name, onSelect: () => moveTo(candidate) }));
+	// One bar: Done, Later and Reply as buttons (Reply first under a phone's thumb), everything else under ⋯.
+	const triages = !isDraftFolder && !isOutboxFolder;
+	const replies = showsReplyActions && !latestTrust.unsafe;
+	const reply: ToolbarAction | false = replies && { key: "reply", label: "Reply", keyName: "R", icon: <ArrowBendUpLeftIcon size={18} className="rtl:-scale-x-100" />, onClick: () => answer(latest, "reply") };
+	const bar: (ToolbarAction | false)[] = [
+		phone && reply,
+		triages && (isTrash
+			? { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={18} />, onClick: restore }
+			: !NO_ARCHIVE.has(folderId) && { key: "done", label: "Done", keyName: "E", icon: <CheckIcon size={18} />, onClick: () => leave("archive", "Archived") }),
+		triages && !NO_LATER.has(folderId) && { key: "later", label: "Later", keyName: "H", icon: <ClockIcon size={18} />, onClick: () => setIsLaterOpen(true) },
+		!phone && reply,
+	];
+	const menu: (PanelMenuItem | false)[] = [
+		replies && Boolean(threadHasOthers) && replyAllTrust.checked && !replyAllTrust.unsafe && { key: "reply-all", label: "Reply all", icon: <ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => answer(replyAllTo ?? latest, "reply-all") },
+		replies && { key: "forward", label: "Forward", icon: <ArrowBendUpRightIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => answer(latest, "forward") },
+		triages && { key: "read", label: email.read ? "Mark unread" : "Mark read", icon: email.read ? <EnvelopeSimpleIcon size={16} /> : <EnvelopeOpenIcon size={16} />, onSelect: toggleRead },
+		triages && !isSelf(latest) && folderId !== Folders.JUNK && latestTrust.trust !== "reported" && { key: "phishing", label: "Report phishing", icon: <WarningOctagonIcon size={16} />, onSelect: reportLatest },
+		triages && !isTrash && { key: "trash", label: "Move to Trash", icon: <TrashIcon size={16} />, onSelect: () => leave("trash", "Moved to Trash") },
+		!phone && { key: "shortcuts", label: "Keyboard shortcuts", icon: <KeyboardIcon size={16} />, onSelect: () => window.dispatchEvent(new CustomEvent<MailCommand>(MAIL_COMMAND_EVENT, { detail: "show-shortcuts" })) },
+	];
+	const header = <EmailPanelHeader
+		subject={email.subject}
+		onBack={phone ? closePanel : undefined}
+		presence={isShared ? presenceLines(presence, nameOf) : []}
+		lastReply={lastReply}
+		pinned={phone && isInlineComposing}
+		settling={holdsThread}
+	/>;
 
 	return (
 		<div className="flex h-full min-w-0 flex-col">
-			<EmailPanelToolbar
-				onClose={closePanel}
-				outbox={isOutboxFolder}
-				composing={isInlineComposing}
-				triage={isDraftFolder || isOutboxFolder ? undefined : {
-					starred: email.starred,
-					read: email.read,
-					onArchive: NO_ARCHIVE.has(folderId) ? undefined : () => leave("archive", "Archived"),
-					onLater: NO_LATER.has(folderId) ? undefined : () => setIsLaterOpen(true),
-					moveTargets,
-					labels: labels.map((label) => {
-						const checked = selectedLabelIds.has(label.id);
-						return { key: label.id, label: label.name, checked, onSelect: () => toggleLabel(label.id, !checked) };
-					}),
-					onToggleRead: toggleRead,
-					onToggleStar: () => updateEmail.mutate({ mailboxId, id: email.id, data: { starred: !email.starred } }),
-					onDelete: isTrash ? undefined : () => leave("trash", "Moved to Trash"),
-					onRestore: isTrash ? restore : undefined,
-				}}
-			/>
+			{phone && header}
+			<EmailPanelToolbar onClose={closePanel} label={isOutboxFolder ? "Delivery Details" : undefined} actions={bar.filter((action) => action !== false)} more={menu.filter((item) => item !== false)} composing={isInlineComposing} />
 
 			{isOutboxFolder && outboundDelivery && (
 				<div className="border-b border-kumo-line bg-kumo-tint px-4 py-3 md:px-6">
@@ -605,16 +607,8 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 			)}
 
 			{/* The inline reply's foot is sticky: the scroll padding keeps the line being typed above it. */}
-			<div ref={conversationScrollRef} className={`flex min-h-0 flex-1 flex-col overflow-y-auto [&>*]:shrink-0 ${isInlineComposing ? "scroll-pb-40 max-md:scroll-pt-12" : ""}`}>
-				<EmailPanelHeader
-					subject={email.subject}
-					labels={email.labels ?? []}
-					aiLabel={latestTrust.unsafe ? null : email.ai_label}
-					presence={isShared ? presenceLines(presence, nameOf) : []}
-					lastReply={lastReply}
-					pinned={isInlineComposing}
-					settling={holdsThread}
-				/>
+			<div ref={conversationScrollRef} className={`flex min-h-0 flex-1 flex-col overflow-y-auto [&>*]:shrink-0 ${isInlineComposing ? "scroll-pb-40" : ""}`}>
+				{!phone && header}
 				{holdsThread && <ThreadSkeleton />}
 				{!holdsThread && showsBrief && conversationId && (
 					<ConversationBrief
@@ -693,18 +687,6 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 			    outside the messages, so its coming and going scrolls nothing. Above the list's foot, below a composer's. */}
 			{conversationId && <ToastSlot rank={2.5} place={conversationId} className="border-t border-kumo-line px-3 py-2 md:px-6 [&>*]:max-w-md" />}
 			<ToastSlot rank={1} className="border-t border-kumo-line px-3 py-2 md:px-6 [&>*]:max-w-md" />
-			{showsReplyActions && (
-					<div className="flex shrink-0 gap-2 border-t border-kumo-line bg-kumo-base px-4 pt-3 pb-safe md:px-6">
-						<ReplyButton label="Reply" keyName="R" icon={<ArrowBendUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "reply")} disabled={latestTrust.unsafe} />
-						{threadHasOthers && <ReplyButton label="Reply all" keyName="A" icon={<ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(replyAllTo ?? latest, "reply-all")} disabled={!replyAllTrust.checked || replyAllTrust.unsafe} />}
-						<ReplyButton label="Forward" keyName="F" icon={<ArrowBendUpRightIcon size={16} className="rtl:-scale-x-100" />} onClick={() => answer(latest, "forward")} disabled={latestTrust.unsafe || !canForwardLatest} />
-						{/* Where the reply keys are learned: the bar the reader's eyes end on. */}
-						<Button variant="ghost" size="sm" onClick={() => window.dispatchEvent(new CustomEvent<MailCommand>(MAIL_COMMAND_EVENT, { detail: "show-shortcuts" }))} aria-keyshortcuts="?" className="ms-auto self-center text-kumo-subtle max-md:hidden">
-							Shortcuts <kbd className="ms-1 rounded-sm bg-kumo-fill px-1 text-xs">?</kbd>
-						</Button>
-					</div>
-				)}
-
 			<EmailPanelDialogs
 				sourceViewEmail={sourceViewEmail}
 				onCloseSource={() => setSourceViewEmail(null)}
@@ -717,20 +699,10 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	);
 }
 
-function ReplyButton({ label, keyName, icon, onClick, disabled }: { label: string; keyName: string; icon: ReactNode; onClick(): void; disabled?: boolean }) {
-	return (
-		<Tooltip content={<span>{label} <kbd className="ms-1 rounded-sm bg-kumo-fill px-1 text-xs">{keyName}</kbd></span>} side="top" asChild>
-			<Button variant="secondary" icon={icon} onClick={onClick} disabled={disabled} aria-keyshortcuts={keyName} className="max-sm:flex-1">
-				{label}
-			</Button>
-		</Tooltip>
-	);
-}
-
 function PanelFrame({ onClose, children }: { onClose(): void; children: ReactNode }) {
 	return (
 		<div className="flex h-full min-w-0 flex-col">
-			<EmailPanelToolbar onClose={onClose} />
+			{useIsPhone() ? <div className="shrink-0 p-1"><BackButton onClick={onClose} /></div> : <EmailPanelToolbar onClose={onClose} />}
 			<div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
 		</div>
 	);

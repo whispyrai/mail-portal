@@ -29,6 +29,7 @@ import { Toast } from "@cloudflare/kumo/primitives/toast";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import SendOutcomeWatcher from "~/components/SendOutcomeWatcher";
+import BulkSendWatcher from "~/components/BulkSendWatcher";
 import { createMailQueryClient } from "~/lib/mail-query-client";
 import { themeBootScript, watchTheme } from "~/lib/theme";
 import { resolveBrand } from "../workers/routes/brand";
@@ -177,6 +178,7 @@ export default function App() {
 							    watch: it needs only the toast manager, the query client and
 							    the store, all of which live here. */}
 							<SendOutcomeWatcher />
+							<BulkSendWatcher />
 							<PasskeySetupOffer />
 							<Outlet />
 						</ConfirmProvider>

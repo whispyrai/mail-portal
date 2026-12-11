@@ -9,7 +9,7 @@ const definition: AutomationRuleDefinition = {
 	name: "Invoices",
 	match: "all",
 	conditions: [{ kind: "subject", operator: "contains", value: "invoice" }],
-	actions: [{ kind: "star" }],
+	actions: [{ kind: "move_to_folder", folderId: "archive" }],
 	stopProcessing: false,
 };
 

@@ -68,8 +68,8 @@ test("a scheduled send is announced without being polled", () => {
 	assert.match(watcher, /useState\(Boolean\(send\.scheduledFor\)\)/);
 });
 
-test("failed deliveries are visible outside the Outbox as an attention badge", () => {
+test("failed deliveries show as an attention badge on Sent", () => {
 	assert.match(queries, /countDeliveriesNeedingAttention\(data\)/);
-	assert.match(sidebar, /attentionCount=\{id === Folders\.OUTBOX \? outbox\?\.failed : undefined\}/);
+	assert.match(sidebar, /name="Sent"[^\n]*attentionCount=\{outbox\?\.failed\}/);
 	assert.match(sidebar, /deliveries need attention/);
 });

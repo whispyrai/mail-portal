@@ -1,11 +1,9 @@
 import { type Context, Hono } from "hono";
-import { isMailCategory, type ConversationListRow, type CrossMailboxRow, type MailCategory, type WaitingDraft } from "../../shared/conversation.ts";
+import type { ConversationListRow, CrossMailboxRow, WaitingDraft } from "../../shared/conversation.ts";
 import { signedByTeammate } from "../lib/imported-mail-handler.ts";
 import type { SessionClaims } from "../lib/auth.ts";
 import { draftBodyHtml, getMailboxStub } from "../lib/email-helpers.ts";
-import { companyFromDomain, FOLLOW_UP_MIN_AGE_MS, prepareFollowUpText } from "../lib/ai/follow-up.ts";
-import { parseRecipientText } from "../../shared/recipient-addresses.ts";
-import { writingBody } from "../lib/ai/thread.ts";
+import { draftMailbox, prepareMailboxDraft, readDraftThread } from "../lib/ai/prepare-draft.ts";
 import { listStableLiveMailboxes } from "../lib/live-mailbox-authorization.ts";
 import type { MailboxDO } from "../durableObject/index.ts";
 import type { Env } from "../types.ts";
@@ -101,11 +99,6 @@ export async function withHandlerNames<T extends HandlerEvidence>(env: Env, rows
 	});
 }
 
-/** The person's own mail: their mailbox and the shared ones they belong to, never the ones only an admin can open. */
-async function myMailboxes(env: Env, session: SessionClaims) {
-	return (await listStableLiveMailboxes(env, session.sub, session.sessionVersion)).filter((mailbox) => mailbox.mine).slice(0, MAX_MAILBOXES).map((mailbox) => mailbox.id);
-}
-
 /** Newest first across mailboxes; equal times order by mailbox, then conversation. */
 const newestFirst = (a: CrossMailboxRow, b: CrossMailboxRow) =>
 	b.latest_at.localeCompare(a.latest_at) || a.mailboxId.localeCompare(b.mailboxId) || a.conversation_id.localeCompare(b.conversation_id);
@@ -124,76 +117,25 @@ export function onceEach(rows: CrossMailboxRow[]) {
 
 export const mailListRoutes = new Hono<ListContext>();
 
-/** All Inboxes: one paged list over the person's own mail, newest first, with the tabs' counts; `needsReply=1` keeps the mail waiting on an answer. */
-mailListRoutes.get("/api/v1/inbox", async (c) => {
-	const session = c.var.session;
-	if (!session) return c.json({ error: "Unauthorized" }, 401);
-	const rawCategory = c.req.query("category");
-	if (rawCategory !== undefined && !isMailCategory(rawCategory)) return c.json({ error: "Unknown category" }, 400);
-	const category: MailCategory | null = rawCategory ?? null;
-	const needsReply = c.req.query("needsReply") === "1";
-	const limit = pageLimit(c.req.query("limit"));
-	const cursor = decodeCursor(c.req.query("cursor"));
-	if (c.req.query("cursor") && !cursor) return c.json({ error: "Invalid cursor" }, 400);
-	const mailboxes = await myMailboxes(c.env, session);
-	const pages = await Promise.all(
-		mailboxes.map(async (mailboxId) => {
-			const stub = getMailboxStub(c.env, mailboxId);
-			const [rows, counts] = await Promise.all([
-				stub.getInboxPage({
-					category,
-					needsReply,
-					at: cursor?.at ?? null,
-					ties: !cursor || mailboxId >= cursor.m,
-					after: cursor && mailboxId === cursor.m ? cursor.c : "",
-					limit: limit + 1,
-				}),
-				stub.getCategoryCounts("inbox"),
-			]);
-			return { rows: rows.map((row) => ({ ...(row as CrossMailboxRow), mailboxId })), counts };
-		}),
-	);
-	const merged = onceEach(pages.flatMap((page) => page.rows).sort(newestFirst));
-	const page = merged.slice(0, limit);
-	// Machine mail the model marked Needs Reply is shown without the mark, so it stays out of the Needs Reply list.
-	const items = await withHandlerNames(c.env, needsReply ? page.filter((row) => row.ai_label === "needs_reply") : page);
-	const last = page.at(-1);
-	const counts = { people: { conversations: 0, unread: 0 }, updates: { conversations: 0, unread: 0 } };
-	for (const { counts: mailbox } of pages) {
-		for (const tab of ["people", "updates"] as const) {
-			counts[tab].conversations += mailbox[tab].conversations;
-			counts[tab].unread += mailbox[tab].unread;
-		}
-	}
-	return c.json({
-		items,
-		counts,
-		nextCursor: merged.length > limit && last ? encodeCursor({ at: last.latest_at, m: last.mailboxId, c: last.conversation_id }) : null,
-	});
-});
-
 /** The follow-ups written ahead for the first rows of a Waiting on them list, so the draft opens whole. */
 const PREPARED_FOLLOW_UP_ROWS = 10;
 
-async function prepareWaitingDrafts(env: Env, items: CrossMailboxRow[], shared: Set<string>): Promise<WaitingDraft[]> {
+async function prepareWaitingDrafts(env: Env, items: CrossMailboxRow[], defer: (work: Promise<unknown>) => void): Promise<WaitingDraft[]> {
 	const drafts = await Promise.allSettled(items.slice(0, PREPARED_FOLLOW_UP_ROWS).map(async (row) => {
-		const stub = getMailboxStub(env, row.mailboxId);
-		const sent = await stub.getEmail(row.id);
-		if (!sent || sent.folder_id !== "sent") return null;
-		// A row named after the company has nobody to greet by name; its follow-up greets the company's team.
-		const domain = parseRecipientText(sent.recipient ?? "")[0]?.split("@")[1] ?? "";
-		const person = row.follow_up_name && row.follow_up_name !== companyFromDomain(domain) ? row.follow_up_name.split(/\s+/)[0] : undefined;
-		const text = prepareFollowUpText({
-			subject: sent.subject ?? "", body: await writingBody(env, stub, sent, 2000), recipient: sent.recipient ?? "",
-		}, person, shared.has(row.mailboxId), undefined,
-			Date.now() - Date.parse(row.latest_at) < FOLLOW_UP_MIN_AGE_MS);
-		return { mailboxId: row.mailboxId, id: row.id, text, body: draftBodyHtml(text) };
+		const [box, thread] = await Promise.all([
+			draftMailbox(env, row.mailboxId),
+			readDraftThread(getMailboxStub(env, row.mailboxId), row.conversation_id, env),
+		]);
+		if (!box || thread.at(-1)?.id !== row.id) return null;
+		const result = await prepareMailboxDraft(env, box, { kind: "follow-up", conversationId: row.conversation_id }, thread, undefined, false, defer);
+		const { text, ownerBlanks } = result;
+		return { mailboxId: row.mailboxId, id: row.id, text, ownerBlanks, body: draftBodyHtml(text, ownerBlanks) };
 	}));
 	return drafts.flatMap((draft) => draft.status === "fulfilled" && draft.value ? [draft.value] : []);
 }
 
 /** Waiting on them over some mailboxes: the conversations they owe us a reply in, newest first, one page at a time. */
-async function waitingPage(env: Env, mailboxes: { id: string }[], query: (name: string) => string | undefined) {
+export async function waitingPage(env: Env, mailboxes: { id: string }[], query: (name: string) => string | undefined) {
 	const limit = pageLimit(query("limit"));
 	const cursor = decodeCursor(query("cursor"));
 	if (query("cursor") && !cursor) return null;
@@ -235,8 +177,7 @@ for (const base of ["/api/v1/waiting", "/api/v1/mailboxes/:mailboxId/waiting"]) 
 		const mailboxes = await waitingMailboxes(c);
 		if (!mailboxes.length && c.req.param("mailboxId")) return c.json({ error: "Mailbox not found" }, 404);
 		const page = await waitingPage(c.env, mailboxes, () => undefined);
-		const shared = new Set(mailboxes.filter((mailbox) => mailbox.type === "SHARED").map((mailbox) => mailbox.id));
-		return c.json({ drafts: await prepareWaitingDrafts(c.env, page!.items, shared) });
+		return c.json({ drafts: await prepareWaitingDrafts(c.env, page!.items, (work) => c.executionCtx.waitUntil(work.catch(() => undefined))) });
 	});
 }
 

@@ -10,12 +10,11 @@ test("outbound preflight finishes before an immediately dispatched provider atte
 	const source = await readFile(new URL("./index.ts", import.meta.url), "utf8");
 	const method = classMethodText(
 		parseTypescriptSource(source, "index.ts"),
-		"processOutboundAlarm",
+		"dispatchNextOutbound",
 	);
 	const authorization = method.indexOf(
 		"await this.#outboundActorStillAuthorized",
 	);
-	const quota = method.indexOf("this.#dispatchQuotaPlan");
 	const attachments = method.indexOf("await this.#loadOutboundAttachments");
 	const preparation = method.indexOf("await prepareSesSend");
 	const begin = method.indexOf("service.beginProviderAttempt");
@@ -25,8 +24,7 @@ test("outbound preflight finishes before an immediately dispatched provider atte
 	);
 
 	assert.ok(authorization >= 0);
-	assert.ok(quota > authorization);
-	assert.ok(attachments > quota);
+	assert.ok(attachments > authorization);
 	assert.ok(preparation > attachments);
 	assert.ok(begin > preparation);
 	assert.ok(beginEnd > begin);
@@ -50,9 +48,11 @@ test("the isolated outbound lane runs first and owns its final rearm", async () 
 	assert.equal(alarm.match(/#processOutboundAlarm/g)?.length, 1);
 
 	const processOutbound = classMethodText(parsed, "processOutboundAlarm");
-	assert.doesNotMatch(processOutbound, /#ensureOutboundAlarm/);
+	const dispatchOutbound = classMethodText(parsed, "dispatchNextOutbound");
+	assert.match(processOutbound, /#dispatchNextOutbound\(service\)/);
+	assert.doesNotMatch(processOutbound + dispatchOutbound, /#ensureOutboundAlarm/);
 	assert.match(
-		processOutbound,
+		dispatchOutbound,
 		/#scheduleAlarmAt\(Date\.parse\(preflight\.delivery\.leaseExpiresAt!\)\)/,
 	);
 });

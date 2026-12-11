@@ -99,7 +99,7 @@ type PendingMissingAttachment = {
 /** Every change reaches the server draft this soon; edits made while a save runs follow as soon as it returns. */
 const AUTOSAVE_MS = 150;
 
-export function useComposeForm(routeMailboxId?: string, _folder?: string) {
+export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk = false }: { bulk?: boolean } = {}) {
   // The mailbox the composer opened in. Closing the conversation behind a reply changes the route, never this.
   const [openedIn] = useState(routeMailboxId);
   const mailboxId = openedIn ?? routeMailboxId;
@@ -726,7 +726,9 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
 		const shouldAutosave =
 			lifecycle.phase === "pending" ||
 			(lifecycle.phase === "failed" && recoveryAutosaveNeededRef.current);
-    if (!shouldAutosave || isSending || closePrompt || isUploading) {
+    // A message to many people keeps its files as uploads until it is queued (the bulk API takes uploads, a saved draft
+    // turns them into draft attachments), so it is saved only when the writer closes and asks to keep it.
+    if (!shouldAutosave || isSending || closePrompt || isUploading || bulk) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -734,7 +736,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
       void saveCurrentDraftRef.current().catch(() => undefined);
     }, AUTOSAVE_MS);
     return () => window.clearTimeout(timer);
-  }, [closePrompt, isSending, isUploading, lifecycle.phase]);
+  }, [bulk, closePrompt, isSending, isUploading, lifecycle.phase]);
 
   const hasUnconfirmedWork =
     composeDraftIsDirty(lifecycle) ||

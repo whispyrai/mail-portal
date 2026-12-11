@@ -6,15 +6,8 @@ const root = "/api/v1/admin";
 const members = (mailboxId: string) => `${root}/shared-mailboxes/${encodeURIComponent(mailboxId)}/members`;
 export type MailboxMember = Pick<Person, "id" | "email" | "role" | "isActive">;
 
-export type AiUsage = {
-	month: string;
-	budgetUsd: number;
-	brandBudgetUsd: number;
-	spentUsd: number;
-	projectedUsd: number;
-	paused: boolean;
-	features: { feature: string; calls: number; inputTokens: number; outputTokens: number; neurons: number }[];
-};
+/** This month's AI spend in dollars; `month` is YYYY-MM. */
+export type AiUsage = { month: string; budgetUsd: number; spentUsd: number; projectedUsd: number; paused: boolean };
 
 export const teamSettings = {
 	members: (id: string) => apiRequest<{ members: MailboxMember[] }>("GET", members(id)),

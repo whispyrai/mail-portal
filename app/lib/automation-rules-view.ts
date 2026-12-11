@@ -1,5 +1,4 @@
 import type {
-	AutomationRuleAction,
 	AutomationRuleCondition,
 	AutomationRuleDefinition,
 	AutomationRuleState,
@@ -63,11 +62,6 @@ export function automationRunStateLabel(state: AutomationRunState): string {
 	return RUN_STATE_LABELS[state];
 }
 
-export interface AutomationTargetNames {
-	labels?: Readonly<Record<string, string>>;
-	folders?: Readonly<Record<string, string>>;
-}
-
 function quotedList(values: readonly string[]): string {
 	return values.map((value) => `“${value}”`).join(", ");
 }
@@ -103,33 +97,14 @@ export function describeAutomationCondition(
 	throw new Error("Unsupported Automation condition");
 }
 
-export function describeAutomationAction(
-	action: AutomationRuleAction,
-	targets: AutomationTargetNames = {},
-): string {
-	switch (action.kind) {
-		case "apply_labels":
-			return `Apply ${action.labelIds.map((id) => targets.labels?.[id] ?? "Unavailable label").join(", ")}`;
-		case "star":
-			return "Star the incoming message";
-		case "move_to_folder":
-			return `Move the Inbox conversation to ${targets.folders?.[action.folderId] ?? "Unavailable folder"}`;
-	}
-	throw new Error("Unsupported Automation action");
-}
-
 export function describeAutomationDefinition(
 	definition: AutomationRuleDefinition,
-	targets: AutomationTargetNames = {},
 ): string {
 	const joiner = definition.match === "all" ? " and " : " or ";
 	const conditions = definition.conditions
 		.map((condition) => describeAutomationCondition(condition))
 		.join(joiner);
-	const actions = definition.actions
-		.map((action) => describeAutomationAction(action, targets))
-		.join("; ");
-	return `When ${conditions}, ${actions}.`;
+	return `When ${conditions}, move the Inbox conversation to Archive.`;
 }
 
 export function relativeAutomationTime(

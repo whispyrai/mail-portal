@@ -37,7 +37,10 @@ test("live People mail is labelled by the alarm; imports and Updates never pay f
 	w.insert({ id: "old", folder_id: "inbox", thread_id: "t2", sender: "lead@prospect.example", subject: "Old", body: "Hello", date: "2025-01-01", recipient_memory_origin: "admin_import" });
 	w.insert({ id: "news", folder_id: "inbox", thread_id: "t3", sender: "no-reply@shop.example", subject: "Sale", body: "Sale", date: "2026-01-01", recipient_memory_origin: "live_inbound", raw_headers: "[]" });
 
-	assert.equal(await processAiLabelQueue(w.env, w.sql, "rep@whispyr.example"), false);
+	const drafts: string[][] = [];
+	const warmDraft = (conversationId: string, messageId: string) => drafts.push([conversationId, messageId]);
+	assert.equal(await processAiLabelQueue(w.env, w.sql, "rep@whispyr.example", undefined, warmDraft), false);
+	assert.deepEqual(drafts, [["t1", "in1"]]);
 	assert.equal(w.label("t1"), "needs_reply");
 	assert.equal(w.label("t2"), "fyi");
 	assert.equal(w.label("t3"), null);
@@ -47,7 +50,8 @@ test("live People mail is labelled by the alarm; imports and Updates never pay f
 	assert.equal(w.label("t1"), "needs_reply");
 	w.insert({ id: "out1", folder_id: "sent", thread_id: "t1", sender: "rep@whispyr.example", subject: "Re: Demo?", body: "Does Tuesday work?", date: "2026-01-03", recipient_memory_origin: "accepted_outbound" });
 	assert.equal(w.label("t1"), "waiting");
-	assert.equal(await processAiLabelQueue(w.env, w.sql, "rep@whispyr.example"), false);
+	assert.equal(await processAiLabelQueue(w.env, w.sql, "rep@whispyr.example", undefined, warmDraft), false);
+	assert.deepEqual(drafts, [["t1", "in1"]]);
 	assert.equal(w.label("t1"), "waiting");
 	assert.equal(w.calls(), 1);
 });

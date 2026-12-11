@@ -1,10 +1,10 @@
-import { Button, Textarea } from "@cloudflare/kumo";
+import { Button } from "@cloudflare/kumo";
 import { ArrowRightIcon } from "@phosphor-icons/react";
 import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AiSurface } from "~/components/ui/AiSurface";
-import { Sheet } from "~/components/ui/Sheet";
+import { useNotice } from "~/components/ui/notice";
 import { isolateLtrRuns } from "~/lib/bidi";
-import { useConversationBrief, useCorrectBrief, type BriefLine, type BriefContent, type BriefEdits } from "~/queries/ai";
+import { useConversationBrief, useRegenerateBrief, type BriefLine } from "~/queries/ai";
 import { firstName } from "./conversation-facts";
 
 type Cited = { id: string; sender: string };
@@ -29,8 +29,8 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 	onNextStep(): void;
 }) {
 	const { data, isError, refetch } = useConversationBrief(mailboxId, conversationId, latestMessageId);
-	const [fixing, setFixing] = useState(false);
-	const change = useCorrectBrief();
+	const regenerate = useRegenerateBrief(mailboxId, conversationId, latestMessageId);
+	const notice = useNotice();
 	// The Brief never moves the thread under the reader. One still being written when the conversation shows takes a
 	// single line, its summary once it lands, and opens in full on Show all. One already on screen keeps its height while
 	// it reloads after new mail, and what no longer fits opens with Show all.
@@ -45,11 +45,12 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 		else setOverflows(!expanded && body.current.scrollHeight > body.current.clientHeight + 1);
 	});
 	const card = "mx-4 mt-3 md:mx-6";
-	const applyEdit = (edits: BriefEdits | null) =>
-		change.mutate({ mailboxId, conversationId, edits, latest: latestMessageId }, { onSuccess: () => {
-			setFixing(false);
-			setHeight(null);
-		} });
+	// The Brief written again measures its own height, so a longer one is never cut off.
+	const notRight = <Button type="button" size="sm" variant="ghost" className="text-kumo-subtle" loading={regenerate.isPending} disabled={regenerate.isPending}
+		onClick={() => regenerate.mutate(undefined, {
+			onSuccess: () => setHeight(null),
+			onError: (error) => notice.failed("Couldn't write the Brief again", error),
+		})}>Not right</Button>;
 	// The held height is for this width: a wider or narrower pane (a resized window, a turned phone) measures again,
 	// so the lines it rewraps into are never cut off at the bottom.
 	const holdFor = useCallback((node: HTMLDivElement | null) => {
@@ -92,7 +93,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 	if (data?.state !== "ready") return <AiSurface title="Brief" className={card}>
 		{frame(isError || data?.state === "timed_out" ? retry : data?.message)}
 	</AiSurface>;
-	const { about, owedByUs, owedByThem, next, canUndo } = data.brief;
+	const { about, owedByUs, owedByThem, next } = data.brief;
 	const arabic = lineDir(about.text) === "rtl";
 	const citations = (line: BriefLine) => {
 		const sources = [...new Set(line.citations)].flatMap((id) => {
@@ -126,8 +127,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 			className={card}
 			action={<>
 				{overflows && <Button type="button" size="sm" variant="ghost" className="text-ai" onClick={() => setExpanded(true)}>Show all</Button>}
-				{canUndo && <Button type="button" size="sm" variant="ghost" aria-label="Undo Brief correction" onClick={() => applyEdit(null)} disabled={change.isPending}>Undo</Button>}
-				<Button type="button" size="sm" variant="ghost" onClick={() => setFixing(true)} className="text-ai" disabled={change.isPending}>Fix Brief</Button>
+				{notRight}
 			</>}
 		>
 			{frame(<div className="grid gap-1 pb-1">
@@ -144,34 +144,6 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 					{citations(next)}
 				</p>}
 			</div>)}
-			{change.isError && !fixing && <p role="alert" className="text-sm text-kumo-danger">Couldn't update the Brief. Try again.</p>}
-			<Sheet open={fixing} onOpenChange={setFixing} title="Fix Brief">
-				{fixing && <BriefCorrection brief={data.brief} saving={change.isPending} failed={change.isError}
-					onSave={applyEdit} onClose={() => setFixing(false)} />}
-			</Sheet>
 		</AiSurface>
 	);
-}
-
-function BriefCorrection({ brief, saving, failed, onSave, onClose }: {
-	brief: BriefContent; saving: boolean; failed: boolean; onSave(edits: BriefEdits): void; onClose(): void;
-}) {
-	const [edits, setEdits] = useState<BriefEdits>({});
-	const sections = [["about", "Summary"], ["owedByUs", "Our side"], ["owedByThem", "Their side"], ["next", "Next step"]] as const;
-	const changes = Object.fromEntries(sections.flatMap(([key]) =>
-		edits[key]?.trim() !== undefined && edits[key]?.trim() !== brief[key]?.text ? [[key, edits[key]!.trim()]] : []));
-	const canSave = Object.keys(changes).length > 0 && changes.about !== "";
-	return <form className="grid gap-3 p-2" onSubmit={(event) => {
-		event.preventDefault();
-		if (canSave) onSave(changes);
-	}}>
-		{sections.map(([key, label]) => brief[key] && <Textarea key={key} label={label} aria-label={label} maxLength={400}
-			value={edits[key] ?? brief[key].text} onChange={(event) => setEdits((current) => ({ ...current, [key]: event.target.value }))}
-			rows={2} dir="auto" className="field-sizing-content max-sm:text-base" />)}
-		{failed && <p role="alert" className="text-sm text-kumo-danger">Couldn't update the Brief. Try again.</p>}
-		<div className="flex justify-end gap-2">
-			<Button type="button" size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
-			<Button type="submit" size="sm" variant="primary" loading={saving} disabled={!canSave || saving}>Save</Button>
-		</div>
-	</form>;
 }

@@ -26,8 +26,6 @@ const BOUNCES: Record<BounceDetail, DeliveryFailureExplanation> = {
 
 const BY_CODE: Record<string, DeliveryFailureExplanation> = {
 	mailbox_does_not_exist: BOUNCES.mailbox_not_found,
-	mailbox_hourly_send_limit: { reason: "This mailbox reached its hourly sending limit.", action: "Send again in an hour.", fix: "resend" },
-	mailbox_daily_send_limit: { reason: "This mailbox reached its daily sending limit.", action: "Send again tomorrow.", fix: "resend" },
 	throttled: { reason: "Too many messages went out at once.", action: "Send again in a few minutes.", fix: "resend" },
 	provider_rejected: { reason: "The message was refused before it left.", action: "Check the recipients and attachments, then send again.", fix: "edit" },
 	transport_ambiguous: { reason: "It isn't certain the message left.", action: "Ask the recipient whether it arrived before sending again.", fix: "wait" },

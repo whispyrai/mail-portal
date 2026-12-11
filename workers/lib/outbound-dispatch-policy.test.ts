@@ -2,58 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	cancellationRecoveryPending,
-	MAILBOX_DAILY_SEND_LIMIT,
-	MAILBOX_HOURLY_SEND_LIMIT,
 	CANCELLED_OUTBOUND_FOLDER_ID,
 	planCancelledOutboundRecovery,
-	planDispatchQuota,
 } from "./outbound-dispatch-policy.ts";
-
-const now = "2026-07-11T12:00:00.000Z";
-
-test("dispatch quota counts the claimed delivery as an active reservation", () => {
-	assert.deepEqual(
-		planDispatchQuota({
-			sentLastHour: MAILBOX_HOURLY_SEND_LIMIT - 1,
-			sentLastDay: MAILBOX_HOURLY_SEND_LIMIT - 1,
-			activeReservations: 1,
-			now,
-		}),
-		{ allowed: true },
-	);
-
-	assert.deepEqual(
-		planDispatchQuota({
-			sentLastHour: MAILBOX_HOURLY_SEND_LIMIT,
-			sentLastDay: MAILBOX_HOURLY_SEND_LIMIT,
-			activeReservations: 1,
-			oldestSentInHour: "2026-07-11T11:15:00.000Z",
-			now,
-		}),
-		{
-			allowed: false,
-			code: "mailbox_hourly_send_limit",
-			retryAt: "2026-07-11T12:15:01.000Z",
-		},
-	);
-});
-
-test("daily dispatch quota waits for the oldest accepted message to leave the window", () => {
-	assert.deepEqual(
-		planDispatchQuota({
-			sentLastHour: 0,
-			sentLastDay: MAILBOX_DAILY_SEND_LIMIT,
-			activeReservations: 1,
-			oldestSentInDay: "2026-07-10T13:00:00.000Z",
-			now,
-		}),
-		{
-			allowed: false,
-			code: "mailbox_daily_send_limit",
-			retryAt: "2026-07-11T13:00:01.000Z",
-		},
-	);
-});
 
 test("cancelling an unsaved composition recovers its immutable snapshot as a draft", () => {
 	assert.deepEqual(

@@ -36,6 +36,24 @@ export type PendingSend = {
 	to?: string;
 };
 
+/** A bulk message on its way out, watched to the end from anywhere in the app and across reloads. */
+export type Campaign = { mailboxId: string; jobId: string; total: number; subject: string };
+
+const CAMPAIGNS_KEY = "mail:bulk-campaigns";
+function storedCampaigns(): Campaign[] {
+	try {
+		return typeof localStorage === "undefined" ? [] : JSON.parse(localStorage.getItem(CAMPAIGNS_KEY) ?? "[]");
+	} catch {
+		return [];
+	}
+}
+function storeCampaigns(campaigns: Campaign[]) {
+	try {
+		localStorage.setItem(CAMPAIGNS_KEY, JSON.stringify(campaigns));
+	} catch { /* The watcher still holds them for this tab. */ }
+	return { campaigns };
+}
+
 /** A reply or forward asked for from the list, answered once its thread loads. */
 export type ThreadAction = {
 	emailId: string;
@@ -55,6 +73,8 @@ export interface ComposeOptions {
 	draftMailboxId?: string;
 	/** Start the composer with Draft with AI already running (the brief's next step, Draft follow-up). */
 	aiDraft?: "reply" | "follow-up";
+	/** Open on "To many people": one message, each person gets their own copy. */
+	bulk?: boolean;
 	/** Fix and resend: the address that bounced, selected in the recipients so it can be corrected. */
 	highlightRecipient?: string;
 	/** Existing failed message this send replaces once accepted. */
@@ -70,7 +90,8 @@ function isSameComposeTarget(a: ComposeOptions, b: ComposeOptions): boolean {
 		a.mode === b.mode &&
 		(a.originalEmail?.id ?? null) === (b.originalEmail?.id ?? null) &&
 		(a.draftEmail?.id ?? null) === (b.draftEmail?.id ?? null) &&
-		(a.initialTo ?? "") === (b.initialTo ?? "")
+		(a.initialTo ?? "") === (b.initialTo ?? "") &&
+		Boolean(a.bulk) === Boolean(b.bulk)
 	);
 }
 
@@ -129,6 +150,10 @@ interface UIState {
 	trackSend: (send: PendingSend) => void;
 	resolveSend: (deliveryId: string) => void;
 
+	campaigns: Campaign[];
+	trackCampaign: (campaign: Campaign) => void;
+	finishCampaign: (jobId: string) => void;
+
 	// Mobile sidebar
 	isSidebarOpen: boolean;
 	openSidebar: () => void;
@@ -146,6 +171,7 @@ export const useUIStore = create<UIState>((set, get) => ({
 	queuedCompose: null,
 	pendingThreadAction: null,
 	pendingSends: [],
+	campaigns: storedCampaigns(),
 	isSidebarOpen: false,
 
 	selectEmail: (id) =>
@@ -197,6 +223,12 @@ export const useUIStore = create<UIState>((set, get) => ({
 				(send) => send.deliveryId !== deliveryId,
 			),
 		})),
+
+	trackCampaign: (campaign) =>
+		set((state) => storeCampaigns([...state.campaigns.filter((held) => held.jobId !== campaign.jobId), campaign])),
+
+	finishCampaign: (jobId) =>
+		set((state) => storeCampaigns(state.campaigns.filter((campaign) => campaign.jobId !== jobId))),
 
 	closePanel: () => set((state) => ({ selectedEmailId: null, pendingThreadAction: null, panelCloses: state.panelCloses + 1 })),
 

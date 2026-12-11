@@ -17,18 +17,15 @@ import { buildMailSearchPlan } from "./mail-search.ts";
 export const AI_SEARCH_INTERPRETER_AI_CONFIG = {
 	feature: "search_interpreter",
 	requestedTier: "cheap",
-	promptVersion: "ai-search-interpreter-v4",
-	sourceVersion: "search-v2-folder-label-catalog-v1",
+	promptVersion: "ai-search-interpreter-v6",
+	sourceVersion: "search-v2-folder-catalog-v1",
 	estimatedCostMicros: 5_000,
 	maxTokens: 700,
 	temperature: 0,
 } as const;
 
 export type AiSearchCatalogEntry = { id: string; name: string };
-export type AiSearchCatalog = {
-	folders: AiSearchCatalogEntry[];
-	labels: AiSearchCatalogEntry[];
-};
+export type AiSearchCatalog = { folders: AiSearchCatalogEntry[] };
 
 export type AiSearchCatalogSnapshot = {
 	catalog: AiSearchCatalog;
@@ -42,7 +39,7 @@ export type AiSearchInterpreterModelMessage = {
 
 export type AiSearchInterpreterModelOutput =
 	| { status: "ambiguous" | "unsupported" }
-	| { status: "ready"; filters: AiSearchFilters; labelId: string | null };
+	| { status: "ready"; filters: AiSearchFilters };
 
 export type ParsedAiSearchInterpreterModelOutput = {
 	modelOutput: AiSearchInterpreterModelOutput;
@@ -65,7 +62,7 @@ export function interpretDatedFileQuery(query: string, localDate: string): AiSea
 	const end = new Date(Date.UTC(year, monthIndex + (part?.toLowerCase() === "early" ? 0 : 1), part?.toLowerCase() === "early" ? 11 : 1));
 	return parseAiSearchFilters({
 		terms: [...new Set((text!.normalize("NFC").match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => !/^(?:a|an|the|of|for|and|to)$/i.test(word)))].slice(0, AI_SEARCH_INTERPRETER_LIMITS.modelValuesPerField), phrases: [], from: [], to: [], subject: [],
-		filename: [`.${extension!.toLowerCase()}`], folders: [], isRead: null, isStarred: null, hasAttachment: true,
+		filename: [`.${extension!.toLowerCase()}`], folders: [], isRead: null, hasAttachment: true,
 		after: new Date(Date.UTC(year, monthIndex, part?.toLowerCase() === "late" ? 21 : 1)).toISOString().slice(0, 10),
 		before: end.toISOString().slice(0, 10),
 	});
@@ -96,7 +93,7 @@ export function interpretDatedMailQuery(query: string, localDate: string): AiSea
 	const before = new Date(Date.UTC(year, monthIndex + (window === "early" || window === "mid" ? 0 : 1), window === "early" ? 11 : window === "mid" ? 21 : 1));
 	return parseAiSearchFilters({
 		terms, phrases: [], from: [], to: [], subject: [], filename: extension ? [`.${extension.toLowerCase()}`] : [],
-		folders: [], isRead: null, isStarred: null, hasAttachment: Boolean(extension),
+		folders: [], isRead: null, hasAttachment: Boolean(extension),
 		after: after.toISOString().slice(0, 10), before: before.toISOString().slice(0, 10),
 	});
 }
@@ -165,21 +162,11 @@ export function normalizeAiSearchCatalog(value: unknown): AiSearchCatalog {
 		throw new Error("Search catalog is invalid");
 	}
 	const record = value as Record<string, unknown>;
-	if (
-		Object.keys(record).length !== 2 ||
-		!("folders" in record) ||
-		!("labels" in record)
-	) {
+	if (Object.keys(record).length !== 1 || !("folders" in record)) {
 		throw new Error("Search catalog is invalid");
 	}
-	const catalog = {
-		folders: catalogEntries(record.folders, "Folder"),
-		labels: catalogEntries(record.labels, "Label"),
-	};
-	if (
-		catalog.folders.length + catalog.labels.length >
-		AI_SEARCH_INTERPRETER_LIMITS.catalogEntries
-	) {
+	const catalog = { folders: catalogEntries(record.folders, "Folder") };
+	if (catalog.folders.length > AI_SEARCH_INTERPRETER_LIMITS.catalogEntries) {
 		throw new Error("Search catalog exceeds its safe bound");
 	}
 	return catalog;
@@ -219,12 +206,12 @@ export function localDateForTimezone(now: number, timezone: string): string {
 
 const SYSTEM_POLICY = `Translate the user's request into a Search v2 plan. Your role is to produce the plan. Return a single compact JSON object, starting with { and ending with }.
 
-For a supported request, set "status" to "ready" and include "filters". Include a field only when the user requested that constraint. The fields are terms, phrases, from, to, subject, filename and folders (arrays of strings), isRead and isStarred (booleans), hasAttachment (true for attachment searches), and after and before (YYYY-MM-DD). Use literal content words for terms. Terms combine with AND. Multiple values in from, to, subject, filename or folders combine with OR.
+For a supported request, set "status" to "ready" and include "filters". Include a field only when the user requested that constraint. The fields are terms, phrases, from, to, subject, filename and folders (arrays of strings), isRead (boolean), hasAttachment (true for attachment searches), and after and before (YYYY-MM-DD). Use literal content words for terms. Terms combine with AND. Multiple values in from, to, subject, filename or folders combine with OR.
 
-Use localDate for relative dates. Last month is the full previous calendar month, from its first day to the first day of this month. Use extensions such as ".xlsx" in filename. Set "folders" to [] and "labelId" to null for an unscoped search. When the request names a folder or label, use its exact supplied ID. Use {"status":"unsupported"} for requests outside these filters and {"status":"ambiguous"} for competing material interpretations.
+Use localDate for relative dates. Last month is the full previous calendar month, from its first day to the first day of this month. Use extensions such as ".xlsx" in filename. Set "folders" to [] for an unscoped search. When the request names a folder, put the id of that entry of folderCatalog in "folders". Use {"status":"unsupported"} for requests outside these filters and {"status":"ambiguous"} for competing material interpretations.
 
 Example with localDate 2026-04-15 and the request "show spreadsheets from last month":
-{"status":"ready","filters":{"filename":[".xlsx"],"hasAttachment":true,"after":"2026-03-01","before":"2026-04-01","folders":[]},"labelId":null}`;
+{"status":"ready","filters":{"filename":[".xlsx"],"hasAttachment":true,"after":"2026-03-01","before":"2026-04-01","folders":[]}}`;
 
 export function buildAiSearchInterpreterModelMessages(input: {
 	intent: string;
@@ -240,8 +227,7 @@ export function buildAiSearchInterpreterModelMessages(input: {
 			intent: input.intent,
 			timezone: input.timezone,
 			localDate: input.localDate,
-			folders: input.catalog.folders,
-			labels: input.catalog.labels,
+			folderCatalog: input.catalog.folders,
 		}),
 		{
 			label: "SEARCH_INTERPRETATION_INPUT",
@@ -268,7 +254,6 @@ const filtersSchema = z.object({
 	filename: z.array(z.string()),
 	folders: z.array(z.string()),
 	isRead: z.boolean().nullable(),
-	isStarred: z.boolean().nullable(),
 	hasAttachment: z.boolean(),
 	after: z.string().nullable(),
 	before: z.string().nullable(),
@@ -279,7 +264,6 @@ const modelOutputSchema = z.discriminatedUnion("status", [
 	z.object({
 		status: z.literal("ready"),
 		filters: filtersSchema,
-		labelId: z.string().nullable(),
 	}).strict(),
 ]);
 
@@ -292,10 +276,9 @@ export class AiSearchInterpreterValidationError extends Error {
 
 function readyResponse(
 	filters: AiSearchFilters,
-	labelId: string | null,
 	state: "generated" | "cached",
 ): AiSearchInterpreterResponse {
-	const query = serializeAiSearchFilters(filters, { allowEmpty: labelId !== null });
+	const query = serializeAiSearchFilters(filters);
 	const parsed = parseSearchQuery(query);
 	buildMailSearchPlan({
 		...(parsed.terms.length ? { terms: parsed.terms } : {}),
@@ -308,16 +291,13 @@ function readyResponse(
 		...(parsed.date_start ? { date_start: parsed.date_start } : {}),
 		...(parsed.date_end ? { date_end: parsed.date_end } : {}),
 		...(parsed.is_read !== undefined ? { is_read: parsed.is_read } : {}),
-		...(parsed.is_starred !== undefined ? { is_starred: parsed.is_starred } : {}),
 		...(parsed.has_attachment ? { has_attachment: true } : {}),
-		...(labelId ? { label_id: labelId } : {}),
 		page: 1,
 		limit: 25,
 	});
 	return parseAiSearchInterpreterResponse({
 		state,
 		query,
-		labelId,
 		filters,
 		requiresReview: true,
 	});
@@ -368,23 +348,16 @@ function parseModelValue(
 			"Search interpreter references an unknown folder",
 		);
 	}
-	const labelIds = new Set(catalog.labels.map(({ id }) => id));
-	const labelId = decoded.data.labelId;
-	if (labelId !== null && !labelIds.has(labelId)) {
-		throw new AiSearchInterpreterValidationError(
-			"Search interpreter references an unknown label",
-		);
-	}
 	let response: AiSearchInterpreterResponse;
 	try {
-		response = readyResponse(filters, labelId, state);
+		response = readyResponse(filters, state);
 	} catch {
 		throw new AiSearchInterpreterValidationError(
 			"Search interpreter output cannot produce a valid Search v2 plan",
 		);
 	}
 	return {
-		modelOutput: { status: "ready", filters, labelId },
+		modelOutput: { status: "ready", filters },
 		response,
 	};
 }
@@ -453,7 +426,7 @@ function completeSearchModelFilters(value: unknown) {
 	const fields = value.filters as Record<string, unknown>;
 	const completed = Object.fromEntries([
 		...["terms", "phrases", "from", "to", "subject", "filename", "folders"].map((key) => [key, fields[key] ?? []]),
-		...["isRead", "isStarred", "after", "before"].map((key) => [key, fields[key] ?? null]),
+		...["isRead", "after", "before"].map((key) => [key, fields[key] ?? null]),
 	]);
 	completed.hasAttachment = fields.hasAttachment ?? false;
 	if (Array.isArray(completed.filename)) {
@@ -461,13 +434,13 @@ function completeSearchModelFilters(value: unknown) {
 			typeof name === "string" && /^\*\.[a-z0-9]{2,6}$/i.test(name) ? name.slice(1) : name,
 		);
 	}
-	return { status: "ready", filters: completed, labelId: "labelId" in value ? value.labelId : null };
+	return { status: "ready", filters: completed };
 }
 
 /** Ordinary keywords and explicit operators already have a deterministic parser. */
 export function isPlainLanguageMailSearch(query: string) {
 	const text = query.trim();
-	if (/\b(?:from|to|cc|bcc|subject|has|is|after|before|folder|label|filename):/i.test(text)) return false;
+	if (/\b(?:from|to|cc|bcc|subject|has|is|after|before|folder|filename):/i.test(text)) return false;
 	return FILE_QUERY.test(text) || DATED_SENTENCE.test(text) || DATED_SENDER.test(text) || /^(?:please\s+)?(?:find|show(?: me)?|look for|where (?:is|are)|what (?:did|was|were)|do (?:we|i) have|any|all)\b/i.test(text) ||
 		/\b(?:last (?:week|month|year)|(?:weeks?|months?|years?) ago|sent (?:by|from)|with (?:a |an )?attachments?)\b/i.test(text) ||
 		/^(?:فين|أين|اعرض|ابحث|وريني|دور\s+على)/u.test(text);

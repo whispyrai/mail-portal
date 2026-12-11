@@ -5,7 +5,7 @@ const FOLDERS = ["inbox", "archive"];
 
 /**
  * What every count should be, computed from the fixture definitions rather than from the database.
- * A folder's badge counts its unread conversations, as its list shows them; the Inbox's counts the People tab it opens on.
+ * A folder's badge counts its unread conversations, as its list shows them.
  */
 function reference(messages) {
 	const conversations = new Map();
@@ -23,11 +23,11 @@ function reference(messages) {
 	return { conversations, folders };
 }
 
-async function listAll(app, folder, category) {
+async function listAll(app, folder) {
 	const rows = [];
 	let total = null;
 	for (let page = 1; ; page++) {
-		const response = await api(app.baseUrl, app.cookie, `${app.mailboxPath}/emails?folder=${folder}&threaded=true&limit=25&page=${page}${category ? `&category=${category}` : ""}`);
+		const response = await api(app.baseUrl, app.cookie, `${app.mailboxPath}/emails?folder=${folder}&threaded=true&limit=25&page=${page}`);
 		total ??= response.totalCount;
 		rows.push(...response.emails);
 		if (response.emails.length < 25) return { rows, total };
@@ -63,8 +63,7 @@ export default {
 				if (row.thread_unread_count !== conversation.unread) mismatches.push(`${folder}: ${key} thread_unread_count ${row.thread_unread_count}, expected ${conversation.unread}`);
 			}
 			for (const key of want.conversations) if (!seen.has(key)) mismatches.push(`${folder}: conversation ${key} missing from the list`);
-			const listed = folder === "inbox" ? new Set((await listAll(app, folder, "people")).rows.map((row) => conversationOf.get(row.id))) : seen;
-			const wantBadge = want.unread.filter((key) => listed.has(key)).length;
+			const wantBadge = want.unread.filter((key) => seen.has(key)).length;
 			const badge = folders.find((entry) => entry.id === folder)?.unreadCount ?? 0;
 			if (badge !== wantBadge) mismatches.push(`${folder}: sidebar badge ${badge}, expected ${wantBadge} unread conversations`);
 		}

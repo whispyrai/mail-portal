@@ -17,7 +17,7 @@ export const teamApi = {
 	mailboxes: () => apiRequest<{ mailboxes: { id: string; address: string; type: "PERSONAL" | "SHARED"; isActive: boolean; ownerUserId: string | null; memberCount: number }[] }>("GET", "/api/v1/admin/mailboxes"),
 	createSharedMailbox: (address: string) => apiRequest<{ id: string; address: string; type: "SHARED"; isActive: boolean; ownerUserId: null }>("POST", "/api/v1/admin/shared-mailboxes", { address }),
 
-	alerts: (status: "open" | "resolved" = "open") => apiRequest<{ alerts: AdminAlert[] }>("GET", `/api/v1/admin/alerts?status=${status}`),
+	alerts: () => apiRequest<{ alerts: AdminAlert[] }>("GET", "/api/v1/admin/alerts?status=open"),
 	resolveAlert: (id: string) => apiRequest<{ resolved: true }>("POST", `/api/v1/admin/alerts/${encodeURIComponent(id)}/resolve`),
 };
 
@@ -25,7 +25,7 @@ type RecoveryList = { after?: string; limit?: number };
 const listQuery = ({ after, limit }: RecoveryList = {}) => `?${new URLSearchParams({ ...(after ? { after } : {}), ...(limit ? { limit: String(limit) } : {}) })}`;
 const box = (mailboxId: string) => encodeURIComponent(mailboxId);
 
-/** Operator recovery under Team → Alerts: list what is parked in a mailbox and act on one item. */
+/** Operator recovery under Team → Health: list what is parked in a mailbox and act on one item. */
 export const operatorApi = {
 	retryInbound: (mailboxId: string, ingressId: string) => apiRequest<unknown>("POST", `/admin/recover-inbound/${box(mailboxId)}?ingressId=${encodeURIComponent(ingressId)}`),
 	parkedOutbound: (mailboxId: string, list?: RecoveryList) => apiRequest<unknown>("GET", `/admin/recover-outbound/${box(mailboxId)}${listQuery(list)}`),

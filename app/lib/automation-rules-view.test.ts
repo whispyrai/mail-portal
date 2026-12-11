@@ -21,17 +21,16 @@ test("opening and closing a rule preserves unrelated URL state", () => {
 	assert.equal(paramsWithAutomationRule(opened, null).toString(), "q=keep");
 });
 
-test("plain-language definitions resolve target names without exposing IDs", () => {
+test("plain-language definitions read as the one action rules have", () => {
 	const description = describeAutomationDefinition({
 		schemaVersion: 1,
 		name: "Invoices",
 		match: "all",
 		conditions: [{ kind: "sender_domain", operator: "is_any_of", values: ["vendor.test"] }],
-		actions: [{ kind: "apply_labels", labelIds: ["label-1"] }, { kind: "star" }],
+		actions: [{ kind: "move_to_folder", folderId: "archive" }],
 		stopProcessing: false,
-	}, { labels: { "label-1": "Finance" } });
-	assert.equal(description, "When Sender domain is any of “vendor.test”, Apply Finance; Star the incoming message.");
-	assert.doesNotMatch(description, /label-1/);
+	});
+	assert.equal(description, "When Sender domain is any of “vendor.test”, move the Inbox conversation to Archive.");
 });
 
 test("relative time is bounded and handles absent or invalid values", () => {

@@ -22,13 +22,13 @@ export class ProbeMailboxDO extends MailboxDO {
 		const sql = this.ctx.storage.sql;
 		this.ctx.storage.transactionSync(() => {
 			sql.exec(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?1)
-				INSERT INTO emails (id, folder_id, subject, sender, sender_name, recipient, date, read, starred, body, thread_id, message_id, in_reply_to)
+				INSERT INTO emails (id, folder_id, subject, sender, sender_name, recipient, date, read, body, thread_id, message_id, in_reply_to)
 				SELECT 'm' || i,
 					CASE WHEN i % 10 < 7 THEN 'inbox' WHEN i % 10 < 9 THEN 'archive' ELSE 'sent' END,
 					CASE WHEN i % 6 = 0 THEN 'Quarterly plan ' || (i / 6) ELSE 'Re: Quarterly plan ' || (i / 6) END,
 					'sender' || (i % 900) || '@partner.example', 'Sender ' || (i % 900), 'probe@example.com',
 					strftime('%Y-%m-%dT%H:%M:%fZ', '2026-06-01', '+' || (i * 4) || ' minutes'),
-					CASE WHEN i % 7 = 0 THEN 0 ELSE 1 END, CASE WHEN i % 31 = 0 THEN 1 ELSE 0 END,
+					CASE WHEN i % 7 = 0 THEN 0 ELSE 1 END,
 					'<p>Message ' || i || ' about the launch plan, budget and the next shoot.</p>',
 					't' || (i / 6), '<m' || i || '@probe.example>', CASE WHEN i % 6 = 0 THEN NULL ELSE '<m' || (i - 1) || '@probe.example>' END
 				FROM n`, count);

@@ -27,7 +27,7 @@ function metaDomain(domain: string) {
 	return /(?:^|\.)(?:facebookmail\.com|facebook\.com|meta\.com|metamail\.com|whatsapp\.com|whatsapp\.net)$/.test(domain);
 }
 
-const FREE_MAIL = /^(?:gmail|googlemail|outlook|hotmail|live|yahoo|icloud|proton(?:mail)?)\.(?:com|me)$/;
+export const FREE_MAIL = /^(?:gmail|googlemail|outlook|hotmail|live|yahoo|icloud|proton(?:mail)?)\.(?:com|me)$/;
 const THROWAWAY_DOMAIN = /\.(?:site|sbs|win|xyz|top|click|online|icu|cfd|lat|shop|buzz)$|\.edu\.[a-z]{2}$/;
 const LEGAL_NOTICE = /(?:الملكية الفكرية|حقوق (?:الملكي|النشر|الطبع)|إشعار قانوني|\bviolat(?:ion|es|ed)\b.{0,40}\bpolic|\bpolic(?:y|ies) violations?\b|\bcopyright\b|intellectual property|\bdmca\b|trademark infringement)/iu;
 const ACCOUNT_ALERT = /(?:التحقق من أمان الحساب|رفع القيود عن صفحة الإعلانات|توثيق.{0,40}صفحتك|account (?:security|suspension|restriction)|page (?:will be )?(?:deleted|unpublished|restricted)|\b(?:account|page)\b.{0,60}\bwill be (?:suspended|disabled|deleted|restricted)\b)/iu;
@@ -38,6 +38,13 @@ function impersonatesNotice(mail: SignalMail, domain: string) {
 	if (FREE_MAIL.test(domain) || THROWAWAY_DOMAIN.test(domain)) return LEGAL_NOTICE.test(mail.subject) || ACCOUNT_ALERT.test(mail.subject);
 	const firm = /^([a-z]{4,})\b.*\b(?:law|legal|llp|attorneys?|solicitors?)\b/i.exec(mail.senderName?.trim() ?? "")?.[1]?.toLowerCase();
 	return !!firm && LEGAL_NOTICE.test(mail.subject) && !domain.includes(firm);
+}
+
+/** Our MX found the From domain's own DMARC check failing: the mail was not sent by the address it shows. */
+function forgedSender(mail: SignalMail, domain: string) {
+	const auth = readMessageHeaders(mail.rawHeaders).find(({ key, value }) =>
+		key.toLowerCase() === "authentication-results" && /^mx\.cloudflare\.net\s*;/i.test(value))?.value.toLowerCase() ?? "";
+	return auth.split(";").some((part) => /^\s*dmarc=fail\b/.test(part) && /\bheader\.from=([^\s;]+)/.exec(part)?.[1] === domain);
 }
 
 export function senderTrust(mail: SignalMail): "verified_meta" | "suspected_phishing" | null {
@@ -53,7 +60,7 @@ export function senderTrust(mail: SignalMail): "verified_meta" | "suspected_phis
 		|| /^(?:facebook|meta|whatsapp) (?:business )?notification\s*:/i.test(subject)
 		|| /\b(?:activate|protect|claim|verify)\b.{0,90}\b(?:meta verified|blue badge|facebook (?:page|business)|whatsapp business)\b/i.test(subject)
 		|| /^(?:your (?:meta|facebook|whatsapp)\b.+(?:disabled|restricted|verification|policy)|review update for your (?:meta|facebook|whatsapp)\b|(?:meta|facebook|whatsapp)(?:['’]s)?\b.{0,60}\b(?:policy violation|blue badge|account restriction)|(?:automated confirmation|action required)\b.{0,60}\b(?:meta|facebook|whatsapp)\b)/i.test(subject);
-	if (!claimsMeta) return impersonatesNotice(mail, domain) ? "suspected_phishing" : null;
+	if (!claimsMeta) return impersonatesNotice(mail, domain) || forgedSender(mail, domain) ? "suspected_phishing" : null;
 	if (!isMetaDomain(domain)) return "suspected_phishing";
 	const headers = readMessageHeaders(mail.rawHeaders);
 	const ingress = headers.findIndex(({ key }) => key.toLowerCase() === "received");
@@ -76,11 +83,14 @@ export function senderTrust(mail: SignalMail): "verified_meta" | "suspected_phis
 }
 
 export function isMachineMail(mail: SignalMail): boolean {
-	const sender = /<([^<>]+)>\s*$/.exec(mail.sender)?.[1] ?? mail.sender;
+	const address = /^(.*?)<([^<>]+)>\s*$/.exec(mail.sender);
+	const sender = (address?.[2] ?? mail.sender).trim();
+	const senderName = (mail.senderName || address?.[1])?.trim().replace(/^"(.*)"$/, "$1");
+	const whispyrNotification = sender.toLowerCase() === "hello@whispyrai.com" && senderName?.toLowerCase() === "whispyr ai";
 	if (MACHINE_SENDER.test(sender) || MACHINE_SUBJECT.test(mail.subject) || ENGINEERING_SUBJECT.test(mail.subject)
 		|| INTERNAL_TEST.test(mail.subject.trim()) || /(?:^|[.@])insightscout\.co$/i.test(sender) || ARABIC_CODE.test(mail.subject) ||
 		ACCESS_CODE.test(mail.subject) || (SERVICE_SENDER.test(sender) && (SERVICE_INVITE.test(mail.subject) || SERVICE_VERIFICATION.test(mail.subject))) ||
-		(APP_REMINDER.test(mail.subject) && /@(?:whispyrcrm|whispyrai)\.com$/i.test(mail.sender)) ||
+		whispyrNotification || (APP_REMINDER.test(mail.subject) && /@(?:whispyrcrm|whispyrai)\.com$/i.test(sender)) ||
 		senderTrust(mail) !== null) return true;
 	return readMessageHeaders(mail.rawHeaders).some(({ key, value }) => {
 		switch (key.toLowerCase()) {
@@ -118,16 +128,16 @@ export function listSenderTrust(
 	row: { folder_id?: string | null; sender?: string | null; sender_name?: string | null; subject?: string | null },
 	rawHeaders?: string | null,
 ) {
-	if (row.folder_id === Folders.SPAM) return "reported";
 	if (row.folder_id === Folders.SENT || row.folder_id === Folders.DRAFT || row.folder_id === Folders.OUTBOX) return null;
 	const subject = row.subject ?? "";
 	const trust = senderTrust({ sender: row.sender ?? "", senderName: row.sender_name ?? undefined, subject, rawHeaders });
-	if (row.folder_id === Folders.SUSPICIOUS) return trust === "suspected_phishing" ? trust : "reported";
+	// In Junk every row says why it is there: impersonation, or reported (spam, by hand or by Block).
+	if (row.folder_id === Folders.JUNK) return trust === "suspected_phishing" ? trust : "reported";
 	return trust === "verified_meta" && POLICY_NOTICE.test(subject) ? "verified_meta_policy" : trust;
 }
 
 export function incomingFolder(folderId: string, mail: SignalMail): string {
 	return folderId === Folders.INBOX && senderTrust(mail) === "suspected_phishing"
-		? Folders.SUSPICIOUS
+		? Folders.JUNK
 		: folderId;
 }

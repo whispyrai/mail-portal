@@ -19,9 +19,8 @@ export function useWaitingRow(reading: boolean) {
 		// A row the server named carries its company only when the name is a person's; otherwise the name is the company.
 		const company = row.follow_up_name ? row.follow_up_company : recipient.company;
 		return {
-			correspondent: { address: recipient.address, name: row.follow_up_name || recipient.name },
-			note: company ? <span dir="auto" className="truncate text-xs text-kumo-subtle">{company}</span> : undefined,
-			action: <Button variant="ghost" size="sm" shape={reading ? "square" : undefined} className="shrink-0 text-ai" aria-label="Draft follow-up" icon={<SparkleIcon size={15} />} onClick={() => {
+			correspondent: { address: recipient.address, name: row.follow_up_name || recipient.name, company },
+			action: <Button variant="ghost" size="xs" className="shrink-0 text-ai" aria-label="Draft follow-up" icon={<SparkleIcon size={14} />} onClick={() => {
 				open();
 				requestThreadAction({ emailId: row.id, action: "reply", aiDraft: "follow-up" });
 			}}>{!reading && <span>Draft<span className="hidden @xl:inline"> follow-up</span></span>}</Button>,

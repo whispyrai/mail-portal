@@ -23,16 +23,11 @@ export type PlannedKeyboardConversationAction =
 
 /**
  * Names the write that failed so a reverted optimistic update is never silent.
- * Every star/read toggle routes through one mutation, so the copy is derived
+ * Every read toggle routes through one mutation, so the copy is derived
  * from the patch rather than repeated at each call site.
  */
 export function updateEmailFailureTitle(data: unknown): string {
-	const patch = (data ?? {}) as { starred?: unknown; read?: unknown };
-	if (typeof patch.starred === "boolean") {
-		return patch.starred
-			? "Couldn’t star the conversation"
-			: "Couldn’t remove the star";
-	}
+	const patch = (data ?? {}) as { read?: unknown };
 	if (typeof patch.read === "boolean") {
 		return patch.read
 			? "Couldn’t mark the conversation as read"

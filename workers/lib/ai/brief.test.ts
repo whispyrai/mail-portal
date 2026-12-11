@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { conversationBrief, classifyPeopleConversation, translateMessage } from "./conversation.ts";
-import { writeBriefCorrection } from "./writing.ts";
 import { pricedNeurons } from "./projection.ts";
 import { fixture, mailboxId, thread } from "./writing-fixture.test.ts";
 
@@ -26,23 +25,14 @@ test("briefs invalidate on new mail, citations are validated, Updates skip infer
 	assert.equal(pricedNeurons([10_400, 0, 10_400], 10_000), 800 * 0.000011);
 });
 
-test("Brief edits preserve sources and unedited fields, can be undone, and expire on new mail", async () => {
-	const cited = (text: string, id = "1") => ({
-		about: { text, citations: [id] }, owedByUs: null, owedByThem: null, next: null,
-	});
-	const original = { ...cited("Before", "2"), owedByThem: { text: "Send the agreed details.", citations: ["2"] } };
-	const f = fixture([original, cited("After", "4")]);
-	const messages = [withBriefContext(thread[0]), { ...thread[0], id: "two", body: "I will send the agreed details." }, { ...thread[0], id: "three", body: "Thanks for taking the time." }];
-	const before = { ...original, about: { text: "Before", citations: ["two"] }, owedByThem: { text: "Send the agreed details.", citations: ["two"] } };
-	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), before);
-	await writeBriefCorrection(f.env, mailboxId, "one", { edits: { about: "Focus on the demo" }, through: "three", previous: null });
-	const corrected = { ...before, about: { ...before.about, text: "Focus on the demo" }, canUndo: true };
-	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), corrected);
-	await writeBriefCorrection(f.env, mailboxId, "one", { edits: null, through: "three" });
-	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", messages), before);
-	await writeBriefCorrection(f.env, mailboxId, "one", { edits: { about: "Focus on the demo" }, through: "three" });
+test("Not right writes a fresh Brief in place of the cached one", async () => {
+	const cited = (text: string) => ({ about: { text, citations: ["1"] }, owedByUs: null, owedByThem: null, next: null });
+	const f = fixture([cited("Before"), cited("After")]);
+	const messages = [withBriefContext(thread[0]), { ...thread[0], id: "two", body: "The demo was last week." }];
+	assert.equal((await conversationBrief(f.env, mailboxId, "one", messages))?.about.text, "Before");
+	assert.equal((await conversationBrief(f.env, mailboxId, "one", messages))?.about.text, "Before");
 	assert.equal(f.calls(), 1);
-	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", [...messages, { ...thread[0], id: "four" }]), cited("After", "four"));
+	assert.equal((await conversationBrief(f.env, mailboxId, "one", messages, undefined, false, true))?.about.text, "After");
 	assert.equal(f.calls(), 2);
 });
 
@@ -87,7 +77,8 @@ test("a long Brief includes early and current evidence and cites the original de
 	const brief = await conversationBrief(f.env, mailboxId, "rollout", messages);
 	assert.match(brief?.about.text ?? "", /^Send the schedule once reviewed\./);
 	assert.deepEqual(brief?.about.citations, ["m-60", "m-57"]);
-	assert.deepEqual(brief?.owedByThem?.citations, ["m-60"]);
+	// The owed line already leads the sentence, so it is said once.
+	assert.equal(brief?.owedByThem, null);
 	assert.match(JSON.stringify(f.prompts[0]), /Start planning the rollout/);
 	assert.match(JSON.stringify(f.prompts[0]), /once the building team reviews it/);
 });
@@ -125,13 +116,14 @@ test("a Brief never suggests replying to our own outbound, and excludes self-tes
 	]), null);
 });
 
-test("the Brief keeps a directly owed replacement contact separate from other open work", async () => {
+test("the Brief leads with a directly owed replacement contact and says it once", async () => {
 	const f = fixture([{ about: { text: "Waiting for the reservations sheet.", citations: ["1"] }, owedByUs: null,
 		owedByThem: { text: "Send the reservations sheet.", citations: ["1"] }, next: null }]);
 	const result = await conversationBrief(f.env, mailboxId, "owed", [
 		{ ...thread[0]!, id: "sheet", body: "I'll send the reservations sheet after Finance signs off." },
 		{ ...thread[0]!, id: "contact", body: "I owe you a replacement contact next week, the current rota is temporary." },
 	]);
-	assert.match(result?.owedByThem?.text ?? "", /replacement contact next week/);
-	assert.deepEqual(result?.owedByThem?.citations, ["contact", "sheet"]);
+	assert.match(result?.about.text ?? "", /^Send the reservations sheet\. They owe us a replacement contact next week\./);
+	assert.deepEqual(result?.about.citations, ["contact", "sheet"]);
+	assert.equal(result?.owedByThem, null);
 });

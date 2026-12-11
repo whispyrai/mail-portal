@@ -10,6 +10,7 @@
  */
 import type { MailboxDO } from "../durableObject/index.ts";
 import type { EmailFull } from "./schemas.ts";
+import { OWNER_BLANK_ATTRIBUTE, type OwnerBlank } from "../../shared/owner-blanks.ts";
 import { Folders } from "../../shared/folders.ts";
 export { buildThreadToken, extractThreadToken } from "./thread-token.ts";
 import { extractThreadTokens } from "./thread-token.ts";
@@ -261,8 +262,22 @@ export function textToHtml(text: string): string {
 }
 
 /** Editor paragraphs have no margins. A nonbreaking space preserves each authored blank line on screen and in sent mail. */
-export function draftBodyHtml(text: string): string {
-	return text.replace(/\r\n?/g, "\n").split(/\n{2,}/).map(textToHtml).filter(Boolean).join("<p>&nbsp;</p>");
+export function draftBodyHtml(text: string, blanks: readonly OwnerBlank[] = []): string {
+	const escape = (value: string) => escapeHtml(decodeHtmlEntities(value)).replace(/\r\n?|\n/g, "<br>");
+	return [...text.matchAll(/[^\r\n]+(?:(?:\r\n?|\n)(?=[^\r\n])[^\r\n]+)*/gu)].flatMap((paragraph) => {
+		const trimmed = paragraph[0].trim();
+		if (!trimmed) return [];
+		let cursor = paragraph.index + paragraph[0].indexOf(trimmed);
+		const end = cursor + trimmed.length;
+		let html = "";
+		for (const blank of blanks) {
+			if (blank.start < cursor || blank.end > end) continue;
+			html += escape(text.slice(cursor, blank.start));
+			html += `<span ${OWNER_BLANK_ATTRIBUTE}="${escapeHtml(blank.label)}">${escapeHtml(blank.label)}</span>`;
+			cursor = blank.end;
+		}
+		return `<p>${html}${escape(text.slice(cursor, end))}</p>`;
+	}).join("<p>&nbsp;</p>");
 }
 
 /**

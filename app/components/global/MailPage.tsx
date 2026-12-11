@@ -6,7 +6,7 @@ import { listKey, listScroll, useListConversation } from "./list-conversation";
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { holdRowsStill } from "~/lib/still-rows";
 
-export function MailPage({ title, description, tabs, active, onTab, children }: { title: string; description?: string; tabs?: Tab[]; active?: string; onTab?(value: string): void; children: ReactNode }) {
+export function MailPage({ title, titleExtra, description, tabs, active, onTab, children }: { title: string; titleExtra?: ReactNode; description?: string; tabs?: Tab[]; active?: string; onTab?(value: string): void; children: ReactNode }) {
 	const { pathname, search } = useLocation();
 	const { conversationId } = useParams();
 	const content = useRef<HTMLDivElement>(null);
@@ -47,7 +47,7 @@ export function MailPage({ title, description, tabs, active, onTab, children }: 
 		{/* The header is the tabs' container too, so they measure the room inside its padding, as in a mailbox's Inbox. */}
 		<div ref={header} className="@container flex shrink-0 flex-col gap-1 border-b border-kumo-line px-4 pt-2 @2xl:flex-row @2xl:flex-wrap @2xl:items-baseline @2xl:justify-between @2xl:gap-x-4 md:px-6">
 			<div className="min-w-0 py-1.5">
-				<h1 className="text-xl font-semibold text-kumo-default">{title || "\u00a0"}</h1>
+				<h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold text-kumo-default">{title || "\u00a0"}{titleExtra}</h1>
 				{description && <p className="mt-1 text-sm text-kumo-subtle">{description}</p>}
 			</div>
 			{tabs && <PageTabs tabs={tabs} active={active} onTab={onTab} className="@max-2xl:-ms-2" />}

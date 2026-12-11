@@ -20,47 +20,6 @@ export const folders = sqliteTable("folders", {
 	is_deletable: integer("is_deletable").notNull().default(1),
 });
 
-export const resourceCreateOperations = sqliteTable(
-  "resource_create_operations",
-  {
-    operation_key: text("operation_key").primaryKey(),
-    resource_kind: text("resource_kind", {
-      enum: ["folder", "label"],
-    }).notNull(),
-    fingerprint: text("fingerprint").notNull(),
-    resource_id: text("resource_id").notNull(),
-    state: text("state", {
-      enum: ["active", "superseded", "unavailable"],
-    }).notNull(),
-    updated_at: text("updated_at").notNull(),
-  },
-  (table) => [
-    check(
-      "resource_create_operations_key_length_check",
-      sql`length(${table.operation_key}) = 64`,
-    ),
-    check(
-      "resource_create_operations_fingerprint_length_check",
-      sql`length(${table.fingerprint}) = 64`,
-    ),
-    check(
-      "resource_create_operations_kind_check",
-      sql`${table.resource_kind} IN ('folder', 'label')`,
-    ),
-    check(
-      "resource_create_operations_state_check",
-      sql`${table.state} IN ('active', 'superseded', 'unavailable')`,
-    ),
-    index("idx_resource_create_operations_resource").on(
-      table.resource_kind,
-      table.resource_id,
-    ),
-    index("idx_resource_create_operations_retention")
-      .on(table.updated_at, table.operation_key)
-      .where(sql`${table.state} IN ('superseded', 'unavailable')`),
-  ],
-);
-
 export const emails = sqliteTable("emails", {
 	id: text("id").primaryKey(),
 	folder_id: text("folder_id")
@@ -73,7 +32,6 @@ export const emails = sqliteTable("emails", {
 	bcc: text("bcc"),
 	date: text("date"),
 	read: integer("read").default(0),
-	starred: integer("starred").default(0),
 	body: text("body"),
 	in_reply_to: text("in_reply_to"),
 	email_references: text("email_references"),
@@ -826,39 +784,6 @@ export const peopleProjectionState = sqliteTable("people_projection_state", {
 	last_error: text("last_error"),
 });
 
-export const labels = sqliteTable(
-	"labels",
-	{
-		id: text("id").primaryKey(),
-		name: text("name").notNull(),
-		normalized_name: text("normalized_name").notNull(),
-		color: text("color").notNull(),
-		created_at: text("created_at").notNull(),
-		updated_at: text("updated_at").notNull(),
-	},
-	(table) => [
-		uniqueIndex("idx_labels_normalized_name").on(table.normalized_name),
-	],
-);
-
-export const emailLabels = sqliteTable(
-	"email_labels",
-	{
-		email_id: text("email_id")
-			.notNull()
-			.references(() => emails.id, { onDelete: "cascade" }),
-		label_id: text("label_id")
-			.notNull()
-			.references(() => labels.id, { onDelete: "cascade" }),
-		created_at: text("created_at").notNull(),
-	},
-	(table) => [
-		primaryKey({ columns: [table.email_id, table.label_id] }),
-		index("idx_email_labels_label_id").on(table.label_id, table.email_id),
-		index("idx_email_labels_email_id").on(table.email_id, table.label_id),
-	],
-);
-
 export const outboundDeliveries = sqliteTable(
 	"outbound_deliveries",
 	{
@@ -1159,34 +1084,6 @@ export const automationRuleVersions = sqliteTable("automation_rule_versions", {
 	index("idx_automation_rule_versions_created").on(table.rule_id, table.created_at),
 ]);
 
-export const automationRuleLabelRefs = sqliteTable("automation_rule_label_refs", {
-	rule_id: text("rule_id").notNull(),
-	version: integer("version").notNull(),
-	label_id: text("label_id").notNull()
-		.references(() => labels.id, { onDelete: "restrict" }),
-}, (table) => [
-	primaryKey({ columns: [table.rule_id, table.version, table.label_id] }),
-	foreignKey({
-		columns: [table.rule_id, table.version],
-		foreignColumns: [automationRuleVersions.rule_id, automationRuleVersions.version],
-	}).onDelete("cascade"),
-	index("idx_automation_rule_label_target").on(table.label_id, table.rule_id),
-]);
-
-export const automationRuleFolderRefs = sqliteTable("automation_rule_folder_refs", {
-	rule_id: text("rule_id").notNull(),
-	version: integer("version").notNull(),
-	folder_id: text("folder_id").notNull()
-		.references(() => folders.id, { onDelete: "restrict" }),
-}, (table) => [
-	primaryKey({ columns: [table.rule_id, table.version, table.folder_id] }),
-	foreignKey({
-		columns: [table.rule_id, table.version],
-		foreignColumns: [automationRuleVersions.rule_id, automationRuleVersions.version],
-	}).onDelete("cascade"),
-	index("idx_automation_rule_folder_target").on(table.folder_id, table.rule_id),
-]);
-
 export const automationRuns = sqliteTable("automation_runs", {
 	id: text("id").primaryKey(),
 	trigger_kind: text("trigger_kind", { enum: ["live_inbound"] }).notNull(),
@@ -1265,26 +1162,6 @@ export const automationRunResults = sqliteTable("automation_run_results", {
 		"automation_run_results_outcome_closed",
 		sql`${table.outcome} IN ('not_matched', 'applied', 'already_satisfied', 'skipped_conflict', 'skipped_invalid_target', 'skipped_scope_changed', 'stopped')`,
 	),
-]);
-
-export const automationRunLabelRefs = sqliteTable("automation_run_label_refs", {
-	run_id: text("run_id").notNull()
-		.references(() => automationRuns.id, { onDelete: "cascade" }),
-	label_id: text("label_id").notNull()
-		.references(() => labels.id, { onDelete: "restrict" }),
-}, (table) => [
-	primaryKey({ columns: [table.run_id, table.label_id] }),
-	index("idx_automation_run_label_target").on(table.label_id, table.run_id),
-]);
-
-export const automationRunFolderRefs = sqliteTable("automation_run_folder_refs", {
-	run_id: text("run_id").notNull()
-		.references(() => automationRuns.id, { onDelete: "cascade" }),
-	folder_id: text("folder_id").notNull()
-		.references(() => folders.id, { onDelete: "restrict" }),
-}, (table) => [
-	primaryKey({ columns: [table.run_id, table.folder_id] }),
-	index("idx_automation_run_folder_target").on(table.folder_id, table.run_id),
 ]);
 
 export const automationRuleTests = sqliteTable("automation_rule_tests", {

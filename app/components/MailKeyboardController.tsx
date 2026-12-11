@@ -16,7 +16,7 @@ export const MAIL_FOCUS_SEARCH_EVENT = "mail-portal:focus-search";
 const MailShortcutGuide = lazy(() => import("./MailShortcutGuide"));
 
 
-function publish(command: MailCommand) {
+export function publish(command: MailCommand) {
 	window.dispatchEvent(
 		new CustomEvent<MailCommand>(MAIL_COMMAND_EVENT, { detail: command }),
 	);
@@ -47,6 +47,16 @@ export default function MailKeyboardController() {
 				case "show-shortcuts":
 					setShowShortcuts(true);
 					return;
+				case "go-inbox":
+				case "go-sent":
+				case "go-drafts":
+				case "go-archive": {
+					const folder = { "go-inbox": "inbox", "go-sent": "sent", "go-drafts": "draft", "go-archive": "archive" }[command];
+					// Outside a mailbox, the Inbox is everyone's Inbox and the other folders are the person's own.
+					const box = mailboxId ?? (folder === "inbox" ? undefined : actor?.mailbox);
+					navigate(box ? mailboxPath(box, folder) : "/inbox");
+					return;
+				}
 				default:
 					return;
 			}
@@ -54,7 +64,7 @@ export default function MailKeyboardController() {
 
 		window.addEventListener(MAIL_COMMAND_EVENT, onMailCommand);
 		return () => window.removeEventListener(MAIL_COMMAND_EVENT, onMailCommand);
-	}, [startCompose]);
+	}, [startCompose, mailboxId, actor?.mailbox, navigate]);
 
 	useEffect(() => {
 		const resetPrefix = () => {
@@ -115,21 +125,6 @@ export default function MailKeyboardController() {
 					// With nothing open, Escape is the list's: it clears the selection.
 					else publish("close-surface");
 					return;
-				case "go-inbox":
-				case "go-sent":
-				case "go-drafts":
-				case "go-archive": {
-					const folder = {
-						"go-inbox": "inbox",
-						"go-sent": "sent",
-						"go-drafts": "draft",
-						"go-archive": "archive",
-					}[resolution.command];
-					// Outside a mailbox, the Inbox is everyone's Inbox and the other folders are the person's own.
-					const box = mailboxId ?? (folder === "inbox" ? undefined : actor?.mailbox);
-					navigate(box ? mailboxPath(box, folder) : "/inbox");
-					return;
-				}
 				default:
 					publish(resolution.command);
 			}

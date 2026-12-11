@@ -22,12 +22,11 @@ type MessageRow = {
 	sender: string | null;
 	subject: string | null;
 	date: string | null;
-	starred: number | null;
 };
 
 type AutomationActivityInput = {
 	actor: { kind: "rule"; id: string };
-	action: "email_updated" | "label_applied" | "email_moved";
+	action: "email_moved";
 	entityType: "email" | "conversation";
 	entityId: string;
 	metadata: Record<string, unknown>;
@@ -45,7 +44,7 @@ function first<T extends Record<string, ArrayBuffer | string | number | null>>(
 
 function messageRow(sql: AutomationRulesSql, messageId: string): MessageRow | null {
 	return first<MessageRow>(sql,
-		`SELECT id, folder_id AS folderId, thread_id AS threadId, sender, subject, date, starred
+		`SELECT id, folder_id AS folderId, thread_id AS threadId, sender, subject, date
 		 FROM emails WHERE id = ? AND folder_id <> ? LIMIT 1`,
 		messageId,
 		InternalFolders.RETIRED_OUTBOUND,
@@ -100,31 +99,7 @@ function currentInboxScope(
 		rows.length > AUTOMATION_MAILBOX_RUNTIME_LIMITS.conversationMessages ||
 		!rows.some((row) => row.id === message.id)
 	) return null;
-	const ids = rows.map((row) => row.id);
-	let fullySatisfiedLabels: Set<string> | null = null;
-	for (const chunk of chunks(ids, AUTOMATION_MAILBOX_RUNTIME_LIMITS.messageSqlBatch)) {
-		const chunkLabels = new Set([...sql.exec<{ labelId: string }>(
-			`SELECT label_id AS labelId FROM email_labels
-			 WHERE email_id IN (${placeholders(chunk)})
-			 GROUP BY label_id HAVING COUNT(DISTINCT email_id) = ?
-			 ORDER BY label_id ASC`,
-			...chunk,
-			chunk.length,
-		)].map((row) => row.labelId));
-		if (fullySatisfiedLabels === null) {
-			fullySatisfiedLabels = chunkLabels;
-		} else {
-			const previous: Set<string> = fullySatisfiedLabels;
-			fullySatisfiedLabels = new Set(
-				Array.from(previous).filter((labelId: string) => chunkLabels.has(labelId)),
-			);
-		}
-	}
-	return {
-		conversationMessageIds: ids,
-		existingLabelIds: [...(fullySatisfiedLabels ?? [])].sort(),
-		triggerIsStarred: message.starred === 1,
-	};
+	return { conversationMessageIds: rows.map((row) => row.id) };
 }
 
 export function readAutomationPlanningContext(
@@ -134,21 +109,9 @@ export function readAutomationPlanningContext(
 	const message = messageRow(sql, messageId);
 	if (!message) return null;
 	const snapshot = snapshotForMessage(sql, message);
-	const availableLabelIds = [...sql.exec<{ id: string }>(
-		"SELECT id FROM labels ORDER BY id ASC",
-	)].map((row) => row.id);
-	const availableMoveFolderIds = [...sql.exec<{ id: string }>(
-		`SELECT id FROM folders
-		 WHERE id = ? OR (is_deletable = 1 AND id <> ?)
-		 ORDER BY id ASC`,
-		Folders.ARCHIVE,
-		InternalFolders.RETIRED_OUTBOUND,
-	)].map((row) => row.id);
 	return {
 		snapshot,
 		currentInboxScope: currentInboxScope(sql, message, snapshot.conversationId),
-		availableLabelIds,
-		availableMoveFolderIds,
 	};
 }
 
@@ -198,57 +161,6 @@ export function applyAutomationActionPlan(
 	if (!scope) return;
 	const messageIds = scope.conversationMessageIds;
 	const messageBatches = chunks(messageIds, AUTOMATION_MAILBOX_RUNTIME_LIMITS.messageSqlBatch);
-	const occurredAt = new Date().toISOString();
-
-	for (const item of plan.applyLabels) {
-		let insertedCount = 0;
-		for (const batch of messageBatches) {
-			insertedCount += [...sql.exec<{ emailId: string }>(
-				`INSERT OR IGNORE INTO email_labels(email_id, label_id, created_at)
-				 SELECT id, ?, ? FROM emails
-				 WHERE id IN (${placeholders(batch)}) AND folder_id = ?
-				 RETURNING email_id AS emailId`,
-				item.labelId,
-				occurredAt,
-				...batch,
-				Folders.INBOX,
-			)].length;
-		}
-		if (insertedCount > 0) {
-			recordActivity({
-				actor: { kind: "rule", id: item.ruleId },
-				action: "label_applied",
-				entityType: "conversation",
-				entityId: context.snapshot.conversationId,
-				metadata: {
-					labelId: item.labelId,
-					affectedCount: insertedCount,
-					automationRunId: claim.id,
-					ruleVersion: item.ruleVersion,
-				},
-			});
-		}
-	}
-
-	if (plan.star) {
-		const updated = [...sql.exec<{ id: string }>(
-			"UPDATE emails SET starred = 1 WHERE id = ? AND COALESCE(starred, 0) <> 1 RETURNING id",
-			context.snapshot.messageId,
-		)];
-		if (updated.length > 0) {
-			recordActivity({
-				actor: { kind: "rule", id: plan.star.ruleId },
-				action: "email_updated",
-				entityType: "email",
-				entityId: context.snapshot.messageId,
-				metadata: {
-					starred: true,
-					automationRunId: claim.id,
-					ruleVersion: plan.star.ruleVersion,
-				},
-			});
-		}
-	}
 
 	if (plan.move) {
 		let movedCount = 0;

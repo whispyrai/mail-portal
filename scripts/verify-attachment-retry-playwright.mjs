@@ -301,7 +301,7 @@ async function openCompose(page) {
 	for (let attempt = 1; attempt <= 5; attempt += 1) {
 		try {
 			if (await compose.isVisible()) return compose;
-			await page.getByRole("button", { name: "Compose", exact: true }).click({ timeout: 3_000 });
+			await page.getByRole("button", { name: "Compose", exact: true }).filter({ visible: true }).first().click({ timeout: 3_000 });
 			await compose.waitFor({ timeout: 3_000 });
 			return compose;
 		} catch (error) {
@@ -610,23 +610,14 @@ async function verifyComposeTerminalLock({ context, baseUrl, name, mode }) {
 	}
 }
 
-// v1 Bulk Send lives in the app at /mailbox/:id/bulk (v1-shape §1 routes, §5).
-async function chooseFile(page, label, file) {
-	const [chooser] = await Promise.all([
-		page.waitForEvent("filechooser"),
-		page.getByRole("button", { name: label, exact: true }).click(),
-	]);
-	await chooser.setFiles(file);
-}
-
-async function openBulk(page, baseUrl, csv) {
-	await page.goto(`${baseUrl}/mailbox/${encodeURIComponent(mailboxId)}/bulk`, { waitUntil: "networkidle" });
-	await chooseFile(page, "Choose CSV", { name: "recipients.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
-	await page.getByLabel("Subject", { exact: true }).waitFor();
-}
-
-function bulkFileRow(page, filename) {
-	return page.locator("bdi").filter({ hasText: new RegExp(`^${filename.replaceAll(".", "\\.")}$`) }).locator("..");
+// Bulk send is Compose › To many people; its files are the composer's own.
+async function openBulkCompose(page, baseUrl) {
+	await page.goto(inboxUrl(baseUrl), { waitUntil: "networkidle" });
+	const compose = await openCompose(page);
+	await compose.getByRole("button", { name: "To many people", exact: true }).click();
+	await compose.getByLabel("Recipients", { exact: true }).fill("buyer@example.com");
+	await compose.getByRole("status").filter({ hasText: "1 person will get it" }).waitFor();
+	return compose;
 }
 
 async function verifyBulk({ context, baseUrl, name }) {
@@ -637,37 +628,32 @@ async function verifyBulk({ context, baseUrl, name }) {
 	const filename = `bulk-${name}-proposal.pdf`;
 	const bytes = Buffer.from(`bulk attachment bytes for ${name}`);
 	try {
-		await openBulk(page, baseUrl, "email,company\nbuyer@example.com,Acme\n");
-		await page.getByLabel("Subject", { exact: true }).fill("Proposal for {{company}}");
-		await page.getByLabel("Message", { exact: true }).fill("Hello {{company}}");
-		await page.getByText("Proposal for Acme", { exact: true }).locator("visible=true").first().waitFor();
-		const send = page.getByRole("button", { name: "Review and send" });
+		const compose = await openBulkCompose(page, baseUrl);
+		await compose.getByLabel("Subject", { exact: true }).fill(`Proposal ${name}`);
+		await compose.getByLabel("Message body", { exact: true }).fill("Hello from the bulk verification.");
+		const send = compose.getByRole("button", { name: "Review and send" });
 		assert.equal(await send.isEnabled(), true);
-		await chooseFile(page, "Add attachments", { name: filename, mimeType: "application/pdf", buffer: bytes });
-		const row = bulkFileRow(page, filename);
-		await row.getByRole("button", { name: "Remove" }).waitFor();
-		await page.waitForFunction(() => !document.body.innerText.includes("Uploading…"));
+		await compose.getByLabel("Choose files to attach").setInputFiles({ name: filename, mimeType: "application/pdf", buffer: bytes });
+		const retry = compose.getByRole("button", { name: `Retry ${filename}` });
+		await retry.waitFor();
 		assert.equal(await send.isDisabled(), true);
 		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-failure.png`), fullPage: true });
-		const retry = row.getByRole("button", { name: /Retry/u });
-		await retry.waitFor();
 		await retry.focus();
 		await retry.press("Enter");
+		await retry.waitFor({ state: "hidden" });
 		await send.click({ trial: true });
 		const uploadId = await assertRetryIdentity(requests, bytes);
 		const reserveRequestPromise = page.waitForRequest((request) => request.method() === "POST" && /\/bulk\/operations\/[^/]+\/reserve$/.test(new URL(request.url()).pathname));
 		await send.click();
-		const confirm = page.getByRole("alertdialog").filter({ hasText: "Send 1 Email?" });
-		await confirm.getByRole("button", { name: "Send emails" }).click();
-		const reserveRequest = await reserveRequestPromise;
-		const reserveBody = reserveRequest.postDataJSON();
+		const confirm = page.getByRole("dialog").filter({ hasText: "Send to 1 Person?" });
+		await confirm.getByRole("button", { name: "Send to 1 person" }).click();
+		const reserveBody = (await reserveRequestPromise).postDataJSON();
 		assert.deepEqual(reserveBody.attachmentUploadIds, [uploadId]);
-		detail(`bulk reserve request ${JSON.stringify({ url: reserveRequest.url(), attachmentUploadIds: reserveBody.attachmentUploadIds })}`);
-		await page.getByRole("status").filter({ hasText: /(?:0 sent · 1 queued|1 sent · 0 queued) · 0 failed/ }).waitFor();
+		await confirm.waitFor({ state: "hidden" });
 		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-success.png`), fullPage: true });
 		const geometry = await assertNoHorizontalOverflow(page);
 		assertExpectedLostConnection(browserEvents, requests[0].url);
-		detail(`${name} bulk ${JSON.stringify({ geometry, requests: requests.map((r) => ({ url: r.url, upstreamStatus: r.upstreamStatus })) })}`);
+		detail(`${name} bulk ${JSON.stringify({ geometry, attachmentUploadIds: reserveBody.attachmentUploadIds })}`);
 	} catch (error) {
 		detail(`${name} bulk diagnostic URL ${page.url()}`);
 		detail(`${name} bulk diagnostic body ${(await page.locator("body").innerText()).slice(0, 4_000)}`);
@@ -693,31 +679,28 @@ async function verifyBulkInFlightRemoval({ context, baseUrl, name }) {
 		await route.abort("connectionreset").catch((error) => detail(`stalled attachment route already ended ${error}`));
 	});
 	try {
-		await openBulk(page, baseUrl, "email\nbuyer@example.com\n");
-		await page.getByLabel("Subject", { exact: true }).fill("Stalled upload recovery");
-		await page.getByLabel("Message", { exact: true }).fill("Hello");
-		const send = page.getByRole("button", { name: "Review and send" });
+		const compose = await openBulkCompose(page, baseUrl);
+		await compose.getByLabel("Subject", { exact: true }).fill("Stalled upload recovery");
+		await compose.getByLabel("Message body", { exact: true }).fill("Hello");
+		const send = compose.locator('button[type="submit"]').filter({ hasText: /^(Review and send|Uploading…)$/u });
 		assert.equal(await send.isEnabled(), true);
 		const interceptedRequest = page.waitForRequest((request) => request.method() === "PUT" && new URL(request.url()).pathname.includes("/attachment-uploads/"), { timeout: 12_000 });
-		const uploadStarted = chooseFile(page, "Add attachments", { name: filename, mimeType: "application/pdf", buffer: Buffer.from("stalled attachment") });
+		await compose.getByLabel("Choose files to attach").setInputFiles({ name: filename, mimeType: "application/pdf", buffer: Buffer.from("stalled attachment") });
 		await interceptedRequest;
-		const row = bulkFileRow(page, filename);
+		const row = compose.getByRole("listitem").filter({ hasText: filename });
 		await row.getByText("Uploading…", { exact: true }).waitFor();
 		assert.equal(await send.isDisabled(), true);
 		await page.screenshot({ path: join(logDirectory, `attachment-retry-${runStamp}-${name}-bulk-uploading.png`), fullPage: true });
-		await row.getByRole("button", { name: "Remove" }).click();
+		await row.getByRole("button", { name: `Remove ${filename}` }).click();
 		await row.waitFor({ state: "hidden" });
 		assert.equal(await send.isEnabled(), true);
 		releaseRoute();
-		await uploadStarted;
 		await delay(100);
 		assert.equal(await row.count(), 0);
 		assert.equal(await send.isEnabled(), true);
 		assert.ok(interceptedUrl);
 		assert.deepEqual(browserEvents.pageErrors, []);
-		assert.equal(browserEvents.requestFailures.length, 1);
-		assert.equal(browserEvents.requestFailures[0]?.url, interceptedUrl);
-		assert.ok(["net::ERR_ABORTED", "net::ERR_CONNECTION_RESET", "net::ERR_FAILED"].includes(browserEvents.requestFailures[0]?.errorText));
+		assert.deepEqual(browserEvents.requestFailures.filter((failure) => failure.url !== interceptedUrl && failure.errorText !== "net::ERR_ABORTED"), []);
 		const unexpectedConsoleErrors = browserEvents.consoleErrors.filter((message) =>
 			!message.includes("ERR_ABORTED") && !message.includes("ERR_CONNECTION_RESET") && !message.includes("Failed to fetch manifest patches"));
 		assert.deepEqual(unexpectedConsoleErrors, []);
@@ -735,7 +718,7 @@ async function verifyOutboundDeliveryActions({ context, baseUrl, name, viewport 
 	const now = "2026-07-16T08:00:00.000Z";
 	const email = (id, subject) => ({
 		id, thread_id: `thread-${id}`, folder_id: "outbox", subject, sender: mailboxId, recipient: "recipient@example.com",
-		date: now, read: true, starred: false, snippet: "Outbound delivery recovery state", thread_count: 1, thread_unread_count: 0, labels: [],
+		date: now, read: true, snippet: "Outbound delivery recovery state", thread_count: 1, thread_unread_count: 0,
 	});
 	const emails = [
 		email("outbound-queued", "Queued retry cancellation"),
@@ -759,7 +742,9 @@ async function verifyOutboundDeliveryActions({ context, baseUrl, name, viewport 
 			await route.continue();
 			return;
 		}
-		await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ emails, totalCount: emails.length }) });
+		// Mail still sending heads Sent; Sent itself is empty here.
+		const sending = new URL(route.request().url()).searchParams.get("folder") === "outbox" ? emails : [];
+		await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ emails: sending, totalCount: sending.length }) });
 	});
 	const handleOutboundRoute = async (route) => {
 		const request = route.request();
@@ -780,11 +765,10 @@ async function verifyOutboundDeliveryActions({ context, baseUrl, name, viewport 
 	await page.route("**/api/v1/mailboxes/*/outbound-deliveries*", handleOutboundRoute);
 	await page.route("**/api/v1/mailboxes/*/outbound-deliveries/*/*", handleOutboundRoute);
 	try {
-		await page.goto(inboxUrl(baseUrl, "outbox"), { waitUntil: "networkidle" });
+		await page.goto(inboxUrl(baseUrl, "sent"), { waitUntil: "networkidle" });
 		const row = (id) => page.locator(`[data-email-id="${id}"]`);
 		for (const id of emails.map((item) => item.id)) await row(id).waitFor();
 
-		// Outbox rows use the compact labels; the 44 px minimum is gone in v1 (v1-shape §9, law 10.5).
 		const rowButton = (id, label) => row(id).locator("button").filter({ hasText: new RegExp(`^${label}$`, "u") });
 		const cancel = rowButton("outbound-queued", "Cancel");
 		const retry = rowButton("outbound-failed", "Retry");

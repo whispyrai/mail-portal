@@ -233,8 +233,7 @@ function mapAutomationError(c: AppContext, error: unknown) {
 	if (
 		code === "CONFLICT" ||
 		code === "DRY_RUN_IDEMPOTENCY_CONFLICT" ||
-		code === "ACTIVATION_TEST_REQUIRED" ||
-		code === "RULE_TARGET_IN_USE"
+		code === "ACTIVATION_TEST_REQUIRED"
 	) {
 		return c.json({ error: message, code }, 409);
 	}

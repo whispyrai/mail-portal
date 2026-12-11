@@ -43,12 +43,9 @@ export const queryKeys = {
 	folders: {
 		list: (mailboxId: string) => ["folders", mailboxId] as const,
 	},
-	labels: {
-		list: (mailboxId: string) => ["labels", mailboxId] as const,
-	},
 	search: {
-		results: (mailboxId: string, query: string, page: number, labelId = "") =>
-			["search", mailboxId, query, page, labelId] as const,
+		results: (mailboxId: string, query: string, page: number) =>
+			["search", mailboxId, query, page] as const,
 	},
 	push: {
 		health: pushHealthKey,

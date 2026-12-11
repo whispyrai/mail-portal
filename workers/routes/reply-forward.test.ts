@@ -41,7 +41,6 @@ function testApp(options: {
 					recipient: mailboxId,
 					date: "2026-07-11T09:00:00.000Z",
 					read: false,
-					starred: false,
 					folder_id: "inbox",
 					message_id: "customer-message@example.com",
 					email_references: JSON.stringify(["root@example.com"]),
@@ -55,9 +54,6 @@ function testApp(options: {
 					draft_version: options.draftVersion ?? 7,
 				};
 			}
-			return null;
-		},
-		async checkSendRateLimit() {
 			return null;
 		},
 		async resolveOutboundReplay() {

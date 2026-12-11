@@ -1,21 +1,12 @@
-/** The two inbox tabs. Decided on ingest from headers and sender; a conversation with one human message is People. */
-export const MAIL_CATEGORIES = ["people", "updates"] as const;
-export type MailCategory = (typeof MAIL_CATEGORIES)[number];
+import type { OwnerBlank } from "./owner-blanks.ts";
 
-export function isMailCategory(value: unknown): value is MailCategory {
-	return MAIL_CATEGORIES.includes(value as MailCategory);
-}
+/** Mail from a person, or from a machine. Decided on ingest from headers and sender; a conversation with one human message is People. */
+export type MailCategory = "people" | "updates";
 
 /** What the AI says a conversation needs. The AI slice writes it; null until it has. */
 export const AI_LABELS = ["needs_reply", "waiting", "fyi"] as const;
 export type AiLabel = (typeof AI_LABELS)[number];
 export type SenderTrust = "verified_meta" | "verified_meta_policy" | "suspected_phishing" | "reported" | null;
-
-export interface ListLabel {
-	id: string;
-	name: string;
-	color: string;
-}
 
 /** One row of a threaded list: the conversation's latest message in the listed folder plus conversation-wide facts. */
 export interface ConversationListRow {
@@ -28,7 +19,6 @@ export interface ConversationListRow {
 	recipient: string | null;
 	date: string | null;
 	read: boolean;
-	starred: boolean;
 	thread_id: string | null;
 	folder_id: string;
 	snooze_source_folder_id?: string | null;
@@ -52,7 +42,8 @@ export interface ConversationListRow {
 	last_handled_by?: string | null;
 	last_handled_at?: string | null;
 	last_handled_name?: string | null;
-	labels: ListLabel[];
+	/** The Brief's one line, while it still describes the newest message. */
+	brief_line?: string | null;
 }
 
 /** A row of a list that spans mailboxes (All Inboxes, Waiting on them). */
@@ -61,12 +52,33 @@ export interface CrossMailboxRow extends ConversationListRow {
 	latest_at: string;
 }
 
+/** One sender's line in Everything else: their conversations fold under it until opened. */
+export interface InboxBundle {
+	key: string;
+	name: string;
+	address: string;
+	subject: string | null;
+	latest_at: string;
+	unread: number;
+	/** Each conversation folded under the line, by its newest Inbox message. */
+	items: { mailboxId: string; conversationId: string; emailId: string }[];
+}
+
+/** The one Inbox list: what you owe whom first, then who owes you, new senders, and one line per everyone else. */
+export interface InboxSections {
+	needsYou: CrossMailboxRow[];
+	waiting: CrossMailboxRow[];
+	newSenders: CrossMailboxRow[];
+	bundles: InboxBundle[];
+}
+
 /** A follow-up written ahead for one of the first rows of a Waiting on them list. */
 export interface WaitingDraft {
 	mailboxId: string;
 	id: string;
 	text: string;
 	body: string;
+	ownerBlanks: OwnerBlank[];
 }
 
 /** A conversation put away until a time. `due` means its time came and there was nothing to bring back to the Inbox. */
