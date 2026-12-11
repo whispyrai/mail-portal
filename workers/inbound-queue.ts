@@ -170,6 +170,8 @@ type InboundProjectionRuntime = {
   emergencyHandoffTimeoutMs?: number;
   deadlineScheduler?: InboundDeadlineScheduler;
   projectionExpiresAt?: number;
+  /** Runs once a message is in its mailbox, outside the projection's deadline. */
+  afterProjection?(parsed: Email): void;
 };
 
 const INBOUND_RETRY_ERROR_CODES = [
@@ -1661,6 +1663,7 @@ export async function processInboundMessage(
     queueRef,
     status: "succeeded",
   });
+  if (parsed) runtime.afterProjection?.(parsed);
 }
 
 async function processInboundQueueItem(

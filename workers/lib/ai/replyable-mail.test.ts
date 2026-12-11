@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isReplyableDraftMail } from "./drafts.ts";
+import { isReplyableDraftMail } from "./replyable-mail.ts";
 
 const thread = [{ id: "one", sender: "prospect@example.com", subject: "Demo", body: "Can we discuss the CRM?" }];
 

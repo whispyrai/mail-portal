@@ -105,3 +105,11 @@ export function decodeHtmlEntities(value: string): string {
 		)
 		.replace(/&amp;/g, "&");
 }
+
+/**
+ * Mail we wrote before our builders were fixed can carry an entity escaped twice ("you&amp;#39;re"), which shows as
+ * "you&#39;re". In our own mail such an entity is always that fault, so it is unescaped once when the mail is read.
+ */
+export function withoutDoubleEscapes(html: string): string {
+	return html.replace(/&amp;((?:[a-zA-Z][a-zA-Z0-9]{1,30}|#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6});)/g, "&$1");
+}

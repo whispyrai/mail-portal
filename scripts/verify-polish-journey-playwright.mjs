@@ -160,22 +160,14 @@ const MARKETING_BODY = [
 	"<h1>Your July product update is here</h1>",
 	"<p>Save 30% on annual plans this week only.</p>",
 	'<img alt="Marketing tracker" src="https://cdn.brightmail.example/pixel.png" width="1" height="1">',
-	// Mixed source: the src can never load under either CSP, the srcset can once
-	// the reader opts in. Offering "Load images" and then still hiding it is the
-	// defect this fixture exists to catch.
+	// Mixed source: the relative src can never load, the srcset can.
 	'<img alt="Marketing mixed" src="/journey-relative-fallback.png" srcset="https://cdn.brightmail.example/mixed.svg 1x">',
-	// Same shape one level out: the surviving candidate is a sibling <source>,
-	// which the <img> walk runs too early to see.
+	// Same shape one level out: the surviving candidate is a sibling <source>.
 	'<picture><source srcset="https://cdn.brightmail.example/picture.svg 1x">',
 	'<img alt="Marketing picture" src="/journey-relative-fallback.png"></picture>',
-	// A source the picture can never select: surviving the opt-in is not proof
-	// anything renders, so this img must stay hidden rather than become an
-	// empty alt box.
+	// A source the picture can never select: nothing draws, so this img stays hidden rather than an empty alt box.
 	'<picture><source media="not all" srcset="https://cdn.brightmail.example/ineligible.svg 1x">',
 	'<img alt="Marketing ineligible" src="/journey-relative-fallback.png"></picture>',
-	// Sender-forged internal markers: DOMPurify passes data-* through, and these
-	// must mean nothing until the sanitize walk stamps them from real policy.
-	'<img alt="Marketing forged" data-remote-image-drawn="true" src="https://cdn.brightmail.example/forged.svg">',
 	`<p>${MARKETING_TAIL}</p>`,
 	"</div>",
 ].join("");
@@ -369,48 +361,9 @@ const threads = new Map([
 async function installFixture(page, counters) {
 	const prefix = `/api/v1/mailboxes/${mailboxId}`;
 
+	// A sender's host is never contacted from the browser; pictures come through the image route.
 	await page.route("https://cdn.brightmail.example/**", async (route) => {
-		const url = route.request().url();
-		if (url.endsWith("ineligible.svg")) {
-			counters.ineligible += 1;
-			await route.fulfill({ status: 200, contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120"></svg>' });
-			return;
-		}
-		if (url.endsWith("forged.svg")) {
-			counters.forged += 1;
-			await route.fulfill({ status: 200, contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120"></svg>' });
-			return;
-		}
-		if (url.endsWith("picture.svg")) {
-			counters.picture += 1;
-			await route.fulfill({
-				status: 200,
-				contentType: "image/svg+xml",
-				body: '<svg xmlns="http://www.w3.org/2000/svg" width="440" height="160"><rect width="440" height="160" fill="#b45309"/><text x="28" y="95" fill="#fff" font-size="24">PICTURE SOURCE LOADED</text></svg>',
-			});
-			return;
-		}
-		if (url.endsWith("mixed.svg")) {
-			counters.mixed += 1;
-			await route.fulfill({
-				status: 200,
-				contentType: "image/svg+xml",
-				body: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="180"><rect width="480" height="180" fill="#15803d"/><text x="30" y="105" fill="#fff" font-size="26">MIXED SRCSET LOADED</text></svg>',
-			});
-			return;
-		}
-		if (url.endsWith("hero.svg")) {
-			counters.hero += 1;
-			// Answers late so the frame can only fit it by following the reflow.
-			await delay(600);
-			await route.fulfill({
-				status: 200,
-				contentType: "image/svg+xml",
-				body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="320"><rect width="600" height="320" fill="#2563eb"/><text x="40" y="170" fill="#fff" font-size="34">HERO IMAGE LOADED</text></svg>',
-			});
-			return;
-		}
-		counters.tracker += 1;
+		counters.direct += 1;
 		await route.fulfill({ status: 204 });
 	});
 
@@ -419,6 +372,30 @@ async function installFixture(page, counters) {
 		const path = decodeURIComponent(new URL(request.url()).pathname);
 		if (request.method() === "POST" && path === `${prefix}/ai/search`) {
 			await route.fulfill({ json: { results: conversations.map((lexical) => ({ lexical })), totalCount: conversations.length, filters: null } });
+			return;
+		}
+		if (request.method() === "GET" && path === `${prefix}/images`) {
+			const url = new URL(request.url()).searchParams.get("url") ?? "";
+			const picture = {
+				"mixed.svg": ["mixed", 480, 180, "#15803d", "MIXED SRCSET LOADED"],
+				"picture.svg": ["picture", 440, 160, "#b45309", "PICTURE SOURCE LOADED"],
+				"hero.svg": ["hero", 600, 320, "#2563eb", "HERO IMAGE LOADED"],
+				"ineligible.svg": ["ineligible", 300, 120, "#000", ""],
+			}[url.split("/").pop()];
+			if (!picture) {
+				counters.tracker += 1;
+				await route.fulfill({ status: 404 });
+				return;
+			}
+			const [counter, width, height, fill, text] = picture;
+			counters[counter] += 1;
+			// The hero answers late, so the frame can only fit it by following the reflow.
+			if (counter === "hero") await delay(600);
+			await route.fulfill({
+				status: 200,
+				contentType: "image/svg+xml",
+				body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="${fill}"/><text x="30" y="${height / 2}" fill="#fff" font-size="24">${text}</text></svg>`,
+			});
 			return;
 		}
 		if (request.method() !== "GET") {
@@ -1390,188 +1367,61 @@ async function verifyImages(page, baseUrl, name, counters) {
 		await openInbox(page, baseUrl);
 		await page.locator("[data-row-open]", { hasText: "Your July product update" }).first().click();
 		await page.getByRole("heading", { name: "Your July product update is here" }).waitFor({ timeout: 20_000 });
-		await delay(2_000);
 
 		const frame = page.locator('iframe[aria-label="Email content"]').first();
 		await frame.waitFor({ timeout: 15_000 });
-		const handle = await frame.elementHandle();
-		const content = await handle.contentFrame();
+		const content = await (await frame.elementHandle()).contentFrame();
 		await content.getByText(MARKETING_TAIL).waitFor({ timeout: 15_000 });
+		if (await page.getByRole("button", { name: "Load images" }).count()) problems.push("a Load images control is still offered");
 
-		const blockedShot = shot(name, item, "blocked");
-		await page.screenshot({ path: blockedShot });
-		shots.push(blockedShot);
-
-		const blocked = await content.evaluate(() =>
-			Array.from(document.images).map((img) => ({
-				alt: img.alt,
-				display: getComputedStyle(img).display,
-				src: img.getAttribute("src"),
-				naturalWidth: img.naturalWidth,
-				height: img.getBoundingClientRect().height,
-			})),
-		);
-		detail(`${name} blocked images ${JSON.stringify(blocked)}`);
-		for (const image of blocked) {
-			if (image.display !== "none") {
-				problems.push(`blocked image "${image.alt}" is not hidden (display ${image.display}) - broken-glyph risk`);
-			}
-			if (image.src) problems.push(`blocked image "${image.alt}" kept its remote src`);
-		}
-		if (Object.values(counters).some((count) => count !== 0)) {
-			problems.push(`remote images were fetched before opt-in: ${JSON.stringify(counters)}`);
-		}
-		// A sender-supplied data-remote-image-drawn must not survive the sanitize
-		// walk and reveal a remote image before consent.
-		const forgedBlocked = await content.evaluate(() => {
-			const image = document.querySelector("img[alt='Marketing forged']");
-			return {
-				present: Boolean(image),
-				display: image ? getComputedStyle(image).display : null,
-				drawn: image?.hasAttribute("data-remote-image-drawn") ?? null,
-				src: image?.getAttribute("src") ?? null,
-			};
+		// Pictures show with nothing to click, and the frame follows the late hero down.
+		const grown = await pollValue(
+			() =>
+				Promise.all([
+					frame.evaluate((el) => el.getBoundingClientRect().height),
+					content.evaluate(() => {
+						const hero = document.querySelector("img[alt='Marketing hero']");
+						const tail = Array.from(document.querySelectorAll("p")).find((p) => p.textContent?.includes("TAIL LINE"));
+						return {
+							heroHeight: hero?.getBoundingClientRect().height ?? 0,
+							bottom: document.getElementById("mail-root")?.getBoundingClientRect().bottom ?? 0,
+							tailBottom: tail?.getBoundingClientRect().bottom ?? Infinity,
+						};
+					}),
+				]).then(([frameHeight, doc]) => ({ frameHeight, ...doc })),
+			(v) => v.heroHeight > 100 && v.frameHeight >= v.bottom - 1 && v.tailBottom <= v.frameHeight,
+			"hero shows by default and the frame fits it",
+			25_000,
+		).catch((error) => {
+			problems.push(String(error.message));
+			return null;
 		});
-		detail(`${name} forged marker pre-consent ${JSON.stringify(forgedBlocked)}`);
-		if (forgedBlocked.present && (forgedBlocked.drawn || forgedBlocked.display !== "none" || forgedBlocked.src)) {
-			problems.push(`a sender-forged data-remote-image-drawn survived sanitizing: ${JSON.stringify(forgedBlocked)}`);
+		await delay(400);
+		const loadedShot = shot(name, item, "loaded");
+		await page.screenshot({ path: loadedShot });
+		shots.push(loadedShot);
+		detail(`${name} image geometry ${JSON.stringify(grown)}`);
+
+		const images = await content.evaluate(() =>
+			Object.fromEntries(Array.from(document.images).map((img) => [img.alt, { display: getComputedStyle(img).display, naturalWidth: img.naturalWidth, source: img.currentSrc }])),
+		);
+		detail(`${name} images ${JSON.stringify(images)} fetches ${JSON.stringify(counters)}`);
+		for (const alt of ["Marketing hero", "Marketing mixed", "Marketing picture"]) {
+			const image = images[alt];
+			if (!image || image.display === "none" || !image.naturalWidth) problems.push(`"${alt}" did not show: ${JSON.stringify(image)}`);
+			else if (!decodeURIComponent(new URL(image.source).pathname).endsWith(`/mailboxes/${mailboxId}/images`)) problems.push(`"${alt}" did not come through the image route: ${image.source}`);
 		}
-		const banner = page.getByRole("button", { name: "Load images" });
-		if (!(await banner.count())) {
-			problems.push("no Load images banner on a message with blocked remote images");
-		}
-		const blockedFrameHeight = await frame.evaluate((el) => el.getBoundingClientRect().height);
-
-		if (await banner.count()) {
-			await banner.first().click();
-			await pollValue(() => counters.hero, (v) => v === 1, "hero image opt-in fetch", 20_000);
-			const optedHandle = await page.locator('iframe[aria-label="Email content"]').first().elementHandle();
-			const optedContent = await optedHandle.contentFrame();
-			const grown = await pollValue(
-				() =>
-					Promise.all([
-						page.locator('iframe[aria-label="Email content"]').first().evaluate((el) => el.getBoundingClientRect().height),
-						optedContent.evaluate(() => ({
-							clientHeight: document.documentElement.clientHeight,
-							scrollHeight: document.documentElement.scrollHeight,
-							heroHeight:
-								document.querySelector("img[alt='Marketing hero']")?.getBoundingClientRect().height ?? 0,
-							heroDisplay: document.querySelector("img[alt='Marketing hero']")
-								? getComputedStyle(document.querySelector("img[alt='Marketing hero']")).display
-								: "missing",
-							tailVisible: Boolean(
-								Array.from(document.querySelectorAll("p")).find((p) => p.textContent?.includes("TAIL LINE")),
-							),
-							tailBottom:
-								Array.from(document.querySelectorAll("p"))
-									.find((p) => p.textContent?.includes("TAIL LINE"))
-									?.getBoundingClientRect().bottom ?? 0,
-						})),
-					]).then(([frameHeight, doc]) => ({ frameHeight, ...doc })),
-				(v) => v.heroHeight > 100 && v.tailVisible && v.scrollHeight <= v.clientHeight + 1 && v.tailBottom <= v.clientHeight + 1,
-				"opted-in hero render",
-				25_000,
-			);
-			await delay(800);
-			const loadedShot = shot(name, item, "loaded");
-			await page.screenshot({ path: loadedShot });
-			shots.push(loadedShot);
-			detail(`${name} opted-in geometry ${JSON.stringify(grown)}`);
-
-			if (grown.heroDisplay === "none") problems.push("hero image stayed hidden after Load images");
-			if (grown.scrollHeight > grown.clientHeight + 1) {
-				problems.push(`frame owns an internal scrollbar after opt-in (${grown.scrollHeight} > ${grown.clientHeight})`);
-			}
-			if (grown.frameHeight < grown.scrollHeight - 1) {
-				problems.push(`frame clips the body after opt-in (frame ${grown.frameHeight} < content ${grown.scrollHeight})`);
-			}
-			if (grown.frameHeight <= blockedFrameHeight) {
-				problems.push(`frame height did not follow the late image (${blockedFrameHeight} -> ${grown.frameHeight})`);
-			}
-			if (grown.tailBottom > grown.clientHeight + 1) {
-				problems.push(`text below the images is clipped (tail bottom ${grown.tailBottom} > client ${grown.clientHeight})`);
-			}
-
-			// An image whose src can never load, but which some other candidate the
-			// reader just opted into can still draw, must reveal itself rather than
-			// stay marked blocked. Two carriers, same defect: the img's own srcset,
-			// and a sibling <source> the img walk runs too early to see.
-			for (const shape of [
-				{ alt: "Marketing mixed", counter: "mixed", carrier: "its own srcset" },
-				{ alt: "Marketing picture", counter: "picture", carrier: "a sibling <picture> source" },
-			]) {
-				await pollValue(
-					() => counters[shape.counter],
-					(v) => v === 1,
-					`${shape.alt} opt-in fetch`,
-					15_000,
-				).catch(() => counters[shape.counter]);
-				await delay(400);
-				const state = await optedContent.evaluate((alt) => {
-					const image = document.querySelector(`img[alt='${alt}']`);
-					if (!image) return { present: false };
-					const picture = image.closest("picture");
-					return {
-						present: true,
-						display: getComputedStyle(image).display,
-						blocked: image.hasAttribute("data-remote-image-blocked"),
-						src: image.getAttribute("src"),
-						srcset: image.getAttribute("srcset"),
-						sourceSrcset:
-							picture?.querySelector("source")?.getAttribute("srcset") ?? null,
-						height: image.getBoundingClientRect().height,
-						naturalWidth: image.naturalWidth,
-					};
-				}, shape.alt);
-				detail(`${name} ${shape.alt} after opt-in ${JSON.stringify(state)} fetches ${counters[shape.counter]}`);
-
-				if (!state.present) {
-					problems.push(`"${shape.alt}" is missing from the opted-in document`);
-					continue;
-				}
-				if (state.blocked) {
-					problems.push(`"${shape.alt}" is still marked blocked after opt-in though ${shape.carrier} survived`);
-				}
-				if (state.display === "none") {
-					problems.push(`"${shape.alt}" stayed hidden after Load images`);
-				}
-				if (state.src) problems.push(`"${shape.alt}" kept its unloadable src "${state.src}"`);
-				if (!state.srcset && !state.sourceSrcset) {
-					problems.push(`"${shape.alt}" lost the candidate the reader opted in to`);
-				}
-				if (state.naturalWidth === 0) {
-					problems.push(`"${shape.alt}" never decoded ${shape.carrier}`);
-				}
-			}
-
-			// The ineligible-source picture is the control: opting in must NOT
-			// reveal it, because nothing in it can draw.
-			const ineligible = await optedContent.evaluate(() => {
-				const image = document.querySelector("img[alt='Marketing ineligible']");
-				if (!image) return { present: false };
-				return {
-					present: true,
-					display: getComputedStyle(image).display,
-					blocked: image.hasAttribute("data-remote-image-blocked"),
-					drawn: image.hasAttribute("data-remote-image-drawn"),
-				};
-			});
-			detail(`${name} ineligible source after opt-in ${JSON.stringify(ineligible)} fetches ${counters.ineligible}`);
-			if (ineligible.present) {
-				if (ineligible.drawn) {
-					problems.push("an ineligible <source> (media='not all') was stamped drawn");
-				}
-				if (ineligible.display !== "none") {
-					problems.push("an image with no eligible candidate was revealed as an empty box");
-				}
-			}
-		}
+		// Nothing in this picture can draw, so it stays out of the way rather than an empty alt box.
+		if (images["Marketing ineligible"]?.display !== "none" && images["Marketing ineligible"]?.naturalWidth !== 1) problems.push(`an image with nothing to draw shows: ${JSON.stringify(images["Marketing ineligible"])}`);
+		if (counters.direct) problems.push(`the browser fetched a sender's host directly ${counters.direct} times`);
+		if (counters.tracker) problems.push(`a 1px tracker was asked for ${counters.tracker} times`);
+		if (counters.hero !== 1) problems.push(`the hero was fetched ${counters.hero} times`);
 
 		const geo = await overflowGeometry(page);
 		if (geo.document > geo.viewport) problems.push(`page overflows horizontally ${JSON.stringify(geo)}`);
 
 		record(item, name, problems.length === 0 ? "PASS" : "FAIL", problems.length === 0
-			? `blocked state hides every remote image with no fetch (hero 0/tracker 0) and shows the banner; Load images fetches, reveals the hero, grows the frame ${Math.round(blockedFrameHeight)}->taller with no internal scrollbar and the tail line unclipped`
+			? `remote pictures show by default through the image route (no direct sender fetch, no tracker), the frame grows to the late hero ${Math.round(grown.frameHeight)}px with the tail line unclipped`
 			: problems.join(" | "), shots);
 	} catch (error) {
 		const failShot = shot(name, item, "error");
@@ -2097,7 +1947,7 @@ async function runViewport({ browser, baseUrl, storageState, name, viewport }) {
 		const page = await context.newPage();
 		page.setDefaultTimeout(20_000);
 		observe(page, `${name} ${key}`);
-		const counters = { hero: 0, tracker: 0, mixed: 0, picture: 0, ineligible: 0, forged: 0 };
+		const counters = { hero: 0, tracker: 0, mixed: 0, picture: 0, ineligible: 0, direct: 0 };
 		try {
 			await installFixture(page, counters);
 			await verify(page, baseUrl, name, counters);

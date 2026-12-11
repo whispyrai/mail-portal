@@ -30,18 +30,18 @@ export function describeFollowUp(recipient: string, preview: string, observedNam
 	return { follow_up_name: name || company, follow_up_company: name ? company : null };
 }
 
-export function prepareFollowUpText(sent: { subject: string; body: string; recipient?: string }, name?: string, shared = false, previous?: string, recent = false) {
+export function prepareFollowUpText(sent: { subject: string; body: string; recipient?: string }, name?: string, shared = false, previous?: string, recent = false, inArabic?: boolean) {
 	const body = mailWritingText(sent.body);
 	const firstLine = body.split("\n")[0]?.trim() ?? "";
 	const observed = /^(?:(?:hi|dear|hello|hey|good (?:morning|afternoon))\b|أهلا|أهلاً|مرحبا|مرحباً|صباح|مساء|السلام عليكم)/iu;
 	const subject = sent.subject.replace(/^(?:(?:re|fwd?|aw):\s*)+/i, "").trim().replace(/[.!?؟]+$/, "");
-	const arabic = arabicText(body ? body.slice(0, 900) : subject);
+	const arabic = inArabic ?? arabicText(body ? body.slice(0, 900) : subject);
 	const fallback = describeFollowUp(sent.recipient ?? "", body);
 	const fallbackName = fallback.follow_up_name;
 	const contact = name || (fallback.follow_up_company ? fallbackName?.split(/\s+/)[0] : fallbackName);
 	const greeting = observed.test(firstLine) && firstLine.length <= 60 && !/[.!?؟]/.test(firstLine);
 	const salutation = greeting ? /^(?:good (?:morning|afternoon)|[\p{L}\p{M}]+)/iu.exec(firstLine)?.[0] : undefined;
-	const namedGreeting = arabic ? arabicGreeting(firstArabicName(contact) || contact || undefined)
+	const namedGreeting = arabic ? arabicGreeting(firstArabicName(contact))
 		: greeting && (!contact || firstLine.toLowerCase().includes(contact.toLowerCase())) ? firstLine
 			: `${salutation || "Hi"}${contact ? ` ${contact}${!name && !fallback.follow_up_company && !firstLine.toLowerCase().includes(contact.toLowerCase()) ? " team" : ""}` : ""},`;
 	const opening = subject + "\n" + body.slice(0, 1600);

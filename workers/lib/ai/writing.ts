@@ -27,7 +27,7 @@ export function isPracticeWriting(recipients?: string | null, messageId?: string
 export type SentWritingHistory = { total: number; samples: SentWriting[] };
 type VoiceCoverage = { usable: number; threads: number; proseFamilies: number };
 export function qualifiesForLearnedVoice({ usable, threads, proseFamilies }: VoiceCoverage) {
-	return usable >= 10 && threads >= 5 && proseFamilies >= 5;
+	return usable >= 10 && threads >= 5 && proseFamilies >= 2;
 }
 
 function writingCoverage(samples: SentWriting[]): VoiceCoverage {
@@ -101,7 +101,8 @@ async function readAiSetting<T>(env: Env, key: string): Promise<T | null> {
 	return (await env.BUCKET.get(key))?.json<T>() ?? null;
 }
 export async function readCompanyNotes(env: Env): Promise<CompanyNotes> {
-	return companySchema.strip().parse({ ...COMPANY_NOTES[resolveBrand(env.BRAND).id], ...await readAiSetting<CompanyNotes>(env, companyKey(env)) });
+	const saved = await readAiSetting<CompanyNotes>(env, companyKey(env));
+	return companySchema.strip().parse(saved ?? COMPANY_NOTES[resolveBrand(env.BRAND).id]);
 }
 export async function writeCompanyNotes(env: Env, notes: CompanyNotes) {
 	await env.BUCKET.put(companyKey(env), JSON.stringify(notes));

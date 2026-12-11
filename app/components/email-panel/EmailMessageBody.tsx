@@ -87,8 +87,8 @@ export default function EmailMessageBody({
 			folderId={email.folder_id}
 			bodyExternal={email.body_external ?? false}
 			inlineAttachments={email.attachments}
-			ownMail={email.folder_id === Folders.SENT || email.folder_id === Folders.DRAFT || email.folder_id === Folders.OUTBOX ||
-				(!!mailboxId && email.sender?.toLowerCase() === mailboxId.toLowerCase())}
+			received={email.folder_id !== Folders.SENT && email.folder_id !== Folders.DRAFT && email.folder_id !== Folders.OUTBOX &&
+				!(mailboxId && email.sender?.toLowerCase() === mailboxId.toLowerCase())}
 			onActivate={onActivate}
 			linksOff={linksOff}
 		/>

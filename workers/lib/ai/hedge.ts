@@ -1,6 +1,6 @@
 /**
- * The first attempt that succeeds wins. Another attempt starts when the running ones are slow (after `delay`, then
- * three times that) or one fails, up to `attempts` in total, so one slow or rejected answer never decides the result.
+ * The first successful attempt wins. A slow primary starts one hedge after `delay`.
+ * Retry when all running attempts have failed, up to `attempts` in total.
  */
 export async function firstUsable<T>(input: {
 	primary(signal: AbortSignal): Promise<T>;
@@ -27,9 +27,10 @@ export async function firstUsable<T>(input: {
 				clearTimeout(hedge);
 				if (launched === attempts || controller.signal.aborted || (launched && Date.now() >= until)) return;
 				const attempt = launched++ ? input.backup(controller.signal, error) : input.primary(controller.signal);
-				if (launched < attempts) hedge = setTimeout(launch, input.delay * (2 * launched - 1));
+				if (launched === 1 && attempts > 1) hedge = setTimeout(launch, input.delay);
 				void attempt.then(resolve, (failure: unknown) => {
 					failures++;
+					if (failures !== launched) return;
 					launch(failure);
 					if (failures === launched) reject(failure);
 				});

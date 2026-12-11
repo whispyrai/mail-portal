@@ -49,6 +49,8 @@ export function createContext({ evidence, snapshot, log }) {
 		largeApp: once(() => launch("large")),
 		/** A private fixture app for gates that mutate a lot or inject faults into storage before start. */
 		privateApp: (prepare) => launch("fixture", prepare),
+		// A gate that starts its own server takes the next port, so it never lands on one a shared app holds.
+		port: () => nextPort++,
 		browser,
 		async page(app, { width = 1440, height = 900, ...options } = {}) {
 			const context = await (await browser()).newContext({ viewport: { width, height }, timezoneId: "Africa/Cairo", ...options });

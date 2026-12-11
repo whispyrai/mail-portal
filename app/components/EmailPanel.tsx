@@ -449,7 +449,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 		);
 	const fixDelivery = (message: Email) => (badAddress: string) => {
 		const complete = withCompleteBody(message) ?? message;
-		startCompose({ mode: "new", draftEmail: { ...complete, id: "", in_reply_to: null }, highlightRecipient: badAddress, correctsEmailId: message.id });
+		startCompose({ mode: "new", draftEmail: { ...complete, id: "", in_reply_to: null }, highlightRecipient: badAddress, correctsEmailId: message.id, draftMailboxId: mailboxId });
 	};
 
 	const handleEditDraft = (draft: Email = email) => {

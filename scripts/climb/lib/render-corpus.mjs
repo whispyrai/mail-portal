@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { decodeHtmlEntities } from "../../../shared/html-entities.ts";
 import { htmlToText } from "../../../shared/html-text.ts";
 import { api, sessionCookie } from "./runtime.mjs";
 
@@ -110,7 +111,10 @@ export function sourceReader(app) {
 		}
 		body ??= "";
 		return {
+			own: ["sent", "draft", "outbox"].includes(row.folder_id),
 			text: htmlToText(body),
+			// Every character the sender wrote, tags dropped and entities read once, for telling their literals from ours.
+			literalText: decodeHtmlEntities(body.replace(/<(style|script|head)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ").replace(/<[^>]*>/g, " ")).replace(/\s+/g, ""),
 			hasImages: /<(?:img|picture|svg)\b|\bbackground\s*=|\burl\s*\(/i.test(body),
 		};
 	};

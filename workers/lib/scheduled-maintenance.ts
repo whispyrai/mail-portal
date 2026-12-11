@@ -1,3 +1,4 @@
+import { refreshMailboxWritingVoices } from "./ai/voice-history.ts";
 import type { Env } from "../types.ts";
 import {
   drainCredentialRecoveryRequests,
@@ -98,6 +99,7 @@ export async function runScheduledMaintenance(
       env: Env,
       now: number,
     ): Promise<{ scrubbedCount: number; deletedCount: number; hasMore: boolean }>;
+    refreshWritingVoices?(env: Env): Promise<void>;
     pruneAiCache(
       env: Env,
       now: number,
@@ -110,6 +112,7 @@ export async function runScheduledMaintenance(
       drainCredentialRecoveryDeliveries(runtimeEnv),
     pruneRecoveryHistory: pruneCredentialRecoveryHistory,
     pruneAiCache: pruneExpiredAiResponseCache,
+    refreshWritingVoices: refreshMailboxWritingVoices,
   },
 ): Promise<void> {
   if (event.cron === CREDENTIAL_RECOVERY_CRON) {
@@ -220,7 +223,10 @@ export async function runScheduledMaintenance(
     return;
   }
   if (event.cron === AI_CACHE_RETENTION_CRON) {
-    const result = await dependencies.pruneAiCache(env, event.scheduledTime);
+    const [result] = await Promise.all([
+      dependencies.pruneAiCache(env, event.scheduledTime),
+      dependencies.refreshWritingVoices?.(env),
+    ]);
     if (result.hasMore) throw new AiCacheRetentionBacklogError();
   }
 }

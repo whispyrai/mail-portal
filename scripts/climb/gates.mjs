@@ -1,6 +1,6 @@
 // Machine gates G1-G22 of the mail portal climb scorecard.
 // node scripts/climb/gates.mjs [--only G1,G9] [--state <snapshot dir>] --out <file>
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { parseArgs } from "node:util";
@@ -36,8 +36,8 @@ const started = Date.now();
 try {
 	for (const id of order) {
 		if (only && !only.has(id)) continue;
-		// Real snapshots are private and optional. G3R runs only when named.
-		if (id === "G3R" && !only?.has(id)) continue;
+		// Real snapshots are private and stay on the box that has them: G3R runs wherever they are.
+		if (id === "G3R" && !only?.has(id) && !existsSync(ctx.rendering.snapshots)) continue;
 		const gate = (await import(`./gates/${id.toLowerCase()}.mjs`)).default;
 		const gateStarted = Date.now();
 		console.error(`${id} ${gate.title}`);

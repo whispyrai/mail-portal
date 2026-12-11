@@ -27,11 +27,14 @@ export function collectResults(shots) {
 	const ids = Object.fromEntries(CLASSES.map((name) => [name, new Set()]));
 	const variants = {};
 	const times = [];
+	const paints = [];
+	// Not failures: the sender's own small print and colours, kept apart so the classes count only what we drew.
+	const notes = { senderTinyText: new Set(), senderLowContrast: new Set() };
 	let next = 0;
 	return {
 		async record(row, variant, detail, page, target) {
 			const lane = variants[variant] ??= { renders: 0, frameProbed: 0, imageMode: {}, appMode: {}, unsettled: 0, unknownContrastNodes: 0, classes: {} };
-			const { metrics, findings, ms, parent, images, ready } = detail;
+			const { metrics, findings, ms, painted, parent, images, ready, timed } = detail;
 			if (parent) {
 				lane.renders++;
 				if (metrics) lane.frameProbed++;
@@ -40,7 +43,12 @@ export function collectResults(shots) {
 				lane.appMode[app] = (lane.appMode[app] ?? 0) + 1;
 				if (!ready) lane.unsettled++;
 				lane.unknownContrastNodes += metrics?.unknownContrast ?? 0;
-				times.push(ms);
+				if (timed) {
+					times.push(ms);
+					paints.push(painted ?? ms);
+				}
+				if (metrics?.senderMinimumFont != null && metrics.senderMinimumFont < 9) notes.senderTinyText.add(key(row));
+				if (metrics?.senderMinimumContrast != null && metrics.senderMinimumContrast < 3) notes.senderLowContrast.add(key(row));
 			}
 			const evicted = new Set();
 			const example = { ...row, variant, screenshot: null };
@@ -75,7 +83,7 @@ export function collectResults(shots) {
 		},
 		summary() {
 			for (const name of CLASSES) classes[name].messages = ids[name].size;
-			return { classes, variants, times };
+			return { classes, variants, times, paints, notes: Object.fromEntries(Object.entries(notes).map(([name, set]) => [name, set.size])) };
 		},
 	};
 }
@@ -91,7 +99,12 @@ export function mergeResults(brands) {
 			classes[name].examples = top([...classes[name].examples, ...datum.examples]);
 		}
 	}
-	const times = brands.flatMap((result) => result.times ?? []).sort((a, b) => a - b);
-	const p = (n) => times[Math.ceil(n * times.length) - 1] ?? null;
-	return { classes, renderCount: times.length, settleMs: { p50: p(0.5), p95: p(0.95), max: times.at(-1) ?? null } };
+	const notes = {};
+	for (const result of brands) for (const [name, count] of Object.entries(result.notes ?? {})) notes[name] = (notes[name] ?? 0) + count;
+	const spread = (name) => {
+		const times = brands.flatMap((result) => result[name] ?? []).sort((a, b) => a - b);
+		const p = (n) => times[Math.ceil(n * times.length) - 1] ?? null;
+		return { p50: p(0.5), p95: p(0.95), max: times.at(-1) ?? null };
+	};
+	return { classes, notes, renderCount: brands.reduce((sum, result) => sum + (result.times?.length ?? 0), 0), firstPaintMs: spread("paints"), settleMs: spread("times") };
 }

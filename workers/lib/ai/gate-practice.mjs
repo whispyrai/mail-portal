@@ -66,7 +66,7 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 			stdin: {
 				resolveDir: repo,
 				contents: [
-					...["drafts", "writing", "conversation", "usage", "projection", "mail-signals", "model-rates", "follow-up"].map((name) =>
+					...["drafts", "writing", "conversation", "usage", "projection", "mail-signals", "model-rates", "follow-up", "replyable-mail"].map((name) =>
 						`export * from "./workers/lib/ai/${name}.ts";`),
 					'export { stripHtmlToText, textToHtml } from "./workers/lib/email-helpers.ts";',
 					'export { insertComposeSignature, renderComposeSignature } from "./app/lib/compose-signature.ts";',

@@ -15,10 +15,29 @@ export function probeFrame({ width, height, backdrop }) {
 		if (!element) return true;
 		if (!visibility.has(element)) {
 			const css = style(element);
-			visibility.set(element, css.display !== "none" && css.visibility === "visible" &&
-				Number(css.opacity) > 0 && css.contentVisibility !== "hidden" && visible(element.parentElement));
+			// What a closed <details> folds away is unseen; WebKit still gives it boxes and calls it visible.
+			const folded = element.parentElement?.closest("details:not([open])");
+			if (folded && element.closest("summary")?.parentElement !== folded) visibility.set(element, false);
+			else visibility.set(element, element.checkVisibility
+				? element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && css.visibility === "visible"
+				: css.display !== "none" && css.visibility === "visible" && Number(css.opacity) > 0 &&
+					css.contentVisibility !== "hidden" && visible(element.parentElement));
 		}
 		return visibility.get(element);
+	}
+	// What a sender's own scrolling or clipping box holds is the sender's layout, not overflow of the frame.
+	const container = root ?? body;
+	const clips = new Map();
+	function clipped(element, axis) {
+		const key = `${axis}`;
+		if (!element || element === container || !container.contains(element)) return false;
+		let entry = clips.get(element);
+		if (!entry) clips.set(element, entry = {});
+		if (!(key in entry)) {
+			const css = style(element);
+			entry[key] = (axis === "x" ? css.overflowX : css.overflowY) !== "visible" || clipped(element.parentElement, axis);
+		}
+		return entry[key];
 	}
 	const zooms = new Map();
 	function zoom(element) {
@@ -67,15 +86,27 @@ export function probeFrame({ width, height, backdrop }) {
 
 	let bottom = 0;
 	let sideways = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
-	function extent(rect) {
+	function extent(rect, holder) {
 		if (!rect.width || !rect.height) return;
-		bottom = Math.max(bottom, rect.bottom + scrollY);
-		sideways = Math.max(sideways, -rect.left, rect.right - width);
+		if (!clipped(holder, "y")) bottom = Math.max(bottom, rect.bottom + scrollY);
+		if (!clipped(holder, "x")) sideways = Math.max(sideways, -rect.left, rect.right - width);
 	}
 	const inFrame = (rect) => rect.width > 0 && rect.height > 0 && rect.right > 0 &&
 		rect.left < width && rect.bottom > 0 && rect.top < height;
+	// Text a sender's clipping box hides (a zero-height preheader, a scrolled-away code line) is not on screen.
+	function shown(rect, element) {
+		for (let box = element; box && box !== container && container.contains(box); box = box.parentElement) {
+			const css = style(box);
+			if (css.overflowX === "visible" && css.overflowY === "visible") continue;
+			const clip = box.getBoundingClientRect();
+			if ((css.overflowX !== "visible" && (rect.right <= clip.left || rect.left >= clip.right)) ||
+				(css.overflowY !== "visible" && (rect.bottom <= clip.top || rect.top >= clip.bottom))) return false;
+		}
+		return true;
+	}
+	// An inline box is measured by what it holds: its own rect can be an engine's anonymous wrapper around a block child.
 	for (const element of body.querySelectorAll("*")) {
-		if (visible(element)) extent(element.getBoundingClientRect());
+		if (visible(element) && style(element).display !== "inline") extent(element.getBoundingClientRect(), element.parentElement);
 	}
 	for (const element of [body, root].filter(Boolean)) {
 		const box = element.getBoundingClientRect();
@@ -85,25 +116,61 @@ export function probeFrame({ width, height, backdrop }) {
 		extent(box);
 	}
 
+	// Contrast is ours to answer for when we chose the colours: the text keeps the frame's own colour, or sits on the
+	// frame's own canvas when that canvas is not the white sheet mail is designed for. A sender's colours on its own
+	// background, or on the white card, are the sender's design and are counted apart.
+	const page = document.documentElement;
+	const ourColor = style(page).color;
+	const pageCanvas = background(page);
+	const whiteCanvas = !!pageCanvas && luminance(pageCanvas) > 0.9;
+	const pageBackground = style(page).backgroundColor;
+	const senderBackgrounds = new Map();
+	function senderBackground(element) {
+		if (!element || element === page) return false;
+		if (!senderBackgrounds.has(element)) {
+			const css = style(element);
+			const own = css.backgroundImage !== "none" || (color(css.backgroundColor)[3] > 0 &&
+				!(element === body && css.backgroundColor === pageBackground));
+			senderBackgrounds.set(element, own || senderBackground(element.parentElement));
+		}
+		return senderBackgrounds.get(element);
+	}
+	let senderMinimumContrast = null;
 	let minimumFont = null;
+	let senderMinimumFont = null;
 	let minimumContrast = null;
 	let unknownContrast = 0;
 	let laidOutText = false;
 	let text = "";
 	const range = document.createRange();
+	function wordRects(node) {
+		const word = document.createRange();
+		return Array.from(node.textContent.matchAll(/\S+/g)).flatMap((match) => {
+			word.setStart(node, match.index);
+			word.setEnd(node, match.index + match[0].length);
+			return Array.from(word.getClientRects());
+		});
+	}
 	const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
 	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 		const element = node.parentElement;
 		const value = node.textContent.trim();
-		if (!value || !visible(element) || element.closest("script, style, template, title, noscript")) continue;
+		// Text loose in a closed <details> sits in its folded part, not on screen.
+		if (!value || !visible(element) || element.matches("details:not([open])") || element.closest("script, style, template, title, noscript")) continue;
 		range.selectNodeContents(node);
 		const rects = Array.from(range.getClientRects());
-		rects.forEach(extent);
+		// Spaces a pre-wrap line hangs past its edge draw nothing; when a node spills, measure its words.
+		const spill = rects.some((rect) => rect.right > width + 1 || rect.left < -1);
+		for (const rect of spill ? wordRects(node) : rects) extent(rect, element);
 		if (rects.some((rect) => rect.width > 0 && rect.height > 0)) laidOutText = true;
-		if (!rects.some(inFrame)) continue;
+		if (!rects.some((rect) => inFrame(rect) && shown(rect, element))) continue;
 		text += node.textContent + " ";
 		const css = style(element);
-		minimumFont = Math.min(minimumFont ?? Infinity, parseFloat(css.fontSize) * zoom(element));
+		const scale = zoom(element);
+		const size = parseFloat(css.fontSize) * scale;
+		// Text the viewer scaled down is the viewer's to answer for; a sender's own small print at full size is theirs.
+		if (scale < 0.999) minimumFont = Math.min(minimumFont ?? Infinity, size);
+		else senderMinimumFont = Math.min(senderMinimumFont ?? Infinity, size);
 		const bg = background(element);
 		if (!bg) {
 			unknownContrast++;
@@ -111,7 +178,9 @@ export function probeFrame({ width, height, backdrop }) {
 		}
 		const light = luminance(over(color(css.color), bg)) + 0.05;
 		const dark = luminance(bg) + 0.05;
-		minimumContrast = Math.min(minimumContrast ?? Infinity, Math.max(light, dark) / Math.min(light, dark));
+		const ratio = Math.max(light, dark) / Math.min(light, dark);
+		if (!senderBackground(element) && (css.color === ourColor || !whiteCanvas)) minimumContrast = Math.min(minimumContrast ?? Infinity, ratio);
+		else senderMinimumContrast = Math.min(senderMinimumContrast ?? Infinity, ratio);
 	}
 
 	let broken = 0;
@@ -124,10 +193,11 @@ export function probeFrame({ width, height, backdrop }) {
 		else if (inFrame(img.getBoundingClientRect())) drawnImages++;
 	}
 	const missingNotes = [...document.querySelectorAll(".mail-image-missing")].filter(visible).length;
+	const literals = text.match(/&(?:[a-z][a-z\d]{1,30}|#\d+|#x[\da-f]+);|<\/?(?:div|p|br|span|table|tr|td|a|html|body|style|strong|em|img|blockquote|ul|ol|li)(?:\s[^<>]*?)?\s*\/?>/gi) ?? [];
 	return {
 		bottom, sideways, drawnImages, laidOutText, visibleText: text.replace(/[\u200B-\u200F\u2060\uFEFF]/g, "").trim().length,
-		minimumFont, minimumContrast, unknownContrast, broken: broken + missingNotes, pending,
-		markup: (text.match(/&(?:[a-z][a-z\d]{1,30}|#\d+|#x[\da-f]+);|<\/?(?:div|p|br|span|table|tr|td|a|html|body|style|strong|em|img|blockquote|ul|ol|li)(?:\s[^<>]*?)?\s*\/?>/gi) ?? []).length,
+		minimumFont, senderMinimumFont, minimumContrast, senderMinimumContrast, unknownContrast, broken: broken + missingNotes, pending,
+		markup: literals.length, literals: [...new Set(literals)].slice(0, 20),
 	};
 }
 

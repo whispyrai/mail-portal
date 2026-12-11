@@ -22,6 +22,13 @@ import type {
 } from "../../shared/snooze";
 import type { MessageViewerReport } from "../../shared/message-viewer-diagnostics.ts";
 import { del, get, post, put } from "./api-request.ts";
+import { Folders } from "../../shared/folders.ts";
+import { withoutDoubleEscapes } from "../../shared/html-entities.ts";
+
+// Every body enters the app here, so our own older mail is repaired once, for reading, replying and forwarding alike.
+const OUR_FOLDERS: ReadonlySet<string | null | undefined> = new Set([Folders.SENT, Folders.DRAFT, Folders.OUTBOX]);
+const readable = <T extends Email>(email: T): T =>
+	email.body && OUR_FOLDERS.has(email.folder_id) ? { ...email, body: withoutDoubleEscapes(email.body) } : email;
 
 // ---------- Typed response shapes ----------
 
@@ -143,7 +150,7 @@ const api = {
 			{ acknowledgeDuplicateRisk },
 		),
 	getEmail: (mailboxId: string, id: string, opts?: { signal?: AbortSignal }) =>
-		get<Email>(`/api/v1/mailboxes/${mailboxId}/emails/${id}`, { signal: opts?.signal }),
+		get<Email>(`/api/v1/mailboxes/${mailboxId}/emails/${id}`, { signal: opts?.signal }).then(readable),
 	getEmailBody: (mailboxId: string, id: string, opts?: { signal?: AbortSignal }) =>
 		get<string>(`/api/v1/mailboxes/${mailboxId}/emails/${id}/body`, {
 			signal: opts?.signal,
@@ -177,7 +184,7 @@ const api = {
 	moveEmail: (mailboxId: string, id: string, folderId: string) =>
 		post<void>(`/api/v1/mailboxes/${mailboxId}/emails/${id}/move`, { folderId }),
 	getThread: (mailboxId: string, threadId: string, opts?: { signal?: AbortSignal }) =>
-		get<Email[]>(`/api/v1/mailboxes/${mailboxId}/threads/${threadId}`, { signal: opts?.signal }),
+		get<Email[]>(`/api/v1/mailboxes/${mailboxId}/threads/${threadId}`, { signal: opts?.signal }).then((emails) => emails.map(readable)),
 	markThreadRead: (mailboxId: string, threadId: string) =>
 		post<void>(`/api/v1/mailboxes/${mailboxId}/threads/${threadId}/read`),
 	setConversationRead: (

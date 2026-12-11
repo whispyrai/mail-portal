@@ -244,8 +244,8 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
   const signatureContext = composeOptions.originalEmail ? `${composeOptions.originalEmail.subject} ${composeOptions.originalEmail.snippet ?? ""}` : "";
   const handleBodyChange = useCallback((nextBody: string) => {
     bodyUserDirtyRef.current = true;
-    setBodyState(localizeComposeSignature(nextBody, signatureContext));
-  }, [signatureContext]);
+    setBodyState(nextBody);
+  }, []);
 
   const setBodyProgrammatically = useCallback(
     (nextBody: string) => {
@@ -481,18 +481,20 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
     setCanInsertSignature(false);
     if (!result.inserted) return;
     bodyUserDirtyRef.current = true;
-    setBodyState(result.bodyHtml);
-  }, [composeOptions.draftEmail, composeOptions.mode]);
+    setBodyState(localizeComposeSignature(result.bodyHtml, signatureContext));
+  }, [composeOptions.draftEmail, composeOptions.mode, signatureContext]);
 
   /** An AI draft replaces the body above the signature. */
   const applyAiBody = useCallback((nextAiBody: string) => {
     bodyUserDirtyRef.current = true;
     const signature = signatureSnapshotRef.current;
     const body = replaceWithAiDraft(snapshotRef.current.body, nextAiBody);
-    setBodyState(localizeComposeSignature(signature?.enabled
+    const next = localizeComposeSignature(signature?.enabled
       ? insertComposeSignature(body, signature.text, "new", signature.logo).bodyHtml
-      : body));
+      : body);
+    setBodyState(next);
     if (signature?.enabled) setCanInsertSignature(false);
+    return next;
   }, []);
 
   // Choosing another From moves the message to that mailbox: the draft there
@@ -1057,6 +1059,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string) {
         canUndo: enqueuePlan.canUndo,
         mode: composeOptions.mode,
         originalEmailId: composeOptions.originalEmail?.id,
+        correctsEmailId: leftOriginMailbox ? undefined : composeOptions.correctsEmailId,
         conversationId: composeOptions.mode === "new" || !composeOptions.originalEmail ? undefined
           : composeOptions.originalEmail.conversation_id ?? composeOptions.originalEmail.thread_id ?? composeOptions.originalEmail.id,
         to: sendingTo(composeOptions.mode !== "forward" ? composeOptions.originalEmail : undefined, to, cc, bcc),

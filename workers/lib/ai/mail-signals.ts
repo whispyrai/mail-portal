@@ -125,3 +125,9 @@ export function listSenderTrust(
 	if (row.folder_id === Folders.SUSPICIOUS) return trust === "suspected_phishing" ? trust : "reported";
 	return trust === "verified_meta" && POLICY_NOTICE.test(subject) ? "verified_meta_policy" : trust;
 }
+
+export function incomingFolder(folderId: string, mail: SignalMail): string {
+	return folderId === Folders.INBOX && senderTrust(mail) === "suspected_phishing"
+		? Folders.SUSPICIOUS
+		: folderId;
+}

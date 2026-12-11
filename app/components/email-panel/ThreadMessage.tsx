@@ -17,7 +17,7 @@ import {
 	WarningOctagonIcon,
 	TrashIcon,
 } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import EmailAttachmentList from "~/components/EmailAttachmentList";
 import { Moment } from "~/components/ui/Moment";
 import { Address } from "~/components/ui/Address";
@@ -119,7 +119,7 @@ export default function ThreadMessage({
 	const senderName = email.sender_name?.trim().replace(/^"(.*)"$/, "$1").split(" | ")[0]!.trim();
 	const senderLabel = isDraft ? (email.in_reply_to ? "Draft reply" : "Draft") : email.sent_by_you ? "You" : email.sent_by_name || senderName || email.sender;
 	const showsSenderAddress = !isDraft && senderLabel !== email.sender;
-	const text = htmlToSnippet(email.body || email.snippet || "", 400);
+	const text = useMemo(() => htmlToSnippet(email.body || email.snippet || "", 400), [email.body, email.snippet]);
 	const anchor = {
 		"data-conversation-message-id": email.id,
 		tabIndex: -1,

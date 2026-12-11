@@ -434,7 +434,7 @@ function AutomationRuleEditor({
 				if (!result.test.matchedCount && !result.test.acknowledgedZero) return;
 			}
 			const { rule: activated } = await enable.mutateAsync({ ruleId: draft.id, expectedRevision: draft.revision, enabled: true });
-			if (draft.state === "enabled") toast.add({ title: "Rule updated" });
+			if (draft.state === "enabled" || preview) toast.add({ title: draft.state === "enabled" ? "Rule updated" : "Rule enabled" });
 			else notice.done("Rule enabled", () => {
 				void enable.mutateAsync({ ruleId: activated.id, expectedRevision: activated.revision, enabled: false }).then(
 					() => toast.add({ title: "Rule disabled" }),

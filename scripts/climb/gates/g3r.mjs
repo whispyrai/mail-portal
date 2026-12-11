@@ -55,7 +55,7 @@ export default {
 		}).sort((a, b) => b.size - a.size);
 		if (!brands.length) throw new Error("No snapshot archives found");
 		const scratch = resolve(process.env.CLIMB_GATES_WORK ?? join(homedir(), "climb/mail/scratch/rendering/work"));
-		const port = Number(process.env.CLIMB_GATES_PORT ?? 5491);
+		const port = ctx.port();
 		const parallel = Number(process.env.CLIMB_G3R_WORKERS ?? 8);
 		const consoleOnly = process.env.CLIMB_G3R_CONSOLE_ONLY === "1";
 		if (!Number.isSafeInteger(parallel) || parallel < 1) throw new Error("CLIMB_G3R_WORKERS must be a positive integer");

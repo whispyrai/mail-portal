@@ -142,8 +142,10 @@ function Writing({ mailboxId }: { mailboxId: string }) {
 			{voice.isPending ? <SkeletonRows count={3} /> : voice.isError ? <ErrorState title="Writing Voice Could Not Load" onRetry={() => void voice.refetch()} />
 				: data?.state === "company" ? <p className="text-sm text-kumo-subtle">Drafts from this mailbox use the company’s writing voice.</p>
 				: data && "message" in data ? <p className="text-sm text-ai">{data.message}</p>
-				: <>{ready?.source === "settings" && <p className="text-sm text-kumo-subtle">
-					Drafts use your writing settings and company notes. This voice isn’t learned from sent mail.
+				: <>{ready && <p className="text-sm text-kumo-subtle">
+					{ready.edited ? "Drafts follow the voice you set here." : ready.source === "sent"
+						? "Drafts learn your voice from sent mail."
+						: "Drafts use company notes and pick up your voice as you send mail."}
 				</p>}
 				{editing ? <EditVoice card={ready?.source === "settings" && !ready.edited ? emptyCard : card ?? emptyCard} close={() => setEditing(false)} save={async (edited) => {
 					const next = await writingApi.updateVoice(mailboxId, edited);

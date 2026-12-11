@@ -59,7 +59,7 @@ async function reopenDraft(qc: QueryClient, send: PendingSend, draftId: string) 
 	const conversation = threadId && (threadId === send.conversationId || threadId === draft.thread_id) ? qc.getQueryData<Email[]>(queryKeys.emails.thread(threadMailboxId, threadId)) : undefined;
 	const answers = draft.in_reply_to ?? send.originalEmailId;
 	const original = conversation?.find((message) => message.id === answers || message.message_id === answers);
-	startCompose({ mode: send.mode ?? (draft.in_reply_to ? "reply" : "new"), originalEmail: original, draftEmail: draft, draftMailboxId: send.mailboxId });
+	startCompose({ mode: send.mode ?? (draft.in_reply_to ? "reply" : "new"), originalEmail: original, draftEmail: draft, draftMailboxId: send.mailboxId, correctsEmailId: send.correctsEmailId });
 }
 
 /**

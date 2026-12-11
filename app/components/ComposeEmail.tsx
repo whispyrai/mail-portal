@@ -324,7 +324,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     setCc(serializeRecipients(nextCc));
   };
   const title = formTitle;
-  const focusBody = () => editor?.commands.focus("start");
+  const focusBody = () => editor?.commands.focus();
   const scheduledForRef = useRef<string>(undefined);
   const startedInline = useRef(false);
   useEffect(() => {
@@ -384,44 +384,6 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
       window.clearTimeout(settle);
     };
   }, [isInline, editor]);
-
-  // Once open, the reply never moves on its own. Typing grows it from the bottom, as writing does; anything else that
-  // changes its height (an AI draft landing, a note under Draft with AI) leaves the editor's first line where it was,
-  // so a tap aimed at a word lands on that word. The room it needs below is taken from the space above it.
-  useEffect(() => {
-    const surface = inlineSurfaceRef.current;
-    const host = surface?.parentElement;
-    if (!isInline || !editor || !surface || !host) return;
-    let top: number | null = null;
-    let typedAt = 0;
-    const typed = () => { typedAt = performance.now(); };
-    const place = () => { top = editorAreaRef.current?.getBoundingClientRect().top ?? null; };
-    const hold = () => {
-      const now = editorAreaRef.current?.getBoundingClientRect().top;
-      if (top !== null && now !== undefined && performance.now() - typedAt > 500 && top - now > 0.5) {
-        host.style.paddingTop = `${(parseFloat(host.style.paddingTop) || 0) + top - now}px`;
-        return;
-      }
-      place();
-    };
-    const observer = new ResizeObserver(hold);
-    const scroller = host.parentElement;
-    const start = window.setTimeout(() => {
-      place();
-      observer.observe(surface);
-      scroller?.addEventListener("scroll", place, { passive: true });
-    }, 1600);
-    surface.addEventListener("keydown", typed, true);
-    surface.addEventListener("input", typed, true);
-    return () => {
-      window.clearTimeout(start);
-      observer.disconnect();
-      scroller?.removeEventListener("scroll", place);
-      surface.removeEventListener("keydown", typed, true);
-      surface.removeEventListener("input", typed, true);
-      host.style.paddingTop = "";
-    };
-  }, [isInline, Boolean(editor)]);
 
   // A compose request made while this composer holds unsaved work waits here
   // until the same close flow that guards navigation resolves it.

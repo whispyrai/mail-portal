@@ -30,6 +30,8 @@ export type PendingSend = {
 	conversationId?: string;
 	/** The message a reply answers, so Undo reopens it answering the same one. */
 	originalEmailId?: string;
+	/** Keep the correction linked if the sender undoes and tries again. */
+	correctsEmailId?: string;
 	/** Who it goes to, named while it can still be undone. */
 	to?: string;
 };

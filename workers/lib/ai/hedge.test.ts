@@ -35,16 +35,40 @@ test("a deadline and caller cancellation never release unchecked content", async
 	await assert.rejects(work, { name: "AbortError" });
 });
 
-test("with three attempts, a rejected answer and a slow hedge still leave a third try", async () => {
+test("a slow hedge can succeed after the primary fails without starting a third attempt", async () => {
+	const primary = Promise.withResolvers<string>();
+	const backup = Promise.withResolvers<string>();
+	const launched = Promise.withResolvers<void>();
+	let calls = 0;
+	const work = firstUsable({
+		delay: 5, budget: 500, attempts: 3,
+		primary: () => primary.promise,
+		backup: () => {
+			calls++;
+			launched.resolve();
+			return backup.promise;
+		},
+	});
+	await launched.promise;
+	primary.reject(new Error("invalid"));
+	await new Promise((resolve) => setTimeout(resolve, 25));
+	backup.resolve("checked");
+	assert.equal(await work, "checked");
+	assert.equal(calls, 1);
+});
+
+test("both rejected answers leave a third try with the latest finding", async () => {
 	const seen: unknown[] = [];
+	const finding = new Error("hedge invalid");
 	const value = await firstUsable({
 		delay: 5, budget: 500, attempts: 3,
 		primary: async () => { throw new Error("invalid"); },
-		backup: (_signal, failure) => {
+		backup: async (_signal, failure) => {
 			seen.push(failure);
-			return seen.length === 1 ? new Promise<never>(() => {}) : Promise.resolve("third");
+			if (seen.length === 1) throw finding;
+			return "third";
 		},
 	});
 	assert.equal(value, "third");
-	assert.equal(seen.length, 2);
+	assert.deepEqual(seen, [new Error("invalid"), finding]);
 });

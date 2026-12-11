@@ -24,3 +24,9 @@ test("a snippet is cut on length with an ellipsis", () => {
 test("text keeps one line per block and at most one blank line", () => {
 	assert.equal(htmlToText("<p>مرحبا</p><p></p><p></p><div>Thanks,<br>Zeyad</div>"), "مرحبا\n\nThanks,\nZeyad");
 });
+
+test("a long body is cut at a whole character however far its text runs", () => {
+	const line = `${"😀".repeat(5)}${"word ".repeat(400)}`;
+	assert.equal(htmlToSnippet(`<p>${line}</p>`, 8), "😀😀😀😀😀wo…");
+	assert.equal(htmlToSnippet("<p>😀😀😀</p>", 3), "😀😀😀");
+});

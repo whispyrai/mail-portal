@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { copyRepo, portBase, run, work } from "../lib/runtime.mjs";
+import { copyRepo, run, work } from "../lib/runtime.mjs";
 
 // Frozen at v0 (2026-12-08): neither count may grow.
 const BASELINE = { sourceRegexTests: 123, filesOver800Lines: 47 };
@@ -28,7 +28,8 @@ export default {
 		await step("npm test", "npm", ["test"]);
 		await step("tsc -b", "sh", ["-c", "npx react-router typegen && npx tsc -b"]);
 		for (const brand of BRANDS) await step(`build ${brand}`, "node", ["scripts/run-environment-artifact.mjs", brand, "build"]);
-		for (const verifier of VERIFIERS) await step(verifier, "npm", ["run", verifier], { VERIFY_PORT: String(portBase + 6) });
+		const port = String(ctx.port());
+		for (const verifier of VERIFIERS) await step(verifier, "npm", ["run", verifier], { VERIFY_PORT: port });
 		const files = sourceFiles(root);
 		const sourceRegexTests = files.filter((path) => path.endsWith(".test.ts") && readFileSync(path, "utf8").includes("readFileSync")).length;
 		const filesOver800Lines = files.filter((path) => readFileSync(path, "utf8").split("\n").length > 800).length;

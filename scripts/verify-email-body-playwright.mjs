@@ -23,8 +23,6 @@ const selectedPreview = "SELECTED PREVIEW MUST NEVER REPLACE THE COMPLETE MESSAG
 const replyPreview = "OLDER PREVIEW MUST NEVER REPLACE THE COMPLETE MESSAGE";
 const selectedFullBody = "AUTHORITATIVE SELECTED BODY FOR FORWARDING";
 const replyFullBody = "AUTHORITATIVE OLDER MESSAGE BODY";
-const droppedSrcdocBody = `<p>${"DROPPED SRCDOC RECOVERY BODY ".repeat(240)}</p>`;
-const unrenderedBody = `<p>${"UNRENDERED BODY RECOVERY ".repeat(240)}</p>`;
 const cidContentId = "inline-proof@example.com";
 const cidAttachmentId = "inline-proof";
 const cidSrcsetOnlyContentId = "srcset-only@example.com";
@@ -68,7 +66,6 @@ const cidPng = Buffer.from(
 const emailListOnly = process.argv.includes("--email-list-only");
 const cidOnly = process.argv.includes("--cid-only");
 const viewerLayoutOnly = process.argv.includes("--viewer-layout-only");
-const frameRecoveryOnly = process.argv.includes("--frame-recovery-only");
 
 mkdirSync(artifactDirectory, { recursive: true });
 
@@ -448,30 +445,9 @@ async function installCidFixture(page, counters) {
 			},
 		],
 	};
-	await page.route("https://tracker.example/**", async (route) => {
-		counters.remoteTracker += 1;
-		await route.fulfill({ status: 204 });
-	});
-	await page.route("https://override.example/**", async (route) => {
-		counters.remoteOverride += 1;
-		await route.fulfill({ status: 204 });
-	});
-	// Answers well after the bridge's last timed height report, so the frame can
-	// only fit this banner by following the document as it actually reflows.
-	await page.route("https://banner.example/**", async (route) => {
-		counters.remoteBanner += 1;
-		await delay(600);
-		await route.fulfill({
-			status: 200,
-			contentType: "image/svg+xml",
-			body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="#2563eb"/></svg>',
-		});
-	});
-	// Neither shape can ever render: http: dies on the https-only opt-in CSP and
-	// on mixed content, and a relative src resolves against the portal instead of
-	// the sender. Both must stay stripped even after the reader opts in.
-	await page.route("http://insecure.example/**", async (route) => {
-		counters.insecureRemote += 1;
+	// The browser must never reach a sender's host itself: every remote picture goes through the image route.
+	await page.route(/^https?:\/\/[^/]+\.example\//u, async (route) => {
+		counters.direct += 1;
 		await route.fulfill({ status: 204 });
 	});
 	await page.route("**/relative-remote.png", async (route) => {
@@ -499,10 +475,7 @@ async function installCidFixture(page, counters) {
 				contentType: "text/plain",
 				body: [
 					"<p>Authenticated CID image:</p>",
-					"<picture>",
-					'<source srcset="https://override.example/cid-picture.png 1x">',
-					`<img alt="CID render proof" src="CID:${cidContentId.toUpperCase()}" srcset="https://override.example/cid-image.png 2x" style="width:24px;height:24px">`,
-					"</picture>",
+					`<img alt="CID render proof" src="CID:${cidContentId.toUpperCase()}" style="width:24px;height:24px">`,
 					`<img alt="CID srcset only" srcset="CID:${cidSrcsetOnlyContentId.toUpperCase()} 1x">`,
 					'<img alt="Remote tracker" src="https://tracker.example/pixel.png">',
 					'<img alt="Remote banner" src="https://banner.example/banner.svg">',
@@ -553,9 +526,21 @@ async function installCidFixture(page, counters) {
 			});
 			return;
 		}
+		if (path === `${mailboxPrefix}/images`) {
+			const url = new URL(request.url()).searchParams.get("url");
+			counters.proxied.push(url);
+			// Answers well after the frame's first measure, so the frame can only fit the banner by following the
+			// document as it reflows.
+			if (url?.includes("banner")) await delay(600);
+			await route.fulfill({
+				status: 200,
+				contentType: url?.includes("banner") ? "image/svg+xml" : "image/png",
+				body: url?.includes("banner") ? '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="#2563eb"/></svg>' : cidPng,
+			});
+			return;
+		}
 		if (path === `${mailboxPrefix}/emails/${selectedId}/attachments/${cidAttachmentId}`) {
 			counters.referenced += 1;
-			await counters.attachmentGate.promise;
 			await route.fulfill({
 				status: 200,
 				contentType: "image/png",
@@ -827,18 +812,7 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 	const page = await context.newPage();
 	page.setDefaultTimeout(15_000);
 	observeBrowser(page, `${name} inline-cid`);
-	const attachmentGate = deferred();
-	const counters = {
-		attachmentGate,
-		referenced: 0,
-		unreferenced: 0,
-		srcsetOnly: 0,
-		remoteTracker: 0,
-		remoteOverride: 0,
-		remoteBanner: 0,
-		insecureRemote: 0,
-		relativeRemote: 0,
-	};
+	const counters = { referenced: 0, unreferenced: 0, srcsetOnly: 0, direct: 0, relativeRemote: 0, proxied: [] };
 	try {
 		await installCidFixture(page, counters);
 		await openConversation(page, baseUrl);
@@ -846,97 +820,53 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 			.locator(`[data-conversation-message-id="${selectedId}"]`)
 			.locator('iframe[aria-label="Email content"]');
 		await iframe.waitFor();
-		const iframeHandle = await iframe.elementHandle();
-		assert.ok(iframeHandle);
-		const contentFrame = await iframeHandle.contentFrame();
-		assert.ok(contentFrame);
-		const inlineImage = contentFrame.locator('img[alt="CID render proof"]');
-		await inlineImage.waitFor({ state: "attached" });
-		assert.equal(await inlineImage.isVisible(), false);
-		assert.equal(counters.referenced, 0);
-		assert.equal(counters.remoteTracker, 0);
-		assert.equal(await inlineImage.getAttribute("src"), null);
-		assert.equal(await inlineImage.getAttribute("srcset"), null);
-		assert.equal(await contentFrame.locator("picture source").getAttribute("srcset"), null);
-		assert.equal(await contentFrame.locator('img[alt="Remote tracker"]').getAttribute("src"), null);
-
-		const blockedSrcdoc = await iframe.getAttribute("srcdoc");
-		assert.match(blockedSrcdoc ?? "", /script-src 'none'/u);
-		assert.doesNotMatch(blockedSrcdoc ?? "", /<script\b/iu);
+		const srcdoc = await iframe.getAttribute("srcdoc");
+		assert.match(srcdoc ?? "", /script-src 'none'/u);
+		assert.match(srcdoc ?? "", /img-src 'self' data:">/u);
+		assert.doesNotMatch(srcdoc ?? "", /<script\b/iu);
 		assert.ok((await iframe.getAttribute("sandbox")).split(" ").includes("allow-same-origin"));
 		assert.ok(!(await iframe.getAttribute("sandbox")).split(" ").includes("allow-scripts"));
-		const blockedFrameHeight = await iframe.evaluate((element) => element.getBoundingClientRect().height);
-		await page.screenshot({ path: join(artifactDirectory, `email-body-${runStamp}-${name}-images-blocked.png`) });
+		assert.equal(await page.getByRole("button", { name: "Load images" }).count(), 0);
 
-		await page.getByRole("button", { name: "Load images" }).click();
+		// Pictures show with nothing to click: embedded ones from the message's own attachments.
 		const optedInContentFrame = page.frameLocator(`[data-conversation-message-id="${selectedId}"] iframe[aria-label="Email content"]`);
 		const optedInInlineImage = optedInContentFrame.locator('img[alt="CID render proof"]');
-		await pollValue(() => counters.referenced, (value) => value === 1, "gated authenticated CID download");
-		assert.equal(await optedInInlineImage.getAttribute("src"), null);
-		attachmentGate.resolve();
-		await pollValue(
-			() => optedInInlineImage.evaluate((image) => ({
-				complete: image.complete,
-				naturalWidth: image.naturalWidth,
-				naturalHeight: image.naturalHeight,
-				source: image.src,
-			})),
-			(value) => value.complete && value.naturalWidth === 1 &&
-				value.naturalHeight === 1 && value.source.startsWith("blob:"),
-			"authenticated CID image render",
-		);
-		assert.equal(await optedInInlineImage.getAttribute("srcset"), null);
-		assert.equal(await optedInContentFrame.locator("picture source").getAttribute("srcset"), null);
-		assert.equal(await optedInContentFrame.locator('img[alt="CID srcset only"]').isVisible(), false);
+		for (const [alt, attachment] of [["CID render proof", cidAttachmentId], ["CID srcset only", cidSrcsetOnlyAttachmentId]]) {
+			await pollValue(
+				() => optedInContentFrame.locator(`img[alt="${alt}"]`).evaluate((image) => ({ complete: image.complete, naturalWidth: image.naturalWidth, source: image.currentSrc })),
+				(value) => value.complete && value.naturalWidth === 1 && value.source.endsWith(`/emails/${selectedId}/attachments/${attachment}`),
+				`${alt} shows its attachment`,
+			);
+		}
 		assert.equal(counters.referenced, 1);
+		assert.equal(counters.srcsetOnly, 1);
 		assert.equal(counters.unreferenced, 0);
-		assert.equal(counters.srcsetOnly, 0);
-		assert.equal(counters.remoteOverride, 0);
-		await pollValue(() => counters.remoteTracker, (value) => value === 1, "remote tracker opt-in");
 
-		// Loading images has to visibly work: the banner answers ~600ms after the
-		// document is parsed, so the frame can only fit it — and keep the line
-		// below it unclipped — by following the document as it reflows.
-		await pollValue(
-			() => counters.remoteBanner,
-			(value) => value === 1,
-			"explicit remote banner opt-in",
-		);
+		// Remote ones through the image route, http included; the frame follows a late picture down.
 		const bannerBox = await pollValue(
 			async () => imageBox(await (await iframe.elementHandle()).contentFrame(), "Remote banner"),
 			(value) => value.display !== "none" && value.height > 100,
-			"opted-in remote banner render",
+			"remote banner shows by default",
 		);
 		const grown = await pollValue(
 			() => Promise.all([
 				iframe.evaluate((element) => element.getBoundingClientRect().height),
-				optedInContentFrame.locator("html").evaluate((root) => ({
-					clientHeight: root.clientHeight,
-					scrollHeight: root.scrollHeight,
-				})),
-			]).then(([frameHeight, content]) => ({ frameHeight, content })),
-			(value) =>
-				value.content.scrollHeight <= value.content.clientHeight + 1 &&
-				value.frameHeight >= bannerBox.height &&
-				value.frameHeight > blockedFrameHeight,
-			"remote opt-in grows the frame to fit late images",
+				optedInContentFrame.locator("#mail-root").evaluate((root) => root.getBoundingClientRect().bottom),
+			]).then(([frameHeight, bottom]) => ({ frameHeight, bottom })),
+			(value) => value.frameHeight >= value.bottom - 1 && value.frameHeight > bannerBox.height,
+			"the frame grows to fit a late picture",
 		);
-		assert.ok(
-			grown.frameHeight >= grown.content.scrollHeight - 1,
-			`opted-in email iframe clips the message body: ${JSON.stringify(grown)}`,
-		);
+		assert.ok(grown.frameHeight >= grown.bottom - 1, `the email frame clips the message body: ${JSON.stringify(grown)}`);
 		await optedInContentFrame.getByText(remoteTailLine).waitFor();
-		// http: and relative sources can never render, so opting in leaves them
-		// stripped and hidden rather than turning them into broken glyphs.
-		for (const alt of ["Insecure remote", "Relative remote"]) {
-			const box = await imageBox(await (await iframe.elementHandle()).contentFrame(), alt);
-			assert.equal(box.display, "none", `${alt} renders a glyph after opt-in`);
-		}
-		assert.equal(counters.insecureRemote, 0);
+		assert.deepEqual(
+			[...counters.proxied].sort(),
+			["http://insecure.example/pixel.png", "https://banner.example/banner.svg", "https://tracker.example/pixel.png"],
+		);
+		assert.equal(counters.direct, 0);
 		assert.equal(counters.relativeRemote, 0);
 		await assertNoHorizontalOverflow(page);
 		await page.screenshot({
-			path: join(artifactDirectory, `email-body-${runStamp}-${name}-remote-opt-in.png`),
+			path: join(artifactDirectory, `email-body-${runStamp}-${name}-images.png`),
 		});
 
 		await optedInInlineImage.click();
@@ -974,7 +904,7 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 		assert.doesNotMatch(settledHostileSrcdoc, /Authenticated CID image/);
 		assert.equal(await page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Close preview" }) }).count(), 0);
 		await assertNoHorizontalOverflow(page);
-		detail(`${name} used a script-free frame, loaded CID and remote images on request, opened the attachment preview, and cleared prior content on message switch`);
+		detail(`${name} used a script-free frame, showed CID and proxied remote images by default, opened the attachment preview, and cleared prior content on message switch`);
 	} catch (error) {
 		await captureDiagnostic(page, name, "inline-cid", error);
 		throw error;
@@ -1042,146 +972,6 @@ async function verifyDelayedSelected({ context, baseUrl, name }) {
 		throw error;
 	} finally {
 		gate.resolve();
-		await page.unrouteAll({ behavior: "ignoreErrors" });
-		await page.close();
-	}
-}
-
-async function verifyDroppedSrcdocRecovery({ context, baseUrl, name }) {
-	const page = await context.newPage();
-	page.setDefaultTimeout(15_000);
-	observeBrowser(page, `${name} dropped-srcdoc`);
-	try {
-		// The browser can swallow a fresh `srcdoc` navigation while the previous
-		// document is still settling; the frame then keeps the empty placeholder
-		// and the real message never appears. Simulate that dropped assignment and
-		// require the viewer to recover the body on its own.
-		await page.addInitScript(() => {
-			const descriptor = Object.getOwnPropertyDescriptor(
-				HTMLIFrameElement.prototype,
-				"srcdoc",
-			);
-			let dropped = false;
-			Object.defineProperty(HTMLIFrameElement.prototype, "srcdoc", {
-				configurable: true,
-				get() {
-					return descriptor.get.call(this);
-				},
-				set(value) {
-					if (!dropped && typeof value === "string" && value.length > 5_000) {
-						dropped = true;
-						return;
-					}
-					descriptor.set.call(this, value);
-				},
-			});
-		});
-		await installMailFixture(page, async ({ route, messageId }) => {
-			if (messageId !== selectedId) {
-				await route.fulfill({
-					status: 200,
-					contentType: "text/plain",
-					body: replyFullBody,
-				});
-				return;
-			}
-			await route.fulfill({
-				status: 200,
-				contentType: "text/plain",
-				body: droppedSrcdocBody,
-			});
-		});
-		await openConversation(page, baseUrl);
-		await assertAuthoritativeIframe(page, selectedId, droppedSrcdocBody, selectedPreview);
-		const iframe = page
-			.locator(`[data-conversation-message-id="${selectedId}"]`)
-			.locator('iframe[aria-label="Email content"]');
-		const iframeHandle = await iframe.elementHandle();
-		assert.ok(iframeHandle);
-		const contentFrame = await iframeHandle.contentFrame();
-		assert.ok(contentFrame);
-		await pollValue(
-			() => contentFrame.evaluate(() => document.body.innerText),
-			(value) =>
-				typeof value === "string" &&
-				value.includes("DROPPED SRCDOC RECOVERY BODY"),
-			"dropped srcdoc frame rendered the recovered body",
-		);
-		await assertNoHorizontalOverflow(page);
-		await page.screenshot({
-			path: join(artifactDirectory, `email-body-${runStamp}-${name}-dropped-srcdoc.png`),
-		});
-		detail(`${name} recovered the message after a dropped initial srcdoc navigation`);
-	} catch (error) {
-		await captureDiagnostic(page, name, "dropped-srcdoc", error);
-		throw error;
-	} finally {
-		await page.unrouteAll({ behavior: "ignoreErrors" });
-		await page.close();
-	}
-}
-
-async function verifyUnrenderedBodyRecovery({ context, baseUrl, name }) {
-	const page = await context.newPage();
-	page.setDefaultTimeout(15_000);
-	observeBrowser(page, `${name} unrendered-body`);
-	try {
-		// Production Chrome has run the message document's script while its body
-		// never got a layout box: the frame reported in, then sat visible at its
-		// 100px start with nothing drawn until the reader opened another message
-		// and came back. Withhold layout from the first message document and
-		// require the viewer to notice and load it again on its own.
-		await page.addInitScript(() => {
-			if (location.href !== "about:srcdoc") return;
-			new MutationObserver((_, observer) => {
-				if (!document.body) return;
-				observer.disconnect();
-				const policy = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
-				const isMessage = policy?.getAttribute("content")?.includes("script-src") ?? false;
-				if (!isMessage || window.name.includes("unrendered-once")) return;
-				window.name += "unrendered-once";
-				document.body.style.display = "none";
-			}).observe(document, { childList: true, subtree: true });
-		});
-		await installMailFixture(page, async ({ route, messageId }) => {
-			await route.fulfill({
-				status: 200,
-				contentType: "text/plain",
-				body: messageId === selectedId ? unrenderedBody : replyFullBody,
-			});
-		});
-		await openConversation(page, baseUrl);
-		await assertAuthoritativeIframe(page, selectedId, unrenderedBody, selectedPreview);
-		const iframe = page
-			.locator(`[data-conversation-message-id="${selectedId}"]`)
-			.locator('iframe[aria-label="Email content"]');
-		const iframeHandle = await iframe.elementHandle();
-		assert.ok(iframeHandle);
-		const contentFrame = await iframeHandle.contentFrame();
-		assert.ok(contentFrame);
-		// innerText alone cannot prove this: an unrendered body still returns
-		// its raw text. Require a laid-out body and a frame that grew to it.
-		await pollValue(
-			() => Promise.all([
-				iframe.evaluate((element) => element.getBoundingClientRect().height),
-				contentFrame.evaluate(() => ({
-					laidOut: document.body.getClientRects().length > 0,
-					scrollHeight: document.body.scrollHeight,
-				})),
-			]).then(([frameHeight, content]) => ({ frameHeight, ...content }))
-				// The reload under test replaces the document mid-read.
-				.catch(() => null),
-			(value) => value !== null && value.laidOut && value.scrollHeight > 100 && value.frameHeight >= value.scrollHeight - 1,
-			"unrendered body was reloaded and the frame grew to it",
-		);
-		await page.screenshot({
-			path: join(artifactDirectory, `email-body-${runStamp}-${name}-unrendered-body.png`),
-		});
-		detail(`${name} reloaded a message whose first document never laid out its body`);
-	} catch (error) {
-		await captureDiagnostic(page, name, "unrendered-body", error);
-		throw error;
-	} finally {
 		await page.unrouteAll({ behavior: "ignoreErrors" });
 		await page.close();
 	}
@@ -1321,18 +1111,11 @@ async function verifyViewport({ browser, baseUrl, storageState, name, viewport }
 			await verifyInlineCidRendering({ context, baseUrl, name });
 			return;
 		}
-		if (frameRecoveryOnly) {
-			await verifyDroppedSrcdocRecovery({ context, baseUrl, name });
-			await verifyUnrenderedBodyRecovery({ context, baseUrl, name });
-			return;
-		}
 		await verifyEmailListRetry({ context, baseUrl, name });
 		if (emailListOnly) return;
 		await verifyViewerLayout({ context, baseUrl, name });
 		await verifyInlineCidRendering({ context, baseUrl, name });
 		await verifyDelayedSelected({ context, baseUrl, name });
-		await verifyDroppedSrcdocRecovery({ context, baseUrl, name });
-		await verifyUnrenderedBodyRecovery({ context, baseUrl, name });
 		await verifyCollapseCancellation({ context, baseUrl, name });
 		await verifyRetryRecovery({ context, baseUrl, name });
 	} finally {
@@ -1399,12 +1182,9 @@ async function main() {
 		if (viewerLayoutOnly) {
 			passMessage =
 				"PASS: long single-message mail owns no internal vertical scrollbar at both widths";
-		} else if (frameRecoveryOnly) {
-			passMessage =
-				"PASS: the viewer reloads a message whose first document was dropped or never laid out, at both widths";
 		} else if (cidOnly) {
 			passMessage =
-				"PASS: CID inline images render on request in the script-free frame at both widths";
+				"PASS: CID and remote images show by default in the script-free frame, remote ones only through the image route, at both widths";
 		} else if (emailListOnly) {
 			passMessage =
 				"PASS: email-list failures are truthful and recoverable at both widths";

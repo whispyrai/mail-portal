@@ -14,7 +14,13 @@ import { decodeHtmlEntities } from "./html-entities.ts";
 // Elements whose content is markup or metadata, never prose. The `$` arm drops a block a slice cut off.
 const HIDDEN_BLOCKS = /<(head|style|script|title|xml|template|noscript|svg|object)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
 // A slice that starts inside one of those blocks: everything up to its close tag, when no open tag precedes it.
-const CUT_BLOCK_TAIL = /^(?:(?!<(?:head|style|script|title|xml)\b)[\s\S])*?<\/(?:head|style|script|title|xml)\s*>/i;
+// Found with two plain searches: a lookahead at every character costs Safari half a second on a long thread.
+const BLOCK_CLOSE = /<\/(?:head|style|script|title|xml)\s*>/i;
+const BLOCK_OPEN = /<(?:head|style|script|title|xml)\b/i;
+function withoutCutBlockTail(text: string): string {
+	const close = BLOCK_CLOSE.exec(text);
+	return !close || BLOCK_OPEN.test(text.slice(0, close.index)) ? text : ` ${text.slice(close.index + close[0].length)}`;
+}
 // A slice that starts inside a tag: attribute text up to the first ">".
 const CUT_TAG_TAIL = /^[^<>]*?(?:=\s*["'][^"'<>]*["']?|\/)\s*>/;
 const COMMENT = /<!--[\s\S]*?(?:-->|$)|<!\[(?:if|endif)[^\]]*\]>/gi;
@@ -31,7 +37,7 @@ const CSS_TAIL = /\{[^{}]*:[^{}]*$/;
 
 function markupToLines(html: string): string {
 	let text = html.replace(COMMENT, " ").replace(HIDDEN_BLOCKS, " ");
-	text = text.replace(CUT_BLOCK_TAIL, " ").replace(CUT_TAG_TAIL, " ");
+	text = withoutCutBlockTail(text).replace(CUT_TAG_TAIL, " ");
 	text = text.replace(LINE_BREAK, "\n").replace(BLOCK, "\n").replace(CELL, " ").replace(TAG, "");
 	return decodeHtmlEntities(text).replace(INVISIBLE, "").replace(/\r\n?/g, "\n").replace(CSS_RULES, " ").replace(CSS_TAIL, "");
 }
@@ -51,8 +57,9 @@ export function htmlToText(html: string | null | undefined): string {
 export function htmlToSnippet(html: string | null | undefined, maxLength = 160): string {
 	if (!html) return "";
 	const line = markupToLines(html).replace(/\s+/g, " ").trim().normalize("NFC");
-	const characters = Array.from(line);
-	if (characters.length <= maxLength) return line;
+	// A character is at most two code units, so the cut never needs more of a long body than twice the length.
+	const characters = Array.from(line.slice(0, maxLength * 2));
+	if (line.length <= maxLength * 2 && characters.length <= maxLength) return line;
 	return `${characters.slice(0, maxLength - 1).join("").trimEnd()}…`;
 }
 

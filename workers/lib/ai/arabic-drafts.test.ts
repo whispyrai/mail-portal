@@ -39,14 +39,14 @@ test("Arabic drafts retry if the claim check leaves only a greeting", async () =
 	assert.doesNotMatch(answer.text, /هنكون على تواصل/);
 });
 
-test("an Arabic reply does not echo the recipient and keeps their name as written", async () => {
+test("an Arabic reply does not echo the recipient or use their name in Latin script", async () => {
 	const incoming = "أهلاً زياد، عندي اقتراح صغير للمشروع الجديد. عندكم وقت نتكلم عن تفاصيله؟";
 	const f = fixture([
 		reply(incoming),
 		reply("أهلاً Salma،\n\nممكن نتكلم عن تفاصيل المشروع. إيه الوقت اللي يناسبك؟"),
 	]);
 	const result = await makeDraft(f.env, { ...draftInput, thread: [{ ...thread[0]!, senderName: "Salma", body: incoming }] });
-	assert.equal(result.text, "أهلاً يا Salma،\n\nممكن نتكلم عن تفاصيل المشروع. إيه الوقت اللي يناسبك؟");
+	assert.equal(result.text, "أهلاً،\n\nممكن نتكلم عن تفاصيل المشروع. إيه الوقت اللي يناسبك؟");
 	assert.equal(f.calls(), 2);
 });
 

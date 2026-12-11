@@ -106,7 +106,10 @@ export function localizeComposeSignature(bodyHtml: string, context = ""): string
 						return prefix + ARABIC_CLOSING + "<br>" + closing;
 					}
 					return prefix + closing;
-				}),
+				})
+			.replace(/(^|<br\s*\/?\s*>|<p\b[^>]*>)(?:The (WiserChat|Marquista) team|فريق (WiserChat|Marquista))(?=<br\s*\/?\s*>|<\/p>|<\/div>)/gi,
+				(_match, prefix: string, english?: string, arabicBrand?: string) =>
+					prefix + (arabic ? "فريق " + (english ?? arabicBrand) : "The " + (english ?? arabicBrand) + " team")),
 	);
 	return index < 0 ? localized : localized + bodyHtml.slice(index);
 }

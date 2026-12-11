@@ -76,6 +76,7 @@ import {
 } from "./lib/response-privacy";
 import { runScheduledMaintenance } from "./lib/scheduled-maintenance.ts";
 import { raiseAlert, sweepAdminAlerts } from "./lib/admin-alerts.ts";
+import { prefetchMailImages } from "./lib/mail-images.ts";
 import type { Env } from "./types";
 
 export { MailboxDO } from "./durableObject";
@@ -394,9 +395,13 @@ export default {
 	}
 	await runScheduledMaintenance(env, controller);
   },
-  async queue(batch: MessageBatch<unknown>, env: Env) {
+  async queue(batch: MessageBatch<unknown>, env: Env, ctx: ExecutionContext) {
 	if (batch.queue === env.INBOUND_QUEUE_NAME) {
-		await processInboundBatch(batch, env);
+		// A new message's pictures are fetched as it arrives, so its sender never learns when it is read.
+		await processInboundBatch(batch, env, {
+			now: () => new Date(),
+			afterProjection: (parsed) => ctx.waitUntil(prefetchMailImages(env.BUCKET, parsed.html).catch(() => undefined)),
+		});
 		return;
 	}
 	if (

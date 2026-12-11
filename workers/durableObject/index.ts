@@ -5,7 +5,7 @@
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
 import { signatureSamplesSql } from "../lib/mailbox-signature-settings.ts";
 import { describeFollowUp, followUpContactMatchesSql, followUpPageSql, followUpWaitingSql } from "../lib/ai/follow-up.ts";
-import { isMachineMail, listSenderTrust } from "../lib/ai/mail-signals.ts";
+import { incomingFolder, isMachineMail, listSenderTrust } from "../lib/ai/mail-signals.ts";
 import { conversationBrief } from "../lib/ai/conversation.ts";
 import { threadEvidence } from "../lib/ai/thread.ts";
 import { liveAiLabelSql, processAiLabelQueue } from "../lib/ai/labels.ts";
@@ -7643,14 +7643,6 @@ export class MailboxDO extends DurableObject<Env> {
     ) {
       throw new Error("Admin import requires a sealed promotion intent");
     }
-    const suspicious = folder === Folders.INBOX && listSenderTrust({
-      folder_id: folder, sender: email.sender, sender_name: email.sender_name, subject: email.subject,
-    }, email.raw_headers) === "suspected_phishing";
-    if (suspicious) folder = Folders.SUSPICIOUS;
-    const machineMail = folder === Folders.SUSPICIOUS || (folder === Folders.INBOX && isMachineMail({
-      sender: email.sender ?? "", senderName: email.sender_name ?? undefined,
-      subject: email.subject ?? "", rawHeaders: email.raw_headers,
-    }));
     // Resolve folder name or ID to the actual folder ID.
     const folderRow = this.db
       .select({ id: schema.folders.id })
@@ -7666,7 +7658,13 @@ export class MailboxDO extends DurableObject<Env> {
       );
     }
 
-    const folderId = folderRow.id;
+    const signal = {
+      sender: email.sender ?? "", senderName: email.sender_name ?? undefined,
+      subject: email.subject ?? "", rawHeaders: email.raw_headers,
+    };
+    const folderId = incomingFolder(folderRow.id, signal);
+    const suspicious = folderId !== folderRow.id;
+    const machineMail = folderId === Folders.SUSPICIOUS || (folderId === Folders.INBOX && isMachineMail(signal));
     const isSent = folderId === Folders.SENT;
     let pushTargetCount: number | null = null;
     let automationCaptureError: unknown = null;

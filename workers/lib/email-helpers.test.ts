@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildThreadingHeaders } from "./email-helpers.ts";
+import { buildThreadingHeaders, textToHtml } from "./email-helpers.ts";
 
 const token = "thread-t1@wiserchat.ai";
 
@@ -86,4 +86,8 @@ test("an In-Reply-To too long for SES is left out instead of failing the send", 
 	const headers = buildThreadingHeaders(longId, [longId], token);
 	assert.equal(headers["In-Reply-To"], undefined);
 	assert.equal(headers.References, `<${token}>`);
+});
+
+test("text a model or an agent wrote is escaped once, even when it already carries entities", () => {
+	assert.equal(textToHtml("Errors: 0&nbsp;|&nbsp;Warnings: 1\nyou&#39;re in & on <time>"), "<p>Errors: 0 | Warnings: 1<br>you&#39;re in &amp; on &lt;time&gt;</p>");
 });

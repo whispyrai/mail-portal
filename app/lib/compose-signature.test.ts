@@ -291,3 +291,13 @@ test("Undo or edits that flatten an Arabic footer do not append its configured v
 	assert.equal(insertComposeSignature(short, "alex", "new").inserted, false);
 	assert.equal(insertComposeSignature("<p>Tell alex.</p>", "alex", "new").inserted, true);
 });
+
+
+test("shared team sign-offs follow the draft language and preserve the logo", () => {
+	const logo = { url: "https://example.com/logo.png", alt: "WiserChat logo" };
+	const signature = renderComposeSignature("Best regards,\nThe WiserChat team", logo);
+	const arabic = localizeComposeSignature("<p>ممكن نتكلم عن تفاصيل المشروع؟</p>" + signature);
+	assert.match(arabic, /مع أطيب التحيات،<br>فريق WiserChat<br><img/);
+	assert.doesNotMatch(arabic, /The WiserChat team/);
+	assert.match(localizeComposeSignature(arabic.replace("ممكن نتكلم عن تفاصيل المشروع؟", "Can we discuss the project?")), /Best regards,<br>The WiserChat team<br><img/);
+});

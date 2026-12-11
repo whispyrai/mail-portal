@@ -24,10 +24,10 @@ const richTextEditor = readFileSync(
 );
 
 test("external editor updates leave recipient and subject focus where the writer put it", () => {
-	assert.match(
-		richTextEditor,
-		/const focused = editor\.view\.hasFocus\(\);[\s\S]*?setContent\(value, \{ emitUpdate: false \}\);[\s\S]*?if \(focused && value !== initialValueRef\.current\)/,
-	);
+	const update = richTextEditor.slice(richTextEditor.indexOf("export function replaceEditorBody"), richTextEditor.indexOf("export default function RichTextEditor"));
+	assert.match(update, /setContent\(html, \{ emitUpdate: false/);
+	assert.match(update, /tr\.setSelection\(selection\)/);
+	assert.doesNotMatch(update, /\.focus\(/);
 });
 
 test("compose recipient behavior preserves free-form input and isolates mailbox sessions", () => {

@@ -242,11 +242,13 @@ export function escapeHtml(text: string): string {
  * Paragraph breaks (2+ newlines) become separate <p> elements; single
  * newlines within a paragraph become <br> hard-breaks. This is the shape
  * TipTap's ProseMirror parser natively understands, so spacing, greetings,
- * and sign-offs survive the round-trip into the editor.
+ * and sign-offs survive the round-trip into the editor. Text from a model or an
+ * agent often carries entities ("&nbsp;", "&#39;"); they are read as the
+ * characters they stand for, so they are escaped once, never twice.
  */
 export function textToHtml(text: string): string {
 	if (!text) return "";
-	const paragraphs = text.split(/\n{2,}/);
+	const paragraphs = decodeHtmlEntities(text).split(/\n{2,}/);
 	return paragraphs
 		.map((p) => {
 			const trimmed = p.trim();

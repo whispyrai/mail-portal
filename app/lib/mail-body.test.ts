@@ -48,3 +48,8 @@ test("viewport heights are dropped so a short message never sits in a screen-tal
 	assert.equal(withoutViewportHeights("height: 100dvh; width: 50vw"), " width: 50vw");
 	assert.equal(withoutViewportHeights("height: 40px"), "height: 40px");
 });
+
+test("our own older mail escaped twice is read once unescaped; real ampersands stay", async () => {
+	const { withoutDoubleEscapes } = await import("../../shared/html-entities.ts");
+	assert.equal(withoutDoubleEscapes("you&amp;#39;re &amp;nbsp;|&amp;nbsp; &amp;#1575; R&amp;D &amp; co"), "you&#39;re &nbsp;|&nbsp; &#1575; R&amp;D &amp; co");
+});

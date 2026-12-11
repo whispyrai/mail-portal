@@ -4,6 +4,7 @@ import type { Editor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { hasAiAuthoredContent } from "~/lib/compose-signature";
+import { replaceEditorBody } from "~/components/RichTextEditor";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import { type AiDraft, type AiDraftRequest, type AiRefineAction, isAiHeld, useAiDraft } from "~/queries/ai";
 import { useCurrentActor } from "~/queries/shell";
@@ -20,14 +21,6 @@ const REWRITES: { action: AiRefineAction; label: string }[] = [
 const purple = "text-ai hover:bg-ai/10 focus-visible:ring-2 focus-visible:ring-ai/40";
 
 type Selection = { from: number; to: number; text: string };
-
-function resetEditorHistory(editor: Editor) {
-	if (editor.isDestroyed) return;
-	const state = editor.state;
-	const withoutHistory = state.plugins.filter((plugin) => !plugin.getState(state)?.done || !plugin.getState(state)?.undone);
-	if (withoutHistory.length === state.plugins.length) return;
-	editor.view.updateState(state.reconfigure({ plugins: withoutHistory }).reconfigure({ plugins: state.plugins }));
-}
 
 export default function ComposeAi({
 	mailboxId,
@@ -46,7 +39,7 @@ export default function ComposeAi({
 	editor: Editor | null;
 	body: string;
 	setBody(next: string): void;
-	applyDraft(html: string): void;
+	applyDraft(html: string): string;
 	subject?: string;
 	setSubject?(subject: string): void;
 	autoStart: boolean;
@@ -84,14 +77,16 @@ export default function ComposeAi({
 		};
 	}, [editor]);
 
+	const cancel = () => {
+		const controller = pending.current;
+		if (!controller) return;
+		pending.current = null;
+		controller.abort();
+		setBusy(false);
+	};
+
 	useEffect(() => {
 		if (!editor) return;
-		const cancel = () => {
-			if (!pending.current) return;
-			pending.current.abort();
-			pending.current = null;
-			setBusy(false);
-		};
 		const form = controls.current?.closest("form");
 		const edited = () => {
 			cancel();
@@ -108,6 +103,7 @@ export default function ComposeAi({
 				pending.current.abort();
 				pending.current = null;
 				started.current = false;
+				setBusy(false);
 			}
 		};
 	}, [editor]);
@@ -121,6 +117,11 @@ export default function ComposeAi({
 		const live = () => pending.current === controller && !editor.isDestroyed;
 		setBusy(true);
 		setHeld(null);
+		const timer = window.setTimeout(() => {
+			if (!live()) return;
+			cancel();
+			setHeld("Couldn’t write this one. Try again.");
+		}, 30_000);
 		try {
 			const result = await draft.mutateAsync({ mailboxId, request: input, signal: controller.signal });
 			if (!live()) return;
@@ -131,31 +132,17 @@ export default function ComposeAi({
 				return;
 			}
 			const before = editor.getHTML();
-			const afterApply = () => {
-				if (editor.isDestroyed || editor.getHTML() === before) return;
-				resetEditorHistory(editor);
-				setUndo({ before, beforeSubject: result.subject ? beforeSubject : undefined });
-			};
-			if (input.kind === "refine") {
-				apply(result.body, result.subject);
-				afterApply();
-			} else {
-				// Full drafts arrive in a controlled editor update, after the compose signature is applied.
-				const committed: Parameters<Editor["on"]>[1] = () => {
-					if (editor.isDestroyed || editor.getHTML() === before) return;
-					editor.off("transaction", committed);
-					afterApply();
-				};
-				editor.on("transaction", committed);
-				apply(result.body, result.subject);
+			apply(result.body, result.subject);
+			if (editor.getHTML() !== before) setUndo({ before, beforeSubject: result.subject ? beforeSubject : undefined });
+			if (input.kind !== "refine") {
 				previousDraft.current = result.text;
 				setNotes(result.notes);
-				window.setTimeout(() => editor.off("transaction", committed), 1000);
 			}
 		} catch (error) {
 			if (!live()) return;
-			setHeld(error instanceof ApiError && error.status !== 404 ? error.message : "Couldn't write the draft.");
+			setHeld(error instanceof ApiError && error.status < 500 && error.status !== 404 ? error.message : "Couldn’t write this one. Try again.");
 		} finally {
+			window.clearTimeout(timer);
 			if (pending.current === controller) pending.current = null;
 			if (!controller.signal.aborted) setBusy(false);
 		}
@@ -169,9 +156,8 @@ export default function ComposeAi({
 		if (input.kind === "refine") return;
 		if (!automatic) setHasDrafted(true);
 		void run(hasDrafted || previousDraft.current ? { ...input, regeneration: { id: crypto.randomUUID(), previous: previousDraft.current?.slice(0, 2200) } } : input, (html, subject) => {
-			applyDraft(html);
+			if (editor) replaceEditorBody(editor, applyDraft(html));
 			if (subject) setSubject?.(subject);
-			editor?.commands.scrollIntoView();
 		});
 	};
 
@@ -180,7 +166,7 @@ export default function ComposeAi({
 		setMenuOpen(false);
 		if (!target || !editor) return;
 		void run({ kind: "refine", action, text: target.text }, (html) => {
-			editor.chain().focus().insertContentAt({ from: target.from, to: target.to }, html).run();
+			editor.chain().focus().insertContentAt({ from: target.from, to: target.to }, html, { parseOptions: { preserveWhitespace: true } }).run();
 		});
 	};
 
@@ -196,7 +182,7 @@ export default function ComposeAi({
 	}, [autoStart, editor]);
 
 	// Nothing to draft (a forward) and nothing selected: the control waits until there is text to rewrite.
-	if (!request && !selection && !undo && !held) return null;
+	if (!request && !selection && !undo && !held && !busy) return null;
 
 	// One name for the one AI door: it drafts, drafts again, or (with text selected) offers rewrites of it.
 	const label = busy ? "Writing…" : "Draft with AI";
@@ -257,7 +243,8 @@ export default function ComposeAi({
 					<div className="grid">{rewriteOptions}</div>
 				</Sheet>
 			)}
-			{undo && (
+			{busy && <Button type="button" variant="ghost" size="sm" onClick={cancel}>Cancel</Button>}
+			{undo && !busy && (
 				<Button
 					type="button"
 					variant="ghost"
@@ -265,8 +252,7 @@ export default function ComposeAi({
 					icon={<ArrowCounterClockwiseIcon size={16} />}
 					onClick={() => {
 						if (editor && !editor.isDestroyed) {
-							editor.commands.setContent(undo.before, { emitUpdate: false });
-							resetEditorHistory(editor);
+							replaceEditorBody(editor, undo.before);
 						}
 						setBody(undo.before);
 						if (undo.beforeSubject !== undefined) setSubject?.(undo.beforeSubject);

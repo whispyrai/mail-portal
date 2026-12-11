@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isMachineMail, listSenderTrust, qualifiesForBrief, rulePeopleLabel, senderTrust } from "./mail-signals.ts";
+import { isMachineMail, incomingFolder, listSenderTrust, qualifiesForBrief, rulePeopleLabel, senderTrust } from "./mail-signals.ts";
 
 test("Meta is verified only with Cloudflare perimeter authentication and a Meta domain", () => {
 	const start = { key: "received", value: "from mail.example by cloudflare-email.net with ESMTP" };
@@ -103,4 +103,11 @@ test("numbered test mail, onboarding welcomes, prefixed no-reply senders and sus
 	assert.equal(senderTrust({ sender: "x.y@school.edu.mx", senderName: "noreply-content-validation.business-fb.com",
 		subject: "Automated confirmation validates repeated sustained policy violations by your advertising account and page, so both will be suspended in the next 48 hours." }), "suspected_phishing");
 	assert.equal(senderTrust({ sender: "ops@vendor.example", subject: "Your account will be suspended unless the invoice is paid" }), null);
+});
+
+test("an incoming lookalike goes straight to Suspicious and an ordinary reply stays in Inbox", () => {
+	const mail = { sender: "support@unrelated.example", senderName: "Meta for Business", subject: "Your WhatsApp Business account is restricted" };
+	assert.equal(incomingFolder("inbox", mail), "suspicious");
+	assert.equal(incomingFolder("sent", mail), "sent");
+	assert.equal(incomingFolder("inbox", { sender: "sara@example.com", subject: "Re: Project details" }), "inbox");
 });

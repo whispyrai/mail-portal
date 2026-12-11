@@ -31,6 +31,7 @@ import { recipientSuggestionRoutes } from "./routes/recipient-suggestions";
 import { mailboxSignatureSettingsRoutes } from "./routes/mailbox-signature-settings";
 import { mailboxAttachmentRoutes } from "./routes/mailbox-attachments";
 import { mailboxAttachmentByteRoutes } from "./routes/mailbox-attachment-bytes";
+import { mailImageRoutes } from "./routes/mail-images";
 import { mailboxEmailBodyRoutes } from "./routes/mailbox-email-body.ts";
 import { attachmentUploadRoutes } from "./routes/attachment-uploads";
 import { mailPeopleRoutes } from "./routes/mail-people";
@@ -252,6 +253,7 @@ app.route("/", recipientSuggestionRoutes);
 app.route("/", mailboxSignatureSettingsRoutes);
 app.route("/", mailboxAttachmentRoutes);
 app.route("/", mailboxAttachmentByteRoutes);
+app.route("/", mailImageRoutes);
 
 app.get("/api/v1/mailboxes", async (c: AppContext) => {
 	const session = c.get("session");

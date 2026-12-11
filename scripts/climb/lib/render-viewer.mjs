@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { chromium, webkit } from "playwright";
 import sharp from "sharp";
@@ -12,6 +14,9 @@ const VIEWPORTS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
 const THEMES = ["light", "dark"];
 const WAIT_MS = 4_500;
 const SLOW_MS = 2_000;
+export const IMAGE_PASSES = ["default", "loaded"];
+/** Classes that measure time and load. They run in their own pass at two workers, so they measure the app, not the box. */
+export const TIMING_CLASSES = ["slow", "blank", "cutOff", "gap", "pendingImages"];
 const CSP = /content.security.policy|securitypolicyviolation/i;
 const PLAYWRIGHT_SW_ERROR = "Failed to read the 'serviceWorker' property from 'Navigator': Service worker is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag.";
 
@@ -38,6 +43,12 @@ export async function engines() {
 	try {
 		started.push({ name: "chromium", browser: await chromium.launch({ headless: true }), viewports: VIEWPORTS });
 		if (existsSync(webkit.executablePath())) {
+			// A user-level WebKit (no root for its system libraries) keeps them, and Mesa's EGL vendor file, beside it.
+			const egl = join(homedir(), "climb/webkit-libs/root/usr/share/glvnd/egl_vendor.d");
+			if (existsSync(egl)) {
+				process.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS ??= "1";
+				process.env.__EGL_VENDOR_LIBRARY_DIRS ??= egl;
+			}
 			try {
 				started.push({ name: "webkit", browser: await webkit.launch({ headless: true }), viewports: VIEWPORTS.slice(1) });
 			} catch {
@@ -77,10 +88,10 @@ export function browserSession(app, browser, viewport) {
 		await context.routeWebSocket((url) => new URL(url).host !== new URL(app.baseUrl).host, (ws) => ws.close());
 		page.on("console", (event) => {
 			if (CSP.test(event.text())) events.push("csp");
-			else if (event.type() === "error") events.push("console");
+			else if (event.type() === "error") events.push(`console: ${event.text().slice(0, 160)}`);
 		});
 		page.on("pageerror", (error) => {
-			if (!isPlaywrightServiceWorkerError(error)) events.push("console");
+			if (!isPlaywrightServiceWorkerError(error)) events.push(`console: ${String(error).slice(0, 160)}`);
 		});
 		await context.exposeBinding("g3rPolicyViolation", () => events.push("csp"));
 		await context.addInitScript(() => document.addEventListener("securitypolicyviolation", () => window.g3rPolicyViolation()));
@@ -103,7 +114,7 @@ export function browserSession(app, browser, viewport) {
 				events = [];
 				outsideImages = new Map();
 				imageActions = 0;
-				const start = performance.now();
+				let start = performance.now();
 				// The global inbox's real reading pane accepts an exact message id.
 				// The older app opens that id through its message deep link.
 				const path = app.viewerRoute === "global-inbox"
@@ -115,13 +126,20 @@ export function browserSession(app, browser, viewport) {
 					await router.navigate(path);
 					return true;
 				}, path);
-				if (!navigated) await page.goto(app.baseUrl + path, { waitUntil: "domcontentloaded", timeout: 12_000 });
+				if (!navigated) {
+					// The page being left cancels its own loads and WebKit reports each one: they are its errors, not this message's.
+					await page.goto("about:blank");
+					events = [];
+					start = performance.now();
+					await page.goto(app.baseUrl + path, { waitUntil: "domcontentloaded", timeout: 12_000 });
+				}
 				opened++;
 				return start;
 			},
 			counters: (frame) => ({
 				outsideImages: outsideImages.get(frame) ?? 0,
-				console: events.filter((event) => event === "console").length,
+				console: events.filter((event) => event.startsWith("console")).length,
+				...(events.some((event) => event.startsWith("console")) ? { reason: events.find((event) => event.startsWith("console")) } : {}),
 				csp: events.filter((event) => event === "csp").length,
 			}),
 			phase() {
@@ -155,6 +173,10 @@ const frameReady = () => ({
 	content: !!document.body?.children.length || !!document.body?.textContent?.trim(),
 	images: Array.from(document.images).filter((img) => !img.complete && img.loading !== "lazy").length,
 	bodyHeight: document.body?.scrollHeight ?? 0,
+	text: !!document.body?.innerText.trim(),
+	// The frame holds what it drew, no more than the gap rule allows below it.
+	fits: document.documentElement.scrollHeight <= innerHeight + 2 &&
+		(document.getElementById("mail-root") ?? document.body).getBoundingClientRect().bottom >= innerHeight - 24,
 });
 
 async function settle(session, target, source, start, consoleOnly) {
@@ -165,6 +187,7 @@ async function settle(session, target, source, start, consoleOnly) {
 	let stable;
 	let signature;
 	let ready = false;
+	let painted;
 	do {
 		const handle = await frameLocator.elementHandle({ timeout: 100 }).catch(() => null);
 		try {
@@ -173,13 +196,17 @@ async function settle(session, target, source, start, consoleOnly) {
 			const state = frame && await frame.evaluate(frameReady).catch(() => null);
 			const key = [parent?.height, parent?.width, state?.bodyHeight, state?.images, session.imageActions()].join(":");
 			const now = performance.now();
+			// First paint: the frame stands at a real height with the message's words drawn in it.
+			if (painted === undefined && parent?.height > 8 && (state?.text || !source.text) && frame?.url() === "about:srcdoc") painted = Math.round(now - start);
 			if (key !== signature) {
 				signature = key;
 				stable = now;
 			}
 			const expectBody = !!source.text || source.hasImages;
 			const contentReady = !expectBody || (state?.content && frame.url() === "about:srcdoc");
-			ready = (!expectBody || !!state?.loaded && state.images === 0) && contentReady && now - stable >= 90;
+			// Settled means the viewer has caught up: every picture is in and the frame holds what it drew.
+			// A viewer that never catches up is measured at the deadline and reported as cut off.
+			ready = (!expectBody || !!state?.loaded && state.images === 0 && state.fits) && contentReady && now - stable >= 90;
 			if (ready) break;
 		} finally {
 			await handle?.dispose().catch(() => {});
@@ -188,10 +215,10 @@ async function settle(session, target, source, start, consoleOnly) {
 	} while (performance.now() - start < WAIT_MS);
 	const ms = Math.round(performance.now() - start);
 	const metrics = frame && !consoleOnly ? await frame.evaluate(probeFrame, parent) : null;
-	return { parent, metrics, ready, ms, ...session.counters(frame) };
+	return { parent, metrics, ready, ms, painted: painted ?? ms, ...session.counters(frame) };
 }
 
-function findings(result, source, images) {
+export function findings(result, source, images) {
 	const { parent, metrics: m } = result;
 	const bad = {};
 	const expectsText = !!source.text;
@@ -207,15 +234,19 @@ function findings(result, source, images) {
 	if (m?.pending) bad.pendingImages = m.pending;
 	if (result.outsideImages) bad.offOriginImages = result.outsideImages;
 	if (images === "blocked" && (result.outsideImages || m?.drawnImages)) bad.blockedImagesShowing = Math.max(result.outsideImages, m?.drawnImages ?? 0);
-	if (m?.markup) bad.literalMarkup = m.markup;
+	// A literal the sender's own text holds (code in a notification) is theirs; in our own mail every literal is ours.
+	const flat = (text) => text.replace(/\s+/g, "");
+	const literals = m?.literals ? m.literals.filter((literal) => source.own || !source.literalText.includes(flat(literal))).length : m?.markup;
+	if (literals) bad.literalMarkup = literals;
 	if (m?.minimumContrast != null && m.minimumContrast < 3) bad.lowContrast = +(3 - m.minimumContrast).toFixed(3);
 	if (result.console) bad.consoleErrors = result.console;
 	if (result.csp) bad.cspErrors = result.csp;
-	if (result.ms > SLOW_MS) bad.slow = result.ms;
+	// The bar is first paint; pictures arriving after the words are measured by the settle time in the report.
+	if ((result.painted ?? result.ms) > SLOW_MS) bad.slow = result.painted ?? result.ms;
 	return bad;
 }
 
-export async function measureMessage(session, row, engine, source, record, { cold = false, consoleOnly = false } = {}) {
+export async function measureMessage(session, row, engine, source, record, { cold = false, consoleOnly = false, timing = false } = {}) {
 	const { page } = session;
 	const target = page.locator(TARGET(row.id)).first();
 	const [first] = engine.viewports;
@@ -226,7 +257,9 @@ export async function measureMessage(session, row, engine, source, record, { col
 
 	let actionStart = start;
 	let modeAvailable;
-	for (const requestedImages of ["blocked", "loaded"]) {
+	for (const requestedImages of IMAGE_PASSES) {
+		// A viewer that always shows images has one state to measure.
+		if (requestedImages === "loaded" && !modeAvailable) break;
 		for (const viewport of engine.viewports) {
 			for (const theme of THEMES) {
 				const changedAt = actionStart ?? performance.now();
@@ -242,12 +275,13 @@ export async function measureMessage(session, row, engine, source, record, { col
 				const problems = consoleOnly ? {
 					...(result.console ? { consoleErrors: result.console } : {}),
 					...(result.csp ? { cspErrors: result.csp } : {}),
-				} : findings(result, source, images);
-				await record({ theme, width: viewport.width, requestedImages, images,
+				} : Object.fromEntries(Object.entries(findings(result, source, images))
+					.filter(([name]) => TIMING_CLASSES.includes(name) === timing));
+				await record({ theme, width: viewport.width, requestedImages, images, timed: timing,
 					...result, findings: problems }, page, target);
 			}
 		}
-		if (requestedImages === "blocked") {
+		if (requestedImages === "default") {
 			await page.setViewportSize(first);
 			await page.emulateMedia({ colorScheme: "light" });
 			const load = target.getByRole("button", { name: "Load images", exact: true });

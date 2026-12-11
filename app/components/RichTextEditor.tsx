@@ -28,7 +28,7 @@ import { Plugin, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { EditorContent, Extension, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { consumeComposeEditorFileTransfer } from "~/lib/compose-file-transfer";
 import {
 	MANAGED_INLINE_IMAGE_VERSION,
@@ -91,6 +91,30 @@ const BlankLineDirection = Extension.create({
 	},
 });
 
+function authoredEnd(doc: Editor["state"]["doc"]) {
+	let end = 0;
+	doc.forEach((node, offset) => {
+		if (end === offset && node.type.name !== "mailMarkedBlock") end += node.nodeSize;
+	});
+	return TextSelection.between(doc.resolve(end), doc.resolve(end), -1);
+}
+
+const focusAtAuthoredEnd = new WeakSet<Editor>();
+
+export function replaceEditorBody(editor: Editor, html: string, preserveSelection = false) {
+	const { anchor, head } = editor.state.selection;
+	if (!preserveSelection && !editor.view.hasFocus()) focusAtAuthoredEnd.add(editor);
+	editor.chain().setContent(html, { emitUpdate: false, parseOptions: { preserveWhitespace: true } })
+		.command(({ tr }) => {
+			const { doc } = tr;
+			const selection = preserveSelection && Math.max(anchor, head) <= doc.content.size
+				? TextSelection.between(doc.resolve(anchor), doc.resolve(head))
+				: authoredEnd(doc);
+			tr.setSelection(selection).setMeta("addToHistory", false);
+			return true;
+		}).run();
+}
+
 export default function RichTextEditor({
 	value,
 	onChange,
@@ -109,7 +133,6 @@ export default function RichTextEditor({
 	const fileTransfersDisabledRef = useRef(fileTransfersDisabled);
 	fileTransfersDisabledRef.current = fileTransfersDisabled;
 	const editorRef = useRef<Editor | null>(null);
-	const initialValueRef = useRef(value);
 	// The last body this editor reported. When it comes back as `value` it is an echo, not a change from outside:
 	// the writer may already have typed past it, and putting it back would move their cursor.
 	const emittedRef = useRef(value);
@@ -173,11 +196,25 @@ export default function RichTextEditor({
 			Highlight.configure({ multicolor: true }),
 		],
 		content: value,
+		parseOptions: { preserveWhitespace: true },
 		editorProps: {
 			// An inline reply's Send row is pinned to the bottom of the conversation: the line being typed stays above it.
 			scrollMargin: compact ? { top: 16, right: 0, bottom: 140, left: 0 } : 16,
 			scrollThreshold: compact ? { top: 16, right: 0, bottom: 140, left: 0 } : 16,
 			handleDOMEvents: {
+				pointerdown: () => {
+					const current = editorRef.current;
+					if (current) focusAtAuthoredEnd.delete(current);
+					return false;
+				},
+				focus: (view) => {
+					const current = editorRef.current;
+					if (current && focusAtAuthoredEnd.delete(current)) {
+						view.dispatch(view.state.tr.setSelection(authoredEnd(view.state.doc)));
+						view.focus();
+					}
+					return false;
+				},
 				mousedown: (view, event) => {
 					const first = view.state.doc.firstChild;
 					if (event.button !== 0 || first?.type.name !== "paragraph" ||
@@ -205,7 +242,7 @@ export default function RichTextEditor({
 				return {
 					"aria-label": "Message body",
 					dir: lineDirection(authored.map((node) => node.textContent).join("")) ?? "auto",
-					class: `prose prose-sm max-w-none focus:outline-none break-words text-base leading-[1.6] sm:text-sm ${compact ? `px-1 py-1 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
+					class: `prose prose-sm max-w-none whitespace-pre-wrap focus:outline-none break-words text-base leading-[1.6] sm:text-sm ${compact ? `px-1 py-1 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
 				};
 			},
 		},
@@ -225,22 +262,13 @@ export default function RichTextEditor({
 		previewRegistry.replace(inlineImagePreviews);
 	}, [inlineImagePreviews, previewRegistry]);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (!editor || editor.isDestroyed) return;
 		if (value !== emittedRef.current && value !== editor.getHTML()) {
-			const focused = editor.view.hasFocus();
-			const sameAuthoredText = extractAiAuthoredContent(value) === extractAiAuthoredContent(emittedRef.current ?? "");
-			const { anchor, head } = editor.state.selection;
-			emittedRef.current = value;
-			editor.commands.setContent(value, { emitUpdate: false });
-			if (focused && value !== initialValueRef.current) {
-				const { doc } = editor.state;
-				const selection = sameAuthoredText && Math.max(anchor, head) <= doc.content.size
-					? TextSelection.between(doc.resolve(anchor), doc.resolve(head))
-					: TextSelection.atStart(doc);
-				editor.view.dispatch(editor.state.tr.setSelection(selection));
-			}
+			const sameBody = extractAiAuthoredContent(value) === extractAiAuthoredContent(editor.getHTML());
+			replaceEditorBody(editor, value, sameBody);
 		}
+		emittedRef.current = value;
 	}, [value, editor]);
 
 	if (!editor) return null;
