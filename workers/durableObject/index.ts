@@ -1,4 +1,5 @@
 import { warmArrivalDraft } from "../lib/ai/prepare-draft.ts";
+import { draftOfAnotherSql } from "./draft-ownership.ts";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
@@ -329,6 +330,11 @@ class OutboundAttachmentIntegrityError extends Error {
  * Participants and attachments come through idx_emails_conversation; the
  * unary + drops the column's TEXT affinity so that expression index applies.
  */
+const MAILBOX_ID_KEY = "mailbox-id";
+
+/** The pause between two prepared replies, so a mailbox catching up on several leaves room for its person. */
+const PREPARED_REPLY_GAP_MS = 1_000;
+
 /** Who on the team last replied in the conversation, from its newest accepted send by a person. */
 function lastHandledSql(column: "actor_id" | "sent_at") {
   return `(SELECT d.${column} FROM emails s JOIN outbound_deliveries d ON d.email_id = s.id
@@ -436,6 +442,8 @@ interface GetEmailsOptions {
   limit?: number;
   sortColumn?: SortColumn;
   sortDirection?: "ASC" | "DESC";
+  /** The reader's user id: the Drafts list leaves out drafts other people are writing. */
+  viewer?: string;
 }
 
 interface EmailData {
@@ -641,7 +649,9 @@ type BulkJobProgress = Pick<
   queued: number;
   unconfirmed: number;
   retryable: { id: string; email: string }[];
-  recipients: { emailId: string; email: string; status: string }[];
+  /** Sent copies whose conversation has mail back from them since; counted in `sent` too. */
+  replied: number;
+  recipients: { emailId: string; email: string; status: "replied" | OutboundDeliveryStatus }[];
   ratePerSecond: number;
   /** When every queued recipient will have gone to SES at the configured rate; null once nothing is queued. */
   etaAt: string | null;
@@ -710,6 +720,54 @@ export class MailboxDO extends DurableObject<Env> {
     super(state, env);
     this.db = drizzle(this.ctx.storage, { schema });
     applyMigrations(this.ctx.storage.sql, mailboxMigrations, this.ctx.storage);
+    if (this.ctx.id.name) this.#rememberAddress(this.ctx.id.name);
+    // A reply left to prepare (queued on upgrade, or cut short when this object last stopped) resumes on wake.
+    if (this.ctx.storage.sql.exec("SELECT 1 FROM prepared_reply_queue LIMIT 1").toArray().length) {
+      void this.ctx.blockConcurrencyWhile(() => this.#scheduleAlarmAt(Date.now() + PREPARED_REPLY_GAP_MS));
+    }
+  }
+
+  /**
+   * This mailbox's address. An alarm may wake the object without the name it is reached by (and older runtimes never
+   * give it), so the address is kept once a caller names it.
+   */
+  get #address(): string | undefined {
+    return this.ctx.id.name ?? this.ctx.storage.kv.get<string>(MAILBOX_ID_KEY);
+  }
+
+  get #mailboxId() {
+    return this.#address ?? this.ctx.id.toString();
+  }
+
+  #rememberAddress(address: string) {
+    if (this.ctx.storage.kv.get(MAILBOX_ID_KEY) !== address) this.ctx.storage.kv.put(MAILBOX_ID_KEY, address);
+  }
+
+  #preparingReply = false;
+
+  /**
+   * Prepares the newest queued reply, one at a time, beside the alarm rather than inside it: the draft reads this
+   * mailbox through short calls of its own and waits on the model outside them, so the person's own requests here
+   * (a send, a move) are served between those calls.
+   */
+  #prepareNextReply() {
+    if (this.#preparingReply) return;
+    const sql = this.ctx.storage.sql;
+    const next = sql.exec<{ conversation_id: string; email_id: string }>(
+      "SELECT conversation_id, email_id FROM prepared_reply_queue ORDER BY queued_at DESC LIMIT 1").toArray()[0];
+    const mailboxId = this.#address;
+    if (!next || !mailboxId) return;
+    this.#preparingReply = true;
+    this.ctx.waitUntil(warmArrivalDraft(this.env, mailboxId, next.conversation_id, next.email_id,
+      (work) => this.ctx.waitUntil(work.catch(() => undefined)))
+      .catch((error) => console.error("[prepared-reply] draft failed", { mailboxId, error: error instanceof Error ? error.message : String(error) }))
+      .finally(async () => {
+        this.#preparingReply = false;
+        sql.exec("DELETE FROM prepared_reply_queue WHERE conversation_id = ? AND email_id = ?", next.conversation_id, next.email_id);
+        if (sql.exec("SELECT 1 FROM prepared_reply_queue LIMIT 1").toArray().length) {
+          await this.#scheduleAlarmAt(Date.now() + PREPARED_REPLY_GAP_MS);
+        }
+      }));
   }
 
   protected headR2Object(r2Key: string): Promise<R2Object | null> {
@@ -873,8 +931,8 @@ export class MailboxDO extends DurableObject<Env> {
 				folder_emails AS (
 					SELECT *,
 						COALESCE(in_reply_to, id) as draft_group_key
-					FROM emails
-					WHERE folder_id = ?1
+					FROM emails e
+					WHERE folder_id = ?1 AND NOT ${draftOfAnotherSql("e", "?4")}
 				),
 				draft_stats AS (
 					SELECT
@@ -910,6 +968,7 @@ export class MailboxDO extends DurableObject<Env> {
         visibleFolderId,
         limit,
         offset,
+        options.viewer ?? null,
       );
 
       return [...result].map((row: any) => ({
@@ -981,7 +1040,9 @@ export class MailboxDO extends DurableObject<Env> {
    * machine conversation, so the list can rank, gate new senders and bundle the rest. Unscreened first contacts get
    * their outreach answer on the next alarm.
    */
-  async getInboxFacts(): Promise<{ people: PeopleFact[]; machine: MachineRow[] }> {
+  /** The Inbox's facts for `mailboxId`, this mailbox, which also tells it its own address. */
+  async getInboxFacts(mailboxId: string): Promise<{ people: PeopleFact[]; machine: MachineRow[] }> {
+    this.#rememberAddress(mailboxId);
     await this.#selfHealSnoozes();
     const sql = this.ctx.storage.sql;
     const people = sql.exec<PeopleFact>(PEOPLE_FACTS_SQL).toArray();
@@ -1107,14 +1168,15 @@ export class MailboxDO extends DurableObject<Env> {
    * Count threaded conversations in a folder (for pagination).
    * Returns the number of conversation groups, not individual emails.
    */
-  async countThreadedEmails(folder: string) {
+  async countThreadedEmails(folder: string, viewer?: string) {
     await this.#selfHealSnoozes();
     const visibleFolderId = this.#visibleFolderId(folder);
     if (!visibleFolderId) return 0;
     const count = (query: string, ...bindings: SqlStorageValue[]) =>
       Number(([...this.ctx.storage.sql.exec(query, ...bindings)][0] as { total: number } | undefined)?.total ?? 0);
     if (visibleFolderId === Folders.DRAFT) {
-      return count("SELECT COUNT(DISTINCT COALESCE(in_reply_to, id)) as total FROM emails WHERE folder_id = ?1", visibleFolderId);
+      return count(`SELECT COUNT(DISTINCT COALESCE(in_reply_to, id)) as total FROM emails e
+        WHERE folder_id = ?1 AND NOT ${draftOfAnotherSql("e", "?2")}`, visibleFolderId, viewer ?? null);
     }
     if (visibleFolderId === Folders.SENT) {
       return count(`WITH rows AS (${BULK_SENT_ROWS})
@@ -1338,7 +1400,8 @@ export class MailboxDO extends DurableObject<Env> {
    * Fetch a thread's email rows, bounded body previews, external-body metadata,
    * and attachments in batched queries instead of N+1 getEmail calls.
    */
-  async getThreadEmails(threadId: string) {
+  /** The conversation's messages; given a `viewer`, without the drafts other people are writing in it. */
+  async getThreadEmails(threadId: string, viewer?: string) {
     await this.#selfHealSnoozes();
     const emailRows = [
       ...this.ctx.storage.sql.exec(
@@ -1350,9 +1413,11 @@ export class MailboxDO extends DurableObject<Env> {
 				 SELECT e.*, (SELECT d.actor_id FROM outbound_deliveries d WHERE d.email_id = e.id AND d.actor_kind = 'user') AS sent_by
 				 FROM emails e, conversation c
 				 WHERE (e.thread_id = c.id OR (e.id = c.id AND e.thread_id IS NULL)) AND e.folder_id <> ?2
+				   AND NOT ${draftOfAnotherSql("e", "?3")}
 				 ORDER BY e.date ASC`,
         threadId,
         InternalFolders.RETIRED_OUTBOUND,
+        viewer ?? null,
       ),
     ] as any[];
 
@@ -11748,18 +11813,26 @@ export class MailboxDO extends DurableObject<Env> {
        ORDER BY d.id LIMIT 50`,
       prefix + "*",
     )];
-    const recipients = [...this.ctx.storage.sql.exec<{ emailId: string; email: string; status: string }>(
-      `SELECT d.email_id AS emailId, e.recipient AS email, d.status
+    // A sent copy whose conversation has mail back from them since reads as replied.
+    const repliedSql = `d.status = 'sent' AND EXISTS (SELECT 1 FROM emails r WHERE r.thread_id = e.thread_id
+      AND r.folder_id IN ('inbox', 'archive', 'snoozed') AND r.date > e.date)`;
+    const recipients = [...this.ctx.storage.sql.exec<{ emailId: string; email: string; status: "replied" | OutboundDeliveryStatus }>(
+      `SELECT d.email_id AS emailId, e.recipient AS email, CASE WHEN ${repliedSql} THEN 'replied' ELSE d.status END AS status
        FROM outbound_deliveries d JOIN emails e ON e.id = d.email_id
        WHERE d.kind = 'bulk' AND d.idempotency_key GLOB ?
        ORDER BY length(d.idempotency_key), d.idempotency_key LIMIT 25 OFFSET ?`,
       prefix + "*", (page - 1) * 25,
     )];
+    const replied = this.ctx.storage.sql.exec<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM outbound_deliveries d JOIN emails e ON e.id = d.email_id
+       WHERE d.kind = 'bulk' AND d.idempotency_key GLOB ? AND ${repliedSql}`,
+      prefix + "*",
+    ).one().count;
     return {
       id: jobId,
       recipients,
       status: queued > 0 && (!job || job.status === "done") ? "running" : job?.status ?? "done",
-      sent, queued, unconfirmed, retryable,
+      sent, replied, queued, unconfirmed, retryable,
       ratePerSecond: sesSendRate(this.env),
       etaAt: queued > 0 && !terminal ? new Date(bulkEtaAt(ahead + queued, sesSendRate(this.env), now, pausedUntil)).toISOString() : null,
       pausedUntil: pausedUntil > now ? new Date(pausedUntil).toISOString() : null,
@@ -12588,7 +12661,7 @@ export class MailboxDO extends DurableObject<Env> {
       [
         "screen",
         async () => {
-          if (await screenFirstContacts(this.env, this.ctx.storage.sql, this.ctx.id.name ?? this.ctx.id.toString())) {
+          if (await screenFirstContacts(this.env, this.ctx.storage.sql, this.#mailboxId)) {
             await this.#scheduleAlarmAt(Date.now() + 1_000);
           }
         },
@@ -12596,7 +12669,7 @@ export class MailboxDO extends DurableObject<Env> {
       [
         "ai_label",
         async () => {
-          const mailboxId = this.ctx.id.name ?? this.ctx.id.toString();
+          const mailboxId = this.#mailboxId;
           const warmBrief = (id: string) => {
             this.ctx.waitUntil((async () => {
               const rows = await this.getThreadWritingRows(id);
@@ -12605,15 +12678,12 @@ export class MailboxDO extends DurableObject<Env> {
               if (brief) await this.setBriefLine(id, brief.about.text);
             })().catch(() => undefined));
           };
-          if (await processAiLabelQueue(this.env, this.ctx.storage.sql, mailboxId, warmBrief,
-            (conversationId, emailId) => this.ctx.waitUntil(
-              warmArrivalDraft(this.env, mailboxId, conversationId, emailId,
-                (work) => this.ctx.waitUntil(work.catch(() => undefined))).catch(() => undefined),
-            ))) {
+          if (await processAiLabelQueue(this.env, this.ctx.storage.sql, mailboxId, warmBrief)) {
             await this.#scheduleAlarmAt(Date.now() + 5_000);
           }
         },
       ],
+      ["prepared_reply", () => this.#prepareNextReply()],
       ["import_promotion", () => this.#processImportPromotionIntents(alarmNow)],
       [
         "r2_deletion",
@@ -12707,7 +12777,7 @@ export class MailboxDO extends DurableObject<Env> {
           )
           .one().failures;
         if (failures === ALARM_LANE_ALERT_FAILURES) {
-          const mailboxId = this.ctx.id.name ?? this.ctx.id.toString();
+          const mailboxId = this.#mailboxId;
           await raiseAlert(
             this.env,
             "alarm_lane",

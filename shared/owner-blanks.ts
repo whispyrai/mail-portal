@@ -27,6 +27,6 @@ export function ownerBlankCount(html: string) {
 }
 
 export function ownerBlankMessage(count: number) {
-	return count === 1 ? "1 blank left. Fill it or delete the sentence."
-		: `${count} blanks left. Fill them or delete the sentences.`;
+	return count === 1 ? "1 blank left. Fill it or delete it."
+		: `${count} blanks left. Fill them or delete them.`;
 }

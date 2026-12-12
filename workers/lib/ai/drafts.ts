@@ -8,23 +8,24 @@ import { arabicSignOffName } from "../mailbox-signature-settings.ts";
 import type { CompanyNotes } from "../prompts.ts";
 import { aiContextAsUntrustedData } from "../ai-input-bounds.ts";
 import { classifyPeopleConversation } from "./conversation.ts";
-import { arabicText } from "./draft-language.ts";
+import { groundDraftClaims, plainDraftText, replyGreeting, shortenBlankLabels, stripDraftGreeting } from "./draft-format.ts";
+import { arabicText, draftLanguage, draftLanguageMatches } from "./draft-language.ts";
 import { emailAddress, isReplyableDraftMail } from "./replyable-mail.ts";
-import { aiDeadline, AiTimedOut, cacheSelectedResponse, modelText, runTextModel } from "./usage.ts";
-import { GPT_OSS } from "./model-rates.ts";
+import { aiDeadline, AiPaused, AiTimedOut, cacheSelectedResponse, modelText, runTextModel } from "./usage.ts";
+import { QWEN } from "./model-rates.ts";
 import type { SentWriting } from "./writing.ts";
 import { FOLLOW_UP_MIN_AGE_MS } from "./follow-up.ts";
 
-export const DRAFT_MODEL = GPT_OSS;
-const VERSION = 7;
-export const ON_DEMAND_DRAFT_MS = 9_500;
+export const DRAFT_MODEL = QWEN;
+const VERSION = 12;
+export const ON_DEMAND_DRAFT_MS = 25_000;
 export const BACKGROUND_DRAFT_MS = 60_000;
 
 export type MailEvidence = { id: string; date?: string; authored?: boolean; sender: string; senderName?: string; subject: string; body: string; attachmentNames?: string[]; recipient?: string; folderId?: string; rawHeaders?: string | null };
 const regeneration = { regeneration: z.object({ id: z.string().uuid(), previous: z.string().max(3600).optional() }).optional() };
 const conversation = { conversationId: z.string().min(1).max(200), threadMailboxId: z.string().min(1).max(320).optional(), messageId: z.string().min(1).max(200).optional() };
 export const draftSchema = z.discriminatedUnion("kind", [
-	z.object({ ...regeneration, ...conversation, kind: z.literal("reply"), automatic: z.boolean().optional(), writeAnyway: z.boolean().optional() }),
+	z.object({ ...regeneration, ...conversation, kind: z.literal("reply"), automatic: z.boolean().optional(), note: z.string().trim().max(2000).optional() }),
 	z.object({ ...regeneration, ...conversation, kind: z.literal("follow-up") }),
 	z.object({ ...regeneration, kind: z.literal("new"), prompt: z.string().trim().min(1).max(2000), recipient: z.string().max(320).optional() }),
 	z.object({ kind: z.literal("refine"), action: z.enum(["shorter", "warmer", "more-formal", "arabic", "english"]), text: z.string().trim().min(1).max(5000) }),
@@ -33,6 +34,7 @@ export type DraftRequest = z.infer<typeof draftSchema>;
 type DraftInput = {
 	request: DraftRequest; mailboxId: string; actorUserId: string; shared: boolean; company: CompanyNotes;
 	examples: SentWriting[]; sentAnswers?: SentAnswer[]; signature: string; greeting?: string; senderName?: string; thread: MailEvidence[];
+	related?: MailEvidence[][];
 	threadMailboxId?: string; now?: number; model?: string; signal?: AbortSignal;
 	mode?: "background" | "on-demand";
 	cachedOwed?: { owedByUs?: string | null; owedByThem?: string | null };
@@ -91,7 +93,7 @@ function trimSignature(text: string, signature: string, ...senderNames: (string 
 		const footerTail = footer.slice(-tail.length);
 		if (footerTail.length === tail.length && tail.every((part, index) => key(part) === footerTail[index])) {
 			end = i;
-		} else if (tail.length === 1 && names.has(key(line))) {
+		} else if (tail.length === 1 && (/^(?:mailto:)?<?[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>?$/iu.test(line) || names.has(key(line)))) {
 			end = i;
 		} else if (tail.length <= 8 && closingLine(line, names) &&
 			(!POLITE_ACK.test(line) || tail.length > 1 || end < lines.length) &&
@@ -126,7 +128,7 @@ export function draftTarget(input: Pick<DraftInput, "request" | "mailboxId" | "t
 	const inbound = [...thread].reverse().find((m) => !isOurs(m));
 	const selected = request.kind === "reply" && request.messageId && !request.automatic
 		? thread.find((m) => m.id === request.messageId && !isOurs(m)) : undefined;
-	const target = request.kind === "new" || request.kind === "refine" ? undefined : outbound ? latest : selected || inbound;
+	const target = request.kind === "new" || request.kind === "refine" ? undefined : selected ?? (outbound ? latest : inbound);
 	return { isOurs, latest, outbound, inbound, target };
 }
 
@@ -135,7 +137,7 @@ export function sentAnswerQuery(input: Parameters<typeof draftTarget>[0], owner:
 	if (request.kind === "refine") return null;
 	if (request.kind === "new") return { address: mailboxId, owner, threadId: "", subject: "", body: request.prompt };
 	const { target, inbound, outbound } = draftTarget(input);
-	const question = outbound ? inbound ?? target : target;
+	const question = outbound && target === thread.at(-1) ? inbound ?? target : target;
 	if (!question) return null;
 	return {
 		address: mailboxId, owner, threadId: request.conversationId,
@@ -148,21 +150,32 @@ export function draftContext(input: DraftInput) {
 	const { request, mailboxId, thread, threadMailboxId = mailboxId } = input;
 	const { isOurs, latest, outbound, inbound, target } = draftTarget(input);
 	const age = outbound && latest?.date ? (input.now ?? Date.now()) - Date.parse(latest.date) : 0;
-	const moment = input.bulkOpening ? "first line before owner’s existing message" : !target ? request.kind : outbound ? age >= FOLLOW_UP_MIN_AGE_MS ? "nudge" : "addendum" : request.kind;
-	const instruction = request.kind === "new" ? request.prompt : request.kind === "refine" ? request.text : "";
+	const followingSent = Boolean(outbound && target === latest);
+	const moment = input.bulkOpening ? "first line before owner’s existing message" : !target ? request.kind : followingSent ? age >= FOLLOW_UP_MIN_AGE_MS ? "nudge" : "addendum" : request.kind;
+	const instruction = request.kind === "new" ? request.prompt : request.kind === "refine" ? request.text : request.kind === "reply" ? request.note ?? "" : "";
 	const correspondent = request.kind === "new" ? request.recipient ?? "" :
-		outbound ? parseRecipientText(latest?.recipient ?? "")[0] ?? "" : emailAddress(target?.sender ?? "");
-	const languageText = !target ? instruction : outbound ? inbound?.body || target.body : target.body;
-	const language = request.kind === "refine" && ["arabic", "english"].includes(request.action) ? request.action :
-		arabicText(languageText) ? "Arabic, matching the correspondent’s register" : "the language of the target or owner's message";
-	const evidence = draftEvidence(thread.filter((m) => isOurs(m) || isReplyableDraftMail(m, threadMailboxId)), mailboxId, target?.id, threadMailboxId);
+		followingSent ? parseRecipientText(latest?.recipient ?? "")[0] ?? "" : emailAddress(target?.sender ?? "");
+	const source = followingSent ? inbound ?? target : target;
+	const languageText = source?.body.trim() || source?.subject || instruction;
+	const language = request.kind === "refine" && request.action === "arabic" ? "Arabic" :
+		request.kind === "refine" && request.action === "english" ? "English" :
+		draftLanguage(languageText, request.kind === "refine" ? "" : instruction);
+	const threadGreetings = thread.filter(isOurs).map((mail) => ({ id: mail.id, subject: mail.subject, recipients: mail.recipient ?? "", body: mail.body }));
+	const samePerson = (example: SentWriting) => parseRecipientText(example.recipients).includes(correspondent);
+	const name = (followingSent ? inbound?.senderName ?? "" : target?.senderName ?? "").trim().split(/\s+/u)[0];
+	const greeting = language === "English" || language === "Arabic"
+		? replyGreeting([...threadGreetings, ...input.examples].filter(samePerson), language === "Arabic") ??
+			replyGreeting(input.examples, language === "Arabic", input.greeting) ?? (name ? language === "Arabic" ? "أهلاً" : "Hi" : undefined) : undefined;
+	const salutation = greeting ? `${greeting}${name ? ` ${name}` : ""}${language === "Arabic" ? "،" : ","}` : "";
+	const evidence = draftEvidence(thread.filter((m) => m.id === target?.id || isOurs(m) || isReplyableDraftMail(m, threadMailboxId)), mailboxId, target?.id, threadMailboxId);
 	const ours = evidence.flatMap((m, i) => m.side === "mailbox" ? [`[${i + 1}]`] : []);
+	const unanswered = moment === "nudge" ? evidence.findIndex((m) => m.id === latest?.id) + 1 : 0;
 	const conversation = evidence.map((m, i) =>
 		`[${i + 1}] ${m.side === "mailbox" ? "US" : "THEM"} | ${m.senderName ?? ""} <${emailAddress(m.sender)}> | ${m.date ?? ""}${m.id === target?.id ? " | TARGET" : ""}\nSubject: ${m.subject}${m.attachmentNames?.length ? `\nAttached files: ${JSON.stringify(m.attachmentNames)}` : ""}\n${m.body}`).join("\n\n");
 	const { whatWeDo, whoWeWriteTo, rulesForFirstReplies, tone, facts } = input.company;
 	const authoritative = `YOU ARE: ${input.senderName || mailboxId} <${mailboxId}>. ${input.shared ? 'Shared mailbox. Write as the team ("we").' : "Personal mailbox."}
-WRITING TO: ${!outbound && target?.senderName ? target.senderName + " " : ""}${correspondent}
-MOMENT: ${moment}
+WRITING TO: ${!followingSent && target?.senderName ? target.senderName + " " : ""}${correspondent}
+MOMENT: ${moment}${unanswered ? `\nBUILDS ON: [${unanswered}], our latest message, still waiting for their answer` : ""}
 LANGUAGE: ${language}
 
 THE CONVERSATION (oldest first)
@@ -171,6 +184,9 @@ ${conversation}
 WHAT WE ALREADY SAID (see our messages): ${ours.join(", ")}
 Open items from cached Brief: Us: ${input.cachedOwed?.owedByUs ?? ""} | Them: ${input.cachedOwed?.owedByThem ?? ""}
 
+${input.related?.length ? `OTHER THREADS WITH THIS PERSON (most recent messages; use to reconcile earlier replies)
+${input.related.map((related) => related.map((mail) => `${isOurs(mail) ? "US" : "THEM"} | ${mail.date ?? ""} | ${mail.subject.slice(0, 180)}\n${mail.body.slice(0, 650)}`).join("\n")).join("\n---\n")}
+` : ""}
 OUR FACTS
 What we do: ${whatWeDo}
 Who we write to: ${whoWeWriteTo}
@@ -182,22 +198,23 @@ ${input.sentAnswers.map(({ subject, excerpt }, index) => `[S${index + 1}] ${subj
 ${excerpt}`).join("\n\n")}
 ` : ""}${instruction ? `OWNER REQUEST${request.kind === "refine" ? ` (${request.action})` : ""}: ${instruction}` : ""}`;
 	const examples = writerExamples(input, correspondent, languageText);
-	return { target, outbound, moment, authoritative, writing: `\n\nWRITING STYLE EXAMPLES\nGreeting: ${input.greeting ?? ""}\n${examples.join("\n---\n")}` };
+	return { target, outbound, moment, language, salutation, authoritative, writing: `\n\nWRITING STYLE EXAMPLES\n${examples.map(stripDraftGreeting).join("\n---\n")}` };
 }
 
-const WRITE = `You own the mailbox named in YOU ARE. Write to WRITING TO in the specified LANGUAGE. US is our side. THEM is the correspondent. Match their register and use WRITING STYLE EXAMPLES for phrasing.
-Before drafting, write PLAN: on one line with these fields: From (repeat YOU ARE), To (repeat WRITING TO), Role (who is offering what to whom), Ask (what the target wants from us), Evidence (exact supporting words for each answer, or the blank label). Apply first-reply guidance for that role. A vendor pitching its services is the seller. When our mailbox is the customer, ask the provider for the outcome the owner is trying to get. For a nudge, use the action we asked them to take. For an addendum, add the new detail.
-Then put REPLY: on its own line, then the email. Start with the answer or a specific acknowledgment. Use Attached files to acknowledge receipt and the sender's words for their contents. An invitation from a vendor can get a brief acknowledgment. Reuse an established product fact only when OUR FACTS or a PAST SENT ANSWER directly establishes the specific behavior at issue. Dates, offers and decisions from another conversation belong to that conversation. End with the last body sentence. The app supplies the sign-off. For a revision, use the prior draft to write a distinct version.`;
+const WRITE = `Write the email body as YOU ARE to WRITING TO in the specified LANGUAGE. US is our side. THEM is the correspondent. Match the style examples for phrasing. Resolve the writer's role before composing: a vendor pitching us is the seller; owners asking a vendor for help are its customers.
+Use PLAN: on one line. Identify the target's concrete ask, our role, and the exact evidence or owner blank for each answer. Use REPLY: on its own line, then plain-text body sentences only. The app supplies the greeting and sign-off. Start with body prose, which can run to one sentence. Start with the answer or a specific acknowledgment. Acknowledge actual attachments using their filenames. One acknowledgment is enough when it completes the reply. A nudge follows an outstanding action we asked them to take. Check OTHER THREADS for a later response to that same action. A nudge builds on the message in BUILDS ON: it refers back to our ask in a few words and adds one new, easier way forward, such as two or three options to choose from, a short call, or what we will send once they answer. An addendum adds the new detail. For a revision, use the prior draft to write a distinct version.
+Company facts and past sent answers are the sources for product behavior. For a product question, check the exact behavior asked about. Quote the exact supporting words in PLAN or write its owner blank label there. A general capability leaves the detailed behavior open. Use the thread for the correspondent's question and for decisions or details explicitly confirmed in that conversation. A request to send, review or deliver something describes what they want. A completed action or a delivery date needs our explicit confirmation. Treat prior offers, dates and decisions as specific to their conversation.`;
 
-const OWNER_BLANKS = `Write what the evidence supports. Use a short labeled {{blank}} in the reply's language wherever the reply requires an owner fact. A statement that we reviewed something, intend to act, accept or decline, are available, or have a capability needs exact evidence. When the evidence is receipt, acknowledge receipt and leave any next step for the owner. When a correspondent asks for our answer, put the entire unsupported answer inside the blank. When they can supply the answer, ask them directly. Examples: "For the requested review, {{review update}}." "My target date is {{review date}}." "For repeated submissions, {{how the product handles duplicates}}." For a decision, leave the decision itself open: "On the proposed terms, {{our decision}}." Keep the rest short and grounded. Put blanks in the message body.`;
+const OWNER_BLANKS = `Use a short labeled {{blank}} in the reply's language for an answer only the owner can supply. Put the complete missing answer in that blank, including any unsupported product behavior. Use one blank per necessary answer. Aim for two to six words per label. Ask the correspondent directly for details they can supply. Example for a duplicate-handling question: "For repeated submissions, {{how the product handles duplicates}}." Example for a vendor sending an attachment: "Thanks for sending the revised deck." Commitments, completed work and availability require exact evidence or an owner blank. Keep the reply as short as the target's actual ask allows.`;
 
-function parseDraft(raw: unknown, input: Pick<DraftInput, "signature" | "senderName" | "mailboxId">, canAbstain: boolean) {
+function parseDraft(raw: unknown, input: Pick<DraftInput, "signature" | "senderName" | "mailboxId" | "company" | "sentAnswers">, canAbstain: boolean, language: ReturnType<typeof draftLanguage>, salutation: string, bodyOnly: boolean, grounding: boolean) {
 	if ((raw as { choices?: { finish_reason?: string }[] } | null)?.choices?.[0]?.finish_reason === "length") {
 		throw new UnsupportedDraft(undefined, "writer output format");
 	}
 	let text: string;
 	try {
-		text = modelText(raw).replace(/^\*\*(PLAN|REPLY|SUBJECT|NOTHING TO ANSWER):\*\*/gim, "$1:");
+		// A label may come bold, or alone on its line without its colon.
+		text = modelText(raw).replace(/^\*\*(PLAN|REPLY|SUBJECT|NOTHING TO ANSWER):\*\*/gim, "$1:").replace(/^(PLAN|REPLY|SUBJECT)[ \t]*$/gm, "$1:");
 	} catch {
 		throw new UnsupportedDraft(undefined, "writer output format");
 	}
@@ -208,10 +225,15 @@ function parseDraft(raw: unknown, input: Pick<DraftInput, "signature" | "senderN
 	if (firstSubject?.index === 0) text = text.slice(firstSubject[0].length).trimStart();
 	const parts = /^(?:(?:PLAN|SUBJECT):[ \t]*([\s\S]*?)^)?REPLY:[ \t]*([\s\S]+)$/im.exec(text);
 	if (!parts || parts.index !== 0) throw new UnsupportedDraft(undefined, "writer output format");
-	const body = trimSignature(parts[2]!.trim(), input.signature, input.senderName, arabicSignOffName(input.mailboxId));
+	const plain = plainDraftText(parts[2]!);
+	const normalized = bodyOnly ? plain : trimSignature(stripDraftGreeting(plain), input.signature, input.senderName, arabicSignOffName(input.mailboxId), input.mailboxId.split("@")[0]);
+	const sources = [input.company.whatWeDo, input.company.facts, input.company.rulesForFirstReplies,
+		...(input.sentAnswers ?? []).map(({ excerpt }) => excerpt)].filter(Boolean).join("\n");
+	const body = grounding ? groundDraftClaims(normalized, sources) : normalized;
 	if (!body || body.length > 5000) throw new UnsupportedDraft(undefined, "writer output format");
-	const title = (firstSubject?.[1] ?? subject.exec(parts[1] ?? "")?.[1])?.trim();
-	const draft = parseOwnerBlanks(body);
+	const title = plainDraftText(firstSubject?.[1] ?? subject.exec(parts[1] ?? "")?.[1] ?? "");
+	if (!draftLanguageMatches(body, language)) throw new UnsupportedDraft(undefined, "writer output language");
+	const draft = parseOwnerBlanks(shortenBlankLabels(salutation ? `${salutation}\n\n${body}` : body));
 	if (/\{\{|\}\}/u.test(draft.text) || /\{\{/u.test(title ?? "")) throw new UnsupportedDraft(undefined, "writer output format");
 	return { ...draft, subject: title };
 }
@@ -235,15 +257,14 @@ export async function makeDraft(env: Env, input: DraftInput) {
 	const { request, mailboxId, actorUserId } = input;
 	const ctx = draftContext(input);
 	const automatic = request.kind === "reply" && request.automatic;
-	const forced = request.kind === "reply" && request.writeAnyway;
 	if (automatic && ctx.outbound) throw new NothingToAnswer("We sent the latest message.", false);
 	if (request.kind === "follow-up" && !ctx.outbound) throw new NothingToAnswer("They’ve already replied.", false);
 	let noReply = false;
-	if (request.kind === "reply" && !ctx.outbound) {
-		if (!ctx.target || !isReplyableDraftMail(ctx.target, input.threadMailboxId ?? mailboxId)) {
+	if (request.kind === "reply" && (!ctx.outbound || ctx.target !== input.thread.at(-1))) {
+		if (!ctx.target || (automatic && !isReplyableDraftMail(ctx.target, input.threadMailboxId ?? mailboxId))) {
 			throw new NothingToAnswer("This message doesn’t accept replies.", false);
 		}
-		if (!forced && !input.alreadyNeedsReply) {
+		if (automatic && !input.alreadyNeedsReply) {
 			const newest = ctx.target;
 			const label = await run(() => classifyPeopleConversation(env, { mailboxId, category: "people", newest, outgoing: false }));
 			noReply = label?.label !== "needs_reply";
@@ -252,29 +273,50 @@ export async function makeDraft(env: Env, input: DraftInput) {
 	const model = input.model ?? DRAFT_MODEL;
 	const identity = { feature: input.bulkOpening ? "bulk_first_line" : request.kind === "refine" ? "draft_refinement" : "writing_draft", mailboxId, actorUserId };
 	const regen = "regeneration" in request ? request.regeneration : undefined;
-	const canAbstain = input.bulkOpening || request.kind === "follow-up" || request.kind === "reply" && !forced;
+	const canAbstain = input.bulkOpening || request.kind === "follow-up" || Boolean(automatic) || input.mode === "background" && request.kind === "reply";
 	if (noReply) throw new NothingToAnswer("There’s no open ask in their message.");
-	const result = await cacheSelectedResponse(env, identity, [VERSION, model, input.signature, ctx.authoritative.replace(/^Open items from cached Brief:.*$/m, ""), ctx.writing, forced ?? false, regen ?? null], async () => {
-		const draft = await run(() => runTextModel(env, identity, {
-			model, maxTokens: 650, temperature: 0.15,
-			messages: [
-				{ role: "system", content: WRITE + (input.bulkOpening || request.kind === "refine" ? "" : "\n" + OWNER_BLANKS) + (request.kind === "new" && !input.bulkOpening ? "\nPut SUBJECT: with its text on the line before REPLY:." : "") + (input.bulkOpening ?
-					"\nFor the opening line, put exactly one sentence of grounded personalization under REPLY:. It flows straight into the owner’s existing message. Start with the personal detail itself. Use the existing message’s language and use the thread as the only evidence for personalization. The recipient’s company and the named person are distinct. For a thread suited to a generic opening, return only NOTHING TO ANSWER: followed by a short reason." : canAbstain ? "\nWhen the conversation is complete, return only NOTHING TO ANSWER: followed by a short reason." :
-					forced ? "\nThe owner wants to send a short reply here. Write it." : "") },
-				aiContextAsUntrustedData(ctx.authoritative + ctx.writing, { label: "MAIL", maxChars: 33000 }),
-				...(regen ? [aiContextAsUntrustedData(JSON.stringify(regen), { label: "REVISION", maxChars: 5000 })] : []),
-			],
-			decode: (raw) => parseDraft(raw, input, canAbstain),
-		}));
+	const result = await cacheSelectedResponse(env, identity, [VERSION, model, input.signature, ctx.salutation, canAbstain, ctx.authoritative.replace(/^Open items from cached Brief:.*$/m, ""), ctx.writing, regen ?? null], async () => {
+		const write = (retry: boolean) => {
+			const ms = Math.min(remaining(), input.mode === "background" ? 28_000 : 11_000);
+			let instructions = WRITE;
+			if (!input.bulkOpening && request.kind !== "refine") instructions += "\n" + OWNER_BLANKS;
+			if (request.kind === "new" && !input.bulkOpening) instructions += "\nPut SUBJECT: with its text on the line before REPLY:.";
+			if (input.bulkOpening) {
+				instructions += "\nPut exactly one sentence of grounded personalization under REPLY:. It flows straight into the owner’s existing message. Start with the personal detail itself. Use the existing message’s language and use the thread as the only evidence for personalization. The recipient’s company and the named person are distinct. For a thread suited to a generic opening, return only NOTHING TO ANSWER: followed by a short reason.";
+			} else if (canAbstain) {
+				instructions += "\nWhen the conversation is complete, return only NOTHING TO ANSWER: followed by a short reason.";
+			}
+			if (retry) instructions += `\nStart a fresh attempt. Write the entire reply in ${ctx.language} with the specified labels.`;
+			const context = `${ctx.authoritative}${ctx.writing}${regen ? `\n\nPREVIOUS DRAFT FOR REVISION:\n${regen.previous ?? ""}` : ""}`;
+			const messages = [{ role: "system" as const, content: instructions }, aiContextAsUntrustedData(context, { label: "MAIL", maxChars: 36_000 })];
+			const work = runTextModel(env, identity, {
+				model, maxTokens: 650, temperature: retry ? 0.25 : 0.15, messages,
+				cacheVersion: regen ? [messages, regen.id] : undefined,
+				decode: (raw) => {
+					const draft = parseDraft(raw, input, canAbstain, ctx.language,
+						input.bulkOpening || request.kind === "refine" ? "" : ctx.salutation, request.kind === "refine", !input.bulkOpening && request.kind !== "refine");
+					if ("ownerBlanks" in draft && draft.ownerBlanks.length && (input.bulkOpening || request.kind === "refine")) {
+						throw new UnsupportedDraft(undefined, "writer output format");
+					}
+					return draft;
+				},
+			});
+			input.defer?.(work);
+			return aiDeadline(work, ms, input.signal);
+		};
+		let draft: Awaited<ReturnType<typeof write>>;
+		try {
+			draft = await write(false);
+		} catch (error) {
+			if (error instanceof AiPaused || input.signal?.aborted) throw error;
+			draft = await write(true);
+		}
 		if (draft.abstain !== undefined) return { abstain: draft.abstain };
 		const { whatWeDo, whoWeWriteTo, rulesForFirstReplies, tone, facts } = input.company;
 		const notes = input.bulkOpening || request.kind === "refine" ? [] : [
 			{ label: "What we do", value: whatWeDo }, { label: "Who we write to", value: whoWeWriteTo },
 			{ label: "First replies", value: rulesForFirstReplies }, { label: "Tone", value: tone }, { label: "Facts", value: facts },
 		].flatMap(({ label, value }) => value ? [{ label, value }] : []);
-		if (draft.ownerBlanks.length && (input.bulkOpening || request.kind === "refine")) {
-			throw new UnsupportedDraft(undefined, "writer output format");
-		}
 		return { text: draft.text, ownerBlanks: draft.ownerBlanks, ...(request.kind === "new" && draft.subject ? { subject: draft.subject } : {}), notes };
 	}, (value) => value.abstain !== undefined ? 120_000 : undefined);
 	if (result.abstain !== undefined) throw new NothingToAnswer(result.abstain);

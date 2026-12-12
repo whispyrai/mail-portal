@@ -1,11 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, useParams } from "react-router";
 import { ApiError, apiRequest, mailboxPath as mailboxApiPath } from "../../shared/api-request";
+import { Folders } from "shared/folders";
 import { mailboxPath } from "~/lib/mail-path";
 import { fetchMailboxMessageLocation, MailboxMessageLocationApiError } from "~/services/mailbox-message-location";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import NotFound from "./not-found";
+
+/** The Inbox, drafts and the Outbox open a message; a mailbox's other folders open its conversation. */
+const BY_MESSAGE = new Set<string>([Folders.INBOX, Folders.DRAFT, Folders.OUTBOX]);
 
 export default function OpenMessageRoute() {
 	const { mailboxId = "", emailId = "" } = useParams();
@@ -14,9 +18,9 @@ export default function OpenMessageRoute() {
 		queryFn: async ({ signal }) => {
 			const [{ folderId }, email] = await Promise.all([
 				fetchMailboxMessageLocation(mailboxId, emailId, { signal }),
-				apiRequest<{ thread_id: string | null }>("GET", `${mailboxApiPath(mailboxId)}/emails/${encodeURIComponent(emailId)}`),
+				apiRequest<{ thread_id: string | null; conversation_id?: string | null }>("GET", `${mailboxApiPath(mailboxId)}/emails/${encodeURIComponent(emailId)}`),
 			]);
-			return mailboxPath(mailboxId, folderId, ["draft", "outbox"].includes(folderId) ? emailId : email.thread_id ?? emailId);
+			return mailboxPath(mailboxId, folderId, BY_MESSAGE.has(folderId) ? emailId : email.conversation_id ?? email.thread_id ?? emailId);
 		},
 		retry: false,
 	});

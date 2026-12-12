@@ -23,6 +23,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
 import type { MailCommand } from "~/lib/mail-keyboard";
 import { useLocation, useParams } from "react-router";
+import { usePreparedReply } from "~/queries/ai";
 import { Folders } from "shared/folders";
 import { normalizedAddress, sendableRecipients } from "shared/recipient-addresses";
 import ConversationBrief from "~/components/email-panel/ConversationBrief";
@@ -45,6 +46,7 @@ import { useUIStore, type ThreadAction } from "~/hooks/useUIStore";
 import { evaluateStoredDraftAttachments } from "~/lib/compose-attachment-policy";
 import { LogicalSendIdentity } from "~/lib/compose-send-identity";
 import { composeSurface, INLINE_COMPOSE_HOST_ID } from "~/lib/compose-surface";
+import { deliveryFailureQuery } from "~/components/email-panel/DeliveryFailureNotice";
 import { planComposeEnqueueResult } from "~/lib/outbound-enqueue-outcome";
 import { recipientProblem } from "~/lib/recipient-input";
 import { toEmailListValue, toIsoDate } from "~/lib/utils";
@@ -168,6 +170,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const reportLatest = useReportPhishing(mailboxId ?? "", latestMessage?.id ?? "", closePanel);
 	// The Brief reads the whole conversation: it follows the newest message, never the one being read.
 	const newestAnswerableId = answerable.at(-1)?.id ?? email?.id ?? "";
+	usePreparedReply(mailboxId ?? "", email?.conversation_id ?? email?.thread_id ?? email?.id, newestAnswerableId);
 
 	// Forward quotes the message being read, so its body is fetched even while collapsed.
 	const latestBodyId = latestMessage?.body_external ? latestMessage.id : undefined;
@@ -303,6 +306,11 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 		};
 	}, [currentEmailId]);
 
+	// Mail of ours that did not arrive answered nobody: the header never says "You sent" over a failure.
+	const ownSent = allMessages.filter((message) => isSelf(message) && !draftMessageIds.has(message.id) && message.folder_id !== Folders.OUTBOX);
+	const failures = useQueries({ queries: ownSent.map((message) => ({ ...deliveryFailureQuery(mailboxId ?? "", message.id), enabled: Boolean(mailboxId) })) });
+	const undelivered = new Set(ownSent.filter((_, index) => failures[index]?.data).map((message) => message.id));
+
 	// A reply just sent stays in view, open, and says "Sent" once it has left: it never just vanishes with its countdown.
 	const pendingSends = useUIStore((state) => state.pendingSends);
 	const sendsHere = pendingSends.filter((send) => allMessages.some((message) => message.id === send.emailId));
@@ -394,7 +402,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const conversationLoaded = threadRepliesFetched;
 	const canForwardLatest = conversationLoaded && withCompleteBody(latest) !== null;
 	const showsReplyActions = !isDraftFolder && !isOutboxFolder && conversationLoaded && !isInlineComposing;
-	const latestOutbound = [...allMessages].reverse().find((message) => isSelf(message) && !draftMessageIds.has(message.id) && message.folder_id !== Folders.OUTBOX);
+	const latestOutbound = [...ownSent].reverse().find((message) => !undelivered.has(message.id));
 	const lastReplyAt = latestOutbound && toIsoDate(latestOutbound.date);
 	const lastReplier = latestOutbound?.sent_by_you ? "You" : latestOutbound?.sent_by_name && firstName(latestOutbound.sent_by_name);
 	// Mail we started, with nothing back yet, was sent, not replied to.
@@ -679,14 +687,15 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 						);
 					})}
 				</div>
-				{/* The one composer renders itself here, under the last message and never short of the pane's foot, so its
-				    Send row sits at the bottom whether the conversation is short or long. */}
-				<div id={INLINE_COMPOSE_HOST_ID} className="mt-auto" />
+				{/* The one composer renders itself here, from under the last message down to the pane's foot, so its Send row
+				    sits at the bottom whether the conversation is short or long. It is held by its top: what grows inside it
+				    (a draft arriving, a notice over Send) grows downward and never moves From or the line being read. */}
+				<div id={INLINE_COMPOSE_HOST_ID} data-subject={email.subject} className="flex flex-1 flex-col" />
 			</div>
 			{/* A reply being sent says so at the conversation's foot, with its Undo: in sight however far up the reader is, and
-			    outside the messages, so its coming and going scrolls nothing. Above the list's foot, below a composer's. */}
-			{conversationId && <ToastSlot rank={2.5} place={conversationId} className="border-t border-kumo-line px-3 py-2 md:px-6 [&>*]:max-w-md" />}
-			<ToastSlot rank={1} className="border-t border-kumo-line px-3 py-2 md:px-6 [&>*]:max-w-md" />
+			    floating over the messages, so its coming and going moves nothing. Above the list's foot, below a composer's. */}
+			{conversationId && <ToastSlot rank={2.5} place={conversationId} />}
+			<ToastSlot rank={1} />
 			<EmailPanelDialogs
 				sourceViewEmail={sourceViewEmail}
 				onCloseSource={() => setSourceViewEmail(null)}

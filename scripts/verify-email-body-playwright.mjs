@@ -900,7 +900,8 @@ async function verifyDelayedSelected({ context, baseUrl, name }) {
 			hasText: "Loading complete message from alice@example.com…",
 		}).waitFor();
 		await page.getByRole("button", { name: "More actions" }).click();
-		await page.getByRole("group", { name: "This Conversation" }).getByRole("button", { name: "Forward", exact: true }).click();
+		// A menu on desktop, a sheet of buttons on the phone.
+		await page.getByRole("menuitem", { name: "Forward", exact: true }).or(page.getByRole("group", { name: "This Conversation" }).getByRole("button", { name: "Forward", exact: true })).click();
 		await page.getByText("This message is still loading. Forward it again in a moment.").first().waitFor();
 		assert.equal(await page.getByLabel("Message body", { exact: true }).count(), 0);
 		assert.equal(selectedRequests, 1);
@@ -916,7 +917,7 @@ async function verifyDelayedSelected({ context, baseUrl, name }) {
 		});
 		const message = page.locator(`[data-conversation-message-id="${selectedId}"]`);
 		await message.getByRole("button", { name: "Message actions" }).click();
-		await page.getByRole("group", { name: "This message" }).getByRole("button", { name: "Forward", exact: true }).click();
+		await page.getByRole("menuitem", { name: "Forward", exact: true }).or(page.getByRole("group", { name: "This message" }).getByRole("button", { name: "Forward", exact: true })).click();
 		const editor = page.getByLabel("Message body", { exact: true });
 		await editor.waitFor();
 		const editorHtml = await pollValue(

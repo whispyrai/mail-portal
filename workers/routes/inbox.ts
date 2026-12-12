@@ -42,7 +42,7 @@ inboxRoutes.get("/api/v1/inbox", async (c) => {
 	const { own, shown } = await inboxMailboxes(c.env, session, c.req.query("mailbox"));
 	if (!shown.length) return c.json({ error: "Mailbox not found" }, 404);
 	const [facts, waitingRows] = await Promise.all([
-		Promise.all(own.map(async (mailboxId) => ({ mailboxId, ...(await getMailboxStub(c.env, mailboxId).getInboxFacts()) }))),
+		Promise.all(own.map(async (mailboxId) => ({ mailboxId, ...(await getMailboxStub(c.env, mailboxId).getInboxFacts(mailboxId)) }))),
 		waitingPage(c.env, shown.map((id) => ({ id })), (name) => (name === "limit" ? "10" : undefined)),
 	]);
 	const waiting = waitingRows?.items ?? [];

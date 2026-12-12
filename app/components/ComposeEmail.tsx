@@ -50,6 +50,7 @@ import ComposeAi from "./compose/ComposeAi";
 import { BulkRecipients, BulkReview, useBulkCompose } from "./compose/BulkCompose";
 import SendButton from "./compose/SendButton";
 import { ReplyingNow, WhoGetsIt } from "./compose/WhoGetsIt";
+import { ReplyingTo } from "./compose/ReplyingTo";
 import { Select } from "./ui/Select";
 import { ToastSlot } from "./ui/ToastSlot";
 
@@ -118,7 +119,7 @@ function ComposeChrome({
 
   if (variant === "inline" && inlineHost) {
     return createPortal(
-      <section ref={surfaceRef} data-compose-surface aria-label={title} onKeyDownCapture={closeFromEditor} onKeyDown={onKeyDown} className="border-t border-kumo-line bg-kumo-base">
+      <section ref={surfaceRef} data-compose-surface aria-label={title} onKeyDownCapture={closeFromEditor} onKeyDown={onKeyDown} className="flex flex-1 flex-col border-t border-kumo-line bg-kumo-base">
         {header}
         {children}
       </section>,
@@ -244,7 +245,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   const canSendToMany = composeOptions.mode === "new" && !isInline;
   const recipientValues = useMemo(() => ({ to, cc, bcc }), [to, cc, bcc]);
   const original = composeOptions.originalEmail ?? null;
-  const conversationId = original?.conversation_id ?? original?.thread_id ?? null;
+  const conversationId = original?.conversation_id ?? original?.thread_id ?? original?.id ?? null;
 
   // Chips and the "who gets it" line name people the conversation already names.
   useMemo(() => {
@@ -588,7 +589,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
           onDragOver={handleOuterDragOver}
           onDragLeave={handleOuterDragLeave}
           onDrop={handleOuterDrop}
-          className={`relative flex flex-col ${isInline ? "" : "min-h-0 flex-1"}`}
+          className={`relative flex flex-1 flex-col ${isInline ? "" : "min-h-0"}`}
         >
           {isDraggingFiles && (
             <div
@@ -599,11 +600,15 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
               Drop files to attach
             </div>
           )}
-          <div className={`flex flex-col gap-3 px-4 py-3 sm:px-6 ${isInline ? "" : "min-h-0 flex-1 overflow-y-auto"}`}>
+          <div className={`flex flex-1 flex-col gap-3 px-4 py-3 sm:px-6 ${isInline ? "" : "min-h-0 overflow-y-auto"}`}>
             {error && (
               <div role="alert" aria-live="assertive">
                 <Banner variant="error" text={error} />
               </div>
+            )}
+
+            {isInline && focusesBody && original && (
+              <ReplyingTo original={original} own={normalizedAddress(original.sender) === normalizedAddress(originMailboxId ?? "")} subject={subject} shownSubject={inlineHost.dataset.subject ?? ""} />
             )}
 
             {showsFrom && (
@@ -709,8 +714,8 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
 
           {/* Send, attach, Draft with AI and Discard stay in sight while writing: the foot rides the bottom of the
               visible conversation, and the line being typed is kept above it. Notices raised meanwhile sit on top of it. */}
-          <div className={`flex shrink-0 flex-col gap-2 border-t border-kumo-line bg-kumo-base px-4 py-2.5 pb-safe sm:px-6 ${isInline ? "sticky bottom-0 z-10" : ""}`}>
-            <ToastSlot rank={3} />
+          <div className={`flex shrink-0 flex-col gap-2 border-t border-kumo-line bg-kumo-base px-4 py-2.5 pb-safe sm:px-6 ${isInline ? "sticky bottom-0 z-10" : "relative"}`}>
+            <div className="absolute inset-x-0 top-0"><ToastSlot rank={3} ambient={false} /></div>
             {blanksLeft > 0 && <p role="status" className="text-sm text-kumo-default">{ownerBlankMessage(blanksLeft)}</p>}
             {isInline && showRecipientFields && <WhoGetsIt to={to} cc={cc} bcc={bcc} mailboxAddress={originMailboxId ?? ""} />}
             <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -746,7 +751,8 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                     applyDraft={applyAiBody}
                     subject={subject}
                     setSubject={isInline ? undefined : setSubject}
-                    autoStart={Boolean(composeOptions.aiDraft)}
+                    autoStart={composeOptions.aiDraft === "follow-up"}
+                    resumeSaved={Boolean(composeOptions.draftEmail)}
                   />
                 )}
                 {canInsertSignature && (

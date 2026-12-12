@@ -292,7 +292,7 @@ export default function EmailRow({
 					) : (
 						<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 							<DropdownMenu.Trigger render={<Button variant="ghost" shape="square" size="sm" icon={<DotsThreeIcon size={18} weight="bold" />} aria-label="Conversation actions" />} />
-							<DropdownMenu.Content align="end">
+							<DropdownMenu.Content align="end" disableAnchorTracking>
 								{menu.map((action) => (
 									<DropdownMenu.Item key={action.key} className="gap-2" icon={action.icon} onClick={action.run}>
 										{action.label}

@@ -15,7 +15,9 @@ import { Link, redirect, useLocation, useNavigate, useParams, useSearchParams, t
 import { Folders, getFolderDisplayName } from "shared/folders";
 import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
 import { StableFolderRow as EmailRow, isUnread } from "~/components/EmailRow";
+import CampaignPanel from "~/components/CampaignPanel";
 import MailboxSplitView from "~/components/MailboxSplitView";
+import { TemplateText } from "~/components/ui/TemplateText";
 import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { ErrorState } from "~/components/ui/ErrorState";
@@ -42,6 +44,8 @@ import type { Email } from "~/types";
 const SelectSimilarSheet = lazy(() => import("~/components/SelectSimilarSheet"));
 const LaterDialog = lazy(() => import("~/components/LaterDialog"));
 const OutboundDeliveryActions = lazy(() => import("~/components/OutboundDeliveryActions"));
+
+const IN_FLIGHT = new Set(["queued", "sending", "retrying"]);
 
 export function loader({ params }: LoaderFunctionArgs) {
 	const { mailboxId, folder, conversationId } = params;
@@ -92,6 +96,7 @@ const emailId = (email: Email) => email.id;
 export default function EmailListRoute() {
 	const { mailboxId = "", folder = Folders.SENT, conversationId } = useParams<{ mailboxId: string; folder: string; conversationId: string }>();
 	const [searchParams] = useSearchParams();
+	const campaignId = folder === Folders.SENT ? searchParams.get("campaign") : null;
 	const navigate = useNavigate();
 	const location = useLocation();
 	const queryClient = useQueryClient();
@@ -125,12 +130,20 @@ export default function EmailListRoute() {
 	const sendingRows = useMemo(() => sending.data?.pages.flatMap((page) => page.emails) ?? [], [sending.data]);
 	const rawEmails = useSteadyOrder(folderRows, emailId, `${mailboxId}:${folder}`);
 	const totalCount = list.data?.pages[0]?.totalCount ?? 0;
-	const { data: deliveries = [] } = useOutboundDeliveries(mailboxId, [...sendingRows, ...rawEmails], shouldLoadOutboundState(folder), isSent);
+	// Mail on its way out says where it is without a reload: while any is in flight its state is asked for every few seconds.
+	const [inFlight, setInFlight] = useState(0);
+	const { data: deliveries = [] } = useOutboundDeliveries(mailboxId, [...sendingRows, ...rawEmails], shouldLoadOutboundState(folder), isSent, inFlight ? 3_000 : undefined);
 	const deliveryById = useMemo(
 		() => new Map([...indexDeliveryHighlights(rawEmails, deliveries), ...deliveries.filter((delivery) => sendingRows.some((row) => row.id === delivery.emailId)).map((delivery) => [delivery.emailId, delivery] as const)]),
 		[deliveries, rawEmails, sendingRows],
 	);
 	const sendingNow = isSent || isOutbox ? visibleOutboxEmails(isOutbox ? rawEmails : sendingRows, deliveryById) : [];
+	const leaving = sendingNow.filter((email) => IN_FLIGHT.has(deliveryById.get(email.id)?.status ?? "queued")).length;
+	useEffect(() => {
+		// One that left (sent, or failed) moves to its place in Sent at once.
+		if (leaving < inFlight) void queryClient.invalidateQueries({ queryKey: ["emails", mailboxId] });
+		setInFlight(leaving);
+	}, [leaving]);
 	const emails = isOutbox ? sendingNow : [...sendingNow, ...rawEmails];
 	const ids = useMemo(() => emails.map((email) => email.id), [emails]);
 	const selectableIds = emails.filter((row) => !row.bulk_job_id).map((row) => row.id);
@@ -391,7 +404,9 @@ export default function EmailListRoute() {
 	if (conversationId && !openId && !list.data) return <SkeletonRows count={4} label="Opening conversation" />;
 
 	return (
-		<MailboxSplitView selectedEmailId={openId} folderId={rowFolder}>
+		<MailboxSplitView selectedEmailId={openId} folderId={rowFolder} panel={campaignId && <CampaignPanel mailboxId={mailboxId} jobId={campaignId}
+			subject={emails.find((email) => email.bulk_job_id === campaignId)?.subject ?? ""}
+			onClose={() => navigate({ pathname: mailboxPath(mailboxId, folder) }, { replace: true, preventScrollReset: true })} />}>
 			{/* Every part keeps its place while the mailbox loads: the address has its room, and on a phone or beside an open conversation the tabs their own row. */}
 			<header className="@container flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-3 pb-1 sm:px-4">
 				<h1 className="min-w-0 truncate text-lg font-semibold text-kumo-default">{folderName}</h1>
@@ -425,11 +440,11 @@ export default function EmailListRoute() {
 					<div role="list" aria-label={`${folderName} conversations`}>
 						{emails.map((email) => {
 							if (email.bulk_job_id) return <div key={email.id} data-email-id={email.id} role="listitem">
-								<Link data-row-open to={mailboxPath(mailboxId, folder, email.conversation_id ?? email.thread_id ?? email.id)}
-									className="flex items-center gap-3 border-b border-kumo-line px-4 py-2.5 hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring">
+								<Link data-row-open to={{ pathname: mailboxPath(mailboxId, folder), search: `?${new URLSearchParams({ campaign: email.bulk_job_id })}` }}
+									className={`flex items-center gap-3 border-b border-kumo-line px-4 py-2.5 hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring ${campaignId === email.bulk_job_id ? "bg-kumo-tint" : ""}`}>
 									<PaperPlaneTiltIcon size={16} className="shrink-0 text-kumo-subtle" aria-hidden="true" />
 									<span className="min-w-0 flex-1">
-										<span dir="auto" className="block truncate text-sm font-medium">{email.subject || "Message to many people"}</span>
+										<span dir="auto" className="block truncate text-sm font-medium">{email.subject ? <TemplateText text={email.subject} /> : "Message to many people"}</span>
 										<span className="text-xs text-kumo-subtle">{email.bulk_total ? `Sent to ${email.bulk_total.toLocaleString()} people` : "Sent to many people"}</span>
 									</span>
 								</Link>

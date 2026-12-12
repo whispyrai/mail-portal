@@ -724,7 +724,8 @@ async function clickThreadAction(page, label) {
 		return;
 	}
 	await page.getByRole("button", { name: "More actions" }).click();
-	await page.getByRole("group", { name: "This Conversation" }).getByRole("button", { name: label, exact: true }).click();
+	// A menu on desktop, a sheet of buttons on the phone.
+	await page.getByRole("menuitem", { name: label, exact: true }).or(page.getByRole("group", { name: "This Conversation" }).getByRole("button", { name: label, exact: true })).click();
 }
 
 async function clickReply(page) {

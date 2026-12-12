@@ -9,7 +9,7 @@ const FORGED = JSON.stringify([{ key: "authentication-results", value: "mx.cloud
 /** A mailbox as it stood before v12: custom folders, labels, stars, Suspicious mail and rules that used them. */
 function before() {
 	const db = new DatabaseSync(":memory:");
-	applySqliteMigrations(db, mailboxMigrations.filter((migration) => migration.name !== "54_one_list"));
+	applySqliteMigrations(db, mailboxMigrations.slice(0, mailboxMigrations.findIndex((migration) => migration.name === "54_one_list")));
 	db.exec(`
 		INSERT INTO folders (id, name) VALUES ('clients', 'Clients'), ('receipts', 'Receipts');
 		INSERT INTO labels VALUES ('vip', 'VIP', 'vip', 'red', 'now', 'now');

@@ -6,15 +6,15 @@ import { useNotice } from "~/components/ui/notice";
 import { isolateLtrRuns } from "~/lib/bidi";
 import { useRetryOutboundDelivery } from "~/queries/emails";
 
-/** Why one sent message did not arrive; null when it did. */
+/** Why one sent message did not arrive; null when it did, or once a corrected copy went out. */
+export const deliveryFailureQuery = (mailboxId: string, emailId: string) => ({
+	queryKey: ["outbound", mailboxId, "failure", emailId],
+	queryFn: () => mailApi.deliveryFailure(mailboxId, emailId).then(({ failure }) => failure),
+	retry: false,
+});
+
 function useDeliveryFailure(mailboxId: string, emailId: string, enabled: boolean) {
-	return useQuery({
-		queryKey: ["outbound", mailboxId, "failure", emailId],
-		queryFn: () =>
-			mailApi.deliveryFailure(mailboxId, emailId).then(({ failure }) => failure),
-		enabled,
-		retry: false,
-	});
+	return useQuery({ ...deliveryFailureQuery(mailboxId, emailId), enabled });
 }
 
 /** A failed delivery said on the message itself, with its fix (J21). Renders nothing unless the message failed (law 8.7). */

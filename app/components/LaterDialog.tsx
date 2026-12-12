@@ -2,8 +2,7 @@ import { Button, Dialog, Switch } from "@cloudflare/kumo";
 import { ClockIcon } from "@phosphor-icons/react";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
-import { laterDone, laterPresets } from "~/lib/later-time";
-import { formatWallTime } from "~/lib/zoned-time";
+import { laterDone, laterPresets, laterWhen } from "~/lib/later-time";
 import { type TriageTarget, useTriage } from "~/queries/emails";
 
 // The calendar is the heavy part and only a custom time needs it, so it loads when the person asks for it.
@@ -50,7 +49,7 @@ export default function LaterDialog({
 						className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 					>
 						<span className="font-medium text-kumo-default">{preset.label}</span>
-						<span className="text-kumo-subtle">{formatWallTime(preset.at)} Cairo</span>
+						<span className="text-kumo-subtle">{laterWhen(preset.at)}</span>
 					</button>
 				))}
 				{!picking && (

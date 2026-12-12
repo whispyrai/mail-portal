@@ -15,7 +15,7 @@ const ACTIONS = [
 	{ name: "done", panel: (page) => page.locator("button[aria-keyshortcuts=E]:not([data-email-id] *)").click() },
 	{ name: "delete", panel: async (page) => {
 		await page.getByRole("button", { name: "More actions" }).click();
-		await page.getByRole("group", { name: "This Conversation" }).getByRole("button", { name: "Move to Trash" }).click();
+		await page.getByRole("menuitem", { name: "Move to Trash" }).click();
 	} },
 ];
 

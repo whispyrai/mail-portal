@@ -85,8 +85,15 @@ export default function Inbox() {
 	const waitingItems = query.data?.waiting ?? [];
 	const waiting = visible(waitingItems.map((row) => ({ ...row, ai_label: null })));
 	const waitingRows = new Map(waitingItems.map((row) => [row.id, row]));
-	const [opened, setOpened] = useState<Record<string, Hit[]>>({});
-	const expanded = Object.values(opened).flat().filter((hit) => override(hit.email));
+	// An opened sender line shows the rows it still holds: what a triage took away stays gone once the list refreshes.
+	const [loadedLines, setOpened] = useState<Record<string, Hit[]>>({});
+	const opened = Object.fromEntries((query.data?.bundles ?? []).flatMap((bundle) => {
+		const hits = loadedLines[bundle.key];
+		if (!hits) return [];
+		const held = new Set(bundle.items.map((item) => `${item.mailboxId}\n${item.conversationId}`));
+		return [[bundle.key, hits.filter((hit) => held.has(`${hit.mailboxId}\n${hit.email.conversation_id ?? hit.email.thread_id ?? hit.email.id}`) && override(hit.email))]];
+	}));
+	const expanded = Object.values(opened).flat();
 	const hits = [...needs, ...waiting, ...expanded];
 	const openConversation = useOpenConversation();
 	const rows = useCrossList(hits, {
@@ -172,12 +179,19 @@ function SenderLines({ bundles, opened, onOpen, row }: {
 	</>;
 }
 
+/** The rows a request may ask for at once. */
+const ROWS_PER_REQUEST = 100;
+
+/** Every conversation under a sender line, so selecting from it reaches all of them, not the first page. */
 function useBundleRows() {
 	const override = useRowOverrides();
-	return async (items: InboxBundle["items"]) => (await mailApi.inboxRows(items.slice(0, 100))).items.flatMap((row): Hit[] => {
-		const email = override(asEmail(row));
-		return email ? [{ mailboxId: row.mailboxId, email }] : [];
-	});
+	return async (items: InboxBundle["items"]) => {
+		const pages = await Promise.all(Array.from({ length: Math.ceil(items.length / ROWS_PER_REQUEST) }, (_, page) => mailApi.inboxRows(items.slice(page * ROWS_PER_REQUEST, (page + 1) * ROWS_PER_REQUEST))));
+		return pages.flatMap((page) => page.items).flatMap((row): Hit[] => {
+			const email = override(asEmail(row));
+			return email ? [{ mailboxId: row.mailboxId, email }] : [];
+		});
+	};
 }
 
 function SenderLine({ bundle, open, onOpen, onDone, row }: { bundle: InboxBundle; open?: Hit[]; onOpen(hits: Hit[]): void; onDone(): void; row(hit: Hit): ReactNode }) {

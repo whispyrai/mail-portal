@@ -4,10 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { MAIL_FOCUS_SEARCH_EVENT, publish } from "~/components/MailKeyboardController";
 import { useUIStore } from "~/hooks/useUIStore";
-import { laterPresets, pickLater } from "~/lib/later-time";
+import { laterPresets, laterWhen, pickLater } from "~/lib/later-time";
 import { SHORTCUT_GROUPS } from "~/lib/mail-shortcuts";
 import { mailboxPath, searchPath } from "~/lib/mail-path";
-import { formatWallTime } from "~/lib/zoned-time";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useCurrentActor } from "~/queries/shell";
 import { Folders, getFolderDisplayName } from "shared/folders";
@@ -34,7 +33,7 @@ function usePaletteActions(): Action[] {
 			.filter((item) => item.command !== "focus-search")
 			.map((item) => ({ id: item.command, label: group.label === "Go to" && item.command.startsWith("go-") ? `Go to ${item.label}` : item.label, detail: item.keys, run: () => publish(item.command) }))),
 		...laterPresets().map((preset) => ({
-			id: `later-${preset.label}`, label: `Later: ${preset.label}`, detail: `${formatWallTime(preset.at)} Cairo`,
+			id: `later-${preset.label}`, label: `Later: ${preset.label}`, detail: laterWhen(preset.at),
 			run: () => { pickLater(preset.at); publish("later"); },
 		})),
 		{ id: "go-later", label: "Go to Later", run: () => navigate("/later") },

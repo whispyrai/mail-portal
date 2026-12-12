@@ -149,7 +149,7 @@ export function prepareMail(body: string, { messageId, mailboxId, attachments, l
 	template.innerHTML = DOMPurify.sanitize(source, {
 		USE_PROFILES: { html: true },
 		ADD_ATTR: ["target"],
-		FORBID_ATTR: ["data-attachment-id", "data-mail-quote"],
+		FORBID_ATTR: ["data-attachment-id", "data-inline-picture", "data-mail-quote"],
 		// Nothing but pictures loads in the frame: a sender's stylesheet, fonts and media would only log refusals.
 		FORBID_TAGS: ["link", "video", "audio", "track"],
 		FORCE_BODY: true,
@@ -201,6 +201,19 @@ export function prepareMail(body: string, { messageId, mailboxId, attachments, l
 			else image.removeAttribute("src");
 		}
 		if (image.hasAttribute("src") || image.hasAttribute("srcset")) hasImages = true;
+		// A picture the message carries is also a plain link to itself, so it opens in a new tab wherever the frame
+		// runs no click handler of ours (WebKit); where it does, the handler opens the preview instead.
+		const own = attachment && embedded(src);
+		if (own && !linksOff && !image.closest("a")) {
+			const link = document.createElement("a");
+			link.href = own;
+			link.target = "_blank";
+			link.rel = "noopener";
+			link.setAttribute("data-inline-picture", "");
+			link.style.setProperty("text-decoration", "none", "important");
+			image.parentNode?.insertBefore(link, image);
+			link.appendChild(image);
+		}
 	}
 	for (const element of content.querySelectorAll("[srcset]")) {
 		const candidates = (element.getAttribute("srcset") ?? "").split(/,\s+/).flatMap((candidate) => {

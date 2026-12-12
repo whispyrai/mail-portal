@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { ApiError } from "../../shared/api-request.ts";
 import { useUIStore, type Campaign } from "~/hooks/useUIStore";
+import { TemplateText } from "~/components/ui/TemplateText";
 import { bulkSend, type BulkProgress } from "~/services/bulk-send";
 
 const at = (iso: string) => {
@@ -19,16 +20,18 @@ export function campaignToast(campaign: Campaign, progress: BulkProgress) {
 		return {
 			done: false,
 			title: `${sent.toLocaleString()} of ${total} sent`,
-			description: [
-				campaign.subject && `“${campaign.subject}”.`,
-				progress.pausedUntil ? `Amazon SES asked us to slow down; sending picks up at ${at(progress.pausedUntil)}.` : "",
-				progress.etaAt ? `Done around ${at(progress.etaAt)}.` : "",
-			].filter(Boolean).join(" "),
+			description: <>
+				{campaign.subject && <>“<TemplateText text={campaign.subject} />”. </>}
+				{[
+					progress.pausedUntil ? `Amazon SES asked us to slow down; sending picks up at ${at(progress.pausedUntil)}.` : "",
+					progress.etaAt ? `Done around ${at(progress.etaAt)}.` : "",
+				].filter(Boolean).join(" ")}
+			</>,
 			variant: "default" as const,
 		};
 	}
 	const finished = progress.finishedAt ? `, done at ${at(progress.finishedAt)}` : "";
-	if (failed === 0 && unconfirmed === 0) return { done: true, title: `${sent.toLocaleString()} of ${total} sent${finished}`, description: campaign.subject && `“${campaign.subject}”`, variant: "default" as const };
+	if (failed === 0 && unconfirmed === 0) return { done: true, title: `${sent.toLocaleString()} of ${total} sent${finished}`, description: campaign.subject && <>“<TemplateText text={campaign.subject} />”</>, variant: "default" as const };
 	return {
 		done: true,
 		title: `${sent.toLocaleString()} of ${total} sent · ${[failed && `${failed.toLocaleString()} failed`, unconfirmed && `${unconfirmed.toLocaleString()} not confirmed`].filter(Boolean).join(" · ")}`,
@@ -89,6 +92,8 @@ function CampaignWatch({ campaign }: { campaign: Campaign }) {
 		else {
 			toastId.current = toastManager.add({
 				...content,
+				// It stays for minutes, so it waits at the page's foot rather than over a message being written.
+				data: { ambient: true },
 				onClose: () => {
 					toastId.current = null;
 					if (done.current) finishCampaign(campaign.jobId);

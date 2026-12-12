@@ -1,7 +1,7 @@
 import { Button, DropdownMenu } from "@cloudflare/kumo";
 import {
 	ArchiveIcon, CaretDownIcon, ClockIcon, DotsThreeIcon, FileTextIcon, GearSixIcon, MoonIcon, PaperPlaneTiltIcon, PencilSimpleIcon,
-	ShieldWarningIcon, SignOutIcon, SunIcon, TrashIcon, TrayIcon, UsersIcon, XIcon,
+	MailboxIcon, ShieldWarningIcon, SignOutIcon, SunIcon, TrashIcon, TrayIcon, UsersIcon, XIcon,
 } from "@phosphor-icons/react";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -67,16 +67,17 @@ function AccountMenu({ email, name, loading, admin }: { email: string; name?: st
 	</div>;
 }
 
-/** An admin's way into a teammate's or a shared mailbox the admin does not belong to: one switcher, out of the way. */
-function TeamSwitcher({ boxes, current }: { boxes: Mailbox[]; current: string | null }) {
+/** An admin's way into a shared mailbox the admin does not belong to; a teammate's own mailbox opens from Team. */
+function SharedSwitcher({ boxes, current }: { boxes: Mailbox[]; current: string | null }) {
 	const navigate = useNavigate();
 	const active = boxes.find((box) => box.id === current);
 	return <DropdownMenu>
-		<DropdownMenu.Trigger render={<Button variant="ghost" size="sm" className={`w-full justify-start ${active ? "font-semibold" : "text-kumo-strong"}`} icon={<UsersIcon size={15} />}>
-			<span className="min-w-0 flex-1 truncate text-start">{active ? <Address email={active.email} /> : "Team Mailboxes"}</span>
+		<DropdownMenu.Trigger render={<Button variant="ghost" size="sm" className={`w-full justify-start ${active ? "font-semibold" : "text-kumo-strong"}`} icon={<MailboxIcon size={15} />}>
+			<span className="min-w-0 flex-1 truncate text-start">{active ? <Address email={active.email} /> : "Shared Mailboxes"}</span>
 			<CaretDownIcon size={12} aria-hidden="true" />
 		</Button>} />
-		<DropdownMenu.Content align="start">
+		{/* Above the phone's navigation drawer (z-40) it opens from. */}
+		<DropdownMenu.Content align="start" style={{ zIndex: 50 }}>
 			{boxes.map((box) => <DropdownMenu.Item key={box.id} onClick={() => navigate(mailboxPath(box.id))}><bdi dir="ltr">{box.email}</bdi></DropdownMenu.Item>)}
 		</DropdownMenu.Content>
 	</DropdownMenu>;
@@ -98,6 +99,7 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 	const ordered = [...(boxes.data ?? [])].sort((a, b) => Number(b.id === actor?.mailbox) - Number(a.id === actor?.mailbox) || Number(a.type === "SHARED") - Number(b.type === "SHARED"));
 	const mine = ordered.filter((box) => box.mine !== false);
 	const team = ordered.filter((box) => box.mine === false);
+	const sharedElsewhere = team.filter((box) => box.type === "SHARED");
 	const filter = search.get("mailbox");
 	const inInbox = pathname === "/inbox" || pathname.startsWith("/inbox/");
 	// Sent and the folders under More belong to one mailbox: the one in view, else the person's own.
@@ -146,7 +148,7 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 					<h2 className="px-2.5 pb-1 text-xs font-semibold text-kumo-subtle">Mailboxes</h2>
 					{mine.map((box) => <NavRow key={box.id} to={mailboxPath(box.id)} name={<Address email={box.email} />} icon={<TrayIcon size={15} />} active={inInbox && filter === box.id} />)}
 				</div>}
-				{team.length > 0 && <div className="mt-4 border-t border-kumo-line pt-3"><TeamSwitcher boxes={team} current={current} /></div>}
+				{sharedElsewhere.length > 0 && <div className="mt-4 border-t border-kumo-line pt-3"><SharedSwitcher boxes={sharedElsewhere} current={current} /></div>}
 			</>}
 		</nav>
 		{/* Drawn at its full height before the account arrives, so nothing above it moves when it does. */}

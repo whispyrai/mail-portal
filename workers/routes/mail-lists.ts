@@ -128,8 +128,8 @@ async function prepareWaitingDrafts(env: Env, items: CrossMailboxRow[], defer: (
 		]);
 		if (!box || thread.at(-1)?.id !== row.id) return null;
 		const result = await prepareMailboxDraft(env, box, { kind: "follow-up", conversationId: row.conversation_id }, thread, undefined, false, defer);
-		const { text, ownerBlanks } = result;
-		return { mailboxId: row.mailboxId, id: row.id, text, ownerBlanks, body: draftBodyHtml(text, ownerBlanks) };
+		const { text, ownerBlanks, signOff } = result;
+		return { mailboxId: row.mailboxId, id: row.id, text, ownerBlanks, signOff, body: draftBodyHtml(text, ownerBlanks) };
 	}));
 	return drafts.flatMap((draft) => draft.status === "fulfilled" && draft.value ? [draft.value] : []);
 }

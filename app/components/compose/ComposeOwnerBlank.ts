@@ -1,5 +1,5 @@
 import { Node } from "@tiptap/core";
-import { Plugin, TextSelection } from "@tiptap/pm/state";
+import { TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { LEGACY_BLANK_COLOR, OWNER_BLANK_ATTRIBUTE } from "../../../shared/owner-blanks";
 
@@ -52,24 +52,22 @@ export const ComposeOwnerBlank = Node.create({
 		return node.attrs.value.trim() || `[${node.attrs.label}]`;
 	},
 	addKeyboardShortcuts() {
+		const remove = (backwards: boolean) => {
+			const { state, view } = this.editor;
+			if (!state.selection.empty) return false;
+			const { $from } = state.selection;
+			const blank = backwards ? $from.nodeBefore : $from.nodeAfter;
+			if (blank?.type.name !== this.name) return false;
+			const from = $from.pos - (backwards ? blank.nodeSize : 0);
+			view.dispatch(state.tr.delete(from, from + blank.nodeSize));
+			return true;
+		};
 		return {
+			Backspace: () => remove(true),
+			Delete: () => remove(false),
 			Tab: () => focusBlank(this.editor.view, this.editor.state.selection.to, false, true),
 			"Shift-Tab": () => focusBlank(this.editor.view, this.editor.state.selection.from, true, true),
 		};
-	},
-	addProseMirrorPlugins() {
-		const name = this.name;
-		return [new Plugin({
-			filterTransaction: (transaction) => !transaction.mapping.maps.some((map, index) => {
-				let removesBlank = false;
-				map.forEach((start, end, newStart, newEnd) => {
-					if (end !== start + 1 || newStart !== newEnd) return;
-					const removed = transaction.docs[index]?.nodeAt(start);
-					if (removed?.type.name === name && !removed.attrs.value.trim()) removesBlank = true;
-				});
-				return removesBlank;
-			}),
-		})];
 	},
 	addNodeView() {
 		return ({ node, editor, getPos }) => {
@@ -107,7 +105,11 @@ export const ComposeOwnerBlank = Node.create({
 				if (event.isComposing) return;
 				const position = getPos();
 				if (position == null) return;
-				if (event.key === "Tab") {
+				if ((event.key === "Backspace" || event.key === "Delete") && !field.value) {
+					event.preventDefault();
+					view.dispatch(view.state.tr.delete(position, position + node.nodeSize));
+					view.focus();
+				} else if (event.key === "Tab") {
 					if (focusBlank(view, position, event.shiftKey, false)) event.preventDefault();
 				} else if (event.key === "Enter" || event.key === "Escape") {
 					event.preventDefault();

@@ -78,6 +78,7 @@ export interface WaitingDraft {
 	id: string;
 	text: string;
 	body: string;
+	signOff?: string;
 	ownerBlanks: OwnerBlank[];
 }
 

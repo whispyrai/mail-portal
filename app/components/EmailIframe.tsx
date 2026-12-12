@@ -141,10 +141,10 @@ export default function EmailIframe({
 				if (forwarded.defaultPrevented) event.preventDefault();
 			}, { signal });
 			doc.addEventListener("pointerdown", () => onActivateRef.current?.(), { signal });
-			// A picture the message carries opens in the preview, unless it is a link.
+			// A picture the message carries opens in the preview, unless the sender made it a link of their own.
 			doc.addEventListener("click", (event) => {
 				const image = (event.target as Element).closest("img[data-attachment-id]");
-				if (!image || image.closest("a")) return;
+				if (!image || !image.closest("a")?.hasAttribute("data-inline-picture")) return;
 				event.preventDefault();
 				setPreviewingId(image.getAttribute("data-attachment-id"));
 			}, { signal });

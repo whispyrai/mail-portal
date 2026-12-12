@@ -4,14 +4,14 @@ import { Folders } from "../../../shared/folders.ts";
 import { listSenderTrust } from "./mail-signals.ts";
 import type { Env } from "../../types.ts";
 import type { SessionClaims } from "../auth.ts";
-import { draftBodyHtml, getFullEmail, getMailboxStub } from "../email-helpers.ts";
+import { getFullEmail, getMailboxStub } from "../email-helpers.ts";
 import { resolveLiveSessionUser } from "../live-session.ts";
 import { LiveReadAuthorizationError, LiveReadAuthorizationUnavailableError, runLiveAuthorizedRead } from "../live-authorized-read.ts";
 import { runLiveMailboxAuthorizedRead } from "../live-mailbox-authorization.ts";
 import { searchWithAi } from "../semantic-unified-search.ts";
 import { SearchQueryError } from "../../../shared/mail-search.ts";
 import { writingBody } from "./thread.ts";
-import { prepareMailboxDraft, readDraftGreeting, readDraftThread, replyAvailability, writeDraftGreeting } from "./prepare-draft.ts";
+import { prepareMailboxDraft, readDraftGreeting, readDraftThread, readPreparedReply, readyDraft, writeDraftGreeting } from "./prepare-draft.ts";
 import { conversationBrief, translateMessage } from "./conversation.ts";
 import { draftSchema, NothingToAnswer, UnsupportedDraft } from "./drafts.ts";
 import { readAiUsage } from "./projection.ts";
@@ -90,22 +90,10 @@ async function mailbox<T>(c: AiContext, callback: (scope: {
 
 export const threadFrom = readDraftThread;
 
-const draftThread = (c: AiContext, from: string, mailboxId: string, actor: string, id: string) => {
-	const read = () => readDraftThread(getMailboxStub(c.env, from), id, c.env);
-	return from === mailboxId ? read() : runLiveMailboxAuthorizedRead(c.env, {
-		mailboxId: from, userId: actor, sessionVersion: c.var.session?.sessionVersion,
-	}, read);
-};
-
-mailboxRoutes.get("/conversations/:id/draft-availability", async (c) => {
-	const from = c.req.query("threadMailboxId")?.toLowerCase();
-	const availability = await mailbox(c, async (scope) => {
-		const source = from || scope.id;
-		const thread = await draftThread(c, source, scope.id, scope.actor, c.req.param("id"));
-		const result = await replyAvailability(c.env, source, thread, c.req.query("messageId"));
-		return result === "automatic" && source !== scope.id ? "manual" : result;
-	});
-	return c.json({ availability }, 200, { "cache-control": "no-store" });
+mailboxRoutes.get("/conversations/:id/prepared-reply", async (c) => {
+	const messageId = c.req.query("messageId");
+	const draft = messageId ? await mailbox(c, ({ id }) => readPreparedReply(c.env, id, c.req.param("id"), messageId)) : null;
+	return c.json(draft ? readyDraft(draft) : null, 200, { "cache-control": "no-store" });
 });
 
 const greetingInput = z.object({ greeting: z.string().trim().max(80).refine((value) => !/[\r\n]/u.test(value)) });
@@ -123,15 +111,21 @@ mailboxRoutes.put("/greeting", async (c) => {
 
 mailboxRoutes.post("/draft", async (c) => {
 	const request = await jsonInput(c, draftSchema);
-	const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(12_000)]);
+	const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(27_000)]);
 	const result = await aiDeadline(mailbox(c, async (scope) => {
-		const thread = "conversationId" in request
-			? await draftThread(c, request.threadMailboxId?.toLowerCase() || scope.id, scope.id, scope.actor, request.conversationId)
-			: [];
-		return prepareMailboxDraft(c.env, scope, request, thread, signal, false,
-			(work) => c.executionCtx.waitUntil(work.catch(() => undefined)));
-	}), 12_000);
-	return c.json({ state: "ready", ...result, body: draftBodyHtml(result.text, result.ownerBlanks) }, 200, { "cache-control": "no-store" });
+		const source = "threadMailboxId" in request ? request.threadMailboxId?.toLowerCase() || scope.id : scope.id;
+		const draft = async () => {
+			const thread = "conversationId" in request
+				? await readDraftThread(source === scope.id ? scope.stub : getMailboxStub(c.env, source), request.conversationId, c.env)
+				: [];
+			return prepareMailboxDraft(c.env, scope, request, thread, signal, false,
+				(work) => c.executionCtx.waitUntil(work.catch(() => undefined)));
+		};
+		return source === scope.id ? draft() : runLiveMailboxAuthorizedRead(c.env, {
+			mailboxId: source, userId: scope.actor, sessionVersion: c.var.session?.sessionVersion,
+		}, draft);
+	}), 27_000);
+	return c.json(readyDraft(result), 200, { "cache-control": "no-store" });
 });
 
 const brief = (fresh: boolean) => async (c: AiContext) => {

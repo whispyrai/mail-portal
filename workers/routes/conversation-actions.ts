@@ -109,11 +109,14 @@ export async function handleTrashConversation(c: AppContext) {
 	return mutationResponse(c, result);
 }
 
-/** Every message in a conversation, each of ours with who wrote it: the teammate who sent it, else on a shared mailbox the one its sign-off names. */
+/**
+ * Every message in a conversation the reader may see (a teammate's unsent draft stays theirs), each of ours with who
+ * wrote it: the teammate who sent it, else on a shared mailbox the one its sign-off names.
+ */
 export async function handleGetThread(c: AppContext) {
 	const session = c.get("session")!;
 	const mailboxId = c.var.authorizedMailboxId;
-	const emails: Array<Record<string, any>> = await (c.var.mailboxStub as any).getThreadEmails(c.req.param("threadId")!);
+	const emails: Array<Record<string, any>> = await (c.var.mailboxStub as any).getThreadEmails(c.req.param("threadId")!, session.sub);
 	const ours = (email: Record<string, any>) => email.folder_id !== Folders.DRAFT && normalizedAddress(email.sender) === normalizedAddress(mailboxId);
 	const named = await withHandlerNames(
 		c.env,

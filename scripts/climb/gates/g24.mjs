@@ -20,12 +20,27 @@ function watchShifts() {
 	}).observe({ type: "layout-shift", buffered: false });
 }
 
-const measure = async (page, { act, happened }) => {
+/** Where these controls are on screen: what the person is about to press. */
+const rects = (page, selector) => page.locator(selector).evaluateAll((nodes) => nodes.map((node) => {
+	const { top, left } = node.getBoundingClientRect();
+	return { top, left };
+}));
+
+/**
+ * Layout shift misses a control carried by a scroll the page made itself (a scroller clamped as a toast leaves), so a
+ * moment that names its `targets` also has those controls stay within a pixel of where they were before it.
+ */
+const measure = async (page, { act, happened, targets }) => {
 	await page.evaluate(() => { window.__shifts = []; });
+	const before = targets ? await rects(page, targets) : [];
 	await act();
 	await page.waitForTimeout(SETTLE_MS);
+	const after = targets ? await rects(page, targets) : [];
+	const moved = !targets ? 0 : before.length && after.length === before.length
+		? Math.max(...before.map((rect, index) => Math.max(Math.abs(rect.top - after[index].top), Math.abs(rect.left - after[index].left))))
+		: Infinity;
 	const shifts = await page.evaluate(() => window.__shifts);
-	return { happened: await happened(), total: shifts.reduce((sum, shift) => sum + shift.value, 0), sources: [...new Set(shifts.flatMap((shift) => shift.sources))].slice(0, 3) };
+	return { happened: await happened(), moved, total: shifts.reduce((sum, shift) => sum + shift.value, 0), sources: [...new Set(shifts.flatMap((shift) => shift.sources))].slice(0, 3) };
 };
 const gone = (page, id) => () => page.locator(`[data-email-id="${id}"]`).isVisible().then((visible) => !visible);
 
@@ -71,18 +86,55 @@ const MOMENTS = [
 			await new Promise((resolve) => setTimeout(resolve, 3_000));
 			await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(DRAFT) });
 		});
-		await page.locator("[data-row-open]").first().click();
+		await openReply(page);
 		await page.waitForTimeout(1_000);
+		const ask = page.getByRole("button", { name: "Draft with AI", exact: true });
 		return {
-			act: () => page.getByRole("button", { name: "Reply", exact: true }).first().click(),
+			// Asked for where Reply does not start one itself; the From line and the body's top stay where they were.
+			act: async () => { if (await ask.isVisible()) await ask.click(); },
+			targets: "[data-compose-surface] [aria-label='From'], [data-compose-surface] [aria-label='Message body']",
 			happened: () => page.locator("[aria-label='Message body']").innerText().then((text) => text.includes("Sunday works for us")),
+		};
+	} },
+	{ name: "send toast leaves under a new reply", act: async (page) => {
+		await openReply(page);
+		await page.locator("[aria-label='Message body']").click();
+		await page.keyboard.type("Confirmed for Sunday.");
+		await page.getByRole("button", { name: "Send", exact: true }).click();
+		await page.locator("[aria-label='Message body']").waitFor({ state: "hidden" });
+		// A second reply is begun while the first one's toast is still on screen.
+		await page.getByRole("button", { name: "Reply", exact: true }).first().click();
+		await page.locator("[aria-label='Message body']").click();
+		await page.keyboard.type("One more thing:");
+		const toast = page.locator("[data-toast-slot] [data-toast-title]");
+		return {
+			act: () => toast.first().waitFor({ state: "detached", timeout: 30_000 }).catch(() => {}),
+			targets: "[data-compose-surface] [aria-label='Message body']",
+			happened: () => toast.count().then((count) => count === 0),
+		};
+	} },
+	{ name: "menu open while mail lands above it", act: async (page) => {
+		await page.locator("[data-row-open]").first().click();
+		await page.getByRole("button", { name: "Message actions" }).last().click();
+		// The menu's choices: menu items, or the buttons of the list the menu shows.
+		const choices = "[role='menuitem'], [aria-label='This Message'] button";
+		await page.locator(choices).first().waitFor();
+		return {
+			// Late content (a Brief written, a picture arriving) lands above the button the menu came from.
+			act: () => page.evaluate(() => {
+				const late = document.createElement("div");
+				late.style.height = "64px";
+				document.querySelector("section[aria-label='Conversation'] .overflow-y-auto")?.prepend(late);
+			}),
+			targets: choices,
+			happened: () => page.locator(choices).first().isVisible(),
 		};
 	} },
 ];
 
 export default {
 	title: "Interaction stability",
-	threshold: `archive, swipe, send and a draft arriving each move the layout by at most ${LIMIT} (summed layout shift outside the 500 ms after an input)`,
+	threshold: `archive, swipe, send, a draft arriving, a send toast leaving under a new reply and mail landing above an open menu each move the layout by at most ${LIMIT} (summed layout shift outside the 500 ms after an input), and the controls they name by at most 1 px`,
 	async run(ctx) {
 		const app = await ctx.app();
 		const outcomes = [];
@@ -93,8 +145,9 @@ export default {
 				await page.addInitScript(watchShifts);
 				await openInbox(page, app);
 				await page.waitForTimeout(1_500);
-				const { happened, total, sources } = await measure(page, await moment.act(page));
-				outcomes.push({ name: moment.name, ok: happened && total <= LIMIT, why: `${happened ? "" : "the moment did not happen; "}${total.toFixed(4)}${sources.length ? ` from ${sources.join(", ")}` : ""}` });
+				const { happened, moved, total, sources } = await measure(page, await moment.act(page));
+				const carried = moved ? `; controls moved ${Number.isFinite(moved) ? `${Math.round(moved)} px` : "out of sight"}` : "";
+				outcomes.push({ name: moment.name, ok: happened && total <= LIMIT && moved <= 1, why: `${happened ? "" : "the moment did not happen; "}${total.toFixed(4)}${sources.length ? ` from ${sources.join(", ")}` : ""}${carried}` });
 			} catch (error) {
 				outcomes.push({ name: moment.name, ok: false, why: `could not run: ${String(error.message ?? error).split("\n")[0]}` });
 			} finally {

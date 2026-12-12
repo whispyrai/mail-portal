@@ -443,9 +443,10 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 	const stub = c.var.mailboxStub;
 
 	if (threaded && folder) {
+		const viewer = c.get("session")?.sub;
 		const [emails, totalCount] = await Promise.all([
-			stub.getThreadedEmails({ folder, page, limit }),
-			stub.countThreadedEmails(folder),
+			stub.getThreadedEmails({ folder, page, limit, viewer }),
+			stub.countThreadedEmails(folder, viewer),
 		]);
 		return c.json({ emails: await withHandlerNames(c.env, emails as ConversationListRow[], c.var.authorizedMailboxId), totalCount });
 	}

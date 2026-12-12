@@ -19,7 +19,7 @@ export default function PersonCardDetails({ mailboxId, address }: { mailboxId: s
 			person?.conversations.length ? <div className="grid gap-1">
 				<h3 className="text-xs font-semibold text-kumo-subtle">Recent Conversations</h3>
 				{person.conversations.slice(0, 3).map((conversation) =>
-					<Link key={conversation.conversationId} dir="auto" to={mailboxPath(mailboxId, conversation.representativeFolderId, conversation.conversationId)} className="truncate rounded-sm text-sm hover:underline focus-visible:ring-2 focus-visible:ring-kumo-ring">{conversation.subject || "No subject"}</Link>)}
+					<Link key={conversation.conversationId} dir="auto" to={mailboxPath(mailboxId, "open", conversation.representativeMessageId)} className="truncate rounded-sm text-sm hover:underline focus-visible:ring-2 focus-visible:ring-kumo-ring">{conversation.subject || "No subject"}</Link>)}
 			</div> : null}
 		{id && person && <Brief mailboxId={mailboxId} personId={id} />}
 		<Link to={searchPath(`from:${address}`)} className="text-sm font-medium text-kumo-link hover:underline">Find messages</Link>

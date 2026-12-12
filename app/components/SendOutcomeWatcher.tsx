@@ -250,7 +250,9 @@ function SendWatch({ send }: { send: PendingSend }) {
 			failedRef.current = true;
 			setAnswering(false);
 			refreshMailbox();
-			finish();
+			// The watch stays with its failure toast until that closes, so Fix and resend can take it away.
+			finishedRef.current = true;
+			setFinished(true);
 			// Said in the conversation's own words: who it missed and why.
 			void mailApi
 				.deliveryFailure(send.mailboxId, send.emailId)

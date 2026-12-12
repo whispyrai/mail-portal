@@ -67,22 +67,25 @@ interface MailboxSplitViewProps {
 	selectedEmailId: string | null;
 	/** The folder the open conversation's rows live in, when it is not the one in the URL (an Inbox tab of sent mail). */
 	folderId?: string;
+	/** Shown in the reading pane in place of a conversation (a message sent to many people, opened from Sent). */
+	panel?: ReactNode;
 	children: ReactNode;
 }
 
-export default function MailboxSplitView({ selectedEmailId, folderId, children }: MailboxSplitViewProps) {
+export default function MailboxSplitView({ selectedEmailId, folderId, panel, children }: MailboxSplitViewProps) {
 	// New mail is written in the conversation's pane, so the composer covers nothing (law 8: calm and solid).
 	const phone = useIsPhone();
 	const docked = useUIStore((store) => store.isComposing && composeSurface(store.composeOptions, store.selectedEmailId) === "modal") && !phone;
-	const isPanelOpen = selectedEmailId !== null || docked;
+	const isPanelOpen = selectedEmailId !== null || Boolean(panel) || docked;
 	const closePanel = useUIStore((store) => store.closePanel);
 	return (
 		<div className="relative flex h-full min-h-0 min-w-0 overflow-hidden">
 			<section aria-label="Message list" className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${isPanelOpen ? "invisible pointer-events-none absolute inset-0 xl:visible xl:pointer-events-auto xl:static xl:w-2/5 xl:shrink-0 xl:border-e xl:border-kumo-line" : "flex-1"}`}>
 				{children}
-				<ToastSlot rank={2} className="border-t border-kumo-line px-3 py-2 md:px-6 [&>*]:max-w-md" />
+				<ToastSlot rank={2} />
 			</section>
 			{docked && <div id={COMPOSE_DOCK_ID} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" />}
+			{panel && !selectedEmailId && <section aria-label="Sent to Many People" className={`min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${docked ? "hidden" : "flex"}`}>{panel}</section>}
 			{selectedEmailId && (
 				<section
 					aria-label="Conversation"

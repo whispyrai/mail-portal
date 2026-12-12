@@ -6,6 +6,7 @@ import { isMachineMail, senderTrust } from "../lib/ai/mail-signals.ts";
 import { sesProviderMessageId } from "../lib/thread-reference.ts";
 import { foldArabicSql } from "../../shared/arabic-search.ts";
 import { oneListMigrations } from "./migrations-one-list.ts";
+import { preparedReplyMigrations } from "./migrations-prepared-replies.ts";
 
 const latestForTriage = (conversation: string) => `SELECT e.id FROM emails e
 	WHERE COALESCE(e.thread_id, e.id) = +${conversation}
@@ -3079,4 +3080,5 @@ export const mailboxMigrations: Migration[] = [
 		name: "55_index_conversation_latest_email",
 		sql: txn(`CREATE INDEX IF NOT EXISTS idx_conversations_latest_email ON conversations(latest_email_id);`),
 	},
+	...preparedReplyMigrations,
 ];

@@ -8,10 +8,10 @@ import { waitingDraftsQuery } from "./waiting.ts";
 export type AiHeld = { state: "budget_paused" | "unsupported"; message: string };
 export type DraftHold = AiHeld | { state: "nothing_to_answer"; message: string; canWriteAnyway: boolean };
 
-export type AiDraft = { state: "ready"; body: string; text: string; ownerBlanks: OwnerBlank[]; subject?: string; notes: { label: string; value: string }[] };
+export type AiDraft = { state: "ready"; body: string; text: string; ownerBlanks: OwnerBlank[]; subject?: string; signOff?: string; notes: { label: string; value: string }[] };
 type Regeneration = { regeneration?: { id: string; previous?: string } };
 export type AiDraftRequest =
-	| ({ kind: "reply" | "follow-up"; conversationId: string; messageId?: string; threadMailboxId?: string; automatic?: boolean; writeAnyway?: boolean } & Regeneration)
+	| ({ kind: "reply" | "follow-up"; conversationId: string; messageId?: string; threadMailboxId?: string; note?: string } & Regeneration)
 	| ({ kind: "new"; prompt: string; recipient?: string } & Regeneration)
 	| { kind: "refine"; action: AiRefineAction; text: string };
 export type AiRefineAction = "shorter" | "warmer" | "more-formal" | "arabic" | "english";
@@ -120,19 +120,14 @@ export function useTranslation(mailboxId: string | undefined, messageId: string,
 	});
 }
 
-export function useDraftAvailability(mailboxId: string, request: AiDraftRequest | undefined, enabled: boolean) {
-	const reply = request?.kind === "reply" ? request : undefined;
+export function usePreparedReply(mailboxId: string, conversationId?: string, messageId?: string) {
 	return useQuery({
-		queryKey: ["ai", mailboxId, "draft-availability", reply?.threadMailboxId, reply?.conversationId, reply?.messageId],
-		queryFn: ({ signal }) => {
-			const params = new URLSearchParams();
-			if (reply?.threadMailboxId) params.set("threadMailboxId", reply.threadMailboxId);
-			if (reply?.messageId) params.set("messageId", reply.messageId);
-			return apiRequest<{ availability: "automatic" | "manual" | "hidden" }>("GET",
-				`${aiPath(mailboxId)}/conversations/${encodeURIComponent(reply!.conversationId)}/draft-availability?${params}`, undefined, signal);
-		},
-		enabled: enabled && Boolean(reply),
-		staleTime: 30_000,
+		queryKey: ["ai", mailboxId, "prepared-reply", conversationId, messageId],
+		queryFn: ({ signal }) => apiRequest<AiDraft | null>("GET",
+			`${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId!)}/prepared-reply?${new URLSearchParams({ messageId: messageId! })}`,
+			undefined, signal),
+		enabled: Boolean(mailboxId && conversationId && messageId),
+		staleTime: (query) => query.state.data?.state === "ready" ? 30_000 : 0,
 		retry: false,
 	});
 }
@@ -146,7 +141,7 @@ export function useAiDraft() {
 				const lists = cache.getQueryCache().findAll({ queryKey: ["waiting-drafts"] }).filter((query) => query.state.status === "success" || query.state.fetchStatus === "fetching");
 				const drafts = await Promise.all(lists.map((query) => cache.fetchQuery(waitingDraftsQuery(query.queryKey)).catch(() => [])));
 				const prepared = drafts.flat().find((draft) => draft.mailboxId === mailboxId && draft.id === request.messageId);
-				if (prepared) return { state: "ready", text: prepared.text, body: prepared.body, ownerBlanks: prepared.ownerBlanks, notes: [] };
+				if (prepared) return { state: "ready", text: prepared.text, body: prepared.body, ownerBlanks: prepared.ownerBlanks, signOff: prepared.signOff, notes: [] };
 			}
 			const deadline = AbortSignal.timeout(30_000);
 			try {

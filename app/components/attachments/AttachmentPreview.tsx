@@ -226,7 +226,7 @@ function ImagePreview({ url, filename, onFail }: { url: string; filename: string
 				alt={filename}
 				onLoad={() => setLoaded(true)}
 				onError={onFail}
-				className={`absolute inset-0 m-auto max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] rounded-md shadow-sm sm:max-h-[calc(100%-3rem)] sm:max-w-[calc(100%-3rem)] ${loaded ? "" : "invisible"}`}
+				className={`absolute inset-4 size-[calc(100%-2rem)] object-contain sm:inset-6 sm:size-[calc(100%-3rem)] ${loaded ? "" : "invisible"}`}
 			/>
 		</div>
 	);

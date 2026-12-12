@@ -15,9 +15,12 @@ export type BulkProgress = {
 	total: number;
 	cursor: number;
 	sent: number;
+	/** Sent copies with mail back from that person since; counted in `sent` too. */
+	replied: number;
 	queued: number;
 	unconfirmed: number;
 	retryable: { id: string; email: string }[];
+	/** 25 to a page, in the order of the list they were sent from. */
 	recipients: { emailId: string; email: string; status: string }[];
 	failed: number;
 	enqueued?: number;
