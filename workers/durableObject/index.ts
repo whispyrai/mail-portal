@@ -1,5 +1,7 @@
 import { warmArrivalDraft } from "../lib/ai/prepare-draft.ts";
 import { draftOfAnotherSql } from "./draft-ownership.ts";
+import { DONE_ROWS_SQL, followMove, setConversationDone } from "./done.ts";
+import { readActivity, recordOpen, type MailboxFeedSlice } from "./teammate-activity.ts";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
@@ -7,12 +9,12 @@ import { draftOfAnotherSql } from "./draft-ownership.ts";
 import { readSentAnswers, type SentAnswerQuery } from "../lib/ai/sent-answers.ts";
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
 import { signatureSamplesSql } from "../lib/mailbox-signature-settings.ts";
-import { describeFollowUp, followUpContactMatchesSql, followUpPageSql, followUpWaitingSql } from "../lib/ai/follow-up.ts";
+import { describeFollowUp, followUpCandidatesSql, followUpContactMatchesSql, followUpPageSql, followUpWaitingSql } from "../lib/ai/follow-up.ts";
 import { incomingFolder, isMachineMail, listSenderTrust } from "../lib/ai/mail-signals.ts";
 import { conversationBrief } from "../lib/ai/conversation.ts";
 import { threadEvidence } from "../lib/ai/thread.ts";
 import { liveAiLabelSql, processAiLabelQueue } from "../lib/ai/labels.ts";
-import { MACHINE_ROWS_SQL, PEOPLE_FACTS_SQL, screenFirstContacts, type MachineRow, type PeopleFact } from "../lib/inbox-sections.ts";
+import { MACHINE_ROWS_SQL, markUrgent, PEOPLE_FACTS_SQL, screenFirstContacts, type MachineRow, type PeopleFact } from "../lib/inbox-sections.ts";
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import {
@@ -269,7 +271,6 @@ import {
   decodeMailboxChangeCursor,
   encodeMailboxChangeCursor,
   validateNormalizedMailboxChangeQuery,
-  type MailboxFeed,
   type PresenceEntry,
 } from "../../shared/mailbox-change-feed.ts";
 import { createMailPeopleProjector } from "../lib/people/index.ts";
@@ -1015,10 +1016,8 @@ export class MailboxDO extends DurableObject<Env> {
       }));
     }
 
-    const page_ = `SELECT conversation_id, latest_at, latest_email_id
-				FROM conversation_folders WHERE folder_id = ?1
-				ORDER BY latest_at DESC, conversation_id ASC
-				LIMIT ?2 OFFSET ?3`;
+    const page_ = `SELECT * FROM (${visibleFolderId === Folders.ARCHIVE ? DONE_ROWS_SQL : "SELECT conversation_id, latest_at, latest_email_id FROM conversation_folders WHERE folder_id = ?1"})
+				ORDER BY latest_at DESC, conversation_id ASC LIMIT ?2 OFFSET ?3`;
     const rows = [
       ...this.ctx.storage.sql.exec(
         `WITH page AS MATERIALIZED (${page_})
@@ -1047,7 +1046,7 @@ export class MailboxDO extends DurableObject<Env> {
     const sql = this.ctx.storage.sql;
     const people = sql.exec<PeopleFact>(PEOPLE_FACTS_SQL).toArray();
     if (people.some((row) => row.outreach === null && !row.we_wrote && !row.decision)) await this.#scheduleAlarmAt(Date.now() + 100);
-    return { people, machine: sql.exec<MachineRow>(MACHINE_ROWS_SQL).toArray() };
+    return { people, machine: markUrgent(sql, sql.exec<Omit<MachineRow, "urgent">>(MACHINE_ROWS_SQL).toArray()) };
   }
 
   /** Full list rows for these Inbox conversations, in the order asked. */
@@ -1125,17 +1124,15 @@ export class MailboxDO extends DurableObject<Env> {
     ]);
   }
 
-  /** Take a conversation off Waiting on them until we write in it again. */
-  async dismissFollowUp(conversationId: string) {
-    return (
-      [
-        ...this.ctx.storage.sql.exec(
-          "UPDATE conversations SET follow_up_dismissed_at = ?2 WHERE id = ?1 RETURNING id",
-          conversationId,
-          new Date().toISOString(),
-        ),
-      ].length > 0
-    );
+  /** How many conversations Waiting on them holds: the section's count, never only the rows it shows. */
+  async countWaiting(now = Date.now()) {
+    return Number(this.ctx.storage.sql.exec<{ n: number }>(`SELECT count(*) AS n ${followUpCandidatesSql}`, new Date(now).toISOString()).one().n);
+  }
+
+  /** Done with a conversation (off the Inbox and Waiting on Them), or back to the Inbox: done.ts. */
+  async setDone(conversationId: string, done: boolean, actor: ActivityActor) {
+    const found = this.ctx.storage.sql.exec("SELECT 1 FROM conversations WHERE id = ?", conversationId).toArray().length > 0;
+    return found && this.ctx.storage.transactionSync(() => { setConversationDone(this.ctx.storage.sql, conversationId, done); this.#recordActivity(actor, done ? "conversation_done" : "conversation_to_inbox", "conversation", conversationId, {}); return true; });
   }
 
   /** Shape threaded list rows: booleans, snippet, labels and who handled the conversation last. */
@@ -1182,7 +1179,7 @@ export class MailboxDO extends DurableObject<Env> {
       return count(`WITH rows AS (${BULK_SENT_ROWS})
         SELECT COUNT(CASE WHEN bulk_job_id IS NULL THEN 1 END) + COUNT(DISTINCT bulk_job_id) AS total FROM rows`);
     }
-    return count("SELECT COUNT(*) AS total FROM conversation_folders WHERE folder_id = ?1", visibleFolderId);
+    return visibleFolderId === Folders.ARCHIVE ? count(`SELECT COUNT(*) AS total FROM (${DONE_ROWS_SQL})`) : count("SELECT COUNT(*) AS total FROM conversation_folders WHERE folder_id = ?1", visibleFolderId);
   }
 
   // ── Single email operations (Drizzle) ──────────────────────────
@@ -3295,6 +3292,7 @@ export class MailboxDO extends DurableObject<Env> {
           })
           .where(inArray(schema.emails.id, emailIds))
           .run();
+        followMove(this.ctx.storage.sql, emailIds, fromFolderId, toFolderId, occurredAt);
       },
       recordActivity: ({
         actor: activityActor,
@@ -5842,12 +5840,8 @@ export class MailboxDO extends DurableObject<Env> {
     );
   }
 
-  /** One mailbox's slice of the unified feed: changes since the cursor, fresh counts when anything moved, and who is here. */
-  async feed(
-    after: string | null,
-    viewer: Omit<PresenceEntry, "conversationId"> & { conversationId: string | null },
-    now = Date.now(),
-  ): Promise<MailboxFeed> {
+  /** One mailbox's slice of the unified feed: changes, counts when anything moved, who is here, and (shared) teammate activity. */
+  async feed(after: string | null, viewer: Omit<PresenceEntry, "conversationId"> & { conversationId: string | null }, shared: { activity: string | null } | null = null, now = Date.now()): Promise<MailboxFeedSlice> {
     const page = after
       ? readMailboxChanges(this.ctx.storage.sql, validateNormalizedMailboxChangeQuery({ after: decodeMailboxChangeCursor(after), limit: 100 }))
       : { changes: [], nextCursor: encodeMailboxChangeCursor(readMailboxCurrentSequence(this.ctx.storage.sql)) };
@@ -5858,7 +5852,10 @@ export class MailboxDO extends DurableObject<Env> {
     const presence = [...this.#presence.values()]
       .filter((entry) => entry.until > now || !this.#presence.delete(entry.userId))
       .map(({ until: _until, ...entry }) => entry);
-    if (after && page.changes.length === 0) return { ...page, presence };
+    if (shared && viewer.conversationId) recordOpen(this.ctx.storage.sql, viewer.userId, viewer.conversationId, now);
+    const read = shared && readActivity(this.ctx.storage.sql, now);
+    const activity = read && read.version !== shared.activity ? read : undefined;
+    if (after && page.changes.length === 0) return { ...page, presence, activity };
     const outbox = [
       ...this.ctx.storage.sql.exec<{ pending: number; failed: number }>(
         // A bounce was accepted and lives in Sent, flagged there; the Outbox counts only what it lists.
@@ -5870,10 +5867,10 @@ export class MailboxDO extends DurableObject<Env> {
     return {
       ...page,
       counts: {
-        folders: await this.getFolders(),
         outbox: { pending: Number(outbox.pending), failed: Number(outbox.failed) },
       },
       presence,
+      activity,
     };
   }
 
@@ -6646,6 +6643,7 @@ export class MailboxDO extends DurableObject<Env> {
         })
         .where(eq(schema.emails.id, id))
         .run();
+      followMove(this.ctx.storage.sql, [id], email.folder_id, folder.id, occurredAt);
       this.#recordActivity(
         actor,
         "email_moved",

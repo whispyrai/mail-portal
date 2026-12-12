@@ -17,7 +17,7 @@ export type MailCommand =
 	| "go-inbox"
 	| "go-sent"
 	| "go-drafts"
-	| "go-archive";
+	| "go-done";
 
 export interface MailShortcutInput {
 	key: string;
@@ -69,7 +69,7 @@ const GO_COMMANDS: Readonly<Record<string, MailCommand>> = {
 	i: "go-inbox",
 	s: "go-sent",
 	d: "go-drafts",
-	a: "go-archive",
+	e: "go-done",
 };
 
 export function resolveMailShortcut(

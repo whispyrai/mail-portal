@@ -14,7 +14,6 @@ test("each feed resource invalidates only its deterministic non-AI mailbox proje
 	const queryClient = new QueryClient();
 	const keys = {
 		emails: ["emails", mailboxId, { folder: "inbox" }],
-		folders: ["folders", mailboxId],
 		search: ["search", mailboxId, "invoice", 1, ""],
 		savedResults: ["saved-view-results", mailboxId, "view-1", "{}", 1],
 		recipients: ["recipient-suggestions", mailboxId, "a", 10],
@@ -76,7 +75,6 @@ test("each feed resource invalidates only its deterministic non-AI mailbox proje
 
 	for (const key of [
 		keys.emails,
-		keys.folders,
 		keys.search,
 		keys.savedResults,
 		keys.recipients,

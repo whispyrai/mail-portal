@@ -13,8 +13,9 @@ export const mailApi = {
 	decideSender: (input: { address: string; decision: "allowed" | "blocked" | null; restore?: Record<string, string[]> }) =>
 		apiRequest<{ moved: Record<string, string[]> }>("POST", "/api/v1/senders", input),
 
-	stopWaiting: (mailboxId: string, conversationId: string) =>
-		apiRequest<{ dismissed: true }>("POST", `${mailboxPath(mailboxId)}/waiting/dismiss`, { conversationId }),
+	/** Done with a conversation everywhere, or (`done: false`) back to the Inbox from Done or Junk. */
+	setDone: (mailboxId: string, conversationId: string, done: boolean) =>
+		apiRequest<{ done: boolean }>("POST", `${mailboxPath(mailboxId)}/done`, { conversationId, done }),
 
 	later: (cursor: string | null) =>
 		apiRequest<{ items: LaterItem[]; nextCursor: string | null }>("GET", `/api/v1/later${cursor ? `?${new URLSearchParams({ cursor })}` : ""}`),

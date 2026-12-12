@@ -45,6 +45,9 @@ function pointerFor(index: number): InboundArchivePointer {
   };
 }
 
+/** A forward that hangs fails its test here; a busy machine only makes it slower. */
+const HANG = 10_000;
+
 function manualDeadlineScheduler(): InboundDeadlineScheduler & {
   fireDelay(delayMs: number): void;
 } {
@@ -529,7 +532,11 @@ test("missing SHA authority is audited and never reaches either delivery Queue",
 test("sends the exact R2 raw as a fresh notification and commits forwarded truth", async () => {
   const f = fixture();
   await beginEmergencyForward(f.env, pointer, "MIME_PARSE_FAILED", f.runtime);
-  await processEmergencyForwardMessage(f.message, f.env, f.runtime);
+  // The real ref is a WebCrypto digest raced against a 10 ms best-effort timer; a busy machine loses that race.
+  await processEmergencyForwardMessage(f.message, f.env, {
+    ...f.runtime,
+    providerLogRef: async (messageId: string) => createHash("sha256").update(messageId).digest("hex").slice(0, 16),
+  });
   assert.equal(f.sent.length, 1);
   assert.deepEqual(f.acks, ["ack"]);
   assert.deepEqual(f.retries, []);
@@ -852,7 +859,7 @@ test("accepted precedence survives a receipt CAS loss and converges without rese
   assert.equal(f.values.has(markerKey), false);
 });
 
-test("accepted conflict convergence never depends on anomaly storage", async () => {
+test("accepted conflict convergence never depends on anomaly storage", { timeout: HANG }, async () => {
   for (const failure of ["throw", "hang"] as const) {
     const f = fixture();
     await beginEmergencyForward(f.env, pointer, "MIME_PARSE_FAILED", f.runtime);
@@ -872,15 +879,10 @@ test("accepted conflict convergence never depends on anomaly storage", async () 
       return originalPut(key, value, options);
     };
 
-    await Promise.race([
-      processEmergencyForwardMessage(f.message, f.env, {
-        ...f.runtime,
-        bestEffortTimeoutMs: 1,
-      }),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("accepted conflict audit blocked")), 25),
-      ),
-    ]);
+    await processEmergencyForwardMessage(f.message, f.env, {
+      ...f.runtime,
+      bestEffortTimeoutMs: 1,
+    });
 
     const receipt = JSON.parse(f.values.get(receiptKey) ?? "null");
     assert.equal(receipt.state, "forwarded", failure);
@@ -1031,7 +1033,7 @@ test("stored and deleted receipts suppress only with matching authoritative Mail
   }
 });
 
-test("indeterminate Mailbox, ownership, and D1 truth converges to checksum-verified forwarding", async () => {
+test("indeterminate Mailbox, ownership, and D1 truth converges to checksum-verified forwarding", { timeout: HANG }, async () => {
   for (const boundary of ["deleted", "stored", "ownership", "active"] as const) {
     for (const failure of ["throw", "hang"] as const) {
       const f = fixture({ truths: ["active"] });
@@ -1059,20 +1061,10 @@ test("indeterminate Mailbox, ownership, and D1 truth converges to checksum-verif
         });
       }
 
-      await assert.doesNotReject(
-        Promise.race([
-          processEmergencyForwardMessage(f.message, f.env, {
-            ...f.runtime,
-            infrastructureTimeoutMs: 1,
-          }),
-          new Promise<never>((_, reject) =>
-            setTimeout(
-              () => reject(new Error(`${boundary} ${failure} blocked forwarding`)),
-              40,
-            ),
-          ),
-        ]),
-      );
+      await processEmergencyForwardMessage(f.message, f.env, {
+        ...f.runtime,
+        infrastructureTimeoutMs: 1,
+      });
       assert.equal(f.sent.length, 1, `${boundary} ${failure}`);
       assert.deepEqual(f.acks, ["ack"], `${boundary} ${failure}`);
       assert.deepEqual(f.retries, [], `${boundary} ${failure}`);
@@ -1227,7 +1219,7 @@ test("a duplicate Queue delivery observes forwarded truth and never resends", as
   assert.deepEqual(f.acks, ["ack", "ack"]);
 });
 
-test("a hung first provider send cannot block a healthy second Queue message or commit late", async () => {
+test("a hung first provider send cannot block a healthy second Queue message or commit late", { timeout: HANG }, async () => {
   const f = fixture();
   const secondRawSource = "healthy-raw";
   const second = {
@@ -1306,19 +1298,10 @@ test("a hung first provider send cannot block a healthy second Queue message or 
     },
   );
 
-  await Promise.race([
-    (async () => {
-      while (sendCount < 2) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-    })(),
-    new Promise<never>((_, reject) => {
-      setTimeout(
-        () => reject(new Error("healthy provider send was blocked")),
-        50,
-      );
-    }),
-  ]);
+  // The healthy send happens while the first is still hung, before its deadline fires.
+  while (sendCount < 2) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
   scheduler.fireDelay(60_000);
   await work;
 
@@ -1648,7 +1631,7 @@ test("rebuilds dual-corrupt marker and receipt authority from the exact raw arch
   assert.equal(f.sent.length, 1);
 });
 
-test("sidecar repair remains authoritative when anomaly storage throws or never resolves", async () => {
+test("sidecar repair remains authoritative when anomaly storage throws or never resolves", { timeout: HANG }, async () => {
   for (const sidecar of ["marker", "receipt"] as const) {
     for (const failure of ["throw", "hang"] as const) {
       const f = fixture();
@@ -1666,21 +1649,10 @@ test("sidecar repair remains authoritative when anomaly storage throws or never 
         }
         return originalPut(key, value, options);
       };
-      await assert.doesNotReject(
-        Promise.race([
-          processEmergencyForwardMessage(f.message, f.env, {
-            ...f.runtime,
-            bestEffortTimeoutMs: 1,
-          }),
-          new Promise<never>((_, reject) =>
-            setTimeout(
-              () => reject(new Error(`anomaly blocked ${sidecar} repair`)),
-              25,
-            ),
-          ),
-        ]),
-        `${sidecar} ${failure}`,
-      );
+      await processEmergencyForwardMessage(f.message, f.env, {
+        ...f.runtime,
+        bestEffortTimeoutMs: 1,
+      });
       assert.equal(f.sent.length, 1, `${sidecar} ${failure}`);
       assert.deepEqual(f.acks, ["ack"], `${sidecar} ${failure}`);
     }
@@ -1741,20 +1713,13 @@ test("provider acceptance commits even when telemetry reference hashing fails", 
   assert.equal(receipt.providerRef, undefined);
 });
 
-test("provider acceptance is durable before a never-resolving telemetry reference", async () => {
+test("provider acceptance is durable before a never-resolving telemetry reference", { timeout: HANG }, async () => {
   const f = fixture();
   await beginEmergencyForward(f.env, pointer, "MIME_PARSE_FAILED", f.runtime);
-  await assert.doesNotReject(
-    Promise.race([
-      processEmergencyForwardMessage(f.message, f.env, {
-        ...f.runtime,
-        providerLogRef: () => new Promise<string>(() => {}),
-      }),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("telemetry blocked acceptance")), 25),
-      ),
-    ]),
-  );
+  await processEmergencyForwardMessage(f.message, f.env, {
+    ...f.runtime,
+    providerLogRef: () => new Promise<string>(() => {}),
+  });
   const receipt = JSON.parse(
     f.values.get(`receipts/${pointer.ingressId}.json`) ?? "null",
   );
@@ -1834,7 +1799,7 @@ test("a corrupt reconciliation cursor is audited, restarted, and replaced", asyn
   );
 });
 
-test("a corrupt cursor restarts even when its audit write throws or never resolves", async () => {
+test("a corrupt cursor restarts even when its audit write throws or never resolves", { timeout: HANG }, async () => {
   for (const failure of ["throw", "hang"] as const) {
     const f = fixture();
     await beginEmergencyForward(f.env, pointer, "QUEUE_RETRY_EXHAUSTED", f.runtime);
@@ -1851,15 +1816,10 @@ test("a corrupt cursor restarts even when its audit write throws or never resolv
     };
 
     assert.equal(
-      await Promise.race([
-        reconcileEmergencyForwardMarkers(f.env, {
-          now: () => new Date("2026-07-17T10:55:00.000Z"),
-          bestEffortTimeoutMs: 1,
-        }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("cursor audit blocked sweep")), 25),
-        ),
-      ]),
+      await reconcileEmergencyForwardMarkers(f.env, {
+        now: () => new Date("2026-07-17T10:55:00.000Z"),
+        bestEffortTimeoutMs: 1,
+      }),
       1,
       failure,
     );

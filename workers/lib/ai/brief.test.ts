@@ -68,17 +68,19 @@ test("a long Brief includes early and current evidence and cites the original de
 	const f = fixture([{
 		about: { text: "The north entrance was approved and the south entrance is on hold.", citations: ["57", "57"] },
 		owedByUs: null, owedByThem: { text: "Send the schedule once reviewed.", citations: ["60"] }, next: null,
-	}]);
+	}, { about: { text: "Two entrances.", citations: ["57"] }, owedByUs: null, owedByThem: null, next: null }]);
 	const messages = Array.from({ length: 60 }, (_, i) => ({
 		...thread[0]!, id: `m-${i + 1}`, body: i === 0 ? "Start planning the rollout at both entrances." :
 			i === 56 ? "North entrance approved, south entrance on hold." :
 			i === 59 ? "I will send the schedule once the building team reviews it." : "We are discussing how this will work.",
 	}));
 	const brief = await conversationBrief(f.env, mailboxId, "rollout", messages);
-	assert.match(brief?.about.text ?? "", /^Send the schedule once reviewed\./);
-	assert.deepEqual(brief?.about.citations, ["m-60", "m-57"]);
-	// The owed line already leads the sentence, so it is said once.
+	assert.match(brief?.about.text ?? "", /North entrance approved/);
+	assert.deepEqual(brief?.about.citations, ["m-57"]);
 	assert.equal(brief?.owedByThem, null);
+	assert.deepEqual(brief?.commitments?.them, [{ text: "Send the schedule once the building team reviews it.", citations: ["m-60"] }]);
+	const again = await conversationBrief(f.env, mailboxId, "rollout", messages, undefined, false, true);
+	assert.deepEqual(again?.commitments, brief?.commitments);
 	assert.match(JSON.stringify(f.prompts[0]), /Start planning the rollout/);
 	assert.match(JSON.stringify(f.prompts[0]), /once the building team reviews it/);
 });
@@ -126,4 +128,26 @@ test("the Brief leads with a directly owed replacement contact and says it once"
 	assert.match(result?.about.text ?? "", /^Send the reservations sheet\. They owe us a replacement contact next week\./);
 	assert.deepEqual(result?.about.citations, ["contact", "sheet"]);
 	assert.equal(result?.owedByThem, null);
+});
+
+
+test("a recap keeps explicit debts and uses the latest version of each promised deliverable", async () => {
+	const f = fixture([{ about: { text: "The regional rollout", citations: ["14"] }, owedByUs: null, owedByThem: null, next: null }]);
+	const authored = { sender: mailboxId, folderId: "sent" };
+	const history = Array.from({ length: 10 }, (_, index) => ({
+		...thread[0]!, id: `initial-${index}`, body: index ? "Keeping the rollout discussion open for now." : "We will check the old schedule.",
+	}));
+	const notices = [
+		{ id: "contact", body: "I owe you a replacement contact next week, the current rota is temporary." },
+		{ id: "weekend", body: "I owe the west rota and the corrected reservations sheet." },
+		{ id: "wording", body: "I'll send the final Arabic wording tomorrow.", ...authored },
+		{ id: "recap", body: "We have the same list. East approved; west still on hold.", ...authored },
+		{ id: "rota", body: "We can send the west rota on Sunday." },
+		{ id: "copy", body: "I'll send the Arabic copy and add consent date to the report.", ...authored },
+		{ id: "sheet", body: "تمام. هبعت شيت الحجوزات بعد ما فاينانس تراجع السطر التاسع." },
+	].map((mail) => ({ ...thread[0]!, ...mail }));
+	const result = await conversationBrief(f.env, mailboxId, "recap", [...history, ...notices]);
+	assert.deepEqual(result?.about.citations, ["recap"]);
+	assert.deepEqual(result?.commitments?.us.map((item) => item.citations[0]), ["copy", "copy"]);
+	assert.deepEqual(result?.commitments?.them.map((item) => item.citations[0]), ["contact", "rota", "sheet"]);
 });

@@ -30,6 +30,8 @@ const keys = new Set<BulkAction>([...bulk, "later"]);
 const SENDER_LINES = 12;
 /** Needs You draws this many conversations before "more": one triage redraws every row on screen. */
 const NEEDS_ROWS = 25;
+/** Waiting on Them draws this many before "more", so Everything Else stays in reach. */
+const WAITING_ROWS = 10;
 
 export function loader({ params, request }: LoaderFunctionArgs) {
 	if (params.mailboxId && !params.conversationId) {
@@ -81,9 +83,30 @@ export default function Inbox() {
 		const line = !hit.email.brief_line && lines.get(hit.email.conversation_id ?? hit.email.thread_id ?? hit.email.id);
 		return line ? { ...hit, email: { ...hit.email, brief_line: line } } : hit;
 	});
+	// Waiting on Them past the rows the Inbox brought, read only once asked for and refreshed with the Inbox.
+	const [allWaiting, setAllWaiting] = useState(false);
+	const waitingNext = query.data?.waitingNext ?? null;
+	const restOfWaiting = useQuery({
+		queryKey: ["waiting", mailbox ?? "all", waitingNext],
+		enabled: allWaiting && Boolean(waitingNext),
+		queryFn: async ({ signal }) => {
+			const rows: Row[] = [];
+			for (let cursor = waitingNext; cursor;) {
+				const page = await get<{ items: Row[]; nextCursor: string | null }>(mailbox ? `/api/v1/mailboxes/${encodeURIComponent(mailbox)}/waiting` : "/api/v1/waiting", { params: { cursor, limit: "99" }, signal });
+				rows.push(...page.items);
+				cursor = page.nextCursor;
+			}
+			return rows;
+		},
+	});
 	// A Waiting on them row is ours and unanswered by its place in the list.
-	const waitingItems = query.data?.waiting ?? [];
-	const waiting = visible(waitingItems.map((row) => ({ ...row, ai_label: null })));
+	const waitingItems = [...query.data?.waiting ?? [], ...(allWaiting ? restOfWaiting.data ?? [] : [])];
+	const waitingAll = visible(waitingItems.map((row) => ({ ...row, ai_label: null })));
+	const waiting = allWaiting ? waitingAll : waitingAll.slice(0, WAITING_ROWS);
+	const waitingTotal = Math.max(query.data?.waitingTotal ?? 0, waitingAll.length);
+	// What the person opened in the list (more rows, more senders, New Senders) stays open when they come Back to it.
+	const [allSenders, setAllSenders] = useState(false);
+	const [newSendersOpen, setNewSendersOpen] = useState(false);
 	const waitingRows = new Map(waitingItems.map((row) => [row.id, row]));
 	// An opened sender line shows the rows it still holds: what a triage took away stays gone once the list refreshes.
 	const [loadedLines, setOpened] = useState<Record<string, Hit[]>>({});
@@ -100,6 +123,7 @@ export default function Inbox() {
 		bulk: keys,
 		open: (hit) => openConversation(hit.mailboxId, hit.email.folder_id ?? Folders.INBOX, hit.email),
 		onRefresh: () => void cache.invalidateQueries({ queryKey: ["all-inboxes"] }),
+		sentIsWaiting: true,
 	});
 	const waitingRow = useWaitingRow(Boolean(conversationId));
 	const row = (hit: Hit, extra?: { action?: ReactNode }) => {
@@ -128,10 +152,17 @@ export default function Inbox() {
 						{steady.length - needs.length} more
 					</button></div>}
 				</Section>}
-				{waiting.length > 0 && <Section title="Waiting on Them" count={waiting.length} quiet>{waiting.map((hit) => row(hit))}</Section>}
+				{waiting.length > 0 && <Section title="Waiting on Them" count={waitingTotal} quiet>
+					{waiting.map((hit) => row(hit))}
+					{waitingTotal > waiting.length && (allWaiting && restOfWaiting.isFetching ? <SkeletonRows count={3} label="Loading more of Waiting on Them" />
+						: allWaiting && restOfWaiting.isError ? <ErrorState title="More Conversations Could Not Load" onRetry={() => void restOfWaiting.refetch()} retrying={restOfWaiting.isFetching} />
+						: <div role="listitem"><button type="button" onClick={() => setAllWaiting(true)} className="w-full px-3 py-2 text-start text-sm text-kumo-link hover:bg-kumo-tint md:px-4">
+							{waitingTotal - waiting.length} more
+						</button></div>)}
+				</Section>}
 				{data && (data.newSenders.length > 0 || data.bundles.length > 0) && <Section title="Everything Else">
-					{data.newSenders.length > 0 && <NewSenders rows={visible(data.newSenders)} row={row} onDecided={() => void cache.invalidateQueries({ queryKey: ["all-inboxes"] })} />}
-					<SenderLines bundles={data.bundles} opened={opened} onOpen={(key, hits) => setOpened((current) => {
+					{data.newSenders.length > 0 && <NewSenders rows={visible(data.newSenders)} row={row} open={newSendersOpen} onToggle={() => setNewSendersOpen(!newSendersOpen)} onDecided={() => void cache.invalidateQueries({ queryKey: ["all-inboxes"] })} />}
+					<SenderLines bundles={data.bundles} all={allSenders} onAll={() => setAllSenders(true)} opened={opened} onOpen={(key, hits) => setOpened((current) => {
 						const { [key]: open, ...rest } = current;
 						return open ? rest : { ...current, [key]: hits };
 					})} row={row} />
@@ -151,13 +182,14 @@ function Section({ title, count, quiet, children }: { title: string; count?: num
 }
 
 /** One line per sender: who, how many, their newest subject and when; Done puts all of it away under one Undo. */
-function SenderLines({ bundles, opened, onOpen, row }: {
+function SenderLines({ bundles, all, onAll, opened, onOpen, row }: {
 	bundles: InboxBundle[];
+	all: boolean;
+	onAll(): void;
 	opened: Record<string, Hit[]>;
 	onOpen(key: string, hits: Hit[]): void;
 	row(hit: Hit): ReactNode;
 }) {
-	const [all, setAll] = useState(false);
 	const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
 	const triage = useTriage();
 	const shown = bundles.filter((bundle) => !gone.has(bundle.key));
@@ -173,7 +205,7 @@ function SenderLines({ bundles, opened, onOpen, row }: {
 	};
 	return <>
 		{(all ? shown : shown.slice(0, SENDER_LINES)).map((bundle) => <SenderLine key={bundle.key} bundle={bundle} open={opened[bundle.key]} onOpen={(hits) => onOpen(bundle.key, hits)} onDone={() => done(bundle)} row={row} />)}
-		{!all && shown.length > SENDER_LINES && <div role="listitem"><button type="button" onClick={() => setAll(true)} className="w-full px-3 py-2 text-start text-sm text-kumo-link hover:bg-kumo-tint md:px-4">
+		{!all && shown.length > SENDER_LINES && <div role="listitem"><button type="button" onClick={onAll} className="w-full px-3 py-2 text-start text-sm text-kumo-link hover:bg-kumo-tint md:px-4">
 			{shown.length - SENDER_LINES} more senders
 		</button></div>}
 	</>;
@@ -206,9 +238,14 @@ function SenderLine({ bundle, open, onOpen, onDone, row }: { bundle: InboxBundle
 		<div className="group flex min-w-0 items-center gap-2.5 py-1.5 ps-2 pe-1 hover:bg-kumo-tint @xl:ps-3">
 			<button type="button" aria-expanded={Boolean(open)} onClick={() => void toggle()} className="flex min-w-0 flex-1 items-center gap-2.5 text-start text-sm focus-visible:outline-2 focus-visible:outline-kumo-ring">
 				<Initials name={bundle.name} className={bundle.unread ? "bg-kumo-brand/15 text-kumo-brand" : undefined} />
-				<span dir="auto" className={`shrink-0 truncate ${bundle.unread ? "font-semibold text-kumo-default" : "text-kumo-strong"} max-w-[45%]`}>{bundle.name}</span>
-				<span className="shrink-0 text-xs text-kumo-subtle tabular-nums">· {bundle.items.length}</span>
-				{bundle.subject && <span dir="auto" className="hidden min-w-0 flex-1 truncate text-kumo-subtle sm:block">{bundle.subject}</span>}
+				{/* The latest subject: beside the name where there is room, under it on a phone. */}
+				<span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-2.5">
+					<span className="flex min-w-0 items-center gap-2.5 sm:max-w-[45%] sm:shrink-0">
+						<span dir="auto" className={`min-w-0 truncate ${bundle.unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`}>{bundle.name}</span>
+						<span className="shrink-0 text-xs text-kumo-subtle tabular-nums">· {bundle.items.length}</span>
+					</span>
+					{bundle.subject && <span dir="auto" className="min-w-0 truncate text-kumo-subtle sm:flex-1">{bundle.subject}</span>}
+				</span>
 				<CaretDownIcon size={12} aria-hidden="true" className={`ms-auto shrink-0 text-kumo-subtle transition-transform ${open ? "rotate-180" : ""}`} />
 			</button>
 			<Moment passive date={new Date(bundle.latest_at)} short={formatListDate(bundle.latest_at)} className="shrink-0 text-xs text-kumo-subtle" />
@@ -223,8 +260,7 @@ function SenderLine({ bundle, open, onOpen, onDone, row }: { bundle: InboxBundle
  * First-time cold senders, folded into one line until opened. Allow sends a sender to Needs You for good, Block sends
  * them to Junk for good; both offer Undo.
  */
-function NewSenders({ rows, row, onDecided }: { rows: Hit[]; row(hit: Hit, extra?: { action?: ReactNode }): ReactNode; onDecided(): void }) {
-	const [open, setOpen] = useState(false);
+function NewSenders({ rows, row, open, onToggle, onDecided }: { rows: Hit[]; row(hit: Hit, extra?: { action?: ReactNode }): ReactNode; open: boolean; onToggle(): void; onDecided(): void }) {
 	const [decided, setDecided] = useState<ReadonlySet<string>>(new Set());
 	const toast = useKumoToastManager();
 	const shown = rows.filter((hit) => !decided.has(hit.email.sender.toLowerCase()));
@@ -254,7 +290,7 @@ function NewSenders({ rows, row, onDecided }: { rows: Hit[]; row(hit: Hit, extra
 		}
 	};
 	return <div role="listitem" className="border-b border-kumo-line">
-		<button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full min-w-0 items-center gap-2.5 py-2 ps-2 pe-3 text-start text-sm hover:bg-kumo-tint @xl:ps-3">
+		<button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full min-w-0 items-center gap-2.5 py-2 ps-2 pe-3 text-start text-sm hover:bg-kumo-tint @xl:ps-3">
 			<span className="shrink-0 font-medium text-kumo-default">New Senders</span>
 			<span className="shrink-0 text-xs text-kumo-subtle tabular-nums">· {names.length}</span>
 			<span dir="auto" className="min-w-0 flex-1 truncate text-kumo-subtle">{names.join(", ")}</span>

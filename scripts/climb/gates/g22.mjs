@@ -201,6 +201,8 @@ export default {
 								request: { kind: "reply", conversationId: id, messageId: thread.at(-1).id }, mailboxId: box.address, actorUserId: account.userId,
 								company, examples: samples,
 								signature: profile.signature, senderName: part === "shared" ? undefined : profile.name, thread, model, shared: part === "shared",
+								// G22 measures the voice of a draft the product writes; whether a message deserves one is G23's eligibility.
+								alreadyNeedsReply: true,
 							};
 							cases.push({ batch, expected, writers, input, brand, index, order, explicitSettings: null });
 						});

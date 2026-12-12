@@ -495,6 +495,8 @@ async function assertLockedComposeFileTransfers(compose, uploadRequests, prefix)
 	const editor = compose.locator('[aria-label="Message body"]');
 	const attachmentList = compose.locator('[role="list"][aria-label="Attachments"]');
 	const editorBefore = await editor.innerHTML();
+	// The signature's logo is already in the body; a blocked transfer adds no picture beside it.
+	const imagesBefore = await editor.locator("img").count();
 	const uploadCountBefore = uploadRequests.length;
 
 	assert.equal(await attachmentInput.isDisabled(), true);
@@ -519,7 +521,7 @@ async function assertLockedComposeFileTransfers(compose, uploadRequests, prefix)
 	assert.equal(uploadRequests.length, uploadCountBefore);
 	assert.equal(await attachmentList.count(), 0);
 	assert.equal(await editor.innerHTML(), editorBefore);
-	assert.equal(await editor.locator("img").count(), 0);
+	assert.equal(await editor.locator("img").count(), imagesBefore);
 	assert.equal(await attachmentInput.inputValue(), "");
 	assert.equal(await inlineImageInput.inputValue(), "");
 }

@@ -81,8 +81,8 @@ test("supports g-prefixed folder navigation", () => {
 	assert.deepEqual(shortcut("d", { pendingPrefix: "g" }), {
 		command: "go-drafts",
 	});
-	assert.deepEqual(shortcut("a", { pendingPrefix: "g" }), {
-		command: "go-archive",
+	assert.deepEqual(shortcut("e", { pendingPrefix: "g" }), {
+		command: "go-done",
 	});
 	assert.deepEqual(shortcut("x", { pendingPrefix: "g" }), {});
 });

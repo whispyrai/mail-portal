@@ -6,7 +6,7 @@ const threadOpen = (page) => page.getByRole("button", { name: "Close", exact: tr
 /** Each state: how a person enters it, and how to tell it is on screen. */
 const STATES = [
 	{ name: "thread", enter: (page) => page.locator("[data-row-open]").nth(1).click(), shown: threadOpen },
-	{ name: "folder", enter: (page) => page.keyboard.press("g").then(() => page.keyboard.press("a")), shown: (page) => page.locator("a[aria-current=page]", { hasText: "Archive" }).first().isVisible() },
+	{ name: "folder", enter: (page) => page.keyboard.press("g").then(() => page.keyboard.press("e")), shown: (page) => page.locator("a[aria-current=page]", { hasText: "Done" }).first().isVisible() },
 	{ name: "search", enter: async (page) => {
 		await page.keyboard.press("/");
 		await page.keyboard.type(QUERY);

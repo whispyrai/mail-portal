@@ -3,7 +3,7 @@ import { remoteImageUrl, remoteImageUrls } from "../../shared/mail-images.ts";
 /**
  * Remote mail images, fetched by us and kept in R2 under a hash of their address. A picture is fetched once, normally
  * when its mail arrives, so a sender's server never sees the reader; a dead or non-image address is remembered for a
- * day and answered with a transparent pixel.
+ * day and answered as missing.
  */
 
 export type MailImageBucket = Pick<R2Bucket, "get" | "put">;

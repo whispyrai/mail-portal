@@ -111,7 +111,8 @@ mailboxRoutes.put("/greeting", async (c) => {
 
 mailboxRoutes.post("/draft", async (c) => {
 	const request = await jsonInput(c, draftSchema);
-	const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(27_000)]);
+	const timeout = "conversationId" in request ? 72_000 : 27_000;
+	const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(timeout)]);
 	const result = await aiDeadline(mailbox(c, async (scope) => {
 		const source = "threadMailboxId" in request ? request.threadMailboxId?.toLowerCase() || scope.id : scope.id;
 		const draft = async () => {
@@ -124,7 +125,7 @@ mailboxRoutes.post("/draft", async (c) => {
 		return source === scope.id ? draft() : runLiveMailboxAuthorizedRead(c.env, {
 			mailboxId: source, userId: scope.actor, sessionVersion: c.var.session?.sessionVersion,
 		}, draft);
-	}), 27_000);
+	}), timeout);
 	return c.json(readyDraft(result), 200, { "cache-control": "no-store" });
 });
 

@@ -1,4 +1,4 @@
-import type { PresenceEntry } from "../../../shared/mailbox-change-feed.ts";
+import type { PresenceEntry, TeammateActivity } from "../../../shared/mailbox-change-feed.ts";
 
 const ENGLISH_WORDS = new Set(["the", "and", "to", "of", "a", "in", "is", "you", "for", "it", "that", "on", "we", "with", "this", "be", "are", "your", "i", "have", "at", "will", "can", "please", "thanks", "hi"]);
 
@@ -30,14 +30,21 @@ export function firstName(nameOrAddress: string): string {
 	return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
-/** Teammates in the conversation now, replying first: "Salma is replying now", "Youssef is reading this now". */
-export function presenceLines(entries: PresenceEntry[], nameOf: (email: string) => string): string[] {
-	const sorted = [...entries].sort((a, b) => (a.state === b.state ? 0 : a.state === "replying" ? -1 : 1));
-	const seen = new Set<string>();
-	return sorted.flatMap((entry) => {
-		const key = entry.email.toLowerCase();
-		if (seen.has(key)) return [];
-		seen.add(key);
-		return [`${nameOf(entry.email)} ${entry.state === "replying" ? "is replying now" : "is reading this now"}`];
-	});
+export type TeammateLine = { key: string; text: string; live: boolean; at?: Date };
+
+/**
+ * What teammates are doing or did in a conversation, one line per person, the most pressing first: writing a reply,
+ * reading it now, a draft they have not sent, when they last opened it ("Ibrahem opened this", with its time).
+ */
+export function teammateLines(presence: PresenceEntry[], activity: TeammateActivity[], nameOf: (email: string) => string): TeammateLine[] {
+	const lines: TeammateLine[] = [];
+	const add = (email: string, line: Omit<TeammateLine, "key">) => {
+		const key = email.toLowerCase();
+		if (!lines.some((each) => each.key === key)) lines.push({ key, ...line });
+	};
+	for (const entry of presence) if (entry.state === "replying") add(entry.email, { text: `${nameOf(entry.email)} is writing a reply`, live: true });
+	for (const entry of presence) add(entry.email, { text: `${nameOf(entry.email)} is reading this`, live: true });
+	for (const entry of activity) if (entry.kind === "draft") add(entry.email, { text: `${firstName(entry.name)} has a draft`, live: false });
+	for (const entry of activity) if (entry.kind === "opened") add(entry.email, { text: `${firstName(entry.name)} opened this`, live: false, at: new Date(entry.at) });
+	return lines;
 }

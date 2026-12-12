@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { draftContext, makeDraft, NothingToAnswer, writerExamples } from "./drafts.ts";
+import { arabicSentSignOff } from "./draft-format.ts";
 import { draftInput, fixture, mailboxId, thread } from "./writing-fixture.test.ts";
 
 const sent = { id: "sent", sender: "teammate@our-company.example", authored: true, folderId: "sent", body: "I sent my proposal.", recipient: thread[0]!.sender, subject: "Demo", date: "2026-01-03T00:00:00Z" };
@@ -45,8 +46,8 @@ test("background generation caches a reply and strips the model signature", asyn
 	const f = fixture([writes("Could you send the agenda to {{contact email}}?\n\nBest,\nAlex")]);
 	const base = { ...input, signature: "Best,\nAlex" };
 	const warm = await makeDraft(f.env, { ...base, mode: "background", request: { ...base.request, automatic: true } });
-	assert.equal(warm.text, "Could you send the agenda to [contact email]?");
-	assert.deepEqual(warm.ownerBlanks, [{ start: 29, end: 44, label: "contact email" }]);
+	assert.equal(warm.text, "Hello,\n\nCould you send the agenda to [contact email]?");
+	assert.deepEqual(warm.ownerBlanks, [{ start: 37, end: 52, label: "contact email" }]);
 	assert.deepEqual(await makeDraft(f.env, { ...base, request: { ...base.request, automatic: true } }), warm);
 	assert.equal(f.calls(), 1);
 	assert.equal(f.database.prepare("SELECT count(*) AS n FROM ai_usage_events WHERE feature = 'writing_draft' AND state = 'completed'").get()?.n, 1);
@@ -58,33 +59,34 @@ test("AI output drops model closings and played-back signatures across languages
 	for (const suffix of suffixes) {
 		const f = fixture([writes("هل يمكن أن نناقش المشروع؟\n\n" + suffix)]);
 		const draft = await makeDraft(f.env, { ...input, thread: [{ ...thread[0]!, body: "هل يمكن أن نناقش المشروع؟" }], signature: "Best regards,\nRawan Elbadry\nFounder & CEO, Marquista" });
-		assert.equal(draft.text, "هل يمكن أن نناقش المشروع؟");
+		assert.equal(draft.text, "مرحباً،\n\nهل يمكن أن نناقش المشروع؟");
 	}
 });
 
 test("a REPLY label alone on its line still reads as the reply", async () => {
 	const f = fixture(["PLAN: Nudge on the offer.\nREPLY\nJust checking in on the idea.\n\nBest,\nAlex"]);
-	assert.equal((await makeDraft(f.env, { ...input, signature: "Best,\nAlex" })).text, "Just checking in on the idea.");
+	assert.equal((await makeDraft(f.env, { ...input, signature: "Best,\nAlex" })).text, "Hello,\n\nJust checking in on the idea.");
 });
 
 test("AI output preserves sentences that start with thanks", async () => {
 	const response = "Hi Alex,\n\nThanks, I can help.";
 	const f = fixture([writes(response)]);
-	assert.equal((await makeDraft(f.env, input)).text, "Thanks, I can help.");
+	assert.equal((await makeDraft(f.env, input)).text, "Hello,\n\nThanks, I can help.");
 });
 
 test("a configured mailbox's Arabic name can be a standalone sign-off", async () => {
 	const response = "هل يمكننا تحديد موعد؟";
 	const f = fixture([writes(response + "\n\nزياد")]);
-	assert.equal((await makeDraft(f.env, { ...input, thread: [{ ...thread[0]!, body: response }], mailboxId: "zeyad@whispyrcrm.com", alreadyNeedsReply: true })).text, response);
+	assert.equal((await makeDraft(f.env, { ...input, thread: [{ ...thread[0]!, body: response }], mailboxId: "zeyad@whispyrcrm.com", alreadyNeedsReply: true })).text, `مرحباً،\n\n${response}`);
 });
 
-test("FYI skips background generation and responds when directly requested", async () => {
+test("FYI skips default drafts and responds to explicit reply instructions", async () => {
 	const f = fixture([writes("Got it, thank you.")]);
 	const fyi = { ...input, thread: [{ ...thread[0]!, body: "FYI the venue changed." }] };
 	await assert.rejects(makeDraft(f.env, { ...fyi, request: { ...fyi.request, automatic: true } }), NothingToAnswer);
 	assert.equal(f.calls(), 0);
-	assert.equal((await makeDraft(f.env, fyi)).text, "Got it, thank you.");
+	await assert.rejects(makeDraft(f.env, fyi), NothingToAnswer);
+	assert.equal((await makeDraft(f.env, { ...fyi, request: { ...fyi.request, note: "Acknowledge the venue change." } })).text, "Hello,\n\nGot it, thank you.");
 });
 
 test("a Waiting follow-up never drafts over a newer inbound response", async () => {
@@ -95,20 +97,20 @@ test("a Waiting follow-up never drafts over a newer inbound response", async () 
 
 test("labelled plain-text output accepts bold headings", async () => {
 	const f = fixture(["**PLAN:** Answer the request.\n\n**REPLY:** Could you send the agenda?"]);
-	assert.equal((await makeDraft(f.env, input)).text, "Could you send the agenda?");
+	assert.equal((await makeDraft(f.env, input)).text, "Hello,\n\nCould you send the agenda?");
 	assert.equal(f.database.prepare("SELECT count(*) AS n FROM ai_usage_events WHERE feature = 'writing_draft' AND state = 'completed'").get()?.n, 1);
 });
 
 test("AI labels accept title case", async () => {
 	const f = fixture(["Plan: Answer the request.\n\nReply:\nCan you send the agenda?"]);
-	assert.equal((await makeDraft(f.env, input)).text, "Can you send the agenda?");
+	assert.equal((await makeDraft(f.env, input)).text, "Hello,\n\nCan you send the agenda?");
 });
 
 test("a reply with a leading subject returns only the body", async () => {
 	const text = "Could you send the agenda?";
 	const f = fixture([`**SUBJECT:** Re: Demo\n\n${writes(text)}`]);
 	const result = await makeDraft(f.env, input);
-	assert.equal(result.text, text);
+	assert.equal(result.text, `Hello,\n\n${text}`);
 	assert.equal(result.subject, undefined);
 	assert.equal(f.database.prepare("SELECT count(*) AS n FROM ai_usage_events WHERE feature = 'writing_draft' AND state = 'completed'").get()?.n, 1);
 });
@@ -149,9 +151,82 @@ test("related replies stay separate from the target and company facts", () => {
 test("specific software claims without company or Sent evidence become owner blanks", async () => {
 	const body = "It automatically merges the lead into the existing record. Would you like us to check?";
 	const unverified = await makeDraft(fixture([writes(body)]).env, input);
-	assert.equal(unverified.text, "[how duplicate leads are handled]. Would you like us to check?");
+	assert.equal(unverified.text, "Hello,\n\n[how duplicate leads are handled]. Would you like us to check?");
 	const verified = await makeDraft(fixture([writes(body)]).env, {
 		...input, sentAnswers: [{ subject: "Duplicate leads", excerpt: "The system merges the lead into the existing record." }],
 	});
-	assert.equal(verified.text, body);
+	assert.equal(verified.text, `Hello,\n\n${body}`);
+});
+
+
+test("Arabic drafts use the correspondent's signed name and retry an English blank", async () => {
+	const f = fixture([writes("نقدر نشوف ده في الديمو: {{routing details}}."), writes("نقدر نشوف ده في الديمو: {{طريقة توزيع العملاء}}.")]);
+	const arabic = { ...thread[0]!, senderName: "Ismail El Hammadi", body: "إزاي بيتوزع الليد؟\n\nتحياتي،\nإسماعيل الحمادي" };
+	const draft = await makeDraft(f.env, { ...input, thread: [arabic] });
+	assert.match(draft.text, /^أهلاً إسماعيل،/u);
+	assert.equal(draft.ownerBlanks[0]?.label, "طريقة توزيع العملاء");
+	assert.equal(f.calls(), 2);
+	assert.equal(arabicSentSignOff([{ id: "sent", subject: "", recipients: "", body: "أقدر أكلمك بكرة.\n\nمع أطيب التحيات،\nزياد الشحيلي" }]),
+		"مع أطيب التحيات،\nزياد الشحيلي");
+});
+
+test("a repeated follow-up is retried once with the already-sent ask and actual timing", async () => {
+	const outbound = { ...sent, body: "Can you confirm the best day for a walkthrough?", date: "2026-06-04T00:00:00Z" };
+	const f = fixture([writes("Could you confirm the best day for a walkthrough?"), writes("Following up on last week’s email. If a brief call suits you, a quick yes is enough.")]);
+	const draft = await makeDraft(f.env, { ...input, thread: [outbound], request: { kind: "follow-up", conversationId: "one" }, now: Date.parse("2026-12-04") });
+	assert.equal(f.calls(), 2);
+	assert.match(JSON.stringify(f.prompts[1]), /ALREADY SENT.*Can you confirm/);
+	assert.match(draft.text, /our email from June 4/);
+	assert.doesNotMatch(draft.text, /last week/);
+});
+
+test("an Arabic nudge that repeats the earlier question twice stays out of the composer", async () => {
+	const ask = "ممكن تقولي الرينج اللي بتدور فيه عشان نبعتلك الاختيارات المناسبة؟";
+	const repeat = writes("ممكن تقولي الرينج اللي بتدور فيه؟");
+	const conditional = writes("أستاذ محمود، عايز نتأكد إن الرسالة وصلتك. لو تقدر تقولي الرينج التقريبي اللي بتدور فيه، هنبعتلك الاختيارات المتاحة فوراً.");
+	const f = fixture([repeat, conditional]);
+	await assert.rejects(makeDraft(f.env, { ...input, thread: [{ ...sent, body: ask }], request: { kind: "follow-up", conversationId: "one" } }), /fresh follow-up/);
+	assert.equal(f.calls(), 2);
+});
+
+
+test("an Arabic budget follow-up can fall back to the company's published WhatsApp after two repeats", async () => {
+	const ask = "ممكن تقولي الرينج اللي بتدور فيه عشان نبعتلك الاختيارات المناسبة؟";
+	const repeat = writes("عشان نقدر نرشحلك شقق، محتاجين نعرف الرينج السعري اللي يناسبك.");
+	const f = fixture([repeat, repeat]);
+	const company = { ...input.company, facts: "WhatsApp at +20 10 3455 1333." };
+	const draft = await makeDraft(f.env, { ...input, company, now: Date.parse("2026-01-05"),
+		thread: [{ ...sent, body: ask }], request: { kind: "follow-up", conversationId: "one" } });
+	assert.match(draft.text, /رسالتنا يوم 3 يناير.*واتساب.*\+20 10 3455 1333/u);
+	assert.doesNotMatch(draft.text, /رينج/u);
+	assert.equal(f.calls(), 2);
+});
+
+test("team addresses get a plain greeting while a named contact keeps the learned greeting", () => {
+	const examples = [{ id: "sample", body: "Dear Alex,\n\nCould you send the proposal?", recipients: "alex@other.example", subject: "Proposal" }];
+	for (const [senderName, sender, expected] of [
+		["VendorOnboarding", "vendoronboarding@example.com", "Hello,"],
+		["Upvote Network", "hello@upvote.network", "Hello,"],
+		["NewBrand", "hello@newbrand.example", "Hello,"],
+		["Layla at Example", "support@example.com", "Dear Layla,"],
+		["Layla Mansour", "support@example.com", "Dear Layla,"],
+		["", "sales@example.com", "Hello,"],
+	] as const) {
+		const view = draftContext({ ...input, examples, thread: [{ ...thread[0]!, sender, senderName }] });
+		assert.equal(view.salutation, expected, senderName);
+		assert.match(view.writing, /typical sent body: 5 words/u);
+	}
+	const company = { ...thread[0]!, senderName: "فريق الدعم", body: "ممكن تبعت تفاصيل المشروع؟" };
+	assert.equal(draftContext({ ...input, thread: [company] }).salutation, "مرحباً،");
+});
+
+test("routing tests and informational launch notices are withheld before the writer", async () => {
+	const f = fixture([]);
+	for (const [subject, body] of [
+		["Inbound test mailbox 1790000000", "Inbound routing test to mailbox@example.org."],
+		["Your service.example access is ready", "You're off the waitlist. Get your API key. Unsubscribe."],
+	]) {
+		await assert.rejects(makeDraft(f.env, { ...input, thread: [{ ...thread[0]!, subject, body }], alreadyNeedsReply: true }), NothingToAnswer);
+	}
+	assert.equal(f.calls(), 0);
 });

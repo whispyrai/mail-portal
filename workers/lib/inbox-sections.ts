@@ -1,8 +1,10 @@
+import { accountNotice } from "../../shared/account-notice.ts";
 import { Folders } from "../../shared/folders.ts";
 import { htmlToText } from "../../shared/html-text.ts";
 import type { InboxBundle } from "../../shared/conversation.ts";
 import type { Env } from "../types.ts";
 import { aiContextAsUntrustedData } from "./ai-input-bounds.ts";
+import { readMessageHeaders } from "./ai/mail-signals.ts";
 import { AiPaused, modelText, runTextModel } from "./ai/usage.ts";
 
 /**
@@ -15,6 +17,9 @@ export const FIRST_CONTACT_SPAN_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** A notice asking for action is current this long; after that it was dealt with elsewhere or is past, and folds away. */
 export const NOTICE_SPAN_MS = 14 * 24 * 60 * 60 * 1000;
+
+/** An urgent account notice (disabled, payment failed, a new sign-in) holds the top of Needs You until Done, up to a quarter. */
+export const URGENT_SPAN_MS = 90 * 24 * 60 * 60 * 1000;
 
 /** The sender of the conversation's newest incoming message, lower case. */
 const senderSql = (email: string) => `lower(COALESCE(${email}.sender, ''))`;
@@ -50,14 +55,30 @@ export type PeopleFact = {
 	conversation_id: string; latest_at: string; latest_email_id: string; address: string;
 	ai_label: string | null; outreach: number | null; unread: number; they_wrote_last: number; we_wrote: number; first_at: string | null; decision: "allowed" | "blocked" | null;
 };
-export type MachineRow = { conversation_id: string; latest_at: string; latest_email_id: string; address: string; name: string; subject: string | null; unread: number };
+export type MachineRow = {
+	conversation_id: string; latest_at: string; latest_email_id: string; address: string; name: string; subject: string | null; unread: number;
+	/** An urgent account notice the sender's own domain signed. */
+	urgent?: boolean;
+};
 
-/**
- * Machine mail that asks the person to act on an account they depend on: a failed payment, a balance running out,
- * a service about to stop. Read from the subject, the one line every such notice leads with.
- */
-const ACTION_NOTICE = /\baction required\b|\bpayment\b.{0,40}\b(?:fail(?:ed|ure)?|declined|unsuccessful|past due|overdue)\b|\b(?:low|insufficient) (?:balance|credit|funds)\b|\b(?:balance|credits?) (?:is|are) (?:low|running low|exhausted)\b|\bcard (?:was )?(?:declined|expir(?:ed|es|ing))\b|\b(?:account|service|subscription) (?:will be |has been |is )?(?:suspended|paused|deactivated)\b|\bfinal notice\b/i;
-export const needsAction = (subject: string | null) => ACTION_NOTICE.test(subject ?? "");
+/** The From domain passed our MX's DMARC check, or carries a DKIM signature of its own domain: the mail is really theirs. */
+export function senderVerified(sender: string, rawHeaders: string | null) {
+	const domain = (/<([^<>]+)>\s*$/.exec(sender)?.[1] ?? sender).split("@").at(-1)?.trim().toLowerCase() ?? "";
+	const auth = readMessageHeaders(rawHeaders).find(({ key, value }) => key.toLowerCase() === "authentication-results" && /^(?:i=\d+;\s*)?mx\.cloudflare\.net\s*;/i.test(value))?.value.toLowerCase() ?? "";
+	const parts = auth.split(";").map((part) => part.trim());
+	const aligned = (signer?: string) => Boolean(signer) && (signer === domain || signer!.endsWith(`.${domain}`) || domain.endsWith(`.${signer}`));
+	return Boolean(domain) && (parts.some((part) => part.startsWith("dmarc=pass") && /\bheader\.from=([^\s;]+)/.exec(part)?.[1] === domain)
+		|| parts.some((part) => part.startsWith("dkim=pass") && aligned(/\bheader\.d=([^\s;]+)/.exec(part)?.[1])));
+}
+
+/** Machine rows, with the urgent account notices among them marked once their sender is verified. */
+export function markUrgent(sql: SqlStorage, rows: MachineRow[]): MachineRow[] {
+	return rows.map((row) => {
+		if (accountNotice(row.subject) !== "urgent") return row;
+		const mail = sql.exec<{ sender: string; raw_headers: string | null }>("SELECT sender, raw_headers FROM emails WHERE id = ?", row.latest_email_id).toArray()[0];
+		return mail && senderVerified(mail.sender, mail.raw_headers) ? { ...row, urgent: true } : row;
+	});
+}
 
 /** First contact for the newest conversations whose outreach is unknown: the model's one yes or no, at most a few per pass. */
 export const UNSCREENED_SQL = `
@@ -131,10 +152,13 @@ export function sections(people: Fact[], machine: Machine[], shown: Set<string>,
 	const owed = (fact: Fact) => fact.decision === "allowed" || fact.ai_label === "needs_reply" || (!fact.ai_label && Boolean(fact.they_wrote_last));
 	const newSenders = visible.filter((fact) => isNew(fact.address));
 	const people_owed = visible.filter((fact) => !isNew(fact.address) && owed(fact));
+	// One notice per sender, its newest; urgent ones stay longer and rank above everything a person owes.
 	const notices = new Map<string, Machine>();
 	for (const row of machine.filter((row) => shown.has(row.mailboxId)).sort(byNewest)) {
-		if (needsAction(row.subject) && now - Date.parse(row.latest_at) <= NOTICE_SPAN_MS && !notices.has(row.address)) notices.set(row.address, row);
+		const current = now - Date.parse(row.latest_at) <= (row.urgent ? URGENT_SPAN_MS : NOTICE_SPAN_MS);
+		if (current && (row.urgent || accountNotice(row.subject)) && !notices.has(row.address)) notices.set(row.address, row);
 	}
+	const urgent = [...notices.values()].filter((row) => row.urgent);
 	const taken = new Set([...newSenders, ...people_owed, ...notices.values()].map((row) => `${row.mailboxId}\n${row.conversation_id}`));
 	const bundles = new Map<string, InboxBundle>();
 	const fold = (key: string, row: { mailboxId: string; conversation_id: string; latest_email_id: string; latest_at: string; unread: number }, name: string, address: string, subject: string | null) => {
@@ -149,7 +173,8 @@ export function sections(people: Fact[], machine: Machine[], shown: Set<string>,
 		fold(row.name.trim().toLowerCase() || row.address, row, row.name, row.address, row.subject);
 	}
 	return {
-		needsYou: [...people_owed.map(ref), ...[...notices.values()].map(ref)],
+		needsYou: [...urgent, ...people_owed, ...[...notices.values()].filter((row) => !row.urgent)].map(ref),
+		urgent: urgent.map(ref),
 		newSenders: newSenders.map(ref),
 		bundles: [...bundles.values()].sort(byNewest),
 	};

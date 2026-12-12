@@ -3,8 +3,9 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { Button } from "@cloudflare/kumo";
+import { ShieldCheckIcon } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { fitMail, mailDocument, prepareMail, setMailMode, showImages, showQuotedText } from "~/lib/mail-frame";
+import { fitMail, mailDocument, prepareMail, replaceMissingPictures, setMailMode, showImages, showQuotedText } from "~/lib/mail-frame";
 import api from "~/services/api";
 import AttachmentPreviewDialog from "~/components/attachments/AttachmentPreviewDialog";
 import type { Attachment } from "~/types";
@@ -58,6 +59,7 @@ export default function EmailIframe({
 	const [height, setHeight] = useState(0);
 	const [quotesOpen, setQuotesOpen] = useState(false);
 	const [previewingId, setPreviewingId] = useState<string | null>(null);
+	const [missingPictures, setMissingPictures] = useState(0);
 	const previewing = previewingId === null ? undefined : inlineAttachments?.find((attachment) => attachment.id === previewingId);
 	const onActivateRef = useRef(onActivate);
 	onActivateRef.current = onActivate;
@@ -81,6 +83,7 @@ export default function EmailIframe({
 		let detachFrame = () => {};
 		const cached = measuredHeights.get(`${messageId}@${iframe.clientWidth}`);
 		if (cached) setHeight(cached);
+		setMissingPictures(0);
 
 		const attach = () => {
 			const doc = iframe.contentDocument;
@@ -118,6 +121,7 @@ export default function EmailIframe({
 			// are all in, the page checks the height itself once per frame.
 			let watching = 0;
 			const watchPictures = () => {
+				setMissingPictures(replaceMissingPictures(doc));
 				if (Math.ceil(root.getBoundingClientRect().top + root.scrollHeight) !== reportedHeight) measure();
 				watching = [...doc.images].some((image) => !image.complete) ? requestAnimationFrame(watchPictures) : 0;
 			};
@@ -222,6 +226,12 @@ export default function EmailIframe({
 
 	return (
 		<div className="w-full">
+			{received && prepared?.privateImages && (
+				<p className="flex items-center gap-1.5 text-xs text-kumo-subtle">
+					<ShieldCheckIcon size={16} aria-hidden="true" className="shrink-0" />
+					{missingPictures ? `Pictures load privately · ${missingPictures} couldn't be found` : "Pictures load privately · the sender can't track you"}
+				</p>
+			)}
 			{nothingToShow && <p className="py-2 text-sm text-kumo-subtle">This email has no text.</p>}
 			{srcDoc !== undefined && (
 				<iframe

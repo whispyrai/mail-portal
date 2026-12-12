@@ -12,6 +12,8 @@ type InboxContext = { Bindings: Env; Variables: { session?: SessionClaims } };
 type Ref = InboxBundle["items"][number];
 
 const MAX_MAILBOXES = 50;
+/** Waiting on them rows sent with the Inbox; the rest come a page at a time from /api/v1/waiting. */
+const WAITING_ROWS = 99;
 
 /** The person's own mailboxes, or the one they asked for when they may open it (an admin's team switcher). */
 async function inboxMailboxes(env: Env, session: SessionClaims, only?: string) {
@@ -41,21 +43,25 @@ inboxRoutes.get("/api/v1/inbox", async (c) => {
 	if (!session) return c.json({ error: "Unauthorized" }, 401);
 	const { own, shown } = await inboxMailboxes(c.env, session, c.req.query("mailbox"));
 	if (!shown.length) return c.json({ error: "Mailbox not found" }, 404);
-	const [facts, waitingRows] = await Promise.all([
+	const [facts, waitingRows, waitingCounts] = await Promise.all([
 		Promise.all(own.map(async (mailboxId) => ({ mailboxId, ...(await getMailboxStub(c.env, mailboxId).getInboxFacts(mailboxId)) }))),
-		waitingPage(c.env, shown.map((id) => ({ id })), (name) => (name === "limit" ? "10" : undefined)),
+		waitingPage(c.env, shown.map((id) => ({ id })), (name) => (name === "limit" ? String(WAITING_ROWS) : undefined)),
+		Promise.all(shown.map((id) => getMailboxStub(c.env, id).countWaiting())),
 	]);
 	const waiting = waitingRows?.items ?? [];
-	const { needsYou, newSenders, bundles } = sections(
+	const { needsYou, newSenders, bundles, urgent } = sections(
 		facts.flatMap(({ mailboxId, people }) => people.map((fact) => ({ ...fact, mailboxId }))),
 		facts.flatMap(({ mailboxId, machine }) => machine.map((row) => ({ ...row, mailboxId }))),
 		new Set(shown),
 		new Set(waiting.map((row) => `${row.mailboxId}\n${row.conversation_id}`)),
 	);
 	const [needsRows, newRows] = await Promise.all([rowsFor(c.env, needsYou), rowsFor(c.env, newSenders)]);
+	const urgentKeys = new Set(urgent.map((ref) => `${ref.mailboxId}\n${ref.conversationId}`));
 	const sectionsBody: InboxSections = {
-		needsYou: onceEach(needsRows),
+		needsYou: onceEach(needsRows).map((row) => (urgentKeys.has(`${row.mailboxId}\n${row.conversation_id}`) ? { ...row, urgent: true } : row)),
 		waiting,
+		waitingTotal: waitingCounts.reduce((sum, count) => sum + count, 0),
+		waitingNext: waitingRows?.nextCursor ?? null,
 		newSenders: newRows,
 		bundles: await namePeopleBundles(c.env, bundles),
 	};

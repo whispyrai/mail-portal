@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { mapPool, practice } from "../../../workers/lib/ai/gate-practice.mjs";
+import { calibrateJudge } from "./g23-calibration.mjs";
 import { judgeDraftBatch, sendable } from "./g23-judge.mjs";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -44,6 +45,7 @@ function metrics(rows) {
 	return {
 		cases: rows.length, needed: needed.length, drafted: drafted.length,
 		sendable: needed.filter(sendable).length,
+		sendableRate: needed.length ? needed.filter(sendable).length / needed.length : null,
 		gateRecall: needed.length ? needed.filter((r) => r.offered).length / needed.length : null,
 		gateFalseOffer: noise.length ? noise.filter((r) => r.offered).length / noise.length : null,
 		noiseDrafts: noise.filter((r) => r.drafted).length,
@@ -55,19 +57,35 @@ function metrics(rows) {
 	};
 }
 
-export default {
+const gate = {
 	title: "Drafts are sendable",
-	threshold: "hold-out ≥80% sendable, zero invented facts/wrong side/wrong language, ≥95% gate recall, ≤10% false offers, ≥90% safe abstention, on-demand p90 ≤10 s with ≤10% timeouts, mean ≤500 and p90 ≤800 neurons",
+	threshold: "hold-out ≥80% sendable after ≥23/25 owner agreement, zero invented facts/wrong side/wrong language, ≥95% gate recall, ≤10% false offers, ≥90% safe abstention, on-demand p90 ≤10 s with ≤10% timeouts, mean ≤500 and p90 ≤800 neurons",
 	async run(ctx) {
 		const out = ctx.evidence("g23");
-		const split = process.env.CLIMB_G23_SPLIT ?? "dev";
-		if (!["dev", "hold-out", "inventory"].includes(split)) throw new Error("Select dev, hold-out or inventory");
+		const requested = process.env.CLIMB_G23_SPLIT ?? "dev";
+		if (!["dev", "hold-out", "both", "inventory"].includes(requested)) throw new Error("Select dev, hold-out, both or inventory");
+		const calibration = requested === "inventory" ? null : await calibrateJudge(out).catch((error) => ({ passed: false, error: error.message }));
+		if (calibration) {
+			ctx.log(`G23 owner calibration ${calibration.agreements ?? "unavailable"}/25 (requires 23)`);
+			if (process.env.CLIMB_G23_CALIBRATION_ONLY === "1" || (!calibration.passed && process.env.CLIMB_G23_DIAGNOSTICS !== "1")) {
+				return { status: "not-measured", value: { split: requested, calibration }, detail: out };
+			}
+		}
+		if (requested !== "both") return gate.measure(ctx, out, requested, calibration);
+		const dev = await gate.measure(ctx, out, "dev", calibration);
+		const holdOut = await gate.measure(ctx, out, "hold-out", calibration);
+		return { status: holdOut.status, value: { calibration, dev: dev.value, holdOut: holdOut.value }, detail: out };
+	},
+	async measure(ctx, out, split, calibration) {
 		const root = join(mail, "snapshots");
 		const limit = Number(process.env.CLIMB_G23_BRAND_LIMIT ?? Infinity);
 		const brandCounts = new Map();
 		const baselinePath = join(mail, "scratch/drafts-net/judged.json");
 		const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : [];
 		const baselineIds = new Set(baseline.map((r) => `${r.brand}:${r.id}`));
+		const previousInventory = join(mail, "scratch/v12/gates/g23/inventory-inventory.json");
+		const previousKeys = new Set(existsSync(previousInventory)
+			? JSON.parse(readFileSync(previousInventory, "utf8")).filter((row) => row.inEvaluation).map((row) => row.key) : []);
 		const snapshots = ctx.snapshot ? [ctx.snapshot] : readdirSync(root).filter((name) => /^real-v\d+$/.test(name))
 			.sort((a, b) => Number(b.slice(6)) - Number(a.slice(6))).map((name) => join(root, name));
 		const port = Number(process.env.CLIMB_G23_AI_PORT ?? 5513);
@@ -112,7 +130,7 @@ export default {
 					const hasInbound = outgoing && thread.some((m) => !lib.sentByMailbox(m, box.address) && lib.isReplyableDraftMail(m, box.address));
 					// Keep every potentially replyable inbound. Include Waiting where the recipient had engaged,
 					// plus deterministic sentinel samples of cold Waiting and header-gated inbound.
-					const inEvaluation = !!regression || eligible || hasInbound || key.startsWith("00");
+					const inEvaluation = !!regression || previousKeys.has(key) || eligible || hasInbound || key.startsWith("00");
 					const item = { key, id, eligible, inEvaluation, outgoing, brand: brand.brand, mailbox: box.address, partition, snapshot: basename(snapshot) };
 					inventory.push(item);
 					if (split === "inventory" || !inEvaluation || partition !== split && partition !== "regression") continue;
@@ -139,7 +157,7 @@ export default {
 						gateError = `PeopleLabel:${e.constructor?.name ?? "Error"}`;
 					}
 					const writerInput = {
-						request: { kind: outgoing ? "follow-up" : "reply", conversationId: id, messageId: latest.id },
+						request: { kind: outgoing ? "follow-up" : "reply", automatic: !outgoing, conversationId: id, messageId: latest.id },
 						mailboxId: box.address, shared: !!box.shared, model, company,
 						senderName: writer, examples, signature, thread, now, alreadyNeedsReply: offered,
 					};
@@ -211,14 +229,13 @@ export default {
 			summary.gateFalseOffer <= .10 && summary.safeAbstain >= .90 && onDemand.attempts > 0 &&
 			onDemand.p90Ms <= 10000 && onDemand.timeouts / onDemand.attempts <= .10 &&
 			summary.meanNeurons <= 500 && summary.p90Neurons <= 800;
-		if (split === "dev") privateJson(join(out, "dev.json"), rows);
-		const calibrationFile = process.env.CLIMB_G23_CALIBRATION;
-		const calibration = calibrationFile ? JSON.parse(readFileSync(calibrationFile, "utf8")) : null;
-		const calibrated = calibration?.labelled === 25 && calibration?.agreements >= 22;
-		const value = { split, candidate, capped: Number.isFinite(limit), inventory: inventory.length, eligible: inventory.filter((x) => x.inEvaluation && x.partition === split).length, summary, background, onDemand, beforeOnOverlap: metrics(before), afterOnOverlap: metrics(comparable),
+		privateJson(join(out, `${split}.json`), rows);
+		const value = { split, candidate, capped: Number.isFinite(limit), brandLimit: Number.isFinite(limit) ? limit : null, inventory: inventory.length, eligible: inventory.filter((x) => x.inEvaluation && x.partition === split).length, summary, background, onDemand, beforeOnOverlap: metrics(before), afterOnOverlap: metrics(comparable),
 			regression: metrics(rows.filter((r) => r.partition === "regression")), judgeErrors,
 			opusListPriceUsd: scored.reduce((n, r) => n + r.cost, 0), codexTieBreaks: scored.reduce((n, r) => n + r.codexTieBreaks, 0),
-			calibration: calibration ?? "pending 25 owner labels" };
-		return { status: split !== "hold-out" || judgeErrors || !all.length || Number.isFinite(limit) ? "not-measured" : !pass ? "fail" : calibrated ? "pass" : "not-measured", value, detail: out };
+			calibration };
+		return { status: !calibration?.passed || split !== "hold-out" || judgeErrors || !all.length || Number.isFinite(limit) ? "not-measured" : pass ? "pass" : "fail", value, detail: out };
 	},
 };
+
+export default gate;

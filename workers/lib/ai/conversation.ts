@@ -9,6 +9,7 @@ import { EXPLICIT_OWED, isMachineMail, qualifiesForBrief, REQUEST, rulePeopleLab
 import { z } from "zod";
 import { firstUsable } from "./hedge.ts";
 import { QWEN } from "./model-rates.ts";
+import { codeCommitments, repeatsCommitment, type BriefLine } from "./brief-commitments.ts";
 
 const citationSchema = z.object({ text: z.string().trim().min(1).max(260), citations: z.array(z.string()).min(1).max(4) });
 const briefSchema = z.object({
@@ -61,8 +62,7 @@ const CLOSED = /\b(?:clos(?:e|ing|ed) (?:this|the) (?:case|ticket|conversation)|
 const COMPLETED = /\b(?:(?:project|film|production|deliverable) (?:was |is |has been )?completed|completed the (?:project|film|production|deliverable))\b/i;
 const SOURCE_COMPLETION = /\b(?:complete[d]?|delivered|wrapped up|finished)\b/i;
 
-type BriefLine = { text: string; citations: string[] };
-type BriefResult = { about: BriefLine; owedByUs: BriefLine | null; owedByThem: BriefLine | null; next: BriefLine | null };
+type BriefResult = { about: BriefLine; owedByUs: BriefLine | null; owedByThem: BriefLine | null; next: BriefLine | null; commitments?: { us: BriefLine[]; them: BriefLine[] } };
 const COMMITMENT = /\b(?:I|we)(?:['’]ll| (?:will|plan to|promise to|are going to|owe you|owe (?:us|them)))\b|(?:^|[^\p{L}])(?:سأ|سن|ه[نب])[\p{Script=Arabic}]+/iu;
 const SUBSTANTIVE = /[\p{L}\p{N}]{2,}/gu;
 const DETAIL = /[?؟]|\d|\b(?:approv\w*|agreed|on hold|hold off|go ahead|proceed|pause\w*|quot(?:e|ation)|estimate|confirmed|decid\w*|will|deadline|due)\b|(?:اتفق|أكّد|تأجيل|السعر|بعد ما)/iu;
@@ -124,9 +124,17 @@ export async function conversationBrief(env: Env, mailboxId: string, conversatio
 		id: m.id,
 	}));
 	const policy = { firstReplies: (company.rulesForFirstReplies ?? "").slice(0, 850) };
-	const cacheKey = [26, conversationId, evidence, policy];
+	const cacheKey = [29, conversationId, evidence, policy];
 	const identity = { feature: "selected_brief", mailboxId };
 	if (cachedOnly) return readSelectedResponse<BriefResult>(env, identity, cacheKey);
+	const prior = fresh ? await readSelectedResponse<BriefResult>(env, identity, cacheKey) : null;
+	const closed = CLOSED.test(latest.body);
+	const commitments = shallow && !closed ? codeCommitments(messages, (mail) => briefSide(mail, mailboxId)) : undefined;
+	const committed = commitments ? [...commitments.us, ...commitments.them] : [];
+	const remainingLine = (line: BriefLine | null, side: "us" | "them") => {
+		const stable = prior ? side === "us" ? prior.owedByUs : prior.owedByThem : line;
+		return stable && !repeatsCommitment(stable, committed) && !stable.citations.some((id) => committed.some((item) => item.citations.includes(id))) ? stable : null;
+	};
 	const sources = new Map(evidence.map((mail) => [mail.source, mail]));
 	const generate = (model?: string) => {
 		const work = runTextModel(env, { feature: "conversation_brief", mailboxId }, {
@@ -137,11 +145,11 @@ export async function conversationBrief(env: Env, mailboxId: string, conversatio
 
 Start with the recipient’s latest contribution when it is still the open point. When US wrote last, summarize the open outcome or who is expected to act, taking latest US wording as evidence rather than the summary. Trace earlier requests, promises, decisions and deliveries. Lead About with the newest open point and its concrete detail. Once the thread is settled, lead with its outcome. Keep names, dependencies, quantities, alternative options and dates that matter. Preserve the difference between proposed, promised, sent and confirmed. In Egyptian Arabic بعت/بعتت is past while هبعت/هنبعت is future. Preserve conditions such as هبعت ... بعد ما ... تراجع.
 
-Track each open item separately. Use the supplied side and the words that show who agreed or was asked to act. “I owe you a replacement contact next week” is a concrete commitment by the side that wrote it. Carry that item and its timing alongside any other open items from that side. A later answer, withdrawal or actual delivery resolves the specific item it addresses. Cite the original request or promise and any newer message that changes its terms. Put unanswered requests we sent under owedByThem. Set owedByUs, owedByThem and next to null when the thread is closed. Next is an optional additional action for the mailbox owner and stays null when the next step belongs to the correspondent.
+${committed.length ? "The application displays EXTRACTED COMMITMENTS beside About. Use About for the decision, status or topic that gives those commitments context. Use the owed fields for other actionable items with cited evidence." : "Track each open item separately."} Use the supplied side and the words that show who agreed or was asked to act. “I owe you a replacement contact next week” is a concrete commitment by the side that wrote it. Carry that item and its timing alongside any other open items from that side. A later answer, withdrawal or actual delivery resolves the specific item it addresses. Cite the original request or promise and any newer message that changes its terms. Put unanswered requests we sent under owedByThem. Set owedByUs, owedByThem and next to null when the thread is closed. Next is an optional additional action for the mailbox owner and stays null when the next step belongs to the correspondent.
 
 Use company policy to inform a suggested next step. Use mail as source evidence for what people actually said or did.` },
 			aiContextAsUntrustedData(JSON.stringify({
-				newest: evidence.at(-1)?.source, policy, evidence: evidence.map(({ id: _id, ...mail }) => mail),
+				newest: evidence.at(-1)?.source, policy, extractedCommitments: committed.map(({ text }) => text), evidence: evidence.map(({ id: _id, ...mail }) => mail),
 			}), { label: "THREAD", maxChars: 30_000 }),
 		],
 		decode(raw) {
@@ -209,9 +217,8 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 			const ourLine = cite(brief.owedByUs, "us");
 			const theirLine = cite(brief.owedByThem, "them");
 			const nextLine = cite(brief.next);
-			const closed = CLOSED.test(latest.body);
 			const owedByUs = closed || unprovenPayment(ourLine) ? null : ourLine;
-			const missedOwed = arabic ? [] : explicitOpenCommitments(messages, mailboxId).filter(({ id, topic }) =>
+			const missedOwed = arabic || commitments ? [] : explicitOpenCommitments(messages, mailboxId).filter(({ id, topic }) =>
 				!theirLine?.citations.includes(id) || !topic.every((word) => theirLine.text.toLowerCase().includes(word)));
 			const addendum = missedOwed.map(({ owed }) => `They owe us ${owed}.`).join(" ");
 			const explicitOwed = addendum ? {
@@ -224,7 +231,7 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 					: null);
 			const outstanding = [owedByUs, owedByThem].filter((line): line is BriefLine => line !== null)
 				.sort((a, b) => Number(b.citations.includes(latest.id)) - Number(a.citations.includes(latest.id)))[0];
-			if (outstanding && !outstanding.citations.every((id) => about.citations.includes(id))) {
+			if (!commitments && outstanding && !outstanding.citations.every((id) => about.citations.includes(id))) {
 				about = {
 					text: outstanding.text.length + about.text.length < 250
 						? outstanding.text.replace(/[.]?$/, ".") + " " + about.text
@@ -235,8 +242,13 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 				};
 			}
 			const next = closed || latestSide === "us" || unprovenPayment(nextLine) ? null : nextLine;
-			const repeatedAction = next?.citations.every((id) => owedByUs?.citations.includes(id));
-			return { about: { ...about, citations: [...new Set(about.citations)] }, owedByUs, owedByThem, next: repeatedAction || /(?:^(?:wait|await|no (?:further )?action|nothing outstanding|no reply needed)\b|^(?:انتظار|بانتظار|في انتظار))/iu.test(next?.text ?? "") ? null : next };
+			if (commitments) {
+				if (split) about = split;
+				else if (repeatsCommitment(about, committed)) about = { text: latest.subject.replace(/^(?:(?:re|fwd?):\s*)+/i, ""), citations: [latest.id] };
+			}
+			const repeatedAction = next && (next.citations.every((id) => owedByUs?.citations.includes(id)) || repeatsCommitment(next, committed));
+			return { about: { ...about, citations: [...new Set(about.citations)] },
+				owedByUs: remainingLine(owedByUs, "us"), owedByThem: remainingLine(owedByThem, "them"), ...(commitments ? { commitments } : {}), next: repeatedAction || /(?:^(?:wait|await|no (?:further )?action|nothing outstanding|no reply needed)\b|^(?:انتظار|بانتظار|في انتظار))/iu.test(next?.text ?? "") ? null : next };
 		},
 		});
 		defer?.(work);
@@ -257,7 +269,7 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 		const excerpt = message.length > 245 ? message.slice(0, 245).replace(/\s+\S*$/, "…") : message;
 		const about = latestSide === "them" && latestQuestion ? { text: latestQuestion, citations: [direct.id] }
 			: split ?? { text: question || excerpt || direct.subject, citations: [direct.id] };
-		return { about, owedByUs: null, owedByThem: null, next: null };
+		return { about, owedByUs: prior?.owedByUs ?? null, owedByThem: prior?.owedByThem ?? null, ...(commitments ? { commitments } : {}), next: null };
 	});
 	// A side shows only when it adds something the summary sentence lacks.
 	const words = (value: string) => new Set(value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
@@ -267,7 +279,7 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 		const terms = [...words(line.text)];
 		return terms.filter((word) => summary.has(word)).length >= 0.8 * terms.length ? null : line;
 	};
-	return { ...result, owedByUs: adds(result.owedByUs), owedByThem: adds(result.owedByThem), next: adds(result.next) };
+	return { ...result, owedByUs: prior?.owedByUs ?? adds(result.owedByUs), owedByThem: prior?.owedByThem ?? adds(result.owedByThem), next: adds(result.next) };
 }
 
 export function classifyPeopleConversation(env: Env, input: { mailboxId: string; category: "people" | "updates"; newest: MailEvidence; outgoing: boolean }) {
@@ -276,11 +288,11 @@ export function classifyPeopleConversation(env: Env, input: { mailboxId: string;
 	const known = rulePeopleLabel(newest, outgoing);
 	if (known !== undefined) return Promise.resolve(known ? { label: known, citation: newest.id } : null);
 	return runTextModel(env, { feature: "people_label", mailboxId }, {
-		cacheVersion: [newest.id, outgoing],
+		cacheVersion: [2, newest.id, outgoing],
 		maxTokens: 55,
 		messages: [
-			{ role: "system", content: "Triage this newest conversation message using its words as evidence. Use needs_reply when someone is awaiting our reply or action, waiting when they owe us an answer or action, and fyi for information the mailbox owner can read and move on from. Output exactly two lines. On line 1 write one stable code: needs_reply, waiting, or fyi. On line 2 write one short sentence giving the reason." },
-			aiContextAsUntrustedData(JSON.stringify({ outgoing, subject: newest.subject.slice(0, 200), body: newest.body.slice(0, 500) }), { label: "MAIL", maxChars: 1200 }),
+			{ role: "system", content: "Triage the newest message for the mailbox owner. Use needs_reply when a person is awaiting an answer, a decision, information or a concrete next step from the owner. Use waiting when that next step belongs to the correspondent. Use fyi for delivery tests, status notices, registrations, links or invitations handled outside email, promotional pitches, and completed exchanges. A direct personal request in a real conversation can still need a reply when it includes an invitation or a routine update. Output exactly two lines. On line 1 write one stable code: needs_reply, waiting, or fyi. On line 2 write one short sentence giving the reason." },
+			aiContextAsUntrustedData(JSON.stringify({ outgoing, subject: newest.subject.slice(0, 200), body: newest.body.length <= 1_800 ? newest.body : newest.body.slice(0, 1_200) + "\n…\n" + newest.body.slice(-600) }), { label: "MAIL", maxChars: 2400 }),
 		],
 		decode(raw) {
 			const [label, ...lines] = modelText(raw).split(/\r?\n/);

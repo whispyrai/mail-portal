@@ -4,7 +4,6 @@
 
 import type {
 	Email,
-	Folder,
 	Mailbox,
 	OutboundDelivery,
 } from "~/types";
@@ -204,10 +203,6 @@ const api = {
 			`/api/v1/mailboxes/${mailboxId}/snooze/clear`,
 			{ scope },
 		),
-	// Folders
-	listFolders: (mailboxId: string) =>
-		get<Folder[]>(`/api/v1/mailboxes/${mailboxId}/folders`),
-
 	// Search
 	searchEmails: (
 		mailboxId: string,

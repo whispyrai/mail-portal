@@ -5,6 +5,7 @@ import { useConfirm } from "~/components/ui/Confirm";
 import { useNotice } from "~/components/ui/notice";
 import api from "~/services/api";
 import { apiRequest, mailboxPath } from "../../../shared/api-request";
+import { accountNotice } from "../../../shared/account-notice";
 import type { SenderTrust } from "../../../shared/conversation";
 
 const trustKey = (mailboxId: string, messageId: string) => ["ai", mailboxId, "trust", messageId] as const;
@@ -66,9 +67,11 @@ export function useReportPhishing(mailboxId: string, messageId: string, onReport
 	});
 }
 
-export default function MessageTrust({ mailboxId, messageId, onReported }: {
+export default function MessageTrust({ mailboxId, messageId, subject, onReported }: {
 	mailboxId: string;
 	messageId: string;
+	/** Meta's own mail says it is verified only where that matters: account, billing and security notices. */
+	subject: string;
 	onReported?(): void;
 }) {
 	const { trust } = useMessageTrust(mailboxId, messageId);
@@ -79,7 +82,7 @@ export default function MessageTrust({ mailboxId, messageId, onReported }: {
 	if (trust === "verified_meta_policy") return <p className="flex items-center gap-1.5 text-xs font-medium text-kumo-warning">
 		<ShieldCheckIcon size={16} aria-hidden="true" /> Verified Meta policy notice
 	</p>;
-	if (trust === "verified_meta") return <p className="flex items-center gap-1.5 text-xs text-kumo-success">
+	if (trust === "verified_meta" && accountNotice(subject)) return <p className="flex items-center gap-1.5 text-xs text-kumo-success">
 		<ShieldCheckIcon size={16} aria-hidden="true" /> Verified Meta sender
 	</p>;
 	if (trust !== "suspected_phishing") return null;

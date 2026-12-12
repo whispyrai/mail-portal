@@ -29,6 +29,7 @@ export interface Email {
 	/** How many people a message sent to many people went to, while its campaign record is kept. */
 	bulk_total?: number;
 	sender_trust?: ConversationListRow["sender_trust"];
+	urgent?: boolean;
 	id: string;
 	/** Stable grouping key returned by threaded folder lists. */
 	conversation_id?: string | null;

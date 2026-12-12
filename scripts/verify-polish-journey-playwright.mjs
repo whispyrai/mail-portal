@@ -1833,12 +1833,11 @@ async function verifyAccountMenu(page, baseUrl, name) {
 	try {
 		await openInbox(page, baseUrl);
 		if (name === "mobile") await page.getByRole("button", { name: "Mail menu", exact: true }).click();
-		await page.getByRole("button", { name: /^Account menu for/ }).click();
-		await page.getByRole(name === "mobile" ? "button" : "menuitem", { name: "Settings", exact: true }).click();
-		await page.waitForURL((url) => url.pathname === "/settings/you");
+		await page.getByRole("link", { name: "Settings", exact: true }).click();
+		await page.waitForURL((url) => url.pathname.startsWith("/settings"));
 		const path = shot(name, item, "settings");
 		await page.screenshot({ path });
-		record(item, name, "PASS", "Settings opens from the account menu", [path]);
+		record(item, name, "PASS", "Settings opens from the sidebar", [path]);
 	} catch (error) {
 		record(item, name, "FAIL", formatFailure(error), []);
 	}

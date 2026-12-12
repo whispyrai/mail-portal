@@ -2,7 +2,6 @@ import type { OwnerBlank } from "../../shared/owner-blanks.ts";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ApiError, apiRequest, mailboxPath } from "../../shared/api-request.ts";
-import { waitingDraftsQuery } from "./waiting.ts";
 
 /** The AI answers a paused budget or an ungrounded ask as HTTP 200 with its own words for the control it disables. */
 export type AiHeld = { state: "budget_paused" | "unsupported"; message: string };
@@ -17,7 +16,7 @@ export type AiDraftRequest =
 export type AiRefineAction = "shorter" | "warmer" | "more-formal" | "arabic" | "english";
 
 export type BriefLine = { text: string; citations: string[] };
-export type BriefContent = { about: BriefLine; owedByUs: BriefLine | null; owedByThem: BriefLine | null; next: BriefLine | null };
+export type BriefContent = { about: BriefLine; owedByUs: BriefLine | null; owedByThem: BriefLine | null; next: BriefLine | null; commitments?: { us: BriefLine[]; them: BriefLine[] } };
 export type AiBrief = { state: "ready"; brief: BriefContent } | { state: "not_needed" } | AiHeld;
 
 export type AiTranslation = { state: "ready"; language: string; text: string; truncated: boolean } | AiHeld;
@@ -133,17 +132,9 @@ export function usePreparedReply(mailboxId: string, conversationId?: string, mes
 }
 
 export function useAiDraft() {
-	const cache = useQueryClient();
 	return useMutation({
 		mutationFn: async ({ mailboxId, request, signal }: { mailboxId: string; request: AiDraftRequest; signal?: AbortSignal }): Promise<AiDraft | DraftHold> => {
-			if (request.kind === "follow-up" && !request.regeneration && (request.threadMailboxId ?? mailboxId) === mailboxId) {
-				// Every Waiting on them list (a mailbox's, All Inboxes') writes the follow-ups for its first rows ahead; one still being written is waited for.
-				const lists = cache.getQueryCache().findAll({ queryKey: ["waiting-drafts"] }).filter((query) => query.state.status === "success" || query.state.fetchStatus === "fetching");
-				const drafts = await Promise.all(lists.map((query) => cache.fetchQuery(waitingDraftsQuery(query.queryKey)).catch(() => [])));
-				const prepared = drafts.flat().find((draft) => draft.mailboxId === mailboxId && draft.id === request.messageId);
-				if (prepared) return { state: "ready", text: prepared.text, body: prepared.body, ownerBlanks: prepared.ownerBlanks, signOff: prepared.signOff, notes: [] };
-			}
-			const deadline = AbortSignal.timeout(30_000);
+			const deadline = AbortSignal.timeout("conversationId" in request ? 74_000 : 30_000);
 			try {
 				return await aiApi.draft(mailboxId, request, signal ? AbortSignal.any([signal, deadline]) : deadline);
 			} catch (error) {

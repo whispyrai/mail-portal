@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { needsAction, sections, type MachineRow, type PeopleFact } from "./inbox-sections.ts";
+import { accountNotice } from "../../shared/account-notice.ts";
+import { senderVerified, sections, type MachineRow, type PeopleFact } from "./inbox-sections.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const at = (day: number) => new Date(Date.UTC(2026, 11, 1) + day * DAY).toISOString();
@@ -63,13 +64,37 @@ test("a conversation shown under Waiting on Them is not repeated in Everything E
 	assert.equal(result.bundles.length, 0);
 });
 
-test("notices that ask for action are told from the rest by their subject", () => {
-	for (const subject of ["Action Required - Upstash Payment Failure", "Low balance alert", "$30.17 payment to Upstash, Inc. was unsuccessful", "Your card was declined", "Final notice"]) {
-		assert.equal(needsAction(subject), true, subject);
+test("account notices are told from the rest by their subject, urgent ones apart", () => {
+	for (const subject of ["Your WhatsApp Business Account has been disabled", "Action Required - Upstash Payment Failure", "$30.17 payment to Upstash, Inc. was unsuccessful",
+		"Your card was declined", "Security alert", "Sending has been disabled for your Zoho account", "تم تعطيل حسابك"]) {
+		assert.equal(accountNotice(subject), "urgent", subject);
+	}
+	for (const subject of ["Low balance alert", "Final notice", "Your card expires soon", "Action required: verify your domain"]) {
+		assert.equal(accountNotice(subject), "action", subject);
 	}
 	for (const subject of ["671832 is your 6-digit code", "Your receipt #1965", "Weekly error digest", "Payment received, thank you"]) {
-		assert.equal(needsAction(subject), false, subject);
+		assert.equal(accountNotice(subject), null, subject);
 	}
+});
+
+test("an urgent notice its sender signed ranks above everything owed and stays for ninety days", () => {
+	const sara = person("contact@x", "sara@buyers.example", { day: 9, ai_label: "needs_reply" });
+	const balance = machine("billing@twilio.example", "Twilio", "Low balance alert", 8);
+	const disabled = { ...machine("noreply@whatsapp.example", "WhatsApp", "Your WhatsApp Business Account has been disabled", -60), urgent: true };
+	const result = sections([sara], [balance, disabled], new Set(["contact@x", "hesham@x"]), new Set(), Date.parse(at(10)));
+	assert.deepEqual(result.needsYou.map((ref) => ref.conversationId), [disabled.conversation_id, sara.conversation_id, balance.conversation_id]);
+	assert.deepEqual(result.urgent.map((ref) => ref.conversationId), [disabled.conversation_id]);
+	const gone = sections([], [disabled], new Set(["hesham@x"]), new Set(), Date.parse(at(40)));
+	assert.equal(gone.needsYou.length, 0, "after ninety days it folds under its sender");
+});
+
+test("a sender is verified by our MX's DMARC pass on their From domain, or a DKIM signature of their own domain", () => {
+	const headers = (auth: string) => JSON.stringify([{ key: "Authentication-Results", value: auth }]);
+	assert.equal(senderVerified("WhatsApp <noreply@business.whatsapp.com>", headers("mx.cloudflare.net; dkim=pass header.d=whatsapp.com; spf=pass")), true);
+	assert.equal(senderVerified("billing@upstash.com", headers("mx.cloudflare.net; dmarc=pass header.from=upstash.com")), true);
+	assert.equal(senderVerified("security@paypa1.example", headers("mx.cloudflare.net; dkim=pass header.d=mailer.example; dmarc=fail header.from=paypa1.example")), false);
+	assert.equal(senderVerified("billing@upstash.com", headers("evil.example; dmarc=pass header.from=upstash.com")), false, "only our MX's verdict counts");
+	assert.equal(senderVerified("billing@upstash.com", null), false);
 });
 
 test("with no AI answer, reading a conversation keeps it owed until we reply", () => {

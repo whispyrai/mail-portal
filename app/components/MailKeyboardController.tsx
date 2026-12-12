@@ -50,8 +50,8 @@ export default function MailKeyboardController() {
 				case "go-inbox":
 				case "go-sent":
 				case "go-drafts":
-				case "go-archive": {
-					const folder = { "go-inbox": "inbox", "go-sent": "sent", "go-drafts": "draft", "go-archive": "archive" }[command];
+				case "go-done": {
+					const folder = { "go-inbox": "inbox", "go-sent": "sent", "go-drafts": "draft", "go-done": "archive" }[command];
 					// Outside a mailbox, the Inbox is everyone's Inbox and the other folders are the person's own.
 					const box = mailboxId ?? (folder === "inbox" ? undefined : actor?.mailbox);
 					navigate(box ? mailboxPath(box, folder) : "/inbox");

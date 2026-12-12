@@ -1,6 +1,6 @@
 import { Folders } from "../../../shared/folders.ts";
 
-type SignalMail = { sender: string; senderName?: string; subject: string; rawHeaders?: string | null };
+type SignalMail = { body?: string; sender: string; senderName?: string; subject: string; rawHeaders?: string | null };
 type Header = { key: string; value: string };
 
 export function readMessageHeaders(value: string | null | undefined): Header[] {
@@ -19,7 +19,11 @@ const SERVICE_VERIFICATION = /^(?:verify|confirm) (?:your )?(?:apple|posthog|ema
 const SERVICE_SENDER = /[@.](?:whispyrcrm\.com|whispyrai\.com|posthog\.com|apple\.com|cityscapeglobal\.com)$/i;
 const ARABIC_CODE = /(?:كود|رمز) (?:تسجيل|التحقق|الدخول|التأكيد).{0,40}\d{4,8}/u;
 const ENGINEERING_SUBJECT = /(?:\b(?:log (?:review|report|digest)|backend alert|server error|automated reminder|deployment report)\b|\bwhispyr-crm-(?:backend|frontend)\b)/i;
+const ROUTING_TEST = /^(?:(?:re|fwd?):\s*)*(?:(?:inbound|outbound|email|mail|threading|routing|delivery) )+test(?: [\p{L}\p{N}]+){0,3}[.!]?$/iu;
 const INTERNAL_TEST = /^(?:(?:re|fwd?):\s*)*(?:test(?:ing)?(?: e-?mail| message)?(?: \d{1,3})?[!.]?|are you receiving this\??)$/iu;
+const ACCESS_NOTICE = /^(?:your .{1,100} access is ready|you(?:['’]re| are) on the list for .{1,100}|your registration is confirmed)(?:\s*[|–—].*)?[.!]?$/iu;
+const BROADCAST_CUE = /\bunsubscribe\b|\bget your api key\b|\bcheck[ -]in\b.{0,30}\bqr code\b|\buse this qr code\b/iu;
+
 const COLD_SALES = /\b(?:quick demo|book (?:a|your) (?:call|demo)|schedule a (?:call|demo)|(?:would|are) you (?:open|interested) (?:to|in))\b[\s\S]{0,800}\b(?:unsubscribe|opt out|not relevant)\b/i;
 const APP_REMINDER = /^don['’]t forget\b/i;
 
@@ -88,7 +92,8 @@ export function isMachineMail(mail: SignalMail): boolean {
 	const senderName = (mail.senderName || address?.[1])?.trim().replace(/^"(.*)"$/, "$1");
 	const whispyrNotification = sender.toLowerCase() === "hello@whispyrai.com" && senderName?.toLowerCase() === "whispyr ai";
 	if (MACHINE_SENDER.test(sender) || MACHINE_SUBJECT.test(mail.subject) || ENGINEERING_SUBJECT.test(mail.subject)
-		|| INTERNAL_TEST.test(mail.subject.trim()) || /(?:^|[.@])insightscout\.co$/i.test(sender) || ARABIC_CODE.test(mail.subject) ||
+		|| INTERNAL_TEST.test(mail.subject.trim()) || ROUTING_TEST.test(mail.subject.trim()) ||
+		(ACCESS_NOTICE.test(mail.subject.trim()) && BROADCAST_CUE.test(mail.body ?? "")) || /(?:^|[.@])insightscout\.co$/i.test(sender) || ARABIC_CODE.test(mail.subject) ||
 		ACCESS_CODE.test(mail.subject) || (SERVICE_SENDER.test(sender) && (SERVICE_INVITE.test(mail.subject) || SERVICE_VERIFICATION.test(mail.subject))) ||
 		whispyrNotification || (APP_REMINDER.test(mail.subject) && /@(?:whispyrcrm|whispyrai)\.com$/i.test(sender)) ||
 		senderTrust(mail) !== null) return true;
@@ -108,7 +113,7 @@ export function rulePeopleLabel(mail: SignalMail & { body: string }, outgoing: b
 	if (isMachineMail(mail) || /^(?:(?:legal|copyright|privacy) notice|إشعار (?:قانوني|حقوق)|إنذار قانوني)/iu.test(mail.subject)) return null;
 	if (!outgoing && COLD_SALES.test(text)) return null;
 	if (outgoing) return "waiting";
-	if (REQUEST.test(text)) return "needs_reply";
+	if (REQUEST.test(mail.body) && !BROADCAST_CUE.test(mail.body)) return "needs_reply";
 	if (/^(?:thanks|thank you|got it|received|noted|تمام|شكرا|شكراً|تسلم)[!.،\s]*$/iu.test(mail.body.trim()) ||
 		/^(?:fyi|for your information)\b/i.test(mail.body)) return "fyi";
 	return undefined;

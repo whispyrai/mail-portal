@@ -13,7 +13,6 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { projectEmailList } from "~/lib/email-list-projection";
-import { holdFolderCounts } from "~/lib/folder-counts";
 import { Folders, getFolderDisplayName } from "../../shared/folders.ts";
 import { mailApi } from "../../shared/mail-api.ts";
 import { updateEmailFailureTitle } from "~/lib/conversation-actions";
@@ -382,15 +381,15 @@ export function prefetchConversation(qc: QueryClient, mailboxId: string, emailId
 
 // ---------- Mutations ----------
 
-/** Invalidate both the email lists and folder counts after a write settles. */
+/** Invalidate the email lists after a write settles. */
 function useInvalidateEmailData() {
   const qc = useQueryClient();
   return (mailboxId: string) =>
     Promise.all([
       qc.invalidateQueries({ queryKey: ["emails", mailboxId] }),
-      qc.invalidateQueries({ queryKey: queryKeys.folders.list(mailboxId) }),
       qc.invalidateQueries({ queryKey: ["all-inboxes"] }),
       qc.invalidateQueries({ queryKey: ["waiting"] }),
+      qc.invalidateQueries({ queryKey: ["junk"] }),
       qc.invalidateQueries({ queryKey: ["unified-search"] }),
     ]);
 }
@@ -482,7 +481,8 @@ export function useSetConversationRead() {
   });
 }
 
-export type TriageKind = "archive" | "trash" | "move" | "later";
+/** Done (stored as Archive), Trash, Later, and Move to Inbox from Done or Junk. */
+export type TriageKind = "archive" | "trash" | "inbox" | "later";
 
 /** One row a triage action acts on, with what the server needs to act on its whole conversation. */
 export function triageTarget(email: Email, folderId: string) {
@@ -510,12 +510,10 @@ export type TriageRequest = {
   mailboxId: string;
   targets: TriageTarget[];
   kind: TriageKind;
-  /** Where "move" sends the rows. */
-  toFolderId?: string;
   /** When "later" brings them back, and whether only when nobody replied. */
   until?: string;
   onlyIfNoReply?: boolean;
-  /** The toast line, e.g. "Archived" or "Later: Sun, Dec 13, 9:00 AM". */
+  /** The toast line, e.g. "Done" or "Later: Sun, Dec 13, 9:00 AM". */
   done: string;
   /** After Undo puts the rows back: the list picks them again. */
   onUndo?(): void;
@@ -590,14 +588,11 @@ async function writeTriage(request: TriageRequest): Promise<void> {
     );
     return;
   }
-  if (kind === "move") {
-    await Promise.all(
-      request.targets.map((target) =>
-        api.moveEmail(mailboxId, target.emailId, request.toFolderId!),
-      ),
-    );
-    return;
-  }
+  // Done with what we sent (a Waiting on Them conversation) and Move to Inbox act on the whole conversation.
+  const whole = request.targets.filter((target) => kind === "inbox" || (kind === "archive" && target.folderId === Folders.SENT));
+  await Promise.all(whole.map((target) => mailApi.setDone(mailboxId, target.conversationId ?? target.row?.conversation_id ?? target.row?.thread_id ?? target.emailId, kind === "archive")));
+  if (whole.length) request = { ...request, targets: request.targets.filter((target) => !whole.includes(target)) };
+  if (kind === "inbox" || !request.targets.length) return;
   const [one] = request.targets;
   if (request.targets.length === 1 && !one.conversationId) {
     if (kind === "archive")
@@ -663,12 +658,6 @@ export function useTriage() {
       for (const target of request.targets) leaving.delete(target.emailId);
       hideRows();
     };
-    const to = request.kind === "archive" ? Folders.ARCHIVE : request.kind === "trash" ? Folders.TRASH : request.kind === "move" ? request.toFolderId : undefined;
-    const restores = parts.map((part) => holdFolderCounts(part.mailboxId, stays ? [] : part.targets.flatMap((target) => {
-      // A folder counts unread conversations, and the Inbox only those on its People tab.
-      const unread = (folder: string) => Number(Boolean(target.unreadCount));
-      return [{ folder: target.folderId, count: -unread(target.folderId) }, ...(to ? [{ folder: to, count: unread(to) }] : [])];
-    })));
     const isLater = request.kind === "later";
     if (isLater) { for (const part of parts) pendingLater.add(part); bump(); }
     const settleLater = () => {
@@ -676,7 +665,7 @@ export function useTriage() {
       for (const part of parts) settled = pendingLater.delete(part) || settled;
       if (settled) bump();
     };
-    const rollback = () => { rollbackRows(); for (const restore of restores) restore(); };
+    const rollback = rollbackRows;
     let toastId = "";
     // The write goes out when the Undo toast goes away (its own timer, its close, or the page leaving), never
     // while it is still on screen: a toast held open by a hover still means nothing has been written.
@@ -725,7 +714,7 @@ export function useTriage() {
                 toastManager.close(toastId);
                 request.onUndo?.();
                 const from = request.targets[0]?.folderId;
-                toastManager.add({ title: stays ? "Later canceled" : `Moved back to ${getFolderDisplayName(from ?? Folders.INBOX)}` });
+                toastManager.add({ title: stays ? "Later canceled" : from === Folders.SENT ? "Back in Waiting on Them" : `Moved back to ${getFolderDisplayName(from ?? Folders.INBOX)}` });
               },
             },
           ],
@@ -736,9 +725,9 @@ export function useTriage() {
 }
 
 const TRIAGE_FAILED: Record<TriageKind, string> = {
-  archive: "Couldn’t archive the conversation",
+  archive: "Couldn’t mark the conversation Done",
   trash: "Couldn’t move the conversation to Trash",
-  move: "Couldn’t move the conversation",
+  inbox: "Couldn’t move the conversation to the Inbox",
   later: "Couldn’t set Later",
 };
 

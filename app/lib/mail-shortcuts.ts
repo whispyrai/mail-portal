@@ -31,7 +31,7 @@ export const SHORTCUT_GROUPS: ReadonlyArray<{ label: string; items: ReadonlyArra
 			{ keys: "G then I", label: "Inbox", command: "go-inbox" },
 			{ keys: "G then S", label: "Sent", command: "go-sent" },
 			{ keys: "G then D", label: "Drafts", command: "go-drafts" },
-			{ keys: "G then A", label: "Archive", command: "go-archive" },
+			{ keys: "G then E", label: "Done", command: "go-done" },
 			{ keys: "?", label: "Show the keyboard shortcuts", command: "show-shortcuts" },
 		],
 	},

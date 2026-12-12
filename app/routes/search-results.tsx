@@ -19,6 +19,7 @@ import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { defaultMailSearchTab, searchFilterTokens, searchMailbox, searchMailboxFiles } from "~/lib/unified-search";
 import { useMailboxes } from "~/queries/mailboxes";
 import { formatBytes } from "~/lib/utils";
+import { AttachmentOpener } from "~/components/attachments/AttachmentPreview";
 
 const AttachmentPreviewDialog = lazy(() => import("~/components/attachments/AttachmentPreviewDialog"));
 
@@ -145,9 +146,9 @@ export default function Search() {
 						menuExtra={[rows.similarAction(hit)]} note={hit.reason && <span dir="auto" className="w-full truncate text-xs text-kumo-subtle">{hit.reason}</span>} />)}
 					</div>
 				</> : <ul>{fileRows.map(({ id, item }) => <li key={`${id}/${item.id}`} className={`flex items-center border-b border-kumo-line ${opened.mailboxId === id && opened.conversationId === item.emailId ? "bg-kumo-tint" : ""}`}>
-					<button type="button" className="flex w-full min-w-0 items-center gap-3 px-4 py-2 text-start hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:px-6" onClick={() => setPreview({ id, item })}>
+					<AttachmentOpener mailboxId={id} attachment={item} onPreview={() => setPreview({ id, item })} className="flex w-full min-w-0 items-center gap-3 px-4 py-2 text-start hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:px-6">
 						<FileIcon size={19} className="shrink-0 text-kumo-subtle" /><span className="min-w-0 flex-1"><span dir="auto" className="block truncate text-sm font-medium">{item.filename}</span><span dir="auto" className="block truncate text-xs text-kumo-subtle">{item.message.subject}</span></span><span className="shrink-0 text-xs text-kumo-subtle">{formatBytes(item.size)}</span>
-					</button>
+					</AttachmentOpener>
 					<Button variant="ghost" size="sm" className="me-2 shrink-0" onClick={() => conversation.open(id, item.message.folderId, item.emailId)}>Open mail</Button>
 				</li>)}</ul>}
 				{rows.dialogs}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { firstName, needsTranslation, presenceLines, readerLanguage } from "./conversation-facts.ts";
+import { firstName, needsTranslation, readerLanguage, teammateLines } from "./conversation-facts.ts";
 
 test("Translate is offered on mail in a language other than the reader's; short mail never", () => {
 	const arabic = "السلام عليكم، عايز شاليه في الساحل الشمالي غرفتين، استلام ٢٠٢٧";
@@ -28,14 +28,20 @@ test("a handler's first name comes from the attributed sender name or the addres
 	assert.equal(firstName("salma.nabil@wiserchat.ai"), "Salma");
 });
 
-test("presence puts whoever is replying first and names each teammate once", () => {
-	const lines = presenceLines(
+test("teammates read one line each: writing a reply first, then reading now, a draft, and when they opened it", () => {
+	const lines = teammateLines(
 		[
 			{ userId: "1", email: "youssef.tarek@wiserchat.ai", conversationId: "c", state: "viewing" },
 			{ userId: "2", email: "salma.nabil@wiserchat.ai", conversationId: "c", state: "replying" },
 			{ userId: "2", email: "Salma.Nabil@wiserchat.ai", conversationId: "c", state: "viewing" },
 		],
+		[
+			{ conversationId: "c", email: "salma.nabil@wiserchat.ai", name: "Salma Nabil", kind: "opened", at: "2026-12-12T09:00:00.000Z" },
+			{ conversationId: "c", email: "ibrahem@wiserchat.ai", name: "Ibrahem", kind: "opened", at: "2026-12-12T08:50:00.000Z" },
+			{ conversationId: "c", email: "hesham@wiserchat.ai", name: "Hesham", kind: "draft", at: "2026-12-12T08:00:00.000Z" },
+		],
 		firstName,
 	);
-	assert.deepEqual(lines, ["Salma is replying now", "Youssef is reading this now"]);
+	assert.deepEqual(lines.map((line) => line.text), ["Salma is writing a reply", "Youssef is reading this", "Hesham has a draft", "Ibrahem opened this"]);
+	assert.equal(lines[3]?.at?.toISOString(), "2026-12-12T08:50:00.000Z");
 });

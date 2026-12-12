@@ -1,7 +1,25 @@
 import { arabicText } from "./draft-language.ts";
 import { extractSentSignature, type SentWriting } from "./writing.ts";
 
-const GREETING = /^(Hi|Hello|Dear|Hey|أهلاً|أهلا|مرحباً|مرحبا|السلام عليكم)(?=[\s،,!]|$)/iu;
+const GREETING = /^(Hi|Hello|Dear|Hey|أهلاً|أهلا|مرحباً|مرحبا|السلام عليكم|(?:يا )?[أا]ستاذ(?:ة)?|صباح (?:الخير|النور)|مساء (?:الخير|النور))(?=[\s،,!]|$)/iu;
+
+const ROLE_NAME = /(?:^|[^\p{L}])(?:team|support|helpdesk|sales|billing|accounts|operations|marketing|office|admin|contact|info|hello|notifications?|onboarding|customer service|inc|llc|ltd|company|network|summit|app|startups|labs|builders|router|فريق|شركة|مؤسسة|الدعم|المبيعات|خدمة العملاء|الحسابات|الإدارة)(?=$|[^\p{L}])/iu;
+const ROLE_ADDRESS = /^(?:info|contact|hello|hi|team|support|help|sales|billing|office|admin|accounts|marketing|service|enquiries|notifications?|vendor[._-]?onboarding|no[._-]?reply)(?:[._+\-]|$)/iu;
+const nameKey = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+
+export function firstContactName(address: string, display?: string) {
+	const [local = "", domain = ""] = address.split("@");
+	const visible = display?.trim().replace(/^"(.*)"$/u, "$1") ?? "";
+	const [name = "", affiliation] = visible.split(/\s+(?:at|from|by|@|[–—|])\s+/iu, 2);
+	const key = nameKey(name);
+	if (!key || !/^[\p{L}\p{M}.'’ -]+$/u.test(name) || ROLE_NAME.test(name) ||
+		domain.split(".").slice(0, -1).some((part) => nameKey(part) === key)) return undefined;
+	const first = name.split(/\s+/u)[0];
+	if (name !== first || affiliation || (!ROLE_ADDRESS.test(local) && key === nameKey(local.split(/[.+_-]/u)[0] ?? "")) || /^(?:\p{Lu}[\p{Ll}\p{M}]+|\p{Script=Arabic}[\p{Script=Arabic}\p{M}]+)$/u.test(name)) {
+		return first;
+	}
+	return undefined;
+}
 
 export function replyGreeting(examples: SentWriting[], arabic: boolean, configured?: string) {
 	const votes = new Map<string, { word: string; count: number }>();
@@ -17,6 +35,29 @@ export function replyGreeting(examples: SentWriting[], arabic: boolean, configur
 	}
 	return [...votes.values()].sort((a, b) => b.count - a.count)[0]?.word ??
 		(configured && arabicText(configured) === arabic ? configured : undefined);
+}
+
+const ARABIC_CLOSING = /^(?:مع (?:أطيب|اطيب|خالص|فائق) (?:التحيات|التحية|التقدير|الاحترام)|مع التحية|أطيب التحيات|تحياتي(?: لكم)?|شكر[اًًا]+|جزاكم الله خيراً)[،,.!]*$/u;
+const ARABIC_NAME = /^[\p{Script=Arabic}\p{M}]+(?: +[\p{Script=Arabic}\p{M}]+){0,4}$/u;
+
+function arabicFooter(body: string) {
+	const lines = body.trim().split(/\n+/).map((line) => line.trim()).reverse();
+	const close = lines.findIndex((line) => ARABIC_CLOSING.test(line));
+	const name = close > 0 ? lines[close - 1] : undefined;
+	return name && ARABIC_NAME.test(name) ? { name, closing: lines[close]! } : undefined;
+}
+
+export function arabicSignedName(body: string) {
+	return arabicFooter(body)?.name;
+}
+
+export function arabicSentSignOff(examples: SentWriting[], ownName?: string) {
+	for (const { body } of examples) {
+		const footer = arabicFooter(body);
+		if (footer) return `${footer.closing}\n${footer.name}`;
+		if (ownName && body.trim().endsWith(`\n\n${ownName}`)) return ownName;
+	}
+	return "";
 }
 
 export function shortSentSignOff(examples: SentWriting[], mailboxId: string, recentReplies: string[] = []) {
@@ -59,24 +100,24 @@ const PRODUCT_CLAIMS = [
 	{
 		assertion: /\b(?:we (?:currently )?have|there (?:are|is))\s+(?:[^.!?]{0,100}\b)?(?:units?|apartments?|villas?)\b[^.!?]{0,100}\b(?:available|ready|near|in)\b/iu,
 		evidence: /\b(?:units?|apartments?|villas?)\b[^.!?]{0,100}\b(?:currently available|ready (?:for|to) move|in stock)\b/iu,
-		blank: "current availability",
+		blank: "current availability", arabic: "الوحدات المتاحة حالياً",
 	},
 	{
 		assertion: /\b(?:automatically (?:merges?|attaches?|links?|deduplicates?)|(?:same|original) (?:owner|lead) (?:stays|remains|keeps)|(?:keeps?|stays? (?:under|with)) the same owner|(?:won’t|won't|doesn’t|doesn't) (?:create|duplicate) (?:a |another )?(?:new |second |duplicate )?(?:lead|record))\b/iu,
 		evidence: /\b(?:duplicate (?:contacts?|leads?|records?)|deduplicat\w*|merg\w* (?:the |an? )?(?:lead|contact|record)|same owner)\b/iu,
-		blank: "how duplicate leads are handled",
+		blank: "how duplicate leads are handled", arabic: "طريقة التعامل مع العملاء المكررين",
 	},
 	{
 		assertion: /\b(?:start|activate|open|try|offer|provide|set up)\b[^.!?]{0,70}\b(?:free|monthly|\d+-day) trial\b/iu,
 		evidence: /\b(?:free|monthly|\d+-day) trial\b/iu,
-		blank: "trial availability",
+		blank: "trial availability", arabic: "إمكانية تجربة النظام",
 	},
 ];
 
-export function groundDraftClaims(body: string, sources: string) {
+export function groundDraftClaims(body: string, sources: string, arabic = false) {
 	return body.replace(/(^|(?<=[.!?])\s+|\n)([^\n.!?]+)([.!?](?=\s|$)|(?=\n|$))/gu, (whole, prefix: string, sentence: string, punctuation: string) => {
 		if (sentence.includes("{{")) return whole;
 		const unmet = PRODUCT_CLAIMS.find(({ assertion, evidence }) => assertion.test(sentence) && !evidence.test(sources));
-		return unmet ? `${prefix}{{${unmet.blank}}}${punctuation}` : whole;
+		return unmet ? `${prefix}{{${arabic ? unmet.arabic : unmet.blank}}}${punctuation}` : whole;
 	});
 }

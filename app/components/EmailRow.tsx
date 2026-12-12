@@ -10,9 +10,12 @@ import {
 	ShieldCheckIcon,
 	ShieldWarningIcon,
 	TrashIcon,
+	TrayIcon,
+	WarningCircleIcon,
 	WarningOctagonIcon,
 } from "@phosphor-icons/react";
 import { lazy, memo, Suspense, Fragment, type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { accountNotice } from "shared/account-notice";
 import { Folders } from "shared/folders";
 import { useReportPhishing } from "~/components/email-panel/MessageTrust";
 import { Moment } from "~/components/ui/Moment";
@@ -24,7 +27,9 @@ import { formatListDate, getSnippetText } from "~/lib/utils";
 import { formatRelative } from "~/lib/zoned-time";
 import { splitArabicRuns, splitSubjectPrefix, subjectDir } from "~/lib/bidi";
 import { triageTarget, useRestoreEmail, useSetConversationRead, useTriage, useUpdateEmail } from "~/queries/emails";
-import { useConversationPresence } from "~/queries/presence";
+import { useConversationActivity, useConversationPresence } from "~/queries/presence";
+import { teammateLines } from "~/components/email-panel/conversation-facts";
+import type { PresenceEntry, TeammateActivity } from "shared/mailbox-change-feed";
 import type { Email } from "~/types";
 import { laterDone, laterPresets } from "~/lib/later-time";
 
@@ -41,10 +46,11 @@ const OWN_CLICK = "button:not([data-row-open]):not([data-row-passive]), a, input
 export const isUnread = (email: Email) => (email.thread_unread_count !== undefined ? email.thread_unread_count > 0 : !email.read);
 
 /** Which triage actions a row in this folder offers; a folder that cannot take one leaves it out (law 2.9). */
-function rowActions(folderId: string) {
+function rowActions(folderId: string, waiting: boolean) {
 	const plain = folderId !== Folders.OUTBOX && folderId !== Folders.DRAFT;
 	return {
-		archive: plain && ![Folders.SENT, Folders.TRASH, Folders.ARCHIVE, Folders.SNOOZED].includes(folderId as never),
+		archive: waiting || (plain && ![Folders.SENT, Folders.TRASH, Folders.ARCHIVE, Folders.SNOOZED].includes(folderId as never)),
+		toInbox: folderId === Folders.ARCHIVE || folderId === Folders.JUNK,
 		later: plain && ![Folders.TRASH, Folders.SNOOZED].includes(folderId as never),
 		read: plain && folderId !== Folders.SENT,
 		trash: plain && folderId !== Folders.TRASH,
@@ -84,6 +90,8 @@ type RowProps = {
 	action?: ReactNode;
 	/** Who a row of our own mail is with, when the list knows better than the To line (and their company, said like a sender's). */
 	correspondent?: { address: string; name: string; company?: string | null };
+	/** A Waiting on Them row: Done takes the conversation off the list, like any other. */
+	waiting?: boolean;
 	/** Called once the row leaves this list through its own action (archive, later, delete). */
 	onLeave?(): void;
 };
@@ -105,6 +113,7 @@ export default function EmailRow({
 	where,
 	action,
 	correspondent,
+	waiting = false,
 	onLeave,
 }: RowProps) {
 	const phone = useIsPhone();
@@ -115,9 +124,10 @@ export default function EmailRow({
 	const [laterOpen, setLaterOpen] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const presence = useConversationPresence(shared ? mailboxId : undefined, email.conversation_id ?? email.thread_id ?? email.id);
-	const actions = rowActions(folderId);
+	const activity = useConversationActivity(shared ? mailboxId : undefined, email.conversation_id ?? email.thread_id ?? email.id);
+	const actions = rowActions(folderId, waiting);
 	const unread = isUnread(email);
-	const sentTo = correspondent ?? (folderId === Folders.OUTBOX || folderId === Folders.SENT ? recipientOf(email.recipient) : undefined);
+	const sentTo = correspondent ?? (folderId === Folders.OUTBOX || folderId === Folders.SENT || email.folder_id === Folders.SENT ? recipientOf(email.recipient) : undefined);
 	const sender = sentTo ? { text: sentTo.name } : formatSenderLabel(email);
 	const senderAddress = sentTo?.address ?? email.sender;
 	const primaryName = sentTo?.name ?? formatSenderLabel({ sender: email.sender, sender_name: email.sender_name }).text;
@@ -154,13 +164,13 @@ export default function EmailRow({
 
 	const swipe = useSwipe({ enabled: phone && (actions.archive || actions.later), onStartToEnd: actions.archive ? archive : undefined, onEndToStart: actions.later ? laterTomorrow : undefined });
 
-	const handled = shared ? handledLine(email, presence) : null;
+	const handled = shared ? handledLine(email, presence, activity) : null;
 	const quick = [
 		actions.archive && { key: "archive", label: "Done", hint: "E", icon: <CheckIcon size={16} />, run: archive },
 		actions.later && { key: "later", label: "Later", hint: "H", icon: <ClockIcon size={16} />, run: () => setLaterOpen(true) },
 		actions.read && { key: "read", label: unread ? "Mark read" : "Mark unread", hint: "U", icon: unread ? <EnvelopeOpenIcon size={16} /> : <EnvelopeSimpleIcon size={16} />, run: toggleRead },
 		actions.trash && { key: "trash", label: "Move to Trash", hint: "#", icon: <TrashIcon size={16} />, run: trash },
-		folderId === Folders.ARCHIVE && { key: "inbox", label: "Move to Inbox", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => { void triage({ mailboxId, targets: [target], kind: "move", toFolderId: Folders.INBOX, done: "Moved to Inbox" }); onLeave?.(); } },
+		actions.toInbox && { key: "inbox", label: "Move to Inbox", icon: <TrayIcon size={16} />, run: () => { void triage({ mailboxId, targets: [target], kind: "inbox", done: "Moved to Inbox" }); onLeave?.(); } },
 		actions.restore && { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => restore.mutate({ mailboxId, id: email.id }) },
 	].filter(Boolean) as RowAction[];
 	const menu = [
@@ -168,7 +178,7 @@ export default function EmailRow({
 		...(menuExtra ?? []),
 		...(actions.phishing && !sentTo ? [{ key: "phishing", label: "Report phishing", icon: <WarningOctagonIcon size={16} />, run: reportPhishing }] : []),
 	];
-	const hoverActions = trailing || phone ? [] : quick.filter(({ key }) => ["archive", "later", "read"].includes(key));
+	const hoverActions = trailing || phone ? [] : quick.filter(({ key }) => ["archive", "inbox", "later", "read"].includes(key));
 
 	return (
 		<div
@@ -208,10 +218,18 @@ export default function EmailRow({
 						{(email.sender_trust === "suspected_phishing" || (email.sender_trust === "reported" && folderId === Folders.JUNK)) && (
 							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-danger-tint px-1.5 py-px text-2xs font-medium text-kumo-danger"><ShieldWarningIcon size={12} aria-hidden="true" />{email.sender_trust === "reported" ? "Reported phishing" : "Suspected phishing"}</span>
 						)}
-						{email.sender_trust === "verified_meta" && (
-							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-success/10 px-1.5 py-px text-2xs font-medium text-kumo-success"><ShieldCheckIcon size={12} />Verified</span>
+						{email.urgent && (
+							<Tooltip content="An account notice that needs you now, from its verified sender" asChild>
+								<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-danger-tint px-1.5 py-px text-2xs font-semibold text-kumo-danger"><WarningCircleIcon size={12} aria-hidden="true" />Urgent</span>
+							</Tooltip>
 						)}
-						{email.sender_trust === "verified_meta_policy" && (
+						{/* Who sent it matters on account, billing and security mail; on Meta's marketing it would only be noise. Urgent already says its sender was verified. */}
+						{email.sender_trust === "verified_meta" && !email.urgent && accountNotice(email.subject) && (
+							<Tooltip content="Sent by Meta, checked against Meta's own signature" asChild>
+								<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-success/10 px-1.5 py-px text-2xs font-medium text-kumo-success"><ShieldCheckIcon size={12} aria-hidden="true" />Verified</span>
+							</Tooltip>
+						)}
+						{email.sender_trust === "verified_meta_policy" && !email.urgent && (
 							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-warning-tint px-1.5 py-px text-2xs font-semibold text-kumo-warning"><ShieldCheckIcon size={12} aria-hidden="true" />Verified policy notice</span>
 						)}
 						{sentTo && !correspondent && <span className="shrink-0 text-sm text-kumo-subtle">To</span>}
@@ -223,7 +241,7 @@ export default function EmailRow({
 						    that doesn't fit wraps onto a hidden second line (the empty, full-height first item holds line one). */}
 						<span className="flex h-5 min-w-0 flex-[1_1_0] flex-wrap items-center gap-x-1.5 overflow-hidden whitespace-nowrap text-sm before:-me-1.5 before:h-full before:w-0 before:content-['']">
 							{company && <span dir="auto" className="text-kumo-subtle">· {company}</span>}
-							{handled && <span className="hidden text-xs text-kumo-subtle @xl:inline">· {handled}</span>}
+							{handled && <span className={`hidden text-xs @xl:inline ${handled.live ? "font-medium text-kumo-default" : "text-kumo-subtle"}`}>· {handled.live && <LiveDot />}{handled.text}</span>}
 						</span>
 						{/* Where the conversation lives gives its room up before the sender's name does; a narrow row says it
 						    under the date instead, so neither is cut to a letter. */}
@@ -244,7 +262,7 @@ export default function EmailRow({
 						{snippet && <SnippetLine text={snippet} highlight={highlight} className="hidden flex-1 text-kumo-subtle @xl:flex" />}
 					</span>
 					{snippet && <SnippetLine text={snippet} highlight={highlight} className="flex text-xs text-kumo-subtle @xl:hidden" />}
-					{handled && <span dir="auto" className="truncate text-xs text-kumo-subtle @xl:hidden">{handled}</span>}
+					{handled && <span dir="auto" className={`truncate text-xs @xl:hidden ${handled.live ? "font-medium text-kumo-default" : "text-kumo-subtle"}`}>{handled.live && <LiveDot />}{handled.text}</span>}
 					{note}
 				</button>
 				{action}
@@ -315,16 +333,20 @@ export const StableFolderRow = memo(EmailRow, (before, after) =>
 
 export type RowAction = { key: string; label: string; hint?: string; icon: ReactNode; run(): void };
 
-/** "Salma is replying", else "Youssef replied 2h ago": who has this conversation on a shared mailbox. */
-function handledLine(email: Email, presence: { email: string; state: string }[]): string | null {
-	const replying = presence.find((entry) => entry.state === "replying");
-	if (replying) return `${firstName(replying.email)} is replying`;
-	if (presence[0]) return `${firstName(presence[0].email)} is reading`;
-	if (email.last_handled_at && (email.last_handled_name || email.last_handled_by)) {
-		return `${email.last_handled_name?.split(" ")[0] || firstName(email.last_handled_by!)} replied ${formatRelative(new Date(email.last_handled_at))}`;
-	}
-	return null;
+/**
+ * What a teammate is doing in a conversation on a shared mailbox, else what was done last: "Salma is writing a reply",
+ * "Ibrahem has a draft", then the newer of "Youssef replied 2h ago" and "Ibrahem opened this 10m ago".
+ */
+function handledLine(email: Email, presence: PresenceEntry[], activity: TeammateActivity[]): { text: string; live: boolean } | null {
+	const [line] = teammateLines(presence, activity, firstName);
+	if (line && !line.at) return line;
+	const replied = email.last_handled_at && (email.last_handled_name || email.last_handled_by) ? new Date(email.last_handled_at) : null;
+	if (line?.at && (!replied || line.at > replied)) return { text: `${line.text} ${formatRelative(line.at)}`, live: false };
+	return replied ? { text: `${email.last_handled_name?.split(" ")[0] || firstName(email.last_handled_by!)} replied ${formatRelative(replied)}`, live: false } : null;
 }
+
+/** Someone is in the conversation right now. */
+const LiveDot = () => <span aria-hidden="true" className="me-1 inline-block size-1.5 rounded-full bg-kumo-success align-middle" />;
 
 const firstName = (address: string) => {
 	const local = address.split("@")[0] ?? address;

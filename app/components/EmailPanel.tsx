@@ -16,6 +16,7 @@ import {
 	FolderSimpleIcon,
 	KeyboardIcon,
 	TrashIcon,
+	TrayIcon,
 	WarningOctagonIcon,
 } from "@phosphor-icons/react";
 import { skipToken, useQueries } from "@tanstack/react-query";
@@ -28,7 +29,7 @@ import { Folders } from "shared/folders";
 import { normalizedAddress, sendableRecipients } from "shared/recipient-addresses";
 import ConversationBrief from "~/components/email-panel/ConversationBrief";
 import { newestReplyAllMessage, replyAllRecipientCount } from "~/lib/reply-all-message";
-import { firstName, presenceLines } from "~/components/email-panel/conversation-facts";
+import { firstName, teammateLines } from "~/components/email-panel/conversation-facts";
 import EmailPanelDialogs from "~/components/email-panel/EmailPanelDialogs";
 import EmailPanelHeader from "~/components/email-panel/EmailPanelHeader";
 import EmailPanelToolbar, { BackButton, type ToolbarAction } from "~/components/email-panel/EmailPanelToolbar";
@@ -64,7 +65,7 @@ import {
 } from "~/queries/emails";
 import { useReplyToEmail, useSaveDraft, useSendEmail } from "~/queries/compose";
 import { useMailbox, useMailboxes } from "~/queries/mailboxes";
-import { useConversationPresence, useReportPresence } from "~/queries/presence";
+import { useConversationActivity, useConversationPresence, useReportPresence } from "~/queries/presence";
 import { useConversationBrief } from "~/queries/ai";
 import api from "~/services/api";
 import { ApiError } from "~/services/api-request";
@@ -98,12 +99,15 @@ const BODY_WAIT_MS = 600;
 
 /** Folders a conversation can be triaged out of; Drafts and the Outbox have their own toolbars. */
 const NO_ARCHIVE = new Set<string>([Folders.ARCHIVE, Folders.SENT, Folders.TRASH]);
+/** Done and Junk hand a conversation back to the Inbox; everything else can be marked Done. */
+const TO_INBOX = new Set<string>([Folders.ARCHIVE, Folders.JUNK]);
 const NO_LATER = new Set<string>([Folders.TRASH, Folders.JUNK]);
 
 export default function EmailPanel({ emailId, folderId: listFolder }: { emailId: string; folderId?: string }) {
 	const { mailboxId, folder: routeFolder } = useParams<{ mailboxId: string; folder: string }>();
 	const folder = listFolder ?? routeFolder;
-	const unreadBeforeOpen: number | undefined = useLocation().state?.unreadBeforeOpen;
+	const location = useLocation();
+	const unreadBeforeOpen: number | undefined = location.state?.unreadBeforeOpen;
 	const emailQuery = useEmail(mailboxId, emailId);
 	const email = emailQuery.data;
 	// A message with no thread is read as a thread of one, so it carries who wrote it like every other.
@@ -360,6 +364,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const holdsThread = !(conversationId && settledConversations.has(conversationId)) && (briefWaitOver !== conversationId || bodiesSized !== conversationId);
 	useReportPresence(mailboxId, conversationId, answersThisConversation ? "replying" : "viewing");
 	const presence = useConversationPresence(mailboxId, conversationId);
+	const activity = useConversationActivity(mailboxId, conversationId);
 	const isShared = mailboxes.find((mailbox) => mailbox.id.toLowerCase() === mailboxId?.toLowerCase() || mailbox.email.toLowerCase() === mailboxId?.toLowerCase())?.type === "SHARED";
 	const nameOf = (address: string) => {
 		const own = mailboxes.find((mailbox) => mailbox.type !== "SHARED" && normalizedAddress(mailbox.email) === normalizedAddress(address));
@@ -428,7 +433,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 		? allMessages.filter((message) => (message.folder_id ?? folderId) === folderId && !isSelf(message) && !draftMessageIds.has(message.id)).slice(-unreadBeforeOpen).map((message) => message.id)
 		: undefined;
 	const target = { ...triageTarget({ ...email, thread_count: allMessages.length }, folderId), unreadBeforeOpen: openedUnread };
-	const leave = (kind: "archive" | "trash", done: string) => {
+	const leave = (kind: "archive" | "trash" | "inbox", done: string) => {
 		void triage({ mailboxId, targets: [target], kind, done });
 		// The row leaves the list in the first paint; the pane closes after it.
 		requestAnimationFrame(() => setTimeout(closePanel));
@@ -582,7 +587,9 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 		phone && reply,
 		triages && (isTrash
 			? { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={18} />, onClick: restore }
-			: !NO_ARCHIVE.has(folderId) && { key: "done", label: "Done", keyName: "E", icon: <CheckIcon size={18} />, onClick: () => leave("archive", "Archived") }),
+			: TO_INBOX.has(folderId) ? { key: "inbox", label: "Move to Inbox", icon: <TrayIcon size={18} />, onClick: () => leave("inbox", "Moved to Inbox") }
+			// Our own mail opened from the Inbox is a Waiting on Them conversation: Done takes it off that list too.
+			: (!NO_ARCHIVE.has(folderId) || (folderId === Folders.SENT && location.pathname.startsWith("/inbox"))) && { key: "done", label: "Done", keyName: "E", icon: <CheckIcon size={18} />, onClick: () => leave("archive", "Done") }),
 		triages && !NO_LATER.has(folderId) && { key: "later", label: "Later", keyName: "H", icon: <ClockIcon size={18} />, onClick: () => setIsLaterOpen(true) },
 		!phone && reply,
 	];
@@ -597,7 +604,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const header = <EmailPanelHeader
 		subject={email.subject}
 		onBack={phone ? closePanel : undefined}
-		presence={isShared ? presenceLines(presence, nameOf) : []}
+		presence={isShared ? teammateLines(presence, activity, nameOf) : []}
 		lastReply={lastReply}
 		pinned={phone && isInlineComposing}
 		settling={holdsThread}

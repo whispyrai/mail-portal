@@ -6,9 +6,11 @@ import { SubjectText } from "~/components/EmailRow";
 import { Moment } from "~/components/ui/Moment";
 import { subjectDir } from "~/lib/bidi";
 import { BackButton } from "./EmailPanelToolbar";
+import type { TeammateLine } from "./conversation-facts";
 
 /**
- * The subject, and on a shared mailbox who is on it now and who answered last. On a phone it heads the pane, held above
+ * The subject, and on a shared mailbox what teammates are doing in it (writing, reading, a draft, when they opened it)
+ * and who answered last. On a phone it heads the pane, held above
  * the conversation with the way back at its start.
  */
 export default function EmailPanelHeader({ subject, onBack, presence, lastReply, pinned, settling }: {
@@ -19,7 +21,7 @@ export default function EmailPanelHeader({ subject, onBack, presence, lastReply,
 	settling?: boolean;
 	/** A reply is open on a phone: the subject takes one line, so the keyboard leaves the reply its room. */
 	pinned?: boolean;
-	presence: string[];
+	presence: TeammateLine[];
 	lastReply: { name: string; at: Date; verb: string } | null;
 }) {
 	const handled = presence.length > 0 || lastReply;
@@ -31,10 +33,11 @@ export default function EmailPanelHeader({ subject, onBack, presence, lastReply,
 				{!handled && settling && <p aria-hidden="true" className="mt-1 h-4" />}
 				{handled && (
 					<p aria-live="polite" className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-kumo-subtle">
-						{presence.map((line) => (
-							<span key={line} className="inline-flex items-center gap-1 font-medium text-kumo-default">
-								<span aria-hidden="true" className="size-1.5 rounded-full bg-kumo-success" />
-								{line}
+						{presence.map((line, index) => (
+							<span key={line.key} className={`inline-flex items-center gap-1 ${line.live ? "font-medium text-kumo-default" : ""}`}>
+								{index > 0 && <span aria-hidden="true" className="me-0.5 font-normal text-kumo-subtle">·</span>}
+								{line.live && <span aria-hidden="true" className="size-1.5 rounded-full bg-kumo-success" />}
+								{line.text}{line.at && <> <Moment date={line.at} /></>}
 							</span>
 						))}
 						{presence.length > 0 && lastReply && <span aria-hidden="true">·</span>}

@@ -484,7 +484,7 @@ function AutomationRuleEditor({
 
 					<fieldset>
 						<legend className="text-sm font-medium text-kumo-default">Then</legend>
-						<p className="mt-2 text-sm text-kumo-default">Move the Inbox conversation to Archive</p>
+						<p className="mt-2 text-sm text-kumo-default">Mark the Inbox conversation Done</p>
 					</fieldset>
 
 					<details className="rounded-md border border-kumo-line px-3 py-3">

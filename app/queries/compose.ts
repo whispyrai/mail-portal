@@ -21,11 +21,7 @@ export type DraftSave = {
 /** Accepted sends change the lists and counts at once; the change feed carries the rest. */
 function useRefreshAfterSend() {
 	const qc = useQueryClient();
-	return (mailboxId: string) =>
-		Promise.all([
-			qc.invalidateQueries({ queryKey: ["emails", mailboxId] }),
-			qc.invalidateQueries({ queryKey: queryKeys.folders.list(mailboxId) }),
-		]);
+	return (mailboxId: string) => qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
 }
 
 /** Autosave runs every few hundred milliseconds while typing, so it fetches nothing: the saved draft it returns replaces the open copy, and the change feed brings the Drafts list along. */

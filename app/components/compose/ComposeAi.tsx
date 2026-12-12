@@ -3,13 +3,16 @@ import { ArrowCounterClockwiseIcon, SparkleIcon } from "@phosphor-icons/react";
 import type { Editor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
+import { isolateLtrRuns } from "~/lib/bidi";
 import { hasAiAuthoredContent, renderComposeSignature } from "~/lib/compose-signature";
 import { replaceEditorBody } from "~/components/RichTextEditor";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import { type AiDraft, type AiDraftRequest, type AiRefineAction, useAiDraft, usePreparedReply } from "~/queries/ai";
+import { useMailboxSignatureSettings } from "~/queries/mailbox-signature-settings";
 import { useCurrentActor } from "~/queries/shell";
 import { ComposeOwnerBlank } from "./ComposeOwnerBlank";
 import { ApiError } from "../../../shared/api-request.ts";
+import { OWNER_BLANK_ATTRIBUTE } from "../../../shared/owner-blanks.ts";
 
 const REWRITES: { action: AiRefineAction; label: string }[] = [
 	{ action: "shorter", label: "Shorter" },
@@ -18,6 +21,17 @@ const REWRITES: { action: AiRefineAction; label: string }[] = [
 	{ action: "arabic", label: "Translate to Arabic" },
 	{ action: "english", label: "Translate to English" },
 ];
+
+function draftWithIsolatedNumbers(result: AiDraft) {
+	if (!/\p{Script=Arabic}/u.test(result.text)) return result.body;
+	const template = document.createElement("template");
+	template.innerHTML = result.body;
+	const text = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+	for (let node = text.nextNode(); node; node = text.nextNode()) {
+		if (!node.parentElement?.hasAttribute(OWNER_BLANK_ATTRIBUTE)) node.textContent = isolateLtrRuns(node.textContent ?? "");
+	}
+	return template.innerHTML;
+}
 
 const purple = "text-ai hover:bg-ai/10 focus-visible:ring-2 focus-visible:ring-ai/40";
 
@@ -49,6 +63,9 @@ export default function ComposeAi({
 }) {
 	const phone = useIsPhone();
 	const draft = useAiDraft();
+	const signature = useMailboxSignatureSettings(mailboxId).data?.signature;
+	const logo = useRef(signature?.logo);
+	logo.current = signature?.logo;
 	const [selection, setSelection] = useState<Selection | null>(null);
 	const [asking, setAsking] = useState(false);
 	const [notes, setNotes] = useState<AiDraft["notes"]>([]);
@@ -62,6 +79,7 @@ export default function ComposeAi({
 	const pending = useRef<AbortController | null>(null);
 	const controls = useRef<HTMLDivElement>(null);
 	const started = useRef(false);
+	const userEdited = useRef(false);
 	const [busy, setBusy] = useState(false);
 	const previousDraft = useRef<string>(undefined);
 	const [hasDrafted, setHasDrafted] = useState(false);
@@ -72,7 +90,8 @@ export default function ComposeAi({
 
 	const insertDraft = (result: AiDraft) => {
 		if (!editor || editor.isDestroyed) return;
-		const html = result.signOff ? result.body + renderComposeSignature(result.signOff) : result.body;
+		const body = draftWithIsolatedNumbers(result);
+		const html = result.signOff ? body + renderComposeSignature(result.signOff, logo.current) : body;
 		replaceEditorBody(editor, applyDraft(html));
 		if (result.subject) setSubject?.(result.subject);
 	};
@@ -81,7 +100,7 @@ export default function ComposeAi({
 		const result = prepared.data;
 		if (!result || !editor || started.current) return;
 		const fill = () => {
-			if (editor.isDestroyed || started.current || hasAiAuthoredContent(editor.getHTML())) return;
+			if (editor.isDestroyed || started.current || userEdited.current || hasAiAuthoredContent(editor.getHTML())) return;
 			started.current = true;
 			const before = editor.getHTML();
 			insertDraft(result);
@@ -123,16 +142,17 @@ export default function ComposeAi({
 		if (!editor) return;
 		const form = controls.current?.closest("form");
 		const edited = () => {
+			userEdited.current = true;
 			cancel();
 			setUndo(null);
 		};
 		editor.on("update", edited);
 		form?.addEventListener("submit", cancel, true);
-		form?.addEventListener("input", cancel, true);
+		form?.addEventListener("input", edited, true);
 		return () => {
 			editor.off("update", edited);
 			form?.removeEventListener("submit", cancel, true);
-			form?.removeEventListener("input", cancel, true);
+			form?.removeEventListener("input", edited, true);
 			if (pending.current) {
 				pending.current.abort();
 				pending.current = null;
@@ -155,7 +175,7 @@ export default function ComposeAi({
 			if (!live()) return;
 			cancel();
 			setHeld("Couldn’t write this one. Try again.");
-		}, 30_000);
+		}, "conversationId" in input ? 74_000 : 30_000);
 		try {
 			const result = await draft.mutateAsync({ mailboxId, request: input, signal: controller.signal });
 			if (!live()) return;
@@ -183,7 +203,7 @@ export default function ComposeAi({
 	};
 
 	const draftWhole = (text: string) => {
-		if (!request) return;
+		if (!request || pending.current) return;
 		setAsking(false);
 		started.current = true;
 		const requested = request(text);
@@ -205,10 +225,10 @@ export default function ComposeAi({
 	};
 
 	useEffect(() => {
-		if (!autoStart || started.current || !request || !editor || hasAiAuthoredContent(body)) return;
+		if (!autoStart || started.current || userEdited.current || !request || !editor || hasAiAuthoredContent(body)) return;
 		// The inline editor can remount while the From identity and saved draft are restored.
 		const start = window.setTimeout(() => {
-			if (editor.isDestroyed || hasAiAuthoredContent(editor.getHTML())) return;
+			if (editor.isDestroyed || started.current || userEdited.current || hasAiAuthoredContent(editor.getHTML())) return;
 			draftWhole("");
 		}, 120);
 		return () => window.clearTimeout(start);

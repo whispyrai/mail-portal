@@ -1,7 +1,7 @@
 import { mailboxPath } from "~/lib/mail-path";
 import { Button, useKumoToastManager } from "@cloudflare/kumo";
 import {
-	ArchiveIcon,
+	CheckIcon,
 	EnvelopeSimpleIcon,
 	FileIcon,
 	PaperPlaneTiltIcon,
@@ -54,6 +54,7 @@ export function loader({ params }: LoaderFunctionArgs) {
 	if (folder === Folders.INBOX) return redirect(mailboxPath(mailboxId!, Folders.INBOX, conversationId));
 	if (folder === Folders.OUTBOX && !conversationId) return redirect(mailboxPath(mailboxId!, Folders.SENT));
 	if (folder === "snoozed" && !conversationId) return redirect("/later");
+	if (folder === Folders.JUNK && !conversationId) return redirect("/junk");
 	if (folder === "people" || folder === "attachments" || folder === "search") {
 		return redirect(folder === "attachments" ? "/search?tab=files" : "/search");
 	}
@@ -66,7 +67,7 @@ export function loader({ params }: LoaderFunctionArgs) {
 const QUIET_LINES: Record<string, { icon: React.ReactNode; title: string; description: string }> = {
 	[Folders.SENT]: { icon: <PaperPlaneTiltIcon size={20} />, title: "Sent", description: "Mail you send shows up here." },
 	[Folders.DRAFT]: { icon: <FileIcon size={20} />, title: "Drafts", description: "Mail you start and keep for later waits here." },
-	[Folders.ARCHIVE]: { icon: <ArchiveIcon size={20} />, title: "Archive", description: "Conversations you archive are kept here." },
+	[Folders.ARCHIVE]: { icon: <CheckIcon size={20} />, title: "Done", description: "Conversations you mark Done are kept here. Move one to the Inbox to pick it up again." },
 	[Folders.TRASH]: { icon: <TrashIcon size={20} />, title: "Trash", description: "Conversations you delete wait here, ready to restore." },
 	[Folders.JUNK]: { icon: <ShieldWarningIcon size={20} />, title: "Junk", description: "Spam, phishing and blocked senders land here, away from your Inbox." },
 };

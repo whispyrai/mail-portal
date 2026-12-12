@@ -93,8 +93,10 @@ const canTrash = (folder: string) => ![Folders.TRASH, Folders.DRAFT, Folders.OUT
  * same as in one mailbox: tick boxes with shift for a range, j/k to move, Enter to open, e, #, u, s, h and r on the row
  * under the cursor or the open one. Archiving the open conversation opens the next.
  */
-export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll }: {
+export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sentIsWaiting = false }: {
 	bulk: ReadonlySet<BulkAction>;
+	/** The list's own sent mail is Waiting on Them, and Done takes it off. */
+	sentIsWaiting?: boolean;
 	open(hit: Hit): void;
 	onRefresh?(): void;
 	/** Loads the rows not loaded yet, so selecting all takes every row the count names. */
@@ -147,7 +149,7 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll }: {
 
 	/** Archive or Delete rows under one Undo; Undo puts the selection back too. */
 	const remove = (rows: Hit[], kind: "archive" | "trash") => {
-		const movable = rows.filter((hit) => (kind === "archive" ? canArchive : canTrash)(folderOf(hit)));
+		const movable = rows.filter((hit) => kind === "archive" ? canArchive(folderOf(hit)) || (sentIsWaiting && folderOf(hit) === Folders.SENT) : canTrash(folderOf(hit)));
 		if (!movable.length) return;
 		const before = selection;
 		const gone = new Set(movable.map(hitKey));

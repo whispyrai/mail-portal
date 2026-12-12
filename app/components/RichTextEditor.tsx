@@ -181,7 +181,13 @@ export default function RichTextEditor({
 	}, [insertInlineImages]);
 
 	const editor = useEditor({
-		autofocus: autoFocus ? "start" : false,
+		// The caret goes to the start once the editor exists. TipTap's own autofocus builds its selection before it focuses
+		// the page, and WebKit can change the document while taking focus, which leaves that selection stale.
+		onCreate: ({ editor }) => {
+			if (!autoFocus) return;
+			editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atStart(editor.state.doc)).scrollIntoView());
+			editor.view.focus();
+		},
 		extensions: [
 			// StarterKit brings Underline and Link; registering them again makes TipTap warn and doubles their shortcuts.
 			StarterKit.configure({ link: { openOnClick: false }, paragraph: { HTMLAttributes: { dir: "auto", style: "margin-block:0" } }, heading: { HTMLAttributes: { dir: "auto" } } }),
@@ -212,8 +218,13 @@ export default function RichTextEditor({
 				focus: (view) => {
 					const current = editorRef.current;
 					if (current && focusAtAuthoredEnd.delete(current)) {
-						view.dispatch(view.state.tr.setSelection(authoredEnd(view.state.doc)));
-						view.focus();
+						// The focus can arrive inside another command (TipTap's focus command on WebKit focuses the page before it
+						// dispatches its own selection), so the caret moves once that command is done.
+						queueMicrotask(() => {
+							if (current.isDestroyed) return;
+							view.dispatch(view.state.tr.setSelection(authoredEnd(view.state.doc)));
+							view.focus();
+						});
 					}
 					return false;
 				},

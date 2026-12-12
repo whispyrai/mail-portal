@@ -5,6 +5,7 @@ export default [
 		index("routes/global-index.tsx"),
 		route("inbox/:mailboxId?/:folder?/:conversationId?", "routes/all-inboxes.tsx"),
 		route("later/:mailboxId?/:folder?/:conversationId?", "routes/later.tsx"),
+		route("junk/:mailboxId?/:folder?/:conversationId?", "routes/junk.tsx"),
 		route("search/:mailboxId?/:folder?/:conversationId?", "routes/search-results.tsx"),
 		route("settings/:tab?", "routes/settings.tsx"),
 		route("team/:tab?", "routes/team.tsx"),

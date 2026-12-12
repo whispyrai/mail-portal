@@ -4,7 +4,7 @@ import api from "../services/api.ts";
 import { ApiError } from "../../shared/api-request.ts";
 import { mailApi } from "../../shared/mail-api.ts";
 import type { MailboxFeed, PresenceHeartbeat } from "../../shared/mailbox-change-feed.ts";
-import { currentHeartbeat, publishPresence, REPLY_PRESENCE_CHANGE } from "./presence.ts";
+import { activityVersions, currentHeartbeat, publishPresence, PRESENCE_CHANGE } from "./presence.ts";
 import { invalidateMailboxChangeQueries } from "./mailbox-change-feed.ts";
 import { queryKeys } from "./keys.ts";
 
@@ -44,14 +44,13 @@ export function applyFeedResult(queryClient: QueryClient, result: FeedResult, pr
 			}
 		}
 		if (feed.counts) {
-			queryClient.setQueryData(queryKeys.folders.list(mailboxId), feed.counts.folders);
 			queryClient.setQueryData(["sidebar-outbox", mailboxId], feed.counts.outbox);
 		}
 		const before = previous?.mailboxes[mailboxId]?.counts;
 		if (feed.counts && before && JSON.stringify(feed.counts.outbox) !== JSON.stringify(before.outbox)) {
 			void queryClient.invalidateQueries({ queryKey: ["outbound", mailboxId] });
 		}
-		publishPresence(mailboxId, feed.presence, selfEmail);
+		publishPresence(mailboxId, feed.presence, selfEmail, feed.activity);
 	}
 }
 
@@ -119,7 +118,7 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 			while (!stopped) {
 				refreshRequested = false;
 				try {
-					const answer = await mailApi.changes({ cursors, presence: heartbeat() });
+					const answer = await mailApi.changes({ cursors, presence: heartbeat(), activity: activityVersions() });
 					const result: FeedResult = {
 						mailboxes: answer.mailboxes,
 						cursors: Object.fromEntries(Object.entries(answer.mailboxes).map(([id, feed]) => [id, feed.nextCursor])),
@@ -166,7 +165,7 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 			refresh();
 		}, 150);
 	};
-	window.addEventListener(REPLY_PRESENCE_CHANGE, onReply);
+	window.addEventListener(PRESENCE_CHANGE, onReply);
 	const pinger = window.setInterval(ping, FOLLOWER_VISIBLE_PING_MS);
 	document.addEventListener("visibilitychange", ping);
 	ping();
@@ -183,7 +182,7 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 		releaseLock.abort();
 		window.clearInterval(pinger);
 		window.clearTimeout(pulse);
-		window.removeEventListener(REPLY_PRESENCE_CHANGE, onReply);
+		window.removeEventListener(PRESENCE_CHANGE, onReply);
 		document.removeEventListener("visibilitychange", ping);
 		channel.close();
 	};

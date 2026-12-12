@@ -7,7 +7,6 @@ const read = (path: string) =>
 
 const hook = read("./useMailNotifications.ts");
 const background = read("../components/global/ShellBackground.tsx");
-const folders = read("../queries/folders.ts");
 
 test("new-mail toasts ride the change feed instead of a second inbox poll", () => {
 	assert.doesNotMatch(hook, /refetchInterval/);

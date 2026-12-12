@@ -31,7 +31,7 @@ export function isInternalFolderId(folderId: string | null | undefined): boolean
 
 export type FolderId = (typeof Folders)[keyof typeof Folders];
 
-/** The folders a person can open as a list besides the Inbox: Sent, Drafts, Archive, Trash and Junk. */
+/** The folders a person can open as a list besides the Inbox: Sent, Drafts, Done, Trash and Junk. */
 export const LIST_FOLDER_IDS: readonly FolderId[] = [Folders.SENT, Folders.DRAFT, Folders.ARCHIVE, Folders.TRASH, Folders.JUNK];
 
 const FOLDER_DISPLAY_NAMES: Record<string, string> = {
@@ -40,7 +40,7 @@ const FOLDER_DISPLAY_NAMES: Record<string, string> = {
 	[Folders.DRAFT]: "Drafts",
 	[Folders.OUTBOX]: "Sending",
 	[Folders.SNOOZED]: "Later",
-	[Folders.ARCHIVE]: "Archive",
+	[Folders.ARCHIVE]: "Done",
 	[Folders.TRASH]: "Trash",
 	[Folders.JUNK]: "Junk",
 };

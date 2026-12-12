@@ -22,6 +22,8 @@ export type PreparedMail = {
 	rtl: boolean;
 	textLength: number;
 	hasImages: boolean;
+	/** Some picture loads through our image route, never from the sender. */
+	privateImages: boolean;
 	/** The sender laid it out (colours, backgrounds, widths, a stylesheet): it keeps its own look on a white card. */
 	designed: boolean;
 	/** The folded history carries a design of its own, so unfolding it puts the mail on the card. */
@@ -123,9 +125,12 @@ export function prepareMail(body: string, { messageId, mailboxId, attachments, l
 	ensureLinkTargetHook();
 	const plain = isPlainTextBody(body);
 	const source = plain ? plainTextToHtml(body) : body;
+	let privateImages = false;
 	const remote = (value: string) => {
 		const url = remoteImageUrl(value);
-		return url && mailboxId ? new URL(mailImagePath(mailboxId, url), location.origin).href : null;
+		if (!url || !mailboxId) return null;
+		privateImages = true;
+		return new URL(mailImagePath(mailboxId, url), location.origin).href;
 	};
 	const css = (text: string) => withoutViewportHeights(text).replace(/url\(\s*(["']?)([^)'"]*)\1\s*\)/gi, (match, _quote: string, value: string) => {
 		const url = remote(value);
@@ -194,7 +199,7 @@ export function prepareMail(body: string, { messageId, mailboxId, attachments, l
 		const attachment = /^cid:/i.test(src) ? inline.get(contentId(src)) : undefined;
 		if (attachment) image.setAttribute("data-attachment-id", attachment.id);
 		if (src && !/^data:image\//i.test(src)) {
-			const url = /^cid:/i.test(src) ? embedded(src) ?? NOTHING : remote(src);
+			const url = /^cid:/i.test(src) ? embedded(src) : remote(src);
 			if (url) image.setAttribute("src", url);
 			// In a <picture> a <source> may still draw, through an img that has a src of its own.
 			else if (image.parentElement?.tagName === "PICTURE") image.setAttribute("src", NOTHING);
@@ -262,6 +267,7 @@ export function prepareMail(body: string, { messageId, mailboxId, attachments, l
 		rtl,
 		textLength: readable.textContent?.trim().length ?? 0,
 		hasImages,
+		privateImages,
 		designed: !plain && (!!rootStyle || marks.some((mark) => !mark.closest("[data-mail-quote]"))),
 		quotedDesign: !plain && marks.some((mark) => mark.closest("[data-mail-quote]")),
 		quoted,
@@ -289,6 +295,7 @@ body { margin: 0; overflow-wrap: break-word; }
 :where(img) { max-width: 100%; }
 img:not([src], [srcset], [data-mail-src], [data-mail-srcset]) { display: none !important; }
 img:is([data-mail-src], [data-mail-srcset]) { visibility: hidden; }
+img[data-mail-missing] { display: none !important; }
 img[data-attachment-id] { cursor: zoom-in; }
 html:not([data-quotes-open]) [data-mail-quote] { display: none !important; }
 /* Each paragraph takes its direction from its own first words; a sender's explicit dir still wins. */
@@ -450,6 +457,19 @@ export function showImages(doc: Document) {
 			element.removeAttribute(`data-mail-${name}`);
 		}
 	}
+}
+
+/**
+ * A picture that could not be had gives way to the sender's own words for it (its alt text), or to nothing, instead of
+ * an empty box. Returns how many pictures failed.
+ */
+export function replaceMissingPictures(doc: Document): number {
+	for (const image of doc.images) {
+		if (!image.complete || image.naturalWidth || !image.currentSrc || image.currentSrc.startsWith("data:") || image.hasAttribute("data-mail-missing")) continue;
+		image.setAttribute("data-mail-missing", "");
+		if (image.alt.trim()) image.before(image.alt.trim());
+	}
+	return doc.querySelectorAll("img[data-mail-missing]").length;
 }
 
 export function setMailMode(doc: Document, mode: string | undefined) {

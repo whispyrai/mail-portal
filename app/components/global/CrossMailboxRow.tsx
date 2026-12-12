@@ -19,7 +19,7 @@ export function asEmail(row: ConversationListRow): Email {
 }
 
 /** Where a hit lives, said when it is not plain inbox mail: a search finds drafts, sent and archived mail too. */
-const PLACE: Partial<Record<string, string>> = { draft: "Draft", sent: "Sent", archive: "Archived", snoozed: "Later", spam: "Junk", trash: "Trash", outbox: "Sending" };
+const PLACE: Partial<Record<string, string>> = { draft: "Draft", sent: "Sent", archive: "Done", snoozed: "Later", spam: "Junk", trash: "Trash", outbox: "Sending" };
 
 /**
  * A row in a list that spans mailboxes. `showMailbox` names the mailbox (and the folder, when not the inbox) quietly at

@@ -210,6 +210,15 @@ export interface PresenceEntry {
 	state: "viewing" | "replying";
 }
 
+/** What a teammate did in a conversation on a shared mailbox, kept past their session: opened it in the last day, or has an unsent draft in it. */
+export interface TeammateActivity {
+	conversationId: string;
+	email: string;
+	name: string;
+	kind: "opened" | "draft";
+	at: string;
+}
+
 /** What the client says about itself on each feed call. */
 export interface PresenceHeartbeat {
 	mailboxId: string;
@@ -222,14 +231,17 @@ export interface MailboxFeed {
 	changes: MailboxChange[];
 	nextCursor: string;
 	counts?: {
-		folders: { id: string; name: string; unreadCount: number }[];
 		outbox: { pending: number; failed: number };
 	};
 	presence: PresenceEntry[];
+	/** Teammate activity on a shared mailbox, sent when it differs from the version the client holds. */
+	activity?: { version: string; entries: TeammateActivity[] };
 }
 
 /** POST /api/v1/changes request: the last cursor per mailbox (null on first call) and the optional heartbeat. */
 export interface FeedRequest {
 	cursors: Record<string, string | null>;
 	presence?: PresenceHeartbeat | null;
+	/** The teammate activity version held per shared mailbox. */
+	activity?: Record<string, string>;
 }
