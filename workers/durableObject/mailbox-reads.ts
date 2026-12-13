@@ -74,6 +74,10 @@ export abstract class MailboxReads extends DurableObject<Env> {
     if (this.ctx.storage.sql.exec("SELECT 1 FROM prepared_reply_queue LIMIT 1").toArray().length) {
       void this.ctx.blockConcurrencyWhile(() => this._scheduleAlarmAt(Date.now() + PREPARED_REPLY_GAP_MS));
     }
+    // After an upgrade, the messages still to understand are worked through by the alarm, a chunk at a time.
+    if (this.ctx.storage.sql.exec("SELECT 1 FROM message_understanding_backfill LIMIT 1").toArray().length) {
+      void this.ctx.blockConcurrencyWhile(() => this._scheduleAlarmAt(Date.now() + 50));
+    }
     if (this.ctx.storage.sql.exec("SELECT 1 FROM message_classification_queue LIMIT 1").toArray().length) {
       void this.ctx.blockConcurrencyWhile(() => this._scheduleAlarmAt(Date.now() + 1_000));
     }

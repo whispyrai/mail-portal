@@ -10,7 +10,7 @@ import { bulkAdmissionFingerprint } from "../lib/bulk-job-admission.ts";
  * A real mailbox Durable Object in local workerd, sending campaigns at `rate` a second to a fake SES (`ses` answers
  * each call; by default every call is accepted). One owner and one mailbox; `rpc` reaches the test entry's routes.
  */
-export async function startBulkRuntime(options: { rate: number; ses?: (call: number, body: SesBody) => Response | null }) {
+export async function startBulkRuntime(options: { rate: number; ses?: (call: number, body: SesBody) => Response | null | Promise<Response | null> }) {
 	const outputDirectory = await mkdtemp(join(tmpdir(), "mail-bulk-runtime-"));
 	const bundle = join(outputDirectory, "entry.js");
 	await build({
@@ -49,7 +49,7 @@ export async function startBulkRuntime(options: { rate: number; ses?: (call: num
 				if (!url.hostname.endsWith(".amazonaws.com")) return new Response("blocked", { status: 599 });
 				calls += 1;
 				const body = await request.json() as SesBody;
-				return options.ses?.(calls, body) ?? Response.json({ MessageId: `ses-${calls}` });
+				return (await options.ses?.(calls, body)) ?? Response.json({ MessageId: `ses-${calls}` });
 			},
 		}],
 	});

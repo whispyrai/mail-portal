@@ -27,7 +27,7 @@ export abstract class MailboxBulk extends MailboxOutboundDispatch {
     ).toArray().map((row) => row.id);
   }
 
-  /** Cancel a stopped campaign's copies that have not left; one that left meanwhile lands and counts. */
+  /** Cancel a stopped campaign's waiting copies; one being prepared stops at the provider boundary (_stoppedCampaignOf). */
   protected async _stopCampaignCopies(jobId: string, actor: OutboundDeliveryActor) {
     const at = new Date().toISOString();
     for (const id of this._waitingCampaignCopies(jobId)) {
@@ -38,13 +38,7 @@ export abstract class MailboxBulk extends MailboxOutboundDispatch {
         if (error instanceof InvalidDeliveryTransitionError) continue;
         throw error;
       }
-      try {
-        await this._recoverCancelledOutboundSnapshot(cancelled, actor, at);
-        this._completeCancelledOutboundRecovery(id);
-      } catch (error) {
-        // The outbox alarm retires the copy's snapshot later; the copy is already cancelled and will not go.
-        await this._deferCancelledOutboundRecovery(id, error);
-      }
+      await this._retireStoppedCopy(cancelled, actor, at);
     }
   }
 

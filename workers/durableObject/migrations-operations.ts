@@ -23,9 +23,15 @@ const SEND_SCHEDULED = `(NEW.status = 'queued' AND NEW.scheduled_for IS NOT NULL
 
 /** The campaign a copy belongs to: its outbox key is `bulk:<job id>:<recipient index>`. */
 const CAMPAIGN_OF = `substr(NEW.idempotency_key, 6, instr(substr(NEW.idempotency_key, 6), ':') - 1)`;
-/** A campaign's copies, counted from the outbox: landed, and finished without landing. Its total and skipped copies come from the job. */
+/**
+ * A campaign's copies counted from the outbox: sent, and ended without being sent. A copy is sent once it is handed to
+ * the provider: Stop cannot take it back, and the provider's answer only confirms it, so a stopped count never moves.
+ */
+export const CAMPAIGN_COPY_COUNTS = `SELECT COALESCE(SUM(status = 'sent' OR (status = 'sending' AND dispatch_phase = 'provider')), 0),
+	COALESCE(SUM(status IN ('failed', 'bounced', 'unknown', 'cancelled')), 0)`;
+/** Its total and skipped copies come from the job. */
 const CAMPAIGN_COUNTS = `UPDATE operations SET (progress_done, progress_failed) = (
-		SELECT COALESCE(SUM(status = 'sent'), 0), COALESCE(SUM(status IN ('failed', 'bounced', 'unknown', 'cancelled')), 0)
+		${CAMPAIGN_COPY_COUNTS}
 		FROM outbound_deliveries WHERE kind = 'bulk' AND idempotency_key GLOB 'bulk:' || operations.id || ':*'
 	), updated_at = NEW.updated_at
 	WHERE id = ${CAMPAIGN_OF} AND kind = 'campaign';
@@ -100,8 +106,8 @@ export const operationMigrations: Migration[] = [{
 		END;
 		CREATE TRIGGER operations_campaign_insert AFTER INSERT ON outbound_deliveries WHEN NEW.kind = 'bulk'
 		BEGIN ${CAMPAIGN_COUNTS} END;
-		CREATE TRIGGER operations_campaign_update AFTER UPDATE OF status ON outbound_deliveries
-		WHEN NEW.kind = 'bulk' AND OLD.status IS NOT NEW.status
+		CREATE TRIGGER operations_campaign_update AFTER UPDATE OF status, dispatch_phase ON outbound_deliveries
+		WHEN NEW.kind = 'bulk' AND (OLD.status IS NOT NEW.status OR OLD.dispatch_phase IS NOT NEW.dispatch_phase)
 		BEGIN ${CAMPAIGN_COUNTS} END;
 
 		INSERT INTO operations (id, kind, subject_kind, subject_id, email_id, state, title, error_code, error_retryable,

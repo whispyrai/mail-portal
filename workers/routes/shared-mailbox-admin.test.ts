@@ -60,6 +60,7 @@ function testApp(input?: {
 	access?: SharedMailboxManagementAccess;
 	mailboxExists?: boolean;
 	revokeMemberSideEffects?: (mailboxId: string, userId: string) => Promise<void>;
+	warmMailbox?: (address: string) => Promise<void>;
 }) {
 	const app = new Hono<SharedMailboxAdminContext>();
 	app.use("*", async (c, next) => {
@@ -77,6 +78,7 @@ function testApp(input?: {
 				? async (_env, mailboxId, userId) =>
 					input.revokeMemberSideEffects!(mailboxId, userId)
 				: undefined,
+			warmMailbox: input?.warmMailbox ? async (_env, address) => input.warmMailbox!(address) : undefined,
 		}),
 	);
 	return app;
@@ -476,4 +478,28 @@ test("Removing a user who is not a member returns not found", async () => {
 	assert.deepEqual(await response.json(), {
 		error: "Shared Mailbox member was not found",
 	});
+});
+
+test("Warming wakes only a registered mailbox, only for a live administrator, and answers only how long it took", async () => {
+	const woken: string[] = [];
+	const registered = managementAccess({ async listManagedMailboxes() {
+		return [{ id: "sales@wiserchat.ai", address: "sales@wiserchat.ai", type: "SHARED", owner_user_id: null, is_active: 1, created_at: 1, updated_at: 1, member_count: 0 }];
+	} });
+	const warm = (input: Parameters<typeof testApp>[0]) =>
+		jsonRequest(testApp({ ...input, warmMailbox: async (address) => { woken.push(address); } }), "/api/v1/admin/mailboxes/Sales%40Wiserchat.ai/warm", { method: "POST" });
+
+	const response = await warm({ access: registered });
+	assert.equal(response.status, 200);
+	const body = await response.json() as Record<string, unknown>;
+	assert.deepEqual(Object.keys(body).sort(), ["address", "ms"]);
+	assert.equal(body.address, "sales@wiserchat.ai");
+	assert.deepEqual(woken, ["sales@wiserchat.ai"]);
+
+	const forbidden = await warm({ access: managementAccess({ async listManagedMailboxes() {
+		throw new MailboxAccessError("FORBIDDEN", "Only an active administrator can manage mailboxes");
+	} }) });
+	assert.equal(forbidden.status, 403);
+	assert.equal((await warm({})).status, 404);
+	assert.equal((await warm({ session: null })).status, 401);
+	assert.deepEqual(woken, ["sales@wiserchat.ai"]);
 });

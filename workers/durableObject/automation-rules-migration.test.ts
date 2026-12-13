@@ -106,7 +106,8 @@ test("migration 26 reference rows require exact versions and block only current 
 });
 
 test("Drizzle mirrors migration 26 closed states and feed resources", () => {
-	const source = readFileSync(new URL("../db/schema.ts", import.meta.url), "utf8");
+	const source = ["../db/schema-automation.ts", "../db/schema-mail.ts"]
+		.map((file) => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
 	assert.match(source, /automation_rules_state_closed/);
 	assert.match(source, /automation_runs_state_closed/);
 	assert.match(source, /"automation_rule"/);

@@ -9,11 +9,11 @@ test("a plain-text message keeps every line, blank lines included, each with its
 
 test("an Arabic sentence inside an English line is its own right-to-left line; a short phrase stays inline", () => {
 	assert.equal(
-		plainTextToHtml("Hi Rawan, أول لقطة كويسة بس ممكن نشيل؟ I left the notes."),
-		`<div dir="auto">Hi Rawan,</div><div dir="rtl">أول لقطة كويسة بس ممكن نشيل؟</div><div dir="auto">I left the notes.</div>`,
+		plainTextToHtml("Hi Nour, المسودة التانية حلوة بس ممكن نغير العنوان؟ I left the notes."),
+		`<div dir="auto">Hi Nour,</div><div dir="rtl">المسودة التانية حلوة بس ممكن نغير العنوان؟</div><div dir="auto">I left the notes.</div>`,
 	);
 	assert.equal(plainTextToHtml("Thanks, شكرا جزيلا"), `<div dir="auto">Thanks, شكرا جزيلا</div>`);
-	assert.equal(plainTextToHtml("أول لقطة كويسة cutdown بس"), `<div dir="auto">أول لقطة كويسة cutdown بس</div>`);
+	assert.equal(plainTextToHtml("المسودة التانية حلوة draft بس"), `<div dir="auto">المسودة التانية حلوة draft بس</div>`);
 });
 
 test("plain text is escaped, never parsed as markup", () => {

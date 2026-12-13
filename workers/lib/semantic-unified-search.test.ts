@@ -8,7 +8,8 @@ const hit = (messageId: string) => ({ mailboxId, messageId });
 test("filters still enrich the second lexical page without admitting non-matches", async () => {
 	const search = {
 		async searchEmails() { return [{ id: "page-two", thread_id: "thread-two" }]; },
-		async countSearchResults() { return 2; },
+		async searchIdentities() { return ["one", "two"]; },
+		async messageIdentities(ids: string[]) { return ids.map((id) => ({ id, identity: `id:${id}` })); },
 		async getEmail(id: string) { return { id, thread_id: "thread-two" }; },
 	};
 	const result = await rankMailboxSearchPage(search, { has_attachment: true }, { mailboxId, page: 2, limit: 1 },
@@ -20,11 +21,13 @@ test("filters still enrich the second lexical page without admitting non-matches
 test("semantic-only results have a count and can be paged without stale hits", async () => {
 	const search = {
 		async searchEmails() { return []; },
-		async countSearchResults() { return 0; },
+		async searchIdentities() { return []; },
+		async messageIdentities(ids: string[]) { return ids.map((id) => ({ id, identity: `id:${id}` })); },
 		async getEmail(id: string) { return id === "removed" ? null : { id }; },
 	};
 	const result = await rankMailboxSearchPage(search, {}, { mailboxId, page: 2, limit: 1 },
 		async () => [hit("first"), hit("removed"), hit("second")]);
 	assert.equal(result.totalCount, 2);
+	assert.equal(result.identities.length, 2, "each meaning-only hit carries its identity");
 	assert.deepEqual(result.results.map((r) => r.semantic?.messageId), ["second"]);
 });

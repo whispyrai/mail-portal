@@ -1,0 +1,51 @@
+{
+	"about": "Synthetic conversations standing in for G2's hand-labelled real-v3 ledger checks (same check kinds, English and Egyptian Arabic). Every name, address and line is invented.",
+	"threads": [
+		{ "id": "t-record", "mail": [
+			{ "id": "t-record-1", "by": "them", "body": "Hi, could you send another record of the deposit we paid last week?" }
+		], "checks": [["ask", "them", "t-record-1", "another record", "open"]] },
+		{ "id": "t-range", "mail": [
+			{ "id": "t-range-1", "by": "them", "body": "عايز أعرف الوحدات المتاحة في المرحلة الجديدة" },
+			{ "id": "t-range-2", "by": "us", "body": "أهلا بحضرتك، ممكن تقولي الرينج اللي بتدور فيه؟" },
+			{ "id": "t-range-3", "by": "them", "body": "هل الشقق دي متاحة للاستلام الفوري؟" }
+		], "checks": [["ask", "us", "t-range-2", "الرينج", "open"], ["ask", "them", "t-range-3", "متاحة للاستلام", "open"]] },
+		{ "id": "t-rota", "mail": [
+			{ "id": "t-rota-1", "by": "them", "body": "We will send a new site contact by Thursday." },
+			{ "id": "t-rota-2", "by": "us", "body": "Thanks. We will add the signing date to the form." },
+			{ "id": "t-rota-3", "by": "them", "body": "هبعت ملف المواعيد بعد ما الحسابات تراجعه." },
+			{ "id": "t-rota-4", "by": "us", "body": "Could you swap the morning and evening shifts?" }
+		], "checks": [["commitment", "them", "t-rota-1", "new site contact", "open"], ["commitment", "us", "t-rota-2", "signing date", "open"],
+			["commitment", "them", "t-rota-3", "ملف المواعيد", "open"], ["ask", "us", "t-rota-4", "swap the morning", "open"]] },
+		{ "id": "t-move", "mail": [
+			{ "id": "t-move-1", "by": "them", "body": "Looking for a flat with 3 rooms, ready by end of March." }
+		], "checks": [["ask", "them", "t-move-1", "3 rooms", "open"], ["date", "them", "t-move-1", "end of March", "2027-03-31"]] },
+		{ "id": "t-digest", "mail": [
+			{ "id": "t-digest-1", "by": "them", "body": "Here is your weekly digest. Nothing needs your attention" }
+		], "checks": [["no evidence", null, "t-digest-1", null, null]] },
+		{ "id": "t-quote", "mail": [
+			{ "id": "t-quote-1", "by": "them", "body": "The quote was approved by our board." },
+			{ "id": "t-quote-2", "by": "them", "body": "The total comes to 40,000 for both units." }
+		], "checks": [["fact", null, "t-quote-1", "approved", null], ["fact", null, "t-quote-2", "total comes to", null]] },
+		{ "id": "t-brochure", "mail": [
+			{ "id": "t-brochure-1", "by": "us", "body": "Can you share the floor plan for the corner unit?" },
+			{ "id": "t-brochure-2", "by": "them", "body": "Sure, the floor plan for the corner unit is attached." }
+		], "checks": [["ask", "us", "t-brochure-1", "floor plan", "fulfilled"]] },
+		{ "id": "t-invoice", "mail": [
+			{ "id": "t-invoice-1", "by": "them", "body": "Please send the invoice copy for March." },
+			{ "id": "t-invoice-2", "by": "us", "body": "I have sent the invoice copy for March just now." }
+		], "checks": [["ask", "them", "t-invoice-1", "invoice copy", "fulfilled"]] },
+		{ "id": "t-thanks", "mail": [
+			{ "id": "t-thanks-1", "by": "them", "body": "Thanks a lot" }
+		], "checks": [["no ask", "them", "t-thanks-1", null, null], ["no commitment", "them", "t-thanks-1", null, null]] },
+		{ "id": "t-blank", "mail": [
+			{ "id": "t-blank-1", "by": "them", "body": "Hello" }
+		], "checks": [["empty", null, "t-blank-1", null, null]] },
+		{ "id": "t-promo", "mail": [
+			{ "id": "t-promo-1", "by": "them", "body": "Our spring collection just landed. Visit the shop this weekend" }
+		], "checks": [["no evidence", null, "t-promo-1", null, null]] },
+		{ "id": "t-visit", "mail": [
+			{ "id": "t-visit-1", "by": "them", "body": "ممكن نحدد معاد للمعاينة يوم السبت؟" },
+			{ "id": "t-visit-2", "by": "us", "body": "We will confirm the visit slot tomorrow morning." }
+		], "checks": [["ask", "them", "t-visit-1", "معاد للمعاينة", "open"], ["commitment", "us", "t-visit-2", "visit slot", "open"]] }
+	]
+}

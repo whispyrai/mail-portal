@@ -24,7 +24,7 @@ if (requested.some((id) => !suites.some(([foundation]) => id === foundation))) {
 
 const results = suites.filter(([id]) => requested.includes(id)).map(([foundation, suite]) => {
 	const files = suite ? ["app", "workers", "shared", "scripts"].flatMap((dir) =>
-		globSync(`${dir}/**/${suite}{,-snapshot}.test.{ts,tsx,mjs,js}`, { cwd: root }),
+		globSync(`${dir}/**/${suite}{,-snapshot,-synthetic}.test.{ts,tsx,mjs,js}`, { cwd: root }),
 	).sort() : [];
 	if (files.length === 0) return { foundation, suite, status: "not built", files };
 

@@ -1,3 +1,4 @@
+import { CAMPAIGN_COPY_COUNTS } from "./migrations-operations.ts";
 import { RECENT_OPERATION_MS, type Operation, type OperationKind, type OperationState } from "../../shared/operation.ts";
 
 type Row = {
@@ -104,7 +105,7 @@ export function syncCampaign(sql: SqlStorage, job: {
 	);
 	sql.exec(
 		`UPDATE operations SET progress_total = ?2, skipped = ?3, updated_at = ?4, (progress_done, progress_failed) = (
-			SELECT COALESCE(SUM(status = 'sent'), 0), COALESCE(SUM(status IN ('failed', 'bounced', 'unknown', 'cancelled')), 0)
+			${CAMPAIGN_COPY_COUNTS}
 			FROM outbound_deliveries WHERE kind = 'bulk' AND idempotency_key GLOB 'bulk:' || ?1 || ':*')
 		 WHERE id = ?1 AND kind = 'campaign'`,
 		job.id, job.total, job.failed, at,

@@ -165,7 +165,13 @@ test("a campaign is one operation counting its copies, with when it will be done
 	campaign = readOperation(sql, MAILBOX, "job_1")!;
 	assert.deepEqual([campaign.state, campaign.progress], ["running", { done: 1, failed: 0, total: 3 }]);
 	move(db, "copy-1", "sending");
+	db.prepare("UPDATE outbound_deliveries SET dispatch_phase = 'preflight' WHERE id = 'copy-1'").run();
+	assert.equal(readOperation(sql, MAILBOX, "job_1")!.progress?.done, 1, "a copy still being checked is not sent");
+	// Handed to the provider it is sent: Stop cannot take it back, and the provider's answer leaves the count where it is.
+	db.prepare("UPDATE outbound_deliveries SET dispatch_phase = 'provider' WHERE id = 'copy-1'").run();
+	assert.equal(readOperation(sql, MAILBOX, "job_1")!.progress?.done, 2);
 	move(db, "copy-1", "sent");
+	assert.equal(readOperation(sql, MAILBOX, "job_1")!.progress?.done, 2);
 	move(db, "copy-2", "sending");
 	move(db, "copy-2", "failed");
 	campaign = readOperation(sql, MAILBOX, "job_1")!;
@@ -208,6 +214,82 @@ test("a stopped campaign queues no further copy, cancels the waiting ones, and e
 		// Stopping again finds nothing to stop; the operation stays as it ended.
 		assert.equal(await rpc<Operation | null>("/stop", { jobId, actorUserId: runtime.actorUserId }), null);
 		assert.equal((await operation()).state, "cancelled");
+	} finally {
+		await runtime.dispose();
+	}
+});
+
+test("Stop landing while a copy is mid-dispatch stops that copy before the provider; the count and the end are exact", { timeout: 120_000 }, async () => {
+	const accepted = new Set<string>();
+	const runtime = await startBulkRuntime({
+		rate: 5,
+		ses: (_call, body) => {
+			accepted.add(body.EmailTags?.find((tag) => tag.Name === "DeliveryId")?.Value ?? "missing");
+			return null;
+		},
+	});
+	try {
+		const { rpc } = runtime;
+		const count = (query: string) => rpc<number>("/count", { query });
+		const jobId = await runtime.startCampaign(Array.from({ length: 40 }, (_, index) => ({ email: `person-${index}@partner.example` })));
+		for (let waited = 0; accepted.size < 2 && waited < 20_000; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+		// The next copy to be prepared waits at its last check before the provider; Stop lands right then.
+		await rpc("/hold", {});
+		for (let waited = 0; !(await rpc<boolean>("/held", {})) && waited < 20_000; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+		const held = await rpc<string | null>("/value", { query: "SELECT id AS v FROM outbound_deliveries WHERE status = 'sending' AND dispatch_phase = 'preflight'" });
+		assert.ok(held, "a copy is mid-dispatch");
+		const stopped = await rpc<Operation | null>("/stop", { jobId, actorUserId: runtime.actorUserId });
+		assert.equal(stopped?.state, "cancelled");
+		await rpc("/release", {});
+		await new Promise((resolve) => setTimeout(resolve, 2_000));
+		assert.equal(accepted.has(held), false, "the copy being prepared when Stop landed never reached the provider");
+		assert.equal(await rpc<string | null>("/value", { query: `SELECT status AS v FROM outbound_deliveries WHERE id = '${held}'` }), "cancelled");
+		const sent = accepted.size;
+		await new Promise((resolve) => setTimeout(resolve, 1_500));
+		assert.equal(accepted.size, sent, "no copy goes after the stop");
+		const ended = await rpc<Operation>("/operation", { id: jobId });
+		assert.deepEqual([ended.state, ended.progress?.done, ended.progress?.total], ["cancelled", sent, 40]);
+		assert.equal(campaignLine(ended), `Sent to ${sent} of 40, stopped`);
+		assert.equal(await count("SELECT COUNT(*) AS n FROM outbound_deliveries WHERE status = 'sent'"), sent, "what the line says went is what went");
+		assert.equal(await count("SELECT COUNT(*) AS n FROM outbound_deliveries WHERE status IN ('queued', 'retrying', 'sending')"), 0, "nothing waits to go");
+		assert.equal(await count("SELECT COUNT(*) AS n FROM emails WHERE folder_id IN ('draft', 'outbox')"), 0, "a stopped copy leaves no draft and nothing in the outbox");
+	} finally {
+		await runtime.dispose();
+	}
+});
+
+test("Stop landing while a copy is with the provider counts it as sent, and the stopped count never moves", { timeout: 120_000 }, async () => {
+	const accepted = new Set<string>();
+	let held: string | null = null;
+	let answer!: () => void;
+	const answered = new Promise<void>((resolve) => { answer = resolve; });
+	const runtime = await startBulkRuntime({
+		rate: 5,
+		ses: async (_call, body) => {
+			const id = body.EmailTags?.find((tag) => tag.Name === "DeliveryId")?.Value ?? "missing";
+			// The third copy's provider call is in flight when Stop lands: it has gone, only its answer is late.
+			if (accepted.size === 2 && held === null) {
+				held = id;
+				await answered;
+			}
+			accepted.add(id);
+			return null;
+		},
+	});
+	try {
+		const { rpc } = runtime;
+		const jobId = await runtime.startCampaign(Array.from({ length: 40 }, (_, index) => ({ email: `person-${index}@partner.example` })));
+		for (let waited = 0; held === null && waited < 20_000; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+		assert.ok(held, "a copy is with the provider");
+		const stopped = await rpc<Operation | null>("/stop", { jobId, actorUserId: runtime.actorUserId });
+		assert.deepEqual([stopped?.state, stopped?.progress?.done], ["cancelled", 3], "the copy with the provider is counted sent the moment Stop lands");
+		answer();
+		await new Promise((resolve) => setTimeout(resolve, 2_000));
+		const ended = await rpc<Operation>("/operation", { id: jobId });
+		assert.deepEqual([ended.state, ended.progress?.done], ["cancelled", 3], "its late answer moves nothing");
+		assert.equal(campaignLine(ended), "Sent to 3 of 40, stopped");
+		assert.equal(accepted.size, 3, "no copy goes after the stop");
+		assert.equal(await rpc<number>("/count", { query: "SELECT COUNT(*) AS n FROM outbound_deliveries WHERE status = 'sent'" }), 3);
 	} finally {
 		await runtime.dispose();
 	}
