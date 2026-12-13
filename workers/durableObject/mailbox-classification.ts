@@ -17,7 +17,10 @@ export async function processMessageClassificationQueue(env: Env, storage: Durab
 		SELECT q.conversation_id, q.email_id, q.attempts, c.ai_label_email_id AS latest, e.classification, s.place,
 			COALESCE(e.subject, '') AS subject, substr(COALESCE(e.body, ''), 1, 6000) AS body
 		FROM message_classification_queue q LEFT JOIN conversations c ON c.id = q.conversation_id
-		LEFT JOIN emails e ON e.id = q.email_id LEFT JOIN conversation_state s ON s.conversation_id = q.conversation_id ORDER BY q.queued_at LIMIT 8`).toArray();
+		LEFT JOIN emails e ON e.id = q.email_id LEFT JOIN conversation_state s ON s.conversation_id = q.conversation_id
+		-- A message is refined after it is understood: one still in the upgrade's backfill waits its turn there.
+		WHERE NOT EXISTS (SELECT 1 FROM message_understanding_backfill b WHERE b.email_id = q.email_id)
+		ORDER BY q.queued_at LIMIT 8`).toArray();
 	for (const item of batch) {
 		const done = () => sql.exec("DELETE FROM message_classification_queue WHERE email_id = ?", item.email_id);
 		const classification = readMessageClassification(item.classification);

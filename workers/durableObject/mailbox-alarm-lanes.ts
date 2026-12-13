@@ -2,6 +2,7 @@ import { conversationBrief } from "../lib/ai/conversation.ts";
 import { readDraftThread } from "../lib/ai/prepare-draft.ts";
 import { runAiOperation } from "../lib/ai/operation.ts";
 import { processMessageClassificationQueue } from "./mailbox-classification.ts";
+import { backfillMessageUnderstanding } from "./migrations-message-understanding.ts";
 import { and, or, sql } from "drizzle-orm";
 import { generateMessageId, escapeHtml, getMailboxStub } from "../lib/email-helpers";
 import { attachmentSha256, outboundAttachmentByteIdentities } from "../lib/attachments";
@@ -49,6 +50,12 @@ export abstract class MailboxAlarmLanes extends MailboxR2Deletion {
           }),
       ],
       ["later", () => this._bringBackLater(alarmNow)],
+      [
+        "understanding_backfill",
+        async () => {
+          if (backfillMessageUnderstanding(this.ctx.storage.sql)) await this._scheduleAlarmAt(Date.now() + 50);
+        },
+      ],
       [
         "ai_label",
         async () => {

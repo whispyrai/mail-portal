@@ -3,7 +3,8 @@ import { ascending, type ListName, membershipOf, RANK } from "../../shared/lists
 import { Folders } from "../../shared/folders.ts";
 import { followUpContactMatchesSql } from "../lib/ai/follow-up.ts";
 import { draftOfAnotherSql } from "./draft-ownership.ts";
-import { newSenderAddresses, senderHistory, type SenderHistory } from "./membership.ts";
+import { pitchingAddresses, senderHistory, type SenderHistory } from "./membership.ts";
+import { identityHashes, identityHash, messageIdentitySql } from "../../shared/message-identity.ts";
 import { conversationRows, CONVERSATION_ROW_COLUMNS, ownMailRows, ROW_JOINS } from "./lists.ts";
 
 /**
@@ -16,35 +17,41 @@ import { conversationRows, CONVERSATION_ROW_COLUMNS, ownMailRows, ROW_JOINS } fr
 export type After = { rank: number; at: string; ties: "all" | "after" | "none"; conversationId: string };
 
 /**
- * What a list read across several mailboxes tells each one: `others`, the list's other mailboxes (a message addressed to
- * one of them too is a copy the merge shows once), and `known`, the senders new here whom another of the person's
- * mailboxes already knows (they read as any person: Needs You when owed, else Everything Else).
+ * What a list read across several mailboxes tells each one: `across`, the list spans other mailboxes too (each row and
+ * the list's every message then carry their identity, shared/message-identity.ts, so the merge shows a message that
+ * reached several mailboxes once); and the senders whom the person's mailboxes, taken together, judge differently from
+ * this one: `known` (new here, known in another: they read as any person, Needs You when owed, else Everything Else) and
+ * `pitching` (a first-time cold sender across the mailboxes, though nothing here was a pitch: they read as New Senders).
  */
-export type Across = { others?: string[]; known?: string[] };
+export type Across = { across?: boolean; known?: string[]; pitching?: string[] };
 
 export type ListRequest =
 	| ({ kind: "rows"; list: ListName; after: After | null; limit: number; group?: string; viewer?: string | null } & Across)
+	| ({ kind: "copies"; list: ListName; identities: string[] } & Across)
 	| ({ kind: "groups"; after: { at: string; key: string } | null; limit: number } & Across)
 	| ({ kind: "group-totals"; keys: string[] } & Across)
-	| { kind: "new-senders" }
+	| { kind: "pitching" }
 	| { kind: "sender-history"; addresses: string[] };
 
-/** A row; `message_key` (its message's Message-ID and section) is set when the message was also addressed to another of the list's mailboxes. */
-export type ListRow = ConversationListRow & { rank: number; latest_at: string; message_key?: string | null };
-/** One sender's line in Everything Else, as this mailbox holds it; `shared` holds its copies, each by key with its unread flag. */
+/** A row; `identity` names its message across mailboxes (set when the list spans several). */
+export type ListRow = ConversationListRow & { rank: number; latest_at: string; identity?: string };
+/** One sender's line in Everything Else, as this mailbox holds it; `shared` holds its messages' identity digests, each with its unread flag. */
 export type GroupLine = {
 	key: string; at: string; count: number; unread: number; name: string; address: string; subject: string | null; shared?: { key: string; unread: boolean }[];
 };
+/** A message of a list held here: its identity and the conversation it is in. */
+export type HeldCopy = { identity: string; conversationId: string };
 export type ListAnswer =
-	| { kind: "rows"; rows: ListRow[]; total: number; shared: string[] }
+	| { kind: "rows"; rows: ListRow[]; total: number; identities: string[] }
+	| { kind: "copies"; copies: HeldCopy[] }
 	| { kind: "groups"; groups: GroupLine[] }
 	| { kind: "group-totals"; groups: GroupLine[] }
-	| { kind: "new-senders"; addresses: string[] }
+	| { kind: "pitching"; addresses: string[] }
 	| { kind: "sender-history"; senders: SenderHistory[] };
 
 const MAX_PAGE = 100;
-/** The lists a new sender known in another mailbox moves between. */
-const KNOWN_LISTS = new Set<ListName>(["needs-you", "new-senders", "everything-else"]);
+/** The lists a sender judged across the person's mailboxes moves between. */
+const JUDGED_LISTS = new Set<ListName>(["needs-you", "new-senders", "everything-else"]);
 
 /** The keyset condition on a page's (rank, at, conversation) columns. */
 function afterSql(list: ListName, rank: string, at: string, id: string) {
@@ -63,40 +70,39 @@ const FOLLOW_UP_COLUMNS = `, substr(COALESCE(e.body, ''), 1, 2000) AS follow_up_
 		ORDER BY related.date DESC LIMIT 1) AS follow_up_contact`;
 
 /**
- * Every listed conversation as (conversation_id, list, rank, latest_at, latest_email_id, group_key). With `known` (?10
- * names the senders another mailbox knows) a new sender here reads as any person does: Needs You when owed, else
- * Everything Else.
+ * Every listed conversation as (conversation_id, list, rank, latest_at, latest_email_id, group_key, address, read). When
+ * the person's mailboxes judge a sender differently from this one (`judged`: ?10 the senders known elsewhere, ?11 the
+ * ones pitching elsewhere), the list here follows the judgement: a new sender known elsewhere reads as any person does
+ * (Needs You when owed, else Everything Else), and a person who pitched elsewhere reads as New Senders.
  */
-function members(known: boolean) {
-	if (!known) return "SELECT l.conversation_id, l.list, l.rank, l.sort_at AS latest_at, l.email_id AS latest_email_id, l.group_key FROM conversation_lists l";
-	const knownHere = "l.list = 'new-senders' AND l.address IN (SELECT value FROM json_each(?10))";
+function members(judged: boolean) {
+	const columns = "l.sort_at AS latest_at, l.email_id AS latest_email_id, l.group_key, l.group_name, l.address, ks.read";
+	const from = "FROM conversation_lists l JOIN conversation_state ks ON ks.conversation_id = l.conversation_id";
+	if (!judged) return `SELECT l.conversation_id, l.list, l.rank, ${columns} ${from}`;
+	const known = "l.list = 'new-senders' AND l.address IN (SELECT value FROM json_each(?10))";
+	const pitching = `l.person = 1 AND (l.list = 'everything-else' OR (l.list = 'needs-you' AND l.rank = ${RANK.person}))
+		AND l.address IN (SELECT value FROM json_each(?11))`;
 	return `SELECT l.conversation_id,
-			CASE WHEN ${knownHere} THEN CASE WHEN ks.owed = 'us' THEN 'needs-you' ELSE 'everything-else' END ELSE l.list END AS list,
-			CASE WHEN ${knownHere} AND ks.owed = 'us' THEN ${RANK.person} ELSE l.rank END AS rank,
-			l.sort_at AS latest_at, l.email_id AS latest_email_id, l.group_key
-		FROM conversation_lists l JOIN conversation_state ks ON ks.conversation_id = l.conversation_id WHERE l.list IN (?1, 'new-senders')`;
+			CASE WHEN ${known} THEN CASE WHEN ks.owed = 'us' THEN 'needs-you' ELSE 'everything-else' END
+				WHEN ${pitching} THEN 'new-senders' ELSE l.list END AS list,
+			CASE WHEN ${known} THEN CASE WHEN ks.owed = 'us' THEN ${RANK.person} ELSE 0 END WHEN ${pitching} THEN 0 ELSE l.rank END AS rank,
+			${columns}
+		${from} WHERE l.list IN (?1, 'new-senders', 'needs-you', 'everything-else')`;
 }
 
-/**
- * The message `e` was also addressed (To or Cc) to one of the list's other mailboxes (?9): a copy, shown once with its
- * twins in the same section. Each mailbox stamps its own arrival, so copies sit milliseconds apart: the key is the
- * Message-ID and the rank, and in Later the time the person chose.
- */
-const copyKey = (e: string, rank: string, later: string | null) => `${e}.message_id || char(10) || ${rank}${later ? ` || char(10) || ${later}` : ""}`;
-const copySql = (e: string) => `${e}.message_id IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(?9) other
-	WHERE instr(' ' || lower(replace(replace(replace(replace(replace(COALESCE(${e}.recipient, '') || ' ' || COALESCE(${e}.cc, ''),
-		'<', ' '), '>', ' '), ',', ' '), ';', ' '), '"', ' ')) || ' ', ' ' || other.value || ' ') > 0)`;
-
-/** The page CTE (conversation_id, rank, latest_at, latest_email_id) a list reads, its count and its copies' keys. */
-function pageOf(list: ListName, group: boolean, known: boolean): { page: string; count: string; shared?: string } {
+/** A list's rows (`m`) and what its page, count and every message's identity read; `identities` is set for the lists stored as membership. */
+function pageOf(list: ListName, group: boolean, judged: boolean): { page: string; count: string; identities?: string; copies?: string } {
 	const membership = membershipOf(list);
 	if (membership) {
-		const rows = `SELECT * FROM (${members(known)}) m WHERE m.list = ?1${group ? " AND m.group_key = ?7" : ""}`;
+		const rows = `SELECT * FROM (${members(judged)}) m WHERE m.list = ?1${group ? " AND m.group_key = ?7" : ""}`;
+		const held = `FROM (${rows}) m JOIN emails e ON e.id = m.latest_email_id`;
 		return {
 			page: `${rows} AND ${afterSql(list, "m.rank", "m.latest_at", "m.conversation_id")}
 				ORDER BY ${order(list, "m.rank", "m.latest_at", "m.conversation_id")} LIMIT ?6`,
 			count: `SELECT COUNT(*) AS total FROM (${rows})`,
-			shared: `SELECT DISTINCT ${copyKey("e", "m.rank", list === "later" ? "m.latest_at" : null)} AS message_key FROM (${rows}) m JOIN emails e ON e.id = m.latest_email_id WHERE ${copySql("e")}`,
+			identities: `SELECT ${messageIdentitySql("e")} AS identity ${held}`,
+			copies: `SELECT * FROM (SELECT ${messageIdentitySql("e")} AS identity, m.conversation_id AS conversationId ${held})
+				WHERE identity IN (SELECT value FROM json_each(?12))`,
 		};
 	}
 	if (list === "drafts") {
@@ -125,20 +131,30 @@ function pageOf(list: ListName, group: boolean, known: boolean): { page: string;
 	};
 }
 
+type ListRead = Extract<ListRequest, { kind: "rows" | "copies" }>;
+
+/** The parameters every list query binds by position: ?1 the list … ?6 the limit, ?7 the group, ?8 the viewer, ?10 and ?11 the judged senders, ?12 identities. */
+function bindingsOf(request: ListRead) {
+	const rows = request.kind === "rows" ? request : null;
+	const after = rows?.after;
+	return [
+		request.list, after?.rank ?? null, after?.at ?? null, after?.ties ?? "none", after?.conversationId ?? "", Math.min(Math.max(rows?.limit ?? 1, 1), MAX_PAGE),
+		rows?.group ?? null, rows?.viewer ?? null, null, JSON.stringify(request.known ?? []), JSON.stringify(request.pitching ?? []),
+		JSON.stringify(request.kind === "copies" ? request.identities : []),
+	] satisfies SqlStorageValue[];
+}
+
+const isJudged = (request: ListRead) => JUDGED_LISTS.has(request.list) && Boolean(request.known?.length || request.pitching?.length);
+
 function readRows(sql: SqlStorage, request: Extract<ListRequest, { kind: "rows" }>): Extract<ListAnswer, { kind: "rows" }> {
-	const { list, after, group } = request;
-	const limit = Math.min(Math.max(request.limit, 1), MAX_PAGE);
-	const known = Boolean(request.known?.length) && KNOWN_LISTS.has(list);
-	const { page, count, shared } = pageOf(list, Boolean(group), known);
-	const copies = Boolean(request.others?.length && shared);
+	const { list, group } = request;
+	const { page, count, identities } = pageOf(list, Boolean(group), isJudged(request));
+	const across = Boolean(request.across && identities);
 	const ownMail = list === "sent" || list === "sending";
-	const bindings: SqlStorageValue[] = [
-		list, after?.rank ?? null, after?.at ?? null, after?.ties ?? "none", after?.conversationId ?? "", limit, group ?? null, request.viewer ?? null,
-		JSON.stringify(request.others ?? []), JSON.stringify(request.known ?? []),
-	];
+	const bindings = bindingsOf(request);
 	const query = `WITH page AS MATERIALIZED (${page})
 		SELECT ${CONVERSATION_ROW_COLUMNS}, page.rank, page.latest_at${ownMail ? ", page.bulk_job_id" : ""}${list === "waiting" ? FOLLOW_UP_COLUMNS : ""}
-			${copies ? `, CASE WHEN ${copySql("e")} THEN ${copyKey("e", "page.rank", list === "later" ? "page.latest_at" : null)} END AS message_key` : ""}
+			${across ? `, ${messageIdentitySql("e")} AS identity` : ""}
 		FROM page ${ROW_JOINS} ORDER BY ${order(list, "page.rank", "page.latest_at", "page.conversation_id")}`;
 	const rows = sql.exec(query, ...used(query, bindings)).toArray();
 	const total = Number(sql.exec<{ total: number }>(count, ...used(count, bindings)).one().total);
@@ -150,11 +166,18 @@ function readRows(sql: SqlStorage, request: Extract<ListRequest, { kind: "rows" 
 			...(list === "needs-you" && Number(row.rank) === RANK.critical ? { urgent: true } : {}),
 		})),
 		total,
-		shared: copies ? sql.exec<{ message_key: string }>(shared!, ...used(shared!, bindings)).toArray().map((row) => String(row.message_key)) : [],
+		identities: across ? identityHashes(sql.exec<{ identity: string }>(identities!, ...used(identities!, bindings)).toArray().map((row) => row.identity)) : [],
 	};
 }
 
-/** A query binds the parameters up to the highest it names (?1 the list … ?7 the group, ?8 the viewer, ?9 the other mailboxes, ?10 the known senders). */
+/** The conversations of a list here that hold any of `identities`. */
+function readCopies(sql: SqlStorage, request: Extract<ListRequest, { kind: "copies" }>): HeldCopy[] {
+	const { copies } = pageOf(request.list, false, isJudged(request));
+	if (!copies || !request.identities.length) return [];
+	return sql.exec<HeldCopy>(copies, ...used(copies, bindingsOf(request))).toArray().map((row) => ({ identity: String(row.identity), conversationId: String(row.conversationId) }));
+}
+
+/** A query binds the parameters up to the highest it names. */
 function used(query: string, bindings: SqlStorageValue[]) {
 	const highest = Math.max(0, ...[...query.matchAll(/\?(\d+)/g)].map((match) => Number(match[1])));
 	return bindings.slice(0, highest);
@@ -162,49 +185,58 @@ function used(query: string, bindings: SqlStorageValue[]) {
 
 /**
  * Everything Else's sender lines: each with its count, unread conversations, its newest conversation's name and subject,
- * and its copies (?3 the other mailboxes). ?4 names the senders new here whom another mailbox knows and who owe nothing.
+ * and, read across mailboxes, each message's identity with whether its conversation is unread.
  */
-const GROUPS_SQL = (where: string) => `WITH members AS MATERIALIZED (
-		SELECT l.conversation_id, l.group_key, l.group_name, l.address, l.sort_at, l.email_id, st.read,
-			CASE WHEN ?3 <> '[]' AND ${copySql("e").replaceAll("?9", "?3")} THEN json_array(${copyKey("e", "l.rank", null)}, st.read = 0) END AS copy
-		FROM conversation_lists l JOIN conversation_state st ON st.conversation_id = l.conversation_id JOIN emails e ON e.id = l.email_id
-		WHERE l.list = 'everything-else' OR (l.list = 'new-senders' AND st.owed <> 'us' AND l.address IN (SELECT value FROM json_each(?4)))
+const GROUPS_SQL = (judged: boolean, identities: boolean, where: string) => `WITH members AS MATERIALIZED (
+		SELECT m.*${identities ? `, ${messageIdentitySql("e")} AS identity` : ""}
+		FROM (${members(judged)}) m${identities ? " JOIN emails e ON e.id = m.latest_email_id" : ""} WHERE m.list = ?1
 	), groups AS (
-		SELECT m.group_key AS key, MAX(m.sort_at) AS at, COUNT(*) AS count, SUM(m.read = 0) AS unread,
-			json_group_array(json(m.copy)) FILTER (WHERE m.copy IS NOT NULL) AS shared
+		SELECT m.group_key AS key, MAX(m.latest_at) AS at, COUNT(*) AS count, SUM(m.read = 0) AS unread
+			${identities ? ", json_group_array(json_array(m.identity, m.read = 0)) AS shared" : ""}
 		FROM members m GROUP BY m.group_key
 	)
-	SELECT g.key, g.at, g.count, g.unread, g.shared, newest.group_name AS name, newest.address, e.subject
+	SELECT g.*, newest.group_name AS name, newest.address, e.subject
 	FROM groups g
 	JOIN members newest ON newest.conversation_id = (SELECT n.conversation_id FROM members n
-		WHERE n.group_key = g.key ORDER BY n.sort_at DESC, n.conversation_id LIMIT 1)
-	LEFT JOIN emails e ON e.id = newest.email_id
+		WHERE n.group_key = g.key ORDER BY n.latest_at DESC, n.conversation_id LIMIT 1)
+	LEFT JOIN emails e ON e.id = newest.latest_email_id
 	WHERE ${where}`;
 
 /** Answer a mailbox's list requests in one read. The caller settles the mailbox first. */
 export function readLists(sql: SqlStorage, requests: ListRequest[]): ListAnswer[] {
 	return requests.map((request): ListAnswer => {
 		if (request.kind === "rows") return readRows(sql, request);
-		if (request.kind === "new-senders") return { kind: "new-senders", addresses: newSenderAddresses(sql) };
+		if (request.kind === "copies") return { kind: "copies", copies: readCopies(sql, request) };
+		if (request.kind === "pitching") return { kind: "pitching", addresses: pitchingAddresses(sql) };
 		if (request.kind === "sender-history") return { kind: "sender-history", senders: senderHistory(sql, request.addresses) };
-		const across = [JSON.stringify(request.others ?? []), JSON.stringify(request.known ?? [])];
+		const judged = Boolean(request.known?.length || request.pitching?.length);
+		const judgement = [JSON.stringify(request.known ?? []), JSON.stringify(request.pitching ?? [])];
 		if (request.kind === "groups") {
-			const groups = sql.exec<GroupRow>(
-				`${GROUPS_SQL("(?1 IS NULL OR g.at < ?1 OR (g.at = ?1 AND g.key > ?2))")} ORDER BY g.at DESC, g.key ASC LIMIT ?5`,
-				request.after?.at ?? null, request.after?.key ?? "", ...across, Math.min(Math.max(request.limit, 1), MAX_PAGE),
-			).toArray();
+			// ?2 and ?3 the cursor, ?6 the limit.
+			const query = `${GROUPS_SQL(judged, false, "(?2 IS NULL OR g.at < ?2 OR (g.at = ?2 AND g.key > ?3))")} ORDER BY g.at DESC, g.key ASC LIMIT ?6`;
+			const groups = sql.exec<GroupRow>(query, ...used(query, [
+				"everything-else", request.after?.at ?? null, request.after?.key ?? "", null, null, Math.min(Math.max(request.limit, 1), MAX_PAGE), null, null, null, ...judgement,
+			])).toArray();
 			return { kind: "groups", groups: groups.map(groupLine) };
 		}
-		const groups = sql.exec<GroupRow>(`${GROUPS_SQL("g.key IN (SELECT value FROM json_each(?1))")}`, JSON.stringify(request.keys), null, ...across).toArray();
+		const across = Boolean(request.across);
+		const query = GROUPS_SQL(judged, across, "g.key IN (SELECT value FROM json_each(?12))");
+		const groups = sql.exec<GroupRow>(query, ...used(query, ["everything-else", null, null, null, null, null, null, null, null, ...judgement, JSON.stringify(request.keys)])).toArray();
 		return { kind: "group-totals", groups: groups.map(groupLine) };
 	});
 }
 
-type GroupRow = Omit<GroupLine, "shared"> & { shared: string | null };
+type GroupRow = Omit<GroupLine, "shared"> & { shared?: string | null };
 const groupLine = (row: GroupRow): GroupLine => {
-	const shared = (JSON.parse(row.shared ?? "[]") as [string, number][]).map(([key, unread]) => ({ key, unread: unread === 1 }));
+	// One digest per message here, unread while any of its conversations here is.
+	const byKey = new Map<string, boolean>();
+	for (const [identity, unread] of JSON.parse(row.shared ?? "[]") as [string, number][]) {
+		const key = identityHash(identity);
+		byKey.set(key, byKey.get(key) === true || unread === 1);
+	}
 	return {
 		key: String(row.key), at: String(row.at), count: Number(row.count), unread: Number(row.unread ?? 0),
-		name: String(row.name), address: String(row.address), subject: row.subject ?? null, ...(shared.length ? { shared } : {}),
+		name: String(row.name), address: String(row.address), subject: row.subject ?? null,
+		...(byKey.size ? { shared: [...byKey].map(([key, unread]) => ({ key, unread })) } : {}),
 	};
 };

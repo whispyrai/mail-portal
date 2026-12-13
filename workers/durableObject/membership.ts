@@ -42,8 +42,13 @@ const SENDER_ROWS = `FROM conversation_lists l JOIN conversation_state s ON s.co
 
 type SenderFacts = { newSender: boolean; newestNotice: string | null };
 
-/** What this mailbox knows of a sender: whether we wrote to them or decided on them, and when they wrote to us here. */
-export type SenderHistory = { address: string; wrote: boolean; decided: boolean; firstAt: string | null; lastAt: string | null };
+/**
+ * What this mailbox knows of a sender: whether we wrote to them or decided on them, when they wrote to us here, whether
+ * their conversations here are listed (a person's, in the Inbox, not waiting on them) and whether they are New Senders here.
+ */
+export type SenderHistory = {
+	address: string; wrote: boolean; decided: boolean; firstAt: string | null; lastAt: string | null; listed: boolean; newHere: boolean;
+};
 
 const HISTORY_SQL = `SELECT
 	EXISTS (SELECT 1 FROM recipient_interactions WHERE address = ?1 AND direction = 'sent')
@@ -54,8 +59,9 @@ const HISTORY_SQL = `SELECT
 		WHERE lower(trim(p.sender)) = ?1 AND p.folder_id = 'inbox' AND COALESCE(away.place, '') NOT IN ('junk', 'trash')) AS first_at,
 	EXISTS (SELECT 1 FROM sender_decisions d WHERE d.address = ?1) AS decided,
 	(SELECT l.conversation_id ${SENDER_ROWS} AND (l.notice = 1 OR l.critical = 1)
-		ORDER BY l.received_at DESC, l.conversation_id ASC LIMIT 1) AS notice`;
-type HistoryRow = { wrote: number; outreach: number; last_at: string | null; first_at: string | null; decided: number; notice: string | null };
+		ORDER BY l.received_at DESC, l.conversation_id ASC LIMIT 1) AS notice,
+	EXISTS (SELECT 1 FROM conversation_lists l WHERE l.address = ?1 AND l.list = 'new-senders') AS new_here`;
+type HistoryRow = { wrote: number; outreach: number; last_at: string | null; first_at: string | null; decided: number; notice: string | null; new_here: number };
 
 /** A first-time cold sender: never written to, no Allow or Block, selling, every message within a week of the first. */
 const isNewSender = (history: { wrote: boolean; decided: boolean; firstAt: string | null; lastAt: string | null }, outreach: boolean) => {
@@ -72,22 +78,28 @@ function senderFacts(sql: SqlStorage, address: string): SenderFacts {
 	};
 }
 
-/** The senders listed as new here: the ones the person's other mailboxes are asked about. */
-export const newSenderAddresses = (sql: SqlStorage) =>
-	sql.exec<{ address: string }>("SELECT DISTINCT address FROM conversation_lists WHERE list = 'new-senders'").toArray().map((row) => row.address);
+/** The senders who pitched here: a person's conversation in the Inbox, not waiting on them, holds a pitch. */
+export const pitchingAddresses = (sql: SqlStorage) =>
+	sql.exec<{ address: string }>(`SELECT DISTINCT l.address FROM conversation_lists l JOIN conversation_state s ON s.conversation_id = l.conversation_id
+		WHERE s.place = 'inbox' AND s.owed <> 'them' AND l.person = 1 AND l.outreach = 1 AND l.address <> ''`).toArray().map((row) => row.address);
 
 export function senderHistory(sql: SqlStorage, addresses: string[]): SenderHistory[] {
 	return addresses.map((address) => {
 		const row = sql.exec<HistoryRow>(HISTORY_SQL, address).one();
-		return { address, wrote: row.wrote === 1, decided: row.decided === 1, firstAt: row.first_at, lastAt: row.last_at };
+		return {
+			address, wrote: row.wrote === 1, decided: row.decided === 1, firstAt: row.first_at, lastAt: row.last_at,
+			listed: row.last_at !== null, newHere: row.new_here === 1,
+		};
 	});
 }
 
 /**
- * The senders new in some mailbox whom the person's mailboxes, taken together, already know: one of them wrote to the
- * sender or decided on them, or the sender's mail across them spans more than a week. Each is new nowhere.
+ * Whether each sender who pitched in one of the person's mailboxes is new, judged across all of them (`histories`, every
+ * mailbox's history of those senders): new when none of them wrote to the sender or decided on them and the sender's
+ * mail across them spans a week at most. Returned are the senders the judgement moves somewhere: `known`, new in some
+ * mailbox but not across; `pitching`, new across but listed as not new in some mailbox (nothing there was a pitch).
  */
-export function knownSenders(histories: SenderHistory[]): string[] {
+export function judgeSenders(histories: SenderHistory[]): { known: string[]; pitching: string[] } {
 	const merged = new Map<string, SenderHistory>();
 	for (const history of histories) {
 		const seen = merged.get(history.address);
@@ -95,9 +107,18 @@ export function knownSenders(histories: SenderHistory[]): string[] {
 			address: history.address, wrote: seen.wrote || history.wrote, decided: seen.decided || history.decided,
 			firstAt: [seen.firstAt, history.firstAt].filter(Boolean).sort()[0] ?? null,
 			lastAt: [seen.lastAt, history.lastAt].filter(Boolean).sort().at(-1) ?? null,
+			listed: seen.listed || history.listed, newHere: seen.newHere || history.newHere,
 		});
 	}
-	return [...merged.values()].filter((history) => !isNewSender(history, true)).map((history) => history.address);
+	const listedNotNew = new Set(histories.filter((history) => history.listed && !history.newHere).map((history) => history.address));
+	const known: string[] = [];
+	const pitching: string[] = [];
+	for (const history of merged.values()) {
+		const isNew = isNewSender(history, true);
+		if (!isNew && history.newHere) known.push(history.address);
+		if (isNew && listedNotNew.has(history.address)) pitching.push(history.address);
+	}
+	return { known, pitching };
 }
 
 const UPSERT_FACTS = `INSERT INTO conversation_lists (conversation_id, list, rank, sort_at, email_id, live_id, latest_at, received_id, received_at,

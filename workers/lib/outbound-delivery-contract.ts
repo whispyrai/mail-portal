@@ -121,6 +121,7 @@ export type DeliveryTransition =
 	| "ambiguous_outcome"
 	| "lease_expired"
 	| "cancel"
+	| "stop_before_provider"
 	| "retry_failed"
 	| "force_retry_unknown";
 
@@ -142,6 +143,8 @@ const TRANSITIONS: Record<
 		// A worker disappearing while the SES request may have been in flight is
 		// ambiguous. It must never silently return to the automatic retry queue.
 		lease_expired: "unknown",
+		// Stopped (its campaign was) while still being prepared: nothing reached the provider.
+		stop_before_provider: "cancelled",
 	},
 	retrying: {
 		retry_ready: "queued",

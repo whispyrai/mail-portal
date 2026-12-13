@@ -8,11 +8,13 @@ import { isSemanticSearchEnabled } from "./features.ts";
 import { resolveBrand } from "../routes/brand.ts";
 import type { MailSearchOptions } from "./mail-search.ts";
 import { mergeSearchRanks } from "./semantic-merge.ts";
+import { identityHashes } from "../../shared/message-identity.ts";
 
-type SearchRow = { id: string; thread_id?: string | null; folder_id?: string | null };
+type SearchRow = { id: string; thread_id?: string | null; folder_id?: string | null; identity?: string };
 type SearchRpc = {
 	searchEmails(options: MailSearchOptions): Promise<SearchRow[]>;
-	countSearchResults(options: MailSearchOptions): Promise<number>;
+	searchIdentities(options: MailSearchOptions): Promise<string[]>;
+	messageIdentities(emailIds: string[]): Promise<Array<{ id: string; identity: string }>>;
 	getEmail(id: string): Promise<SearchRow | null>;
 };
 
@@ -27,7 +29,7 @@ export async function searchWithAi(env: Env, input: {
 	if (personalInbox) {
 		const ownsMailbox = await env.DB.prepare("SELECT 1 FROM mailboxes WHERE id = ? AND owner_user_id = ?")
 			.bind(mailboxId, actorUserId).first();
-		if (!ownsMailbox) return { results: [], totalCount: 0, filters: null, interpretationState: "lexical" };
+		if (!ownsMailbox) return { results: [], totalCount: 0, identities: [] as string[], filters: null, interpretationState: "lexical" };
 	}
 	const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 	const parsed = interpretDatedFileQuery(query, localDate) ?? interpretDatedMailQuery(query, localDate);
@@ -69,7 +71,9 @@ export async function rankMailboxSearchPage<S extends { mailboxId: string; messa
 	{ mailboxId, page, limit }: { mailboxId: string; page: number; limit: number },
 	querySemantic: () => Promise<S[]>,
 ) {
-	const [rows, totalCount] = await Promise.all([search.searchEmails(options), search.countSearchResults(options)]);
+	// Every hit's identity digest, all pages: what a search across mailboxes counts each message once by.
+	const [rows, identities] = await Promise.all([search.searchEmails(options), search.searchIdentities(options)]);
+	const totalCount = identities.length;
 	const isConstrained = Boolean(options.from?.length || options.to?.length || options.subject?.length ||
 		options.filename?.length || options.folder?.length || options.has_attachment ||
 		options.is_read !== undefined || options.date_start || options.date_end);
@@ -79,9 +83,11 @@ export async function rankMailboxSearchPage<S extends { mailboxId: string; messa
 		try {
 			const results = await querySemantic();
 			const verified = results.filter((r) => r.mailboxId === mailboxId && (!isConstrained || lexicalIds.has(r.messageId)));
+			const identityOf = new Map((await search.messageIdentities(verified.map((result) => result.messageId))).map((row) => [row.id, row.identity]));
 			return (await Promise.all(verified.map(async (result) => {
 				const row = await search.getEmail(result.messageId);
-				return row && (!options.excludeSpam || options.folder?.length || (row.folder_id !== "spam" && row.folder_id !== "suspicious" && row.folder_id !== "draft")) ? { ...result, conversationId: row.thread_id ?? row.id } : null;
+				return row && (!options.excludeSpam || options.folder?.length || (row.folder_id !== "spam" && row.folder_id !== "suspicious" && row.folder_id !== "draft"))
+					? { ...result, conversationId: row.thread_id ?? row.id, identity: identityOf.get(result.messageId) } : null;
 			}))).filter((r) => r !== null);
 		} catch {
 			return [];
@@ -93,5 +99,8 @@ export async function rankMailboxSearchPage<S extends { mailboxId: string; messa
 		}))
 		: mergeSearchRanks(rows, semantic, { lexical: (row) => row.thread_id ?? row.id, semantic: (row) => row.conversationId });
 	const offset = totalCount === 0 ? (page - 1) * limit : 0;
-	return { results: ranked.slice(offset, offset + limit), totalCount: totalCount || ranked.length };
+	return {
+		results: ranked.slice(offset, offset + limit), totalCount: totalCount || ranked.length,
+		identities: totalCount ? identities : identityHashes(semantic.flatMap((result) => result.identity ? [result.identity] : [])),
+	};
 }

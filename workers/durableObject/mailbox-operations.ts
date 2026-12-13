@@ -26,8 +26,9 @@ export abstract class MailboxOperations extends MailboxAlarmLanes {
   }
 
   /**
-   * Stop a campaign: no further copy is queued, the copies still waiting are cancelled (each leaves no draft), and the
-   * operation ends cancelled. Copies already on their way land and are counted: "Sent to 40 of 75, stopped".
+   * Stop a campaign: no further copy is queued, the copies still waiting are cancelled (each leaves no draft), a copy
+   * still being prepared stops before it reaches the provider, and the operation ends cancelled. Only copies already
+   * with the provider land, and are counted: "Sent to 40 of 75, stopped".
    * Null when there is nothing left to stop.
    */
   async cancelCampaign(jobId: string, actor: OutboundDeliveryActor): Promise<Operation | null> {

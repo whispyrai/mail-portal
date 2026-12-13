@@ -6,7 +6,7 @@ import {
 	comparePositions, FIRST_CONTACT_SPAN_MS, INBOX_SECTIONS, type ListFacts, type ListName, listOf, type Membership,
 } from "../../shared/lists.ts";
 import { applySqliteMigrations, sqlStorage } from "../testing/sqlite-migrations.test.ts";
-import { readGroupsPage, readRowsPage, type MergedRow, positionOf, withKnownSenders } from "../lib/list-merge.ts";
+import { readGroupsPage, readRowsPage, type MergedRow, positionOf, withJudgedSenders } from "../lib/list-merge.ts";
 import { apply, settleQueued } from "./commands.ts";
 import { readLists, type ListRequest } from "./list-engine.ts";
 import { queueExpired } from "./membership.ts";
@@ -171,7 +171,7 @@ function oracle(box: Mailbox, now: string, boxes: Mailbox[] = [box]): Map<string
 		const noticeHolder = local.theirs.filter((each) => each.notice || each.critical)
 			.sort((a, b) => (a.received!.date === b.received!.date ? (a.id < b.id ? -1 : 1) : a.received!.date < b.received!.date ? 1 : -1))[0];
 		return {
-			newSender: !histories.some((each) => each.wrote || each.decided) && local.people.some((each) => each.outreach)
+			newSender: !histories.some((each) => each.wrote || each.decided) && histories.some((each) => each.people.some((person) => person.outreach))
 				&& local.first !== undefined && local.last !== undefined && Math.max(...lasts) - Math.min(...firsts) <= FIRST_CONTACT_SPAN_MS,
 			newestNotice: noticeHolder?.id ?? null,
 		};
@@ -205,7 +205,7 @@ async function readAll(boxes: Mailbox[], list: ListName, limit = 7, between?: ()
 	let total = 0;
 	for (let cursor: string | null = null, first = true; first || cursor; first = false) {
 		const page = across
-			? await withKnownSenders(read, mailboxes, mailboxes, (known) => readRowsPage(read, mailboxes, list, { cursor, limit, known }))
+			? await withJudgedSenders(read, mailboxes, mailboxes, (judged) => readRowsPage(read, mailboxes, list, { cursor, limit, judged }))
 			: await readRowsPage(read, mailboxes, list, { cursor, limit });
 		assert.ok(page, "a cursor the engine gave back is always read");
 		rows.push(...page.items);
@@ -352,7 +352,7 @@ test("the cross-mailbox merge reads in one stable order", async () => {
 	mock.timers.reset();
 });
 
-test("across the person's mailboxes a sender is new only where none knows them, and a message that reached several is one row", async () => {
+test("across the person's mailboxes a sender is new only where none knows them and pitching where one saw a pitch, and a message that reached several (To, Cc or Bcc) is one row", async () => {
 	for (const seed of [41, 42, 43, 44]) {
 		const clock = clockAt("2026-10-01T09:00:00Z");
 		const boxes = ["a@mailbox.example", "b@mailbox.example", "c@mailbox.example"].map((me) => mailbox(me, clock));
@@ -368,14 +368,27 @@ test("across the person's mailboxes a sender is new only where none knows them, 
 				const flags = { critical: !who.person && next() < 0.3, notice: !who.person && next() < 0.5 ? "action" as const : null, outreach: who.person && next() < 0.6 };
 				const conversation = `s${Math.floor(next() * 12)}`;
 				clock.advance(60_000);
-				const copy = { messageId: `<copy-${++copies}@sender.example>`, to: reached.map((box) => box.me).join(", ") };
+				// However it reached them: each mailbox named on To or Cc, or none of them (Bcc).
+				const how = next();
+				const to = how < 0.35 ? reached.map((box) => box.me).join(", ") : how < 0.6 ? reached[0]!.me : "list@team.example";
+				const copy = { messageId: `<copy-${++copies}@sender.example>`, to };
 				reached.forEach((box, index) => box.receive(conversation, who, flags, { ...copy, lag: index * Math.floor(1 + next() * 300) }));
 				for (const box of reached) box.settle();
 			} else if (next() < 0.15) {
-				// A cold pitch to one mailbox, or a note another mailbox sends the same sender: one knows them, the other meets them.
+				// A cold sender: one mailbox may know them, another meet them, a third see their pitch.
 				const cold = { address: `pitch${Math.floor(next() * 4)}@cold.example`, person: true };
 				const box = boxes[Math.floor(next() * boxes.length)]!;
-				if (next() < 0.75) box.receive(`p${step}`, cold, { outreach: true });
+				// A pitch here, or the same sender writing plainly (nothing read as a pitch), or a note we send them.
+				const roll = next();
+				if (roll < 0.25) {
+					// The same first-time sender to two mailboxes the same day: read as a pitch in one, plainly in the other.
+					const other = boxes[(boxes.indexOf(box) + 1) % boxes.length]!;
+					const fresh = { address: `first${step}@cold.example`, person: true };
+					box.receive(`p${step}`, fresh, { outreach: true });
+					other.receive(`q${step}`, fresh, {});
+					other.settle();
+				} else if (roll < 0.5) box.receive(`p${step}`, cold, { outreach: true });
+				else if (roll < 0.8) box.receive(`q${step}`, cold, {});
 				else box.send(`n${step}`, cold.address);
 				box.settle();
 			} else {
@@ -386,25 +399,25 @@ test("across the person's mailboxes a sender is new only where none knows them, 
 		for (const box of boxes) box.settle();
 		const now = clock.now();
 		const expected = new Map(boxes.flatMap((box) => [...oracle(box, now, boxes)].map(([id, each]) => [`${box.me}/${id}`, { ...each, box }])));
-		const keyOf = (address: string, list: ListName) => {
-			const { box, rank, sortAt, shownId } = expected.get(address)!;
-			const shown = shownId ? box.db.prepare("SELECT message_id, recipient FROM emails WHERE id = ?").get(shownId) as { message_id: string; recipient: string } : null;
-			const elsewhere = shown && boxes.some((other) => other !== box && shown.recipient.split(", ").includes(other.me));
-			return elsewhere ? `${shown.message_id}\n${rank}${list === "later" ? `\n${sortAt}` : ""}` : address;
+		// One message, one row: its identity is its Message-ID, whichever mailboxes hold it in the list.
+		const keyOf = (address: string) => {
+			const { box, shownId } = expected.get(address)!;
+			const shown = shownId ? box.db.prepare("SELECT message_id FROM emails WHERE id = ?").get(shownId) as { message_id: string } : null;
+			return shown ? shown.message_id : address;
 		};
 		for (const list of PLACE_LISTS) {
 			const { rows, total } = await readAll(boxes, list, 4, undefined, true);
 			const got = rows.flatMap((row) => (row.copies ?? [{ mailboxId: row.mailboxId, conversationId: row.conversation_id }]).map((copy) => `${copy.mailboxId}/${copy.conversationId}`));
 			const want = [...expected].filter(([, each]) => each.list === list).map(([address]) => address);
 			assert.deepEqual(got.toSorted(), want.toSorted(), `${list}: every conversation the spec lists across the mailboxes, each once (seed ${seed})`);
-			assert.equal(rows.length, new Set(want.map((address) => keyOf(address, list))).size, `${list}: one row per message (seed ${seed})`);
+			assert.equal(rows.length, new Set(want.map(keyOf)).size, `${list}: one row per message (seed ${seed})`);
 			assert.equal(total, rows.length, `${list}: the count is the rows (seed ${seed})`);
 		}
 		const read = async (mailboxId: string, requests: ListRequest[]) => boxes.find((box) => box.me === mailboxId)!.read(requests);
 		const mailboxes = boxes.map((box) => box.me);
 		let counted = 0;
 		for (let cursor: string | null = null, first = true; first || cursor; first = false) {
-			const page = await withKnownSenders(read, mailboxes, mailboxes, (known) => readGroupsPage(read, mailboxes, { cursor, limit: 3, known }));
+			const page = await withJudgedSenders(read, mailboxes, mailboxes, (judged) => readGroupsPage(read, mailboxes, { cursor, limit: 3, judged }));
 			counted += page!.items.reduce((sum, line) => sum + line.count, 0);
 			cursor = page!.nextCursor;
 		}

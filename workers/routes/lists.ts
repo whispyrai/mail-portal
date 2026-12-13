@@ -4,10 +4,10 @@ import { isListName, type ListName } from "../../shared/lists.ts";
 import type { SessionClaims } from "../lib/auth.ts";
 import { getMailboxStub } from "../lib/email-helpers.ts";
 import { listStableLiveMailboxes } from "../lib/live-mailbox-authorization.ts";
-import { readGroupsPage, readRowsPage, type ReadMailbox, type RowsPage, withKnownSenders } from "../lib/list-merge.ts";
+import { readGroupsPage, readRowsPage, type Judged, type ReadMailbox, type RowsPage, withJudgedSenders } from "../lib/list-merge.ts";
 import type { ListAnswer, ListRequest } from "../durableObject/list-engine.ts";
 import type { Env } from "../types.ts";
-import { filesOf, searchPage, searchReader } from "../lib/search-merge.ts";
+import { copiesReader, filesOf, searchPage, searchReader } from "../lib/search-merge.ts";
 import { withHandlerNames } from "./mail-lists.ts";
 
 type ListContext = { Bindings: Env; Variables: { session?: SessionClaims } };
@@ -60,11 +60,11 @@ listRoutes.get("/api/v1/inbox", async (c) => {
 	const mailboxes = shown ?? own;
 	const read = batchedReader(c.env);
 	const limit = Number(c.req.query("limit")) || undefined;
-	const [needsYou, waiting, newSenders, senders] = await withKnownSenders(read, mailboxes, own, (known) => Promise.all([
-		readRowsPage(read, mailboxes, "needs-you", { limit, known }),
+	const [needsYou, waiting, newSenders, senders] = await withJudgedSenders(read, mailboxes, own, (judged) => Promise.all([
+		readRowsPage(read, mailboxes, "needs-you", { limit, judged }),
 		readRowsPage(read, mailboxes, "waiting", { limit }),
-		readRowsPage(read, mailboxes, "new-senders", { limit, known }),
-		readGroupsPage(read, mailboxes, { limit, known }),
+		readRowsPage(read, mailboxes, "new-senders", { limit, judged }),
+		readGroupsPage(read, mailboxes, { limit, judged }),
 	]));
 	return c.json({
 		"needs-you": await named(c.env, needsYou!), waiting: await named(c.env, waiting!), "new-senders": await named(c.env, newSenders!), senders: senders!,
@@ -78,12 +78,12 @@ listRoutes.get("/api/v1/lists/everything-else/senders", async (c) => {
 	if (shown?.length === 0) return c.json({ error: "Mailbox not found" }, 404);
 	const read = batchedReader(c.env);
 	const mailboxes = shown ?? own;
-	const page = await withKnownSenders(read, mailboxes, own, (known) =>
-		readGroupsPage(read, mailboxes, { cursor: c.req.query("cursor"), limit: Number(c.req.query("limit")) || undefined, known }));
+	const page = await withJudgedSenders(read, mailboxes, own, (judged) =>
+		readGroupsPage(read, mailboxes, { cursor: c.req.query("cursor"), limit: Number(c.req.query("limit")) || undefined, judged }));
 	return page ? c.json(page, 200, { "cache-control": "no-store" }) : c.json({ error: "Invalid cursor" }, 400);
 });
 
-/** The lists a new sender moves between, once another of the person's mailboxes knows them. */
+/** The lists a sender moves between once the person's mailboxes judge them together. */
 const NEW_SENDER_LISTS = new Set<ListName>(["needs-you", "new-senders", "everything-else"]);
 
 /** A page of one list; `group` narrows Everything Else to one sender's line. */
@@ -96,10 +96,10 @@ listRoutes.get("/api/v1/lists/:list", async (c) => {
 	if (shown?.length === 0) return c.json({ error: "Mailbox not found" }, 404);
 	const read = batchedReader(c.env);
 	const mailboxes = shown ?? (list === "later" ? readable : own);
-	const page = (known?: string[]) => readRowsPage(read, mailboxes, list, {
-		cursor: c.req.query("cursor"), limit: Number(c.req.query("limit")) || undefined, group: c.req.query("group") || undefined, viewer: session.sub, known,
+	const page = (judged?: Judged) => readRowsPage(read, mailboxes, list, {
+		cursor: c.req.query("cursor"), limit: Number(c.req.query("limit")) || undefined, group: c.req.query("group") || undefined, viewer: session.sub, judged,
 	});
-	const answer = NEW_SENDER_LISTS.has(list) ? await withKnownSenders(read, mailboxes, own, page) : await page();
+	const answer = NEW_SENDER_LISTS.has(list) ? await withJudgedSenders(read, mailboxes, own, page) : await page();
 	return answer ? c.json(await named(c.env, answer), 200, { "cache-control": "no-store" }) : c.json({ error: "Invalid cursor" }, 400);
 });
 
@@ -116,7 +116,7 @@ listRoutes.post("/api/v1/search", async (c) => {
 	if (shown?.length === 0) return c.json({ error: "Mailbox not found" }, 404);
 	const { query, timezone, files, cursor } = parsed.data;
 	const read = searchReader(c.env, { actorUserId: session.sub, query, timezone, files, waitUntil: (work) => c.executionCtx.waitUntil(work) });
-	const page = await searchPage(read, { mailboxes: shown ?? readable, query, cursor });
+	const page = await searchPage(read, copiesReader(c.env), { mailboxes: shown ?? readable, query, cursor });
 	if (!page) return c.json({ error: "Invalid cursor" }, 400);
 	return c.json(files ? { ...page, items: await filesOf(c.env, page.items, page.filters) } : page, 200, { "cache-control": "no-store" });
 });

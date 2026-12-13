@@ -5,6 +5,9 @@ import type { MailboxAttachmentItem } from "../../shared/mailbox-attachments.ts"
 import type { Env } from "../types.ts";
 import { getMailboxStub } from "./email-helpers.ts";
 import { searchWithAi } from "./semantic-unified-search.ts";
+import { extraCopies, holdersOf } from "./list-merge.ts";
+import { identityHash } from "../../shared/message-identity.ts";
+import type { HeldCopy } from "../durableObject/list-engine.ts";
 
 /** The per-mailbox search reads in fixed pages of this size; a merged page reads the ones covering what it needs. */
 const MAILBOX_PAGE = 25;
@@ -13,7 +16,7 @@ const PAGE = 25;
 type Found = Awaited<ReturnType<typeof searchWithAi>>;
 type Row = Record<string, unknown> & {
 	id: string; date: string; subject?: string | null; sender?: string | null; sender_name?: string | null; thread_id?: string | null;
-	message_id?: string | null; conversation_id?: string | null; copies?: MessageCopy[];
+	message_id?: string | null; identity?: string; conversation_id?: string | null; copies?: MessageCopy[];
 };
 export type SearchHit = { mailboxId: string; email: Row; reason?: string; rank: number };
 export type FileHit = { mailboxId: string; item: MailboxAttachmentItem };
@@ -31,7 +34,7 @@ function hitsOf(mailboxId: string, query: string, answer: Found): SearchHit[] {
 		const email = (lexical as Row | undefined) ?? (semantic && {
 			id: semantic.messageId, conversation_id: semantic.conversationId, folder_id: semantic.folderId,
 			subject: semantic.subject, sender: semantic.counterparty, date: semantic.date, snippet: semantic.excerpt,
-			recipient: "", read: true,
+			recipient: "", read: true, identity: (semantic as { identity?: string }).identity,
 		});
 		if (!email) return [];
 		const reason = semantic?.source === "attachment" ? `File · ${semantic.attachmentFilename} · ${semantic.excerpt}` :
@@ -61,21 +64,26 @@ const order = (a: SearchHit, b: SearchHit) => a.rank - b.rank || b.email.date.lo
 	|| a.mailboxId.localeCompare(b.mailboxId) || a.email.id.localeCompare(b.email.id);
 
 export type ReadSearch = (mailboxId: string, page: number) => Promise<Found>;
+/** The conversations a mailbox holds a message in, for each of `identities`. */
+export type ReadCopies = (mailboxId: string, identities: string[]) => Promise<HeldCopy[]>;
 
 /** A mailbox's search through `searchWithAi`, one fixed page at a time. */
 export const searchReader = (env: Env, input: { actorUserId: string; query: string; timezone: string; files: boolean; waitUntil(work: Promise<unknown>): void }): ReadSearch =>
 	(mailboxId, page) => searchWithAi(env, { ...input, stub: getMailboxStub(env, mailboxId), mailboxId, page, limit: MAILBOX_PAGE });
 
+export const copiesReader = (env: Env): ReadCopies => (mailboxId, identities) => getMailboxStub(env, mailboxId).messageCopies(identities);
+
 /**
  * One page of a search across `mailboxes`. Each mailbox's search keeps its own order; the page takes, hit by hit, the
  * best of each mailbox's next one, so what a mailbox gives is always its next hits and the cursor (how many each has
- * given) never repeats or skips one while the matches stand still. A message that reached several of the mailboxes
- * (one Message-ID) is one hit: it carries the copies the other mailboxes have given so far (their next two pages), so an
- * action on it acts in each, and the copies are passed over here and on later pages (the cursor keeps the Message-IDs
- * shown and how many copies it folded, so the count read with the last page is the rows shown).
+ * given) never repeats or skips one while the matches stand still. A message several mailboxes match (one identity,
+ * shared/message-identity.ts) is one hit: the first of those mailboxes gives it and the others pass over it, wherever
+ * it falls in their order. Each mailbox tells every match's identity with its first page, so the count is exact from the
+ * first page, and each hit carries the copy of its message in every mailbox that holds one, matched or not, so an
+ * action on it acts in each.
  */
-export async function searchPage(read: ReadSearch, input: { mailboxes: string[]; query: string; cursor?: string | null }): Promise<SearchPage<SearchHit> | null> {
-	const cursor = decodeCursor<{ taken: Record<string, number>; seen?: string[]; folded?: number }>(input.cursor, "taken");
+export async function searchPage(read: ReadSearch, readCopies: ReadCopies, input: { mailboxes: string[]; query: string; cursor?: string | null }): Promise<SearchPage<SearchHit> | null> {
+	const cursor = decodeCursor<{ taken: Record<string, number> }>(input.cursor, "taken");
 	if (input.cursor && !cursor) return null;
 	const taken = cursor?.taken ?? {};
 	const answers = await Promise.all(input.mailboxes.map(async (mailboxId) => {
@@ -85,41 +93,49 @@ export async function searchPage(read: ReadSearch, input: { mailboxes: string[];
 		const last = Math.floor((from + PAGE) / MAILBOX_PAGE) + 1;
 		const pages = await Promise.all(Array.from({ length: last - first + 1 }, (_, index) => read(mailboxId, first + index)));
 		const hits = pages.flatMap((answer) => hitsOf(mailboxId, input.query, answer)).slice(from - (first - 1) * MAILBOX_PAGE);
-		return { mailboxId, hits, total: pages[0].totalCount, filters: pages[0].filters, more: pages.at(-1)!.totalCount > last * MAILBOX_PAGE };
+		return {
+			mailboxId, hits, total: pages[0].totalCount, identities: [...new Set(pages[0].identities)], filters: pages[0].filters,
+			more: pages.at(-1)!.totalCount > last * MAILBOX_PAGE,
+		};
 	}));
+	const holders = holdersOf(input.mailboxes, new Map(answers.map((answer) => [answer.mailboxId, answer.identities])));
 	const items: SearchHit[] = [];
 	const next = { ...taken };
-	const seen = new Set(cursor?.seen ?? []);
-	const shown = new Map<string, SearchHit>();
-	let folded = cursor?.folded ?? 0;
 	const heads = new Map(answers.map((answer) => [answer.mailboxId, 0]));
-	const copyOf = (hit: SearchHit): MessageCopy => ({ mailboxId: hit.mailboxId, conversationId: hit.email.conversation_id ?? hit.email.thread_id ?? hit.email.id });
 	while (items.length < PAGE) {
 		const best = answers.map((answer) => answer.hits[heads.get(answer.mailboxId)!]).filter(Boolean).sort(order)[0];
 		if (!best) break;
 		heads.set(best.mailboxId, heads.get(best.mailboxId)! + 1);
 		next[best.mailboxId] = (next[best.mailboxId] ?? 0) + 1;
-		const key = best.email.message_id;
-		const twin = key ? shown.get(key) : undefined;
-		if (key && (seen.has(key) || (twin && twin.mailboxId !== best.mailboxId))) {
-			folded += 1;
-			continue;
-		}
-		if (key) {
-			// Its copies in the other mailboxes, wherever they fall in what each has given: each mailbox scores its own matches.
-			const twins = answers.filter((answer) => answer.mailboxId !== best.mailboxId)
-				.flatMap((answer) => answer.hits.slice(heads.get(answer.mailboxId)!).filter((hit) => hit.email.message_id === key).slice(0, 1));
-			if (twins.length) best.email.copies = [best, ...twins].map(copyOf);
-			shown.set(key, best);
-		}
+		// Another mailbox's match is this message's hit.
+		const first = best.email.identity ? holders.get(identityHash(best.email.identity))?.[0] : undefined;
+		if (first && first !== best.mailboxId) continue;
 		items.push(best);
 	}
+	await withCopies(readCopies, input.mailboxes, items);
 	const more = answers.some((answer) => answer.more || heads.get(answer.mailboxId)! < answer.hits.length);
-	const keys = [...seen, ...shown.keys()];
 	return {
 		items,
-		total: answers.reduce((sum, answer) => sum + answer.total, 0) - folded,
+		total: answers.reduce((sum, answer) => sum + answer.total, 0) - extraCopies(answers.map((answer) => answer.identities)),
 		filters: answers.find((answer) => answer.filters)?.filters ?? null,
-		nextCursor: more ? encodeCursor({ taken: next, ...(keys.length ? { seen: keys, folded } : {}) }) : null,
+		nextCursor: more ? encodeCursor({ taken: next }) : null,
 	};
+}
+
+/** Each hit carries its message's copy in every other mailbox that holds one. */
+async function withCopies(readCopies: ReadCopies, mailboxes: string[], hits: SearchHit[]) {
+	const named = hits.filter((hit) => hit.email.identity);
+	if (!named.length || mailboxes.length < 2) return;
+	const found = new Map<string, MessageCopy[]>();
+	await Promise.all(mailboxes.map(async (mailboxId) => {
+		const identities = [...new Set(named.filter((hit) => hit.mailboxId !== mailboxId).map((hit) => hit.email.identity!))];
+		if (!identities.length) return;
+		for (const copy of await readCopies(mailboxId, identities)) {
+			found.set(copy.identity, [...found.get(copy.identity) ?? [], { mailboxId, conversationId: copy.conversationId }]);
+		}
+	}));
+	for (const hit of named) {
+		const elsewhere = (found.get(hit.email.identity!) ?? []).filter((copy) => copy.mailboxId !== hit.mailboxId);
+		if (elsewhere.length) hit.email.copies = [{ mailboxId: hit.mailboxId, conversationId: hit.email.conversation_id ?? hit.email.thread_id ?? hit.email.id }, ...elsewhere];
+	}
 }

@@ -917,6 +917,39 @@ export class TruthfulOutboxService {
 		});
 	}
 
+	/**
+	 * Stop a delivery its dispatcher is still preparing (before any provider attempt): it ends cancelled, or a retry
+	 * returns to the outcome it retried, exactly as a cancel of a waiting delivery does.
+	 */
+	stopPreflight(deliveryId: string, leaseToken: string, actor: OutboundDeliveryActor, at: string): DeliveryMutationResult {
+		return this.#storage.transaction((tx) => {
+			const delivery = this.#requirePreflightLease(tx, deliveryId, leaseToken);
+			if (hasUnsafeProviderAttempt(tx, deliveryId, leaseToken)) {
+				throw new DeliveryLeaseError(deliveryId);
+			}
+			const released = {
+				...delivery, actor: { ...actor }, dispatchPhase: undefined, activeAttemptId: undefined, leaseToken: undefined, leaseExpiresAt: undefined, updatedAt: at,
+			};
+			const origin = delivery.retryOriginStatus;
+			const stopped: StoredOutboundDelivery = origin
+				? {
+					...released, status: origin, retryOriginStatus: undefined, nextAttemptAt: undefined,
+					failedAt: origin === "failed" ? delivery.failedAt ?? at : undefined,
+					unknownAt: origin === "unknown" ? delivery.unknownAt ?? at : undefined,
+					lastErrorCode: `outbound_retry_cancelled_restored_${origin}`,
+					lastErrorMessage: origin === "unknown"
+						? "The retry was cancelled. The prior provider outcome remains unknown."
+						: "The retry was cancelled. The prior failed outcome remains authoritative.",
+				}
+				: {
+					...released, status: transitionDelivery(delivery.status, "stop_before_provider"), nextAttemptAt: at,
+					cancellationRecoveryAttemptCount: 0, cancelledAt: at,
+				};
+			tx.updateDelivery(stopped);
+			return { delivery: stopped, actor: { ...actor }, sourceDraftAction: sourceDraftAction(stopped, "retain"), ...(origin ? { retryCancellationRestored: true } : {}) };
+		});
+	}
+
 	beginProviderAttempt(
 		deliveryId: string,
 		leaseToken: string,

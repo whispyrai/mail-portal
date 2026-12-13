@@ -1,7 +1,8 @@
+import { identityHash, messageIdentitySql } from "../../shared/message-identity.ts";
 import { messageTrust } from "../../shared/message-classification.ts";
 import { eq, and, or, inArray, ne, sql, type SQL } from "drizzle-orm";
 import * as schema from "../db/schema";
-import { Folders, getFolderDisplayName, listOfPlace, placeOfList } from "../../shared/folders";
+import { Folders, getFolderDisplayName, InternalFolders, listOfPlace, placeOfList } from "../../shared/folders";
 import { type DirectInboundProjectionCommand, type InboundProjectionCommand, type InboundProjectionResult } from "../lib/inbound-projection-contract.ts";
 import { isInboundRawKeyForIngress } from "../lib/inbound-raw-key.ts";
 import { validateInboundDerivedContentProjectionProof } from "../lib/inbound-derived-content-cleanup.ts";
@@ -147,6 +148,34 @@ export abstract class MailboxArrivals extends MailboxFeedImports {
       read: !!row.read,
       has_attachments: !!row.has_attachments,
     }));
+  }
+
+  /** The identity digest of every hit of a search, all pages: one per hit, so their number is the count. */
+  async searchIdentities(options: MailSearchOptions) {
+    this._settle();
+    const plan = buildMailSearchPlan(options, true);
+    return this.ctx.storage.sql.exec<{ identity: string }>(plan.dataSql, ...plan.dataParams).toArray().map((row) => identityHash(row.identity));
+  }
+
+  /** The identity of each of `emailIds` held here. */
+  async messageIdentities(emailIds: string[]) {
+    return this.ctx.storage.sql.exec<{ id: string; identity: string }>(
+      `SELECT e.id, ${messageIdentitySql("e")} AS identity FROM emails e WHERE e.id IN (SELECT value FROM json_each(?1))`, JSON.stringify(emailIds),
+    ).toArray();
+  }
+
+  /**
+   * The conversations here holding any of `identities` (a search hit's copies), among the mail a search reads: not in
+   * Junk, not a draft.
+   */
+  async messageCopies(identities: string[]) {
+    if (!identities.length) return [];
+    return this.ctx.storage.sql.exec<{ identity: string; conversationId: string }>(
+      `SELECT DISTINCT identity, conversationId FROM (SELECT ${messageIdentitySql("e")} AS identity, COALESCE(e.thread_id, e.id) AS conversationId FROM emails e
+        WHERE e.folder_id NOT IN ('${Folders.DRAFT}', '${InternalFolders.RETIRED_OUTBOUND}') AND NOT EXISTS (SELECT 1 FROM conversation_state junk
+          WHERE junk.conversation_id = COALESCE(e.thread_id, e.id) AND junk.place = 'junk')) WHERE identity IN (SELECT value FROM json_each(?1))`,
+      JSON.stringify(identities),
+    ).toArray().map((row) => ({ identity: String(row.identity), conversationId: String(row.conversationId) }));
   }
 
   /**

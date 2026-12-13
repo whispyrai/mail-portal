@@ -28,6 +28,7 @@ export type SharedMailboxAdminDependencies = {
 		mailboxId: string,
 		userId: string,
 	) => Promise<void>;
+	warmMailbox?: (env: Env, address: string) => Promise<void>;
 };
 
 const RegisterSharedMailboxBody = z.object({
@@ -90,6 +91,9 @@ const productionDependencies: SharedMailboxAdminDependencies = {
 		}
 
 	},
+	async warmMailbox(env, address) {
+		await env.MAILBOX.get(env.MAILBOX.idFromName(address)).getFolders();
+	},
 };
 
 export function createSharedMailboxAdminApp(
@@ -125,6 +129,20 @@ export function createSharedMailboxAdminApp(
 		await access.requireMailboxAdministrator(session.sub);
 		if (read.status === "failed") throw read.error;
 		return c.json({ mailboxes: read.rows.map(mailboxMetadata) });
+	});
+
+	// A mailbox migrates when it first wakes after a deploy. scripts/warm-mailboxes.mjs wakes each registered mailbox
+	// through this route so no one's first open pays for it; it answers how long the wake took and nothing of the mailbox.
+	app.post("/mailboxes/:address/warm", async (c) => {
+		const session = c.get("session")!;
+		const address = normalizeMailAddress(c.req.param("address"));
+		const registered = await dependencies.access(c.env).listManagedMailboxes(session.sub);
+		if (!address || !registered.some((mailbox) => mailbox.address === address)) {
+			return c.json({ error: "Mailbox not found" }, 404);
+		}
+		const started = Date.now();
+		await dependencies.warmMailbox?.(c.env, address);
+		return c.json({ address, ms: Date.now() - started });
 	});
 
 	app.post("/shared-mailboxes", async (c) => {

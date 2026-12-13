@@ -1,3 +1,4 @@
+import { messageIdentitySql } from "../../shared/message-identity.ts";
 import { Folders, getFolderDisplayName, InternalFolders } from "../../shared/folders.ts";
 import { messagesOfListSql } from "../durableObject/lists.ts";
 import { hasAttachmentsSql, snippetSourceSql } from "./list-projection.ts";
@@ -252,7 +253,11 @@ export function searchSnippet(source: string, needles: string[], length = 220): 
  * filename:) run through the emails_fts index the mailbox keeps by trigger,
  * so a search never reads the whole mailbox.
  */
-export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan {
+/**
+ * The plan of a search: its page of hits and how many match. With `every`, its data query reads instead the identity
+ * (shared/message-identity.ts) of every hit, all pages, so a search across mailboxes can count each message once.
+ */
+export function buildMailSearchPlan(options: MailSearchOptions, every = false): MailSearchPlan {
 	const search = mergeParsed(options);
 	const page = Number.isInteger(options.page) && Number(options.page) > 0
 		? Number(options.page)
@@ -263,7 +268,7 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 	const dataParams = new Parameters();
 	const data = fragments(search, dataParams);
 	const fileNeedles = [...search.needles, ...search.filename];
-	const matchedAttachment = fileNeedles.length
+	const matchedAttachment = fileNeedles.length && !every
 		? `(SELECT MIN(result_attachment.filename) FROM attachments result_attachment
 			 WHERE result_attachment.email_id = e.id AND (
 				${fileNeedles
@@ -283,13 +288,12 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 		? `${sortColumns[selectedSort.column]} ${selectedSort.direction}, e.id ASC`
 		: "e.date DESC, e.id ASC";
 	const byRelevance = data.indexed && !selectedSort;
-	const limitParameter = dataParams.add(limit);
-	const offsetParameter = dataParams.add((page - 1) * limit);
+	const window = every ? "" : `LIMIT ${dataParams.add(limit)} OFFSET ${dataParams.add((page - 1) * limit)}`;
 	const indexFrom = "emails_fts JOIN email_search_docs d ON d.doc = emails_fts.rowid JOIN emails e ON e.id = d.email_id";
 	const matchName = [...search.needles, ...search.subject, ...search.from, ...search.filename]
 		.map((needle) => ftsPhrase(needle, !search.phrases.has(needle))).filter(Boolean).join(" OR ");
 	const ranked = byRelevance && !!data.fts && !!matchName;
-	const bound = ranked && !options.groupByConversation ? dataParams.add(page * limit) : null;
+	const bound = ranked && !options.groupByConversation && !every ? `LIMIT ${dataParams.add(page * limit)}` : "";
 	const strongMatch = ranked
 		? data.where.replace(data.match!, `emails_fts MATCH ${dataParams.add(`(${data.fts}) AND {subject sender files}: (${matchName})`)}`)
 		: "";
@@ -322,34 +326,34 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 				FROM matches m JOIN emails e ON e.id = m.id
 			) JOIN emails e USING (id)
 			WHERE pick = 1 ORDER BY ${ranked ? "relevance, e.date DESC, doc DESC" : byRelevance ? "e.date DESC, doc DESC" : order}
-			LIMIT ${limitParameter} OFFSET ${offsetParameter}
+			${window}
 		)` : ranked ? `
 		strong AS MATERIALIZED (
 			SELECT d.email_id AS id, emails_fts.rowid AS doc, 0 AS relevance FROM ${indexFrom}
-			${strongMatch} ORDER BY emails_fts.rowid DESC LIMIT ${bound}
+			${strongMatch} ORDER BY emails_fts.rowid DESC ${bound}
 		),
 		recent AS MATERIALIZED (
 			SELECT d.email_id AS id, emails_fts.rowid AS doc, 1 AS relevance FROM ${indexFrom}
-			${data.where} ORDER BY emails_fts.rowid DESC LIMIT ${bound}
+			${data.where} ORDER BY emails_fts.rowid DESC ${bound}
 		),
 		hits AS MATERIALIZED (
 			SELECT id, doc, relevance FROM strong
 			UNION ALL
 			SELECT id, doc, relevance FROM recent WHERE doc NOT IN (SELECT doc FROM strong)
 			ORDER BY relevance, doc DESC
-			LIMIT ${limitParameter} OFFSET ${offsetParameter}
+			${window}
 		)` : `
 		hits AS MATERIALIZED (
 			SELECT ${data.indexed ? "d.email_id AS id, emails_fts.rowid AS doc" : "e.id, NULL AS doc"}
 			FROM ${data.indexed ? indexFrom : data.from}
 			${data.where}
 			ORDER BY ${byRelevance ? "emails_fts.rowid DESC" : order}
-			LIMIT ${limitParameter} OFFSET ${offsetParameter}
+			${window}
 		)`;
 	const relevanceOrder = options.groupByConversation ? "hits.relevance, e.date DESC, hits.doc DESC" : "hits.relevance, hits.doc DESC";
-	const dataSql = `
+	const dataSql = every ? `WITH ${candidates} SELECT ${messageIdentitySql("e")} AS identity FROM hits JOIN emails e ON e.id = hits.id` : `
 		WITH ${candidates}
-		SELECT e.id, e.message_id, ${ranked ? "hits.relevance" : "0"} AS search_relevance, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date,
+		SELECT e.id, e.message_id, ${messageIdentitySql("e")} AS identity, ${ranked ? "hits.relevance" : "0"} AS search_relevance, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date,
 			e.read, e.in_reply_to, e.email_references,
 			${hasAttachmentsSql("e")} AS has_attachments,
 			e.thread_id, e.folder_id, e.classification,

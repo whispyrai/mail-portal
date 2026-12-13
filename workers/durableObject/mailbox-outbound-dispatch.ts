@@ -3,7 +3,7 @@ import * as schema from "../db/schema";
 import { dispatchPreparedSesSend, prepareSesSend } from "../email-sender";
 import { buildThreadToken, buildThreadingHeaders } from "../lib/email-helpers";
 import { classifySesOutcome, type OutboundDeliveryActor } from "../lib/outbound-delivery-contract";
-import { canReconcileConcurrentProviderTerminal, TruthfulOutboxService } from "../lib/outbound-delivery-service";
+import { canReconcileConcurrentProviderTerminal, type StoredOutboundDelivery, TruthfulOutboxService } from "../lib/outbound-delivery-service";
 import { isCanonicalUtcTimestamp } from "./outbound-storage";
 import { OutboundAttachmentIntegrityError, OUTBOUND_PASS_BUDGET_MS } from "./mailbox-support.ts";
 import { MailboxAlarms } from "./mailbox-alarms.ts";
@@ -393,6 +393,23 @@ export abstract class MailboxOutboundDispatch extends MailboxAlarms {
     }
   }
 
+  /** Whether `delivery` is a copy of a campaign that was stopped (its operation ended cancelled). */
+  protected _stoppedCampaignOf(delivery: { kind: string; idempotencyKey: string }) {
+    return delivery.kind === "bulk" && this.ctx.storage.sql.exec(
+      "SELECT 1 FROM operations WHERE kind = 'campaign' AND state = 'cancelled' AND ?1 GLOB 'bulk:' || id || ':*'", delivery.idempotencyKey,
+    ).toArray().length > 0;
+  }
+
+  /** A stopped campaign's copy, cancelled: its snapshot is retired with no draft left behind (the outbox alarm retries if this fails). */
+  protected async _retireStoppedCopy(cancelled: StoredOutboundDelivery, actor: OutboundDeliveryActor, at: string) {
+    try {
+      await this._recoverCancelledOutboundSnapshot(cancelled, actor, at);
+      this._completeCancelledOutboundRecovery(cancelled.id);
+    } catch (error) {
+      await this._deferCancelledOutboundRecovery(cancelled.id, error);
+    }
+  }
+
   /** Claims the next due delivery and takes it to the provider; false when nothing is due. */
   protected async _dispatchNextOutbound(service: TruthfulOutboxService): Promise<boolean> {
     const preflight = service.claimNextForPreflight(new Date().toISOString(), 60_000);
@@ -551,6 +568,15 @@ export abstract class MailboxOutboundDispatch extends MailboxAlarms {
 		});
 		return true;
 	}
+    // The point of no return. A copy whose campaign was stopped while it was being prepared stops here: nothing of it
+    // has reached the provider. No await stands between this check and the provider begin, so a Stop either lands
+    // before it (the copy stops) or after (the copy was already on its way and lands, counted).
+    if (this._stoppedCampaignOf(preflight.delivery)) {
+      const stoppedAt = new Date().toISOString();
+      const { delivery: stopped } = service.stopPreflight(preflight.delivery.id, leaseToken, preflight.delivery.actor, stoppedAt);
+      if (stopped.status === "cancelled") await this._retireStoppedCopy(stopped, preflight.delivery.actor, stoppedAt);
+      return true;
+    }
     // Keep the durable provider begin and single-use fetch adjacent. Once the
     // attempt begins, a missing response is ambiguous and must not auto-retry.
     const claimed = service.beginProviderAttempt(
