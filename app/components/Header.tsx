@@ -1,12 +1,12 @@
 import { Button } from "@cloudflare/kumo";
 import { ListIcon, MagnifyingGlassIcon, XIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { MAIL_FOCUS_SEARCH_EVENT, publish } from "~/components/MailKeyboardController";
 import { useUIStore } from "~/hooks/useUIStore";
 import { laterPresets, laterWhen, pickLater } from "~/lib/later-time";
 import { SHORTCUT_GROUPS } from "~/lib/mail-shortcuts";
-import { mailboxPath, searchPath } from "~/lib/mail-path";
+import { mailboxInView, mailboxPath, searchPath } from "~/lib/mail-path";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useCurrentActor } from "~/queries/shell";
 import { Folders, getFolderDisplayName } from "shared/folders";
@@ -54,6 +54,7 @@ export default function Header() {
 	const open = useUIStore((state) => state.isSidebarOpen);
 	const location = useLocation();
 	const navigate = useNavigate();
+	const scope = mailboxInView(location.pathname, new URLSearchParams(location.search), useParams().mailboxId);
 	const input = useRef<HTMLInputElement>(null);
 	const clearInProgress = useRef(false);
 	const picked = useRef(false);
@@ -82,7 +83,7 @@ export default function Header() {
 		else if (input.current) input.current.value = query;
 	}, [query]);
 	const found = typed.trim() ? actions.filter((action) => matches(action, typed)).slice(0, 7) : [];
-	const options: Action[] = typed.trim() ? [...found, { id: "search", label: `Search mail for “${typed.trim()}”`, run: () => navigate(searchPath(typed)) }] : [];
+	const options: Action[] = typed.trim() ? [...found, { id: "search", label: `Search mail for “${typed.trim()}”`, run: () => navigate(searchPath(typed, scope)) }] : [];
 	const showing = focused && options.length > 0;
 	const run = (action: Action | undefined) => {
 		if (!action) return;
@@ -113,7 +114,7 @@ export default function Header() {
 					onFocus={(event) => { event.currentTarget.select(); picked.current = true; setFocused(true); setTyped(event.currentTarget.value === query ? "" : event.currentTarget.value); }}
 					onBlur={() => setFocused(false)}
 					onMouseUp={(event) => { if (picked.current) event.preventDefault(); picked.current = false; }} className="min-w-0 flex-1 bg-transparent rounded-sm py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:text-sm" />
-				{query && <Button variant="ghost" shape="square" size="sm" type="button" aria-label="Clear search" icon={<XIcon size={14} />} onMouseDown={(event) => event.preventDefault()} onClick={() => { clearInProgress.current = true; if (input.current) input.current.value = ""; setTyped(""); input.current?.focus(); navigate("/search"); }} />}
+				{query && <Button variant="ghost" shape="square" size="sm" type="button" aria-label="Clear search" icon={<XIcon size={14} />} onMouseDown={(event) => event.preventDefault()} onClick={() => { clearInProgress.current = true; if (input.current) input.current.value = ""; setTyped(""); input.current?.focus(); navigate(searchPath("", scope)); }} />}
 				<kbd aria-hidden="true" className="hidden shrink-0 text-xs text-kumo-subtle md:block">⌘ K</kbd>
 				{showing && <ul id="mail-palette" role="listbox" aria-label="Actions" className="absolute inset-x-0 top-full z-50 mt-1 grid overflow-hidden rounded-lg border border-kumo-line bg-kumo-base py-1 shadow-lg">
 					{options.map((option, index) => <li key={option.id} id={`palette-${option.id}`} role="option" aria-selected={index === active}

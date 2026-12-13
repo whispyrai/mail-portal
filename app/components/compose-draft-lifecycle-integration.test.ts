@@ -50,7 +50,7 @@ test("runtime recovery restores dirty lifecycle and pins the snapshot origin mai
 });
 
 test("terminal delivery replay never closes as a fresh queue and safe resend renews the draft revision", () => {
-	const form = read("../hooks/useComposeForm.ts");
+	const form = read("../hooks/useComposeSend.ts");
 
 	assert.match(form, /planComposeEnqueueResult\(result\)/);
 	assert.match(

@@ -4,7 +4,7 @@ import { htmlToText } from "../../shared/html-text.ts";
 import type { InboxBundle } from "../../shared/conversation.ts";
 import type { Env } from "../types.ts";
 import { aiContextAsUntrustedData } from "./ai-input-bounds.ts";
-import { readMessageHeaders } from "./ai/mail-signals.ts";
+import { senderVerified } from "./ai/mail-signals.ts";
 import { AiPaused, modelText, runTextModel } from "./ai/usage.ts";
 
 /**
@@ -62,15 +62,6 @@ export type MachineRow = {
 };
 
 /** The From domain passed our MX's DMARC check, or carries a DKIM signature of its own domain: the mail is really theirs. */
-export function senderVerified(sender: string, rawHeaders: string | null) {
-	const domain = (/<([^<>]+)>\s*$/.exec(sender)?.[1] ?? sender).split("@").at(-1)?.trim().toLowerCase() ?? "";
-	const auth = readMessageHeaders(rawHeaders).find(({ key, value }) => key.toLowerCase() === "authentication-results" && /^(?:i=\d+;\s*)?mx\.cloudflare\.net\s*;/i.test(value))?.value.toLowerCase() ?? "";
-	const parts = auth.split(";").map((part) => part.trim());
-	const aligned = (signer?: string) => Boolean(signer) && (signer === domain || signer!.endsWith(`.${domain}`) || domain.endsWith(`.${signer}`));
-	return Boolean(domain) && (parts.some((part) => part.startsWith("dmarc=pass") && /\bheader\.from=([^\s;]+)/.exec(part)?.[1] === domain)
-		|| parts.some((part) => part.startsWith("dkim=pass") && aligned(/\bheader\.d=([^\s;]+)/.exec(part)?.[1])));
-}
-
 /** Machine rows, with the urgent account notices among them marked once their sender is verified. */
 export function markUrgent(sql: SqlStorage, rows: MachineRow[]): MachineRow[] {
 	return rows.map((row) => {

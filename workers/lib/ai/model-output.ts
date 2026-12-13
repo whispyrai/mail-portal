@@ -53,9 +53,57 @@ export function readStructuredModelResult(raw: unknown) {
 export type ModelMessage = { role: "user" | "system"; content: string };
 
 export async function runChatModel(ai: Ai, model: string, inputs: {
-	messages: ModelMessage[]; max_tokens: number; temperature: number; response_format?: { type: "json_object" };
+	messages: ModelMessage[]; max_tokens: number; temperature: number; response_format?: { type: "json_object" }; stream?: boolean;
 }): Promise<unknown> {
 	const options = model === GPT_OSS ? { reasoning_effort: "low" }
 		: model === QWEN ? { chat_template_kwargs: { enable_thinking: false } } : {};
 	return ai.run(model as keyof AiModels, { ...inputs, ...options });
+}
+
+export async function readChatStream(
+	raw: unknown, signal: AbortSignal | undefined, onText: (text: string) => Promise<void>,
+) {
+	if (!(raw instanceof ReadableStream)) throw new Error("Workers AI returned no text stream");
+	const reader = raw.pipeThrough(new TextDecoderStream()).getReader();
+	const cancel = () => { void reader.cancel().catch(() => undefined); };
+	signal?.addEventListener("abort", cancel, { once: true });
+	let response = "";
+	let usage: ModelResult["usage"];
+	let finish: string | undefined;
+	let ended = false;
+	let pending = "";
+	try {
+		while (true) {
+			signal?.throwIfAborted();
+			const part = await reader.read();
+			signal?.throwIfAborted();
+			pending += part.value ?? "";
+			const lines = pending.split("\n");
+			pending = lines.pop()!;
+			if (part.done && pending) lines.push(pending);
+			let delta = "";
+			for (const line of lines) {
+				if (!line.startsWith("data:")) continue;
+				const data = line.slice(5).trim();
+				if (data === "[DONE]") { ended = true; continue; }
+				if (!data) continue;
+				const event = JSON.parse(data);
+				if (event.error || event.errors?.length) throw new Error("Workers AI stream failed");
+				usage = event.usage ?? usage;
+				finish = event.choices?.[0]?.finish_reason ?? event.finish_reason ?? finish;
+				delta += event.choices?.[0]?.delta?.content ?? event.response ?? "";
+			}
+			if (delta) {
+				response += delta;
+				await onText(response);
+			}
+			if (part.done || ended) break;
+		}
+		if (!ended && !finish) throw new Error("Workers AI stream ended early");
+		return { response, usage, choices: [{ finish_reason: finish }] };
+	} finally {
+		signal?.removeEventListener("abort", cancel);
+		cancel();
+		reader.releaseLock();
+	}
 }

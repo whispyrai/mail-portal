@@ -1,5 +1,5 @@
 import { Button } from "@cloudflare/kumo";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import EmailPanelToolbar, { BackButton } from "~/components/email-panel/EmailPanelToolbar";
 import { MoreRows } from "~/components/global/MailPage";
@@ -10,6 +10,7 @@ import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { TemplateText } from "~/components/ui/TemplateText";
 import { mailboxPath } from "~/lib/mail-path";
 import { bulkSend, type BulkProgress } from "~/services/bulk-send";
+import type { Email } from "~/types";
 
 const PAGE = 25;
 
@@ -24,6 +25,25 @@ const STATUS: Record<string, { label: string; tone: string }> = {
 const SENDING = { label: "Sending", tone: "text-kumo-subtle" };
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+/**
+ * A send to many people's line in Sent: "Sending 40 of 75" while copies are still going out, counting up as they do,
+ * and "Sent to 75 people" once the last one has.
+ */
+export function CampaignRowStatus({ mailboxId, email }: { mailboxId: string; email: Email }) {
+	const live = useQuery({
+		queryKey: ["bulk-progress", mailboxId, email.bulk_job_id],
+		queryFn: () => bulkSend.progress(mailboxId, email.bulk_job_id!, 1),
+		enabled: Boolean(email.bulk_queued),
+		refetchInterval: (query) => (query.state.data?.queued === 0 ? false : 2_000),
+	});
+	const total = live.data?.total ?? email.bulk_total;
+	const sent = live.data?.sent ?? email.bulk_sent;
+	const failed = live.data?.failed ?? email.bulk_failed ?? 0;
+	if (total === undefined || sent === undefined) return "Sent to many people";
+	if ((live.data?.queued ?? email.bulk_queued ?? 0) > 0) return `Sending ${sent.toLocaleString()} of ${total.toLocaleString()}`;
+	return `Sent to ${count(sent, "person", "people")}${failed > 0 ? ` · ${failed.toLocaleString()} couldn't be delivered` : ""}`;
+}
 
 /** What happened to the whole send, in one line: only what did happen. */
 function summary(progress: BulkProgress): string[] {

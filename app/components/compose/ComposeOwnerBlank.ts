@@ -12,7 +12,7 @@ function focusBlank(view: EditorView, position: number, backwards: boolean, wrap
 	const next = blanks.find((at) => backwards ? at < position : at > position) ?? (wrap ? blanks[0] : undefined);
 	if (next === undefined) return false;
 	const dom = view.nodeDOM(next);
-	const field = dom instanceof HTMLElement ? dom.querySelector("input") : null;
+	const field = dom instanceof HTMLElement ? dom.querySelector<HTMLElement>("[role=textbox]") : null;
 	field?.focus();
 	return Boolean(field);
 }
@@ -74,25 +74,32 @@ export const ComposeOwnerBlank = Node.create({
 			const view = editor.view;
 			const dom = document.createElement("span");
 			dom.contentEditable = "false";
-			dom.className = "inline-block max-w-full align-baseline";
-			const field = document.createElement("input");
-			field.type = "text";
+			// What is typed into a blank is part of the sentence: it wraps with the line around it and never clips.
+			const field = document.createElement("span");
+			field.contentEditable = "plaintext-only";
+			field.setAttribute("role", "textbox");
 			field.tabIndex = -1;
 			field.dir = "auto";
-			field.autocomplete = "off";
-			field.className = "m-0 max-w-full min-w-[4ch] rounded bg-ai/10 px-1.5 py-0.5 text-ai placeholder:text-ai focus:outline-2 focus:outline-ai [field-sizing:content]";
+			field.className = "rounded bg-ai/10 px-1.5 py-0.5 text-ai whitespace-pre-wrap break-words [box-decoration-break:clone] [-webkit-box-decoration-break:clone] outline-none focus:outline-2 focus:outline-ai empty:before:content-[attr(data-placeholder)]";
 			const update = (incoming: typeof node) => {
 				node = incoming;
-				field.placeholder = node.attrs.label;
+				field.dataset.placeholder = node.attrs.label;
 				field.setAttribute("aria-label", node.attrs.label);
-				if (field.value !== node.attrs.value) field.value = node.attrs.value;
+				if (field.textContent !== node.attrs.value) field.textContent = node.attrs.value;
 			};
 			update(node);
 			dom.appendChild(field);
 			field.addEventListener("input", () => {
 				const position = getPos();
 				if (position == null) return;
-				view.dispatch(view.state.tr.setNodeMarkup(position, undefined, { ...node.attrs, value: field.value }));
+				view.dispatch(view.state.tr.setNodeMarkup(position, undefined, { ...node.attrs, value: field.textContent ?? "" }));
+			});
+			// WebKit keeps the caret in the message when a blank inside it is clicked, so the click focuses it. A blank that
+			// is not focused is always empty (leaving one turns what was typed into words), so its caret starts at its start.
+			field.addEventListener("mousedown", (event) => {
+				if (document.activeElement === field) return;
+				event.preventDefault();
+				field.focus();
 			});
 			field.addEventListener("blur", () => {
 				const position = getPos();
@@ -105,7 +112,7 @@ export const ComposeOwnerBlank = Node.create({
 				if (event.isComposing) return;
 				const position = getPos();
 				if (position == null) return;
-				if ((event.key === "Backspace" || event.key === "Delete") && !field.value) {
+				if ((event.key === "Backspace" || event.key === "Delete") && !field.textContent) {
 					event.preventDefault();
 					view.dispatch(view.state.tr.delete(position, position + node.nodeSize));
 					view.focus();
@@ -126,7 +133,7 @@ export const ComposeOwnerBlank = Node.create({
 					update(next);
 					return true;
 				},
-				stopEvent: (event) => event.target === field,
+				stopEvent: (event) => event.target instanceof globalThis.Node && field.contains(event.target),
 				ignoreMutation: () => true,
 			};
 		};

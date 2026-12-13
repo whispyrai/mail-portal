@@ -15,7 +15,7 @@ import { Link, redirect, useLocation, useNavigate, useParams, useSearchParams, t
 import { Folders, getFolderDisplayName } from "shared/folders";
 import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
 import { StableFolderRow as EmailRow, isUnread } from "~/components/EmailRow";
-import CampaignPanel from "~/components/CampaignPanel";
+import CampaignPanel, { CampaignRowStatus } from "~/components/CampaignPanel";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import { TemplateText } from "~/components/ui/TemplateText";
 import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
@@ -138,7 +138,9 @@ export default function EmailListRoute() {
 		() => new Map([...indexDeliveryHighlights(rawEmails, deliveries), ...deliveries.filter((delivery) => sendingRows.some((row) => row.id === delivery.emailId)).map((delivery) => [delivery.emailId, delivery] as const)]),
 		[deliveries, rawEmails, sendingRows],
 	);
-	const sendingNow = isSent || isOutbox ? visibleOutboxEmails(isOutbox ? rawEmails : sendingRows, deliveryById) : [];
+	// A campaign on its way out is one row; once a copy reaches Sent, Sent's own row for it stands alone.
+	const inSent = new Set(rawEmails.flatMap((email) => email.bulk_job_id ? [email.bulk_job_id] : []));
+	const sendingNow = isSent || isOutbox ? visibleOutboxEmails(isOutbox ? rawEmails : sendingRows.filter((email) => !email.bulk_job_id || !inSent.has(email.bulk_job_id)), deliveryById) : [];
 	const leaving = sendingNow.filter((email) => IN_FLIGHT.has(deliveryById.get(email.id)?.status ?? "queued")).length;
 	useEffect(() => {
 		// One that left (sent, or failed) moves to its place in Sent at once.
@@ -440,13 +442,13 @@ export default function EmailListRoute() {
 				) : (
 					<div role="list" aria-label={`${folderName} conversations`}>
 						{emails.map((email) => {
-							if (email.bulk_job_id) return <div key={email.id} data-email-id={email.id} role="listitem">
+							if (email.bulk_job_id) return <div key={`campaign:${email.bulk_job_id}`} data-email-id={email.id} role="listitem">
 								<Link data-row-open to={{ pathname: mailboxPath(mailboxId, folder), search: `?${new URLSearchParams({ campaign: email.bulk_job_id })}` }}
 									className={`flex items-center gap-3 border-b border-kumo-line px-4 py-2.5 hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring ${campaignId === email.bulk_job_id ? "bg-kumo-tint" : ""}`}>
 									<PaperPlaneTiltIcon size={16} className="shrink-0 text-kumo-subtle" aria-hidden="true" />
 									<span className="min-w-0 flex-1">
 										<span dir="auto" className="block truncate text-sm font-medium">{email.subject ? <TemplateText text={email.subject} /> : "Message to many people"}</span>
-										<span className="text-xs text-kumo-subtle">{email.bulk_total ? `Sent to ${email.bulk_total.toLocaleString()} people` : "Sent to many people"}</span>
+										<span className="text-xs text-kumo-subtle tabular-nums"><CampaignRowStatus mailboxId={mailboxId} email={email} /></span>
 									</span>
 								</Link>
 							</div>;

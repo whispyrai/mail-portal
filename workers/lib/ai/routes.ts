@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { stream } from "hono/streaming";
 import { z } from "zod";
 import { Folders } from "../../../shared/folders.ts";
 import { listSenderTrust } from "./mail-signals.ts";
@@ -7,15 +8,15 @@ import type { SessionClaims } from "../auth.ts";
 import { getFullEmail, getMailboxStub } from "../email-helpers.ts";
 import { resolveLiveSessionUser } from "../live-session.ts";
 import { LiveReadAuthorizationError, LiveReadAuthorizationUnavailableError, runLiveAuthorizedRead } from "../live-authorized-read.ts";
-import { runLiveMailboxAuthorizedRead } from "../live-mailbox-authorization.ts";
+import { hasExactLiveMailboxAccess, runLiveMailboxAuthorizedRead } from "../live-mailbox-authorization.ts";
 import { searchWithAi } from "../semantic-unified-search.ts";
 import { SearchQueryError } from "../../../shared/mail-search.ts";
 import { writingBody } from "./thread.ts";
 import { prepareMailboxDraft, readDraftGreeting, readDraftThread, readPreparedReply, readyDraft, writeDraftGreeting } from "./prepare-draft.ts";
 import { conversationBrief, translateMessage } from "./conversation.ts";
-import { draftSchema, NothingToAnswer, UnsupportedDraft } from "./drafts.ts";
+import { draftSchema, NothingToAnswer, UnsupportedDraft, type DraftProgress } from "./drafts.ts";
 import { readAiUsage } from "./projection.ts";
-import { AiPaused, AiTimedOut, aiDeadline } from "./usage.ts";
+import { AiPaused, AiTimedOut } from "./usage.ts";
 import {
 	companySchema, readCompanyNotes, writeCompanyNotes,
 } from "./writing.ts";
@@ -111,22 +112,57 @@ mailboxRoutes.put("/greeting", async (c) => {
 
 mailboxRoutes.post("/draft", async (c) => {
 	const request = await jsonInput(c, draftSchema);
-	const timeout = "conversationId" in request ? 72_000 : 27_000;
-	const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(timeout)]);
-	const result = await aiDeadline(mailbox(c, async (scope) => {
-		const source = "threadMailboxId" in request ? request.threadMailboxId?.toLowerCase() || scope.id : scope.id;
+	const id = c.var.authorizedMailboxId;
+	const source = ("threadMailboxId" in request && request.threadMailboxId?.toLowerCase()) || id;
+	const session = c.var.session;
+	if (!session) throw new AiRequestError(401, "Unauthorized");
+	const generate = (signal: AbortSignal, progress?: DraftProgress) => mailbox(c, async (scope) => {
 		const draft = async () => {
 			const thread = "conversationId" in request
 				? await readDraftThread(source === scope.id ? scope.stub : getMailboxStub(c.env, source), request.conversationId, c.env)
 				: [];
-			return prepareMailboxDraft(c.env, scope, request, thread, signal, false,
-				(work) => c.executionCtx.waitUntil(work.catch(() => undefined)));
+			return prepareMailboxDraft(c.env, scope, request, thread, {
+				signal, progress, defer: (work) => c.executionCtx.waitUntil(work.catch(() => undefined)),
+			});
 		};
 		return source === scope.id ? draft() : runLiveMailboxAuthorizedRead(c.env, {
-			mailboxId: source, userId: scope.actor, sessionVersion: c.var.session?.sessionVersion,
+			mailboxId: source, userId: scope.actor, sessionVersion: session.sessionVersion,
 		}, draft);
-	}), timeout);
-	return c.json(readyDraft(result), 200, { "cache-control": "no-store" });
+	});
+
+	c.header("cache-control", "no-store");
+	if (c.req.header("accept") !== "application/x-ndjson") {
+		return c.json(readyDraft(await generate(c.req.raw.signal)));
+	}
+
+	c.header("content-type", "application/x-ndjson; charset=UTF-8");
+	return stream(c, async (output) => {
+		const cancelled = new AbortController();
+		output.onAbort(() => cancelled.abort());
+		const signal = AbortSignal.any([c.req.raw.signal, cancelled.signal]);
+		const authorize = () => Promise.all([...new Set([id, source])].map((mailboxId) =>
+			hasExactLiveMailboxAccess(c.env, mailboxId, session.sub, session.sessionVersion)));
+		let lastUpdate = 0;
+		try {
+			const result = await generate(signal, async (text) => {
+				signal.throwIfAborted();
+				if (text && Date.now() - lastUpdate < 150) return;
+				if (!(await authorize()).every(Boolean)) {
+					const error = new LiveReadAuthorizationError();
+					cancelled.abort(error);
+					throw error;
+				}
+				lastUpdate = Date.now();
+				await output.writeln(JSON.stringify({ state: "writing", text }));
+			});
+			if (!signal.aborted) await output.writeln(JSON.stringify(readyDraft(result)));
+		} catch (error) {
+			if (output.aborted || c.req.raw.signal.aborted) return;
+			const response = errors(error instanceof Error ? error : new Error(), c);
+			const body = await response.json<object>();
+			await output.writeln(JSON.stringify(response.ok ? body : { ...body, status: response.status }));
+		}
+	});
 });
 
 const brief = (fresh: boolean) => async (c: AiContext) => {

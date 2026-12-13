@@ -3,6 +3,7 @@ import { BellIcon, DotsThreeIcon, UsersIcon } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { data, Link, Navigate, redirect, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { COMPANY_NOTE_FIELDS } from "../../shared/company-notes";
 import { teamApi } from "../../shared/team-api";
 import type { AdminAlert } from "../../shared/admin-alerts";
 import type { Person, PersonRole, TeamActivity } from "../../shared/team";
@@ -95,7 +96,10 @@ function People({ actorEmail }: { actorEmail: string }) {
 	});
 	const openButton = (row: Person) => <Button variant="ghost" size="sm" onClick={() => openMail(row)}>Open mail</Button>;
 	const columns: { label: string; width?: string; render(row: Person): ReactNode }[] = [
-		{ label: "Teammate", render: (row) => <div className="flex min-w-0 items-center gap-2.5"><Initials name={row.name || row.email} /><span className="min-w-0 flex-1">{row.name && <span dir="auto" className="block truncate font-medium">{row.name}</span>}<TeamAddress address={row.email} className="block text-start text-xs text-kumo-subtle" /></span></div> },
+		{ label: "Teammate", render: (row) => <div className="flex min-w-0 items-center gap-2.5"><Initials name={row.name || row.email} /><span className="min-w-0 flex-1">{row.name && (row.email === actorEmail
+			? <span dir="auto" className="block truncate font-medium">{row.name}</span>
+			// A teammate's name opens their mailbox, like Open mail.
+			: <Link dir="auto" to={mailboxPath(row.mailboxAddress)} className="block truncate rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">{row.name}</Link>)}<TeamAddress address={row.email} className="block text-start text-xs text-kumo-subtle" /></span></div> },
 		{ label: "Role", width: "w-[14%]", render: (row) => row.role === "ADMIN" ? "Admin" : "Member" },
 		{ label: "Status", width: "w-[26%]", render: (row) => row.isActive ? "Active" : <><span className="block">Deactivated</span><span className="block truncate text-xs text-kumo-subtle">Signed out · Notifications off</span></> },
 		{ label: "Actions", width: "w-36", render: (row) => row.email !== actorEmail && <div className="flex items-center gap-1">
@@ -202,12 +206,6 @@ function SharedMailboxes() {
 	</>;
 }
 
-const companyFields = [
-	["whatWeDo", "What we do", 800], ["whoWeWriteTo", "Who we write to", 800],
-	["rulesForFirstReplies", "What to offer in a first reply", 1200], ["tone", "Writing tone", 1200],
-	["facts", "Facts the AI may use", 1200],
-] as const;
-
 function Company() {
 	const key = ["team", "company"] as const;
 	const query = useQuery({ queryKey: key, queryFn: teamSettings.company });
@@ -224,10 +222,10 @@ function Company() {
 	const { notes } = query.data;
 	return <Section heading="Company Notes" description="Guide what AI drafts say about your company.">
 		{edit ? <AdminDialog title="Edit Company Notes"><SubmitForm label="Done" stickyActions cancel={() => setEdit(false)} saved="Company notes saved" submit={async (data) => {
-			cache.setQueryData(key, await teamSettings.saveCompany({ ...fieldsFrom(data, companyFields), neverSay: "" }));
+			cache.setQueryData(key, await teamSettings.saveCompany({ ...fieldsFrom(data, COMPANY_NOTE_FIELDS), neverSay: "" }));
 			setEdit(false);
-		}}><TextFields fields={companyFields} values={notes} /></SubmitForm></AdminDialog> :
-			<><dl className="grid gap-4">{companyFields.map(([name, label]) => notes[name] && <div key={name}><dt className="text-sm font-semibold">{label}</dt><dd dir="auto" className="mt-1 whitespace-pre-wrap break-words text-sm text-kumo-strong">{notes[name]}</dd></div>)}</dl>
+		}}><TextFields fields={COMPANY_NOTE_FIELDS} values={notes} /></SubmitForm></AdminDialog> :
+			<><dl className="grid gap-4">{COMPANY_NOTE_FIELDS.map(([name, label]) => notes[name] && <div key={name}><dt className="text-sm font-semibold">{label}</dt><dd dir="auto" className="mt-1 whitespace-pre-wrap break-words text-sm text-kumo-strong">{notes[name]}</dd></div>)}</dl>
 				<div><Button variant="secondary" onClick={() => setEdit(true)}>Edit company notes</Button></div></>}
 	</Section>;
 }

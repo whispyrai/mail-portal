@@ -25,15 +25,46 @@ export type AiTranslation = { state: "ready"; language: string; text: string; tr
 const aiPath = (mailboxId: string) => `${mailboxPath(mailboxId)}/ai`;
 
 export const aiApi = {
-	async draft(mailboxId: string, input: AiDraftRequest, signal?: AbortSignal): Promise<AiDraft | DraftHold> {
+	async draft(mailboxId: string, input: AiDraftRequest, signal?: AbortSignal, progress?: (text: string) => void): Promise<AiDraft | DraftHold> {
 		const response = await fetch(`${aiPath(mailboxId)}/draft`, {
-			method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(input), signal,
+			method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+			body: JSON.stringify(input), signal,
 		});
 		if (!response.ok) {
 			const failure = (await response.json().catch(() => null)) as { error?: string; code?: string } | null;
 			throw new ApiError(response.status, failure?.error ?? response.statusText, failure?.code);
 		}
-		return response.json() as Promise<AiDraft | DraftHold>;
+		if (!response.headers.get("content-type")?.startsWith("application/x-ndjson")) {
+			return response.json() as Promise<AiDraft | DraftHold>;
+		}
+		if (!response.body) throw new Error("Missing draft stream");
+		const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+		let pending = "";
+		let finished = false;
+		try {
+			while (true) {
+				const chunk = await reader.read();
+				if (chunk.done) throw new Error("The draft stream ended early");
+				const lines = (pending + chunk.value).split("\n");
+				pending = lines.pop()!;
+				for (const line of lines) {
+					if (!line) continue;
+					const event = JSON.parse(line) as AiDraft | DraftHold | { state: "writing"; text: string } | { status: number; error: string };
+					if ("status" in event) {
+						finished = true;
+						throw new ApiError(event.status, event.error);
+					}
+					if (event.state !== "writing") {
+						finished = true;
+						return event;
+					}
+					progress?.(event.text);
+				}
+			}
+		} finally {
+			if (!finished) await reader.cancel().catch(() => undefined);
+			reader.releaseLock();
+		}
 	},
 	brief: (mailboxId: string, conversationId: string, signal?: AbortSignal, fresh = false) =>
 		apiRequest<AiBrief>(fresh ? "POST" : "GET", `${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId)}/brief`, undefined, signal),
@@ -126,21 +157,16 @@ export function usePreparedReply(mailboxId: string, conversationId?: string, mes
 			`${aiPath(mailboxId)}/conversations/${encodeURIComponent(conversationId!)}/prepared-reply?${new URLSearchParams({ messageId: messageId! })}`,
 			undefined, signal),
 		enabled: Boolean(mailboxId && conversationId && messageId),
-		staleTime: (query) => query.state.data?.state === "ready" ? 30_000 : 0,
+		staleTime: 0,
+		gcTime: 0,
 		retry: false,
 	});
 }
 
 export function useAiDraft() {
 	return useMutation({
-		mutationFn: async ({ mailboxId, request, signal }: { mailboxId: string; request: AiDraftRequest; signal?: AbortSignal }): Promise<AiDraft | DraftHold> => {
-			const deadline = AbortSignal.timeout("conversationId" in request ? 74_000 : 30_000);
-			try {
-				return await aiApi.draft(mailboxId, request, signal ? AbortSignal.any([signal, deadline]) : deadline);
-			} catch (error) {
-				if (deadline.aborted && !signal?.aborted) return { state: "unsupported", message: "Couldn’t write this one. Try again." };
-				throw error;
-			}
-		},
+		mutationFn: ({ mailboxId, request, signal, progress }: {
+			mailboxId: string; request: AiDraftRequest; signal?: AbortSignal; progress?: (text: string) => void;
+		}) => aiApi.draft(mailboxId, request, signal, progress),
 	});
 }

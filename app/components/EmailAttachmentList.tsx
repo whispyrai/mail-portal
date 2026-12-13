@@ -5,7 +5,7 @@
 import { PaperclipIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { previewTypeForAttachment } from "~/components/attachments/attachment-preview";
-import { AttachmentIcon, AttachmentOpener, attachmentFacts, type PreviewAttachment } from "~/components/attachments/AttachmentPreview";
+import { AttachmentIcon, attachmentFacts, type PreviewAttachment } from "~/components/attachments/AttachmentPreview";
 import AttachmentPreviewDialog from "~/components/attachments/AttachmentPreviewDialog";
 import { getNonInlineAttachments } from "~/lib/utils";
 import { attachmentsApi } from "~/services/attachments-api";
@@ -19,7 +19,7 @@ interface EmailAttachmentListProps {
 	showHeading?: boolean;
 }
 
-/** A message's files. Each one opens a preview with Download inside it; on a phone a PDF opens in the device's own viewer. */
+/** A message's files. Each one opens a preview with Download inside it. */
 export default function EmailAttachmentList({
 	mailboxId,
 	emailId,
@@ -46,10 +46,9 @@ export default function EmailAttachmentList({
 			<ul className="grid gap-2 sm:grid-cols-[repeat(auto-fill,minmax(15rem,1fr))]">
 				{files.map((attachment) => (
 					<li key={attachment.id} className="flex">
-						<AttachmentOpener
-							mailboxId={mailboxId}
-							attachment={attachment}
-							onPreview={() => setPreviewing(attachment)}
+						<button
+							type="button"
+							onClick={() => setPreviewing(attachment)}
 							className="flex w-full min-w-0 items-start gap-3 rounded-lg border border-kumo-line bg-kumo-base p-2.5 text-start transition-colors hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
 						>
 							<Thumbnail mailboxId={mailboxId} attachment={attachment} />
@@ -59,7 +58,7 @@ export default function EmailAttachmentList({
 								</span>
 								<span className="mt-0.5 block text-xs text-kumo-subtle">{attachmentFacts(attachment)}</span>
 							</span>
-						</AttachmentOpener>
+						</button>
 					</li>
 				))}
 			</ul>

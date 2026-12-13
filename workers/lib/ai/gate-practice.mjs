@@ -47,6 +47,7 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 				body: JSON.stringify({ inputs }), signal: AbortSignal.timeout(providerTimeout),
 			});
 			if (!res.ok) throw new Error(`Practice Workers AI ${res.status} for ${model}`);
+			if (inputs.stream && res.headers.get("content-type")?.includes("text/event-stream")) return res.body;
 			return res.json();
 		},
 		async toMarkdown(file) {

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { draftContext, makeDraft, NothingToAnswer, writerExamples } from "./drafts.ts";
 import { arabicSentSignOff } from "./draft-format.ts";
+import { GPT_OSS, QWEN } from "./model-rates.ts";
 import { draftInput, fixture, mailboxId, thread } from "./writing-fixture.test.ts";
 
 const sent = { id: "sent", sender: "teammate@our-company.example", authored: true, folderId: "sent", body: "I sent my proposal.", recipient: thread[0]!.sender, subject: "Demo", date: "2026-01-03T00:00:00Z" };
@@ -80,18 +81,23 @@ test("a configured mailbox's Arabic name can be a standalone sign-off", async ()
 	assert.equal((await makeDraft(f.env, { ...input, thread: [{ ...thread[0]!, body: response }], mailboxId: "zeyad@whispyrcrm.com", alreadyNeedsReply: true })).text, `مرحباً،\n\n${response}`);
 });
 
-test("FYI skips default drafts and responds to explicit reply instructions", async () => {
+test("FYI skips background drafts and gets a draft on click", async () => {
 	const f = fixture([writes("Got it, thank you.")]);
 	const fyi = { ...input, thread: [{ ...thread[0]!, body: "FYI the venue changed." }] };
 	await assert.rejects(makeDraft(f.env, { ...fyi, request: { ...fyi.request, automatic: true } }), NothingToAnswer);
 	assert.equal(f.calls(), 0);
-	await assert.rejects(makeDraft(f.env, fyi), NothingToAnswer);
+	assert.equal((await makeDraft(f.env, fyi)).text, "Hello,\n\nGot it, thank you.");
+});
+
+test("an explicit reply instruction guides the draft", async () => {
+	const f = fixture([writes("Got it, thank you.")]);
+	const fyi = { ...input, thread: [{ ...thread[0]!, body: "FYI the venue changed." }] };
 	assert.equal((await makeDraft(f.env, { ...fyi, request: { ...fyi.request, note: "Acknowledge the venue change." } })).text, "Hello,\n\nGot it, thank you.");
 });
 
 test("a Waiting follow-up never drafts over a newer inbound response", async () => {
 	const f = fixture([]);
-	await assert.rejects(makeDraft(f.env, { ...input, mailboxId, thread: [sent, ...thread], request: { kind: "follow-up", conversationId: "one" } }), NothingToAnswer);
+	await assert.rejects(makeDraft(f.env, { ...input, mailboxId, mode: "background", thread: [sent, ...thread], request: { kind: "follow-up", conversationId: "one" } }), NothingToAnswer);
 	assert.equal(f.calls(), 0);
 });
 
@@ -128,6 +134,58 @@ test("cancelling while the writer is running returns immediately", async () => {
 	await Promise.allSettled(deferred);
 });
 
+test("a broken partial stream is cleared and retried on a second model", async () => {
+	const f = fixture([]);
+	const calls: string[] = [];
+	const previews: string[] = [];
+	f.env.AI.run = async (model) => {
+		calls.push(model);
+		assert.ok(model === QWEN || model === GPT_OSS);
+		const encoder = new TextEncoder();
+		const frame = (value: string) => encoder.encode(`data: ${value}\n\n`);
+		return new ReadableStream({
+			start(controller) {
+				controller.enqueue(frame(JSON.stringify({ choices: [{ delta: { reasoning_content: "private plan" } }] })));
+				controller.enqueue(frame(JSON.stringify({ response: writes(model === QWEN ? "Partial draft" : "Thanks for sending the agenda.") })));
+				if (model === GPT_OSS) controller.enqueue(frame("[DONE]"));
+				controller.close();
+			},
+		});
+	};
+	const result = await makeDraft(f.env, { ...input, progress: async (text) => { previews.push(text); } });
+	assert.deepEqual(calls, [QWEN, GPT_OSS]);
+	assert.deepEqual(previews, ["Hello,\n\nPartial draft", "", "Hello,\n\nThanks for sending the agenda."]);
+	assert.equal(result.text, previews.at(-1));
+});
+
+test("a support survey keeps the preceding substantive reply as the draft target", () => {
+	const answer = { ...thread[0]!, body: "Your upcoming renewal will use your current card." };
+	const feedback = { ...answer, id: "survey", body: "Rate your conversation" };
+	const context = draftContext({ ...input, thread: [answer, feedback], request: { ...input.request, messageId: feedback.id } });
+	assert.equal(context.target?.id, answer.id);
+	assert.match(context.authoritative, /Your upcoming renewal will use your current card/);
+	assert.doesNotMatch(context.authoritative, /Rate your conversation/);
+});
+
+test("a customer reply to support speaks about the customer's own account", async () => {
+	const question = { ...sent, body: "Which card will be charged at my renewal?" };
+	const answer = { ...thread[0]!, sender: "support@billing.example", body: "The next renewal uses your current card." };
+	const f = fixture([writes("Your next renewal will use your current card."), writes("Thanks for confirming my renewal will use the current card.")]);
+	const result = await makeDraft(f.env, { ...input, thread: [question, answer] });
+	assert.match(result.text, /confirming my renewal/);
+	assert.equal(f.calls(), 2);
+});
+
+test("a survey after the answer keeps the acknowledgment from reopening the question", async () => {
+	const question = { ...sent, body: "Which card will be charged at my renewal?" };
+	const answer = { ...thread[0]!, sender: "support@billing.example", body: "The next renewal uses your current card." };
+	const survey = { ...answer, id: "survey", body: "Rate your conversation" };
+	const f = fixture([writes("Please confirm which card will be charged at my renewal."), writes("Thanks for confirming my renewal will use the current card.")]);
+	const result = await makeDraft(f.env, { ...input, thread: [question, answer, survey] });
+	assert.match(result.text, /confirming my renewal/);
+	assert.equal(f.calls(), 2);
+});
+
 
 test("an explicit English note overrides an Arabic message and the writer retries a language mismatch once", async () => {
 	const f = fixture([writes("ممكن تبعت تفاصيل أكتر؟"), writes("Hello Sam,\n\nCould you send the **agenda**?\n\nWriter\nwriter@our-company.example")]);
@@ -143,7 +201,7 @@ test("an explicit English note overrides an Arabic message and the writer retrie
 
 test("related replies stay separate from the target and company facts", () => {
 	const ctx = draftContext({ ...input, related: [[{ ...thread[0]!, id: "elsewhere", body: "I answered this in the demo thread." }]] });
-	assert.match(ctx.authoritative, /OTHER THREADS WITH THIS PERSON[\s\S]*I answered this in the demo thread\.[\s\S]*OUR FACTS/u);
+	assert.match(ctx.authoritative, /OTHER THREADS WITH THIS PERSON[\s\S]*I answered this in the demo thread\./u);
 	assert.equal(ctx.target?.id, thread[0]!.id);
 });
 
@@ -168,6 +226,14 @@ test("Arabic drafts use the correspondent's signed name and retry an English bla
 	assert.equal(f.calls(), 2);
 	assert.equal(arabicSentSignOff([{ id: "sent", subject: "", recipients: "", body: "أقدر أكلمك بكرة.\n\nمع أطيب التحيات،\nزياد الشحيلي" }]),
 		"مع أطيب التحيات،\nزياد الشحيلي");
+});
+
+test("an Arabic greeting the model writes with either tanween spelling gives way to ours", async () => {
+	const arabic = { ...thread[0]!, senderName: "Sherif", body: "وصلتني الملفات؟\n\nتحياتي،\nشريف" };
+	for (const greeting of ["مرحبًا شريف،", "أهلًا شريف،"]) {
+		const draft = await makeDraft(fixture([writes(`${greeting}\n\nهل استلمت الملفات النهائية؟`)]).env, { ...input, thread: [arabic] });
+		assert.equal(draft.text, "أهلاً شريف،\n\nهل استلمت الملفات النهائية؟");
+	}
 });
 
 test("a repeated follow-up is retried once with the already-sent ask and actual timing", async () => {
@@ -197,7 +263,7 @@ test("an Arabic budget follow-up can fall back to the company's published WhatsA
 	const company = { ...input.company, facts: "WhatsApp at +20 10 3455 1333." };
 	const draft = await makeDraft(f.env, { ...input, company, now: Date.parse("2026-01-05"),
 		thread: [{ ...sent, body: ask }], request: { kind: "follow-up", conversationId: "one" } });
-	assert.match(draft.text, /رسالتنا يوم 3 يناير.*واتساب.*\+20 10 3455 1333/u);
+	assert.match(draft.text, /ميزانية الشقة.*واتساب.*\+20 10 3455 1333/u);
 	assert.doesNotMatch(draft.text, /رينج/u);
 	assert.equal(f.calls(), 2);
 });
@@ -226,7 +292,7 @@ test("routing tests and informational launch notices are withheld before the wri
 		["Inbound test mailbox 1790000000", "Inbound routing test to mailbox@example.org."],
 		["Your service.example access is ready", "You're off the waitlist. Get your API key. Unsubscribe."],
 	]) {
-		await assert.rejects(makeDraft(f.env, { ...input, thread: [{ ...thread[0]!, subject, body }], alreadyNeedsReply: true }), NothingToAnswer);
+		await assert.rejects(makeDraft(f.env, { ...input, thread: [{ ...thread[0]!, subject, body }], request: { ...input.request, automatic: true }, alreadyNeedsReply: true }), NothingToAnswer);
 	}
 	assert.equal(f.calls(), 0);
 });

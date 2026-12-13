@@ -1,7 +1,8 @@
 import { Banner, Button, Dialog, Input, Switch, Textarea } from "@cloudflare/kumo";
 import { SparkleIcon, XIcon } from "@phosphor-icons/react";
 import type { Editor } from "@tiptap/react";
-import { useDeferredValue, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import EmailIframe from "~/components/EmailIframe";
 import { FilePicker } from "~/components/ui/FilePicker";
 import type { ComposeAttachment } from "~/hooks/useAttachments";
@@ -129,13 +130,34 @@ function reasons(bulk: BulkCompose) {
 }
 
 /** The To of a message to many people: paste addresses or choose a CSV, see who it goes to, and add first lines. */
-export function BulkRecipients({ bulk, editor, onOnePerson, disabled }: {
+export function BulkRecipients({ bulk, editor, setSubject, onOnePerson, disabled }: {
 	bulk: BulkCompose;
 	editor: Editor | null;
+	setSubject(subject: string): void;
 	onOnePerson(): void;
 	disabled: boolean;
 }) {
 	const [showSkipped, setShowSkipped] = useState(false);
+	// A field goes where the cursor was last, the subject or the message; both keep their cursor while a button is pressed.
+	const subjectField = useRef<HTMLInputElement | null>(null);
+	useEffect(() => {
+		const track = ({ target }: FocusEvent) => {
+			const form = editor?.view.dom.closest("form");
+			if (target instanceof HTMLInputElement && target.name === "subject" && target.form === form) subjectField.current = target;
+			else if (target instanceof Node && editor?.view.dom.contains(target)) subjectField.current = null;
+		};
+		document.addEventListener("focusin", track);
+		return () => document.removeEventListener("focusin", track);
+	}, [editor]);
+	const insertField = (token: string) => {
+		const subject = subjectField.current;
+		if (!subject?.isConnected) return editor?.chain().focus().insertContent(token).run();
+		const start = subject.selectionStart ?? subject.value.length;
+		const end = subject.selectionEnd ?? start;
+		flushSync(() => setSubject(subject.value.slice(0, start) + token + subject.value.slice(end)));
+		subject.focus();
+		subject.setSelectionRange(start + token.length, start + token.length);
+	};
 	const hasMessage = Boolean(new DOMParser().parseFromString(bulk.html, "text/html").body.textContent?.trim());
 	return (
 		<div className="grid gap-2">
@@ -186,10 +208,10 @@ export function BulkRecipients({ bulk, editor, onOnePerson, disabled }: {
 			)}
 			{bulk.list.fields.length > 0 && editor && (
 				<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-					<span className="me-1 text-sm text-kumo-subtle">Put in the message</span>
+					<span className="me-1 text-sm text-kumo-subtle">Insert where you are typing</span>
 					{bulk.list.fields.map((field) => (
 						<Button key={field.key} type="button" size="xs" variant="secondary" disabled={disabled}
-							onClick={() => editor.chain().focus().insertContent(`{{${field.label}}}`).run()}>
+							onClick={() => insertField(`{{${field.label}}}`)}>
 							<bdi dir="auto" className="max-w-40 truncate">{field.label}</bdi>
 						</Button>
 					))}

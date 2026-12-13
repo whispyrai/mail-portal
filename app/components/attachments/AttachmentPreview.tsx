@@ -1,13 +1,12 @@
-import { Button, LinkButton } from "@cloudflare/kumo";
+import { Button } from "@cloudflare/kumo";
 import {
-	ArrowSquareOutIcon,
 	DownloadSimpleIcon,
 	FileIcon,
 	FilePdfIcon,
 	ImageIcon,
 	WarningCircleIcon,
 } from "@phosphor-icons/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import type { MailboxAttachmentItem } from "../../../shared/mailbox-attachments.ts";
 import { useIsPhone } from "~/components/ui/Sheet";
 import { formatBytes } from "~/lib/utils";
@@ -15,6 +14,8 @@ import { attachmentsApi } from "~/services/attachments-api";
 import { useAttachmentDownload } from "./attachment-download.ts";
 import { fileTypeLabel, previewTypeForAttachment } from "./attachment-preview.ts";
 import { DOCX_PREVIEW_LIMIT, readDocxParagraphs } from "./docx-preview";
+
+const PdfPages = lazy(() => import("./PdfPages"));
 
 export type PreviewAttachment = Pick<
 	MailboxAttachmentItem,
@@ -68,40 +69,15 @@ export function DownloadError({ download }: { download: AttachmentDownload }) {
 	);
 }
 
-/** Opens a file from where it is listed. On a phone a PDF opens in the device's own viewer; every other file opens its preview. */
-export function AttachmentOpener({
-	mailboxId,
-	attachment,
-	onPreview,
-	className,
-	children,
-}: {
-	mailboxId: string;
-	attachment: PreviewAttachment;
-	onPreview: () => void;
-	className: string;
-	children: ReactNode;
-}) {
-	const phone = useIsPhone();
-	if (phone && previewTypeForAttachment(attachment.filename, attachment.mimetype) === "pdf") {
-		return (
-			<a href={attachmentsApi.attachmentDownloadUrl(mailboxId, attachment.emailId, attachment.id)} target="_blank" rel="noopener noreferrer" className={className}>
-				{children}
-			</a>
-		);
-	}
-	return <button type="button" onClick={onPreview} className={className}>{children}</button>;
-}
-
-/** The kind of preview this browser can show in place, if any. */
+/** The kind of preview the app can show in place, if any. */
 export function inlinePreviewType(attachment: PreviewAttachment) {
 	const type = previewTypeForAttachment(attachment.filename, attachment.mimetype);
-	if (type === "pdf" && typeof navigator !== "undefined" && !navigator.pdfViewerEnabled) return null;
 	return type === "docx" && attachment.size > DOCX_PREVIEW_LIMIT ? null : type;
 }
 
 /**
- * The file itself: a PDF in the browser's viewer, an image fitted to the space,
+ * The file itself: a PDF in the browser's own viewer on a desktop and drawn by the app on a phone (or wherever the
+ * browser has no viewer), an image fitted to the space,
  * or a calm card with Download for a file the browser cannot show.
  */
 export function AttachmentView({
@@ -121,7 +97,7 @@ export function AttachmentView({
 	if (previewType === null) {
 		return (
 			<CardFrame>
-				<FileDownloadCard mailboxId={mailboxId} attachment={attachment} download={download} />
+				<FileDownloadCard attachment={attachment} download={download} />
 			</CardFrame>
 		);
 	}
@@ -149,39 +125,31 @@ export function AttachmentView({
 	);
 }
 
-/** A file the browser cannot show in place: its name, size and Download (and Open for a PDF). */
+/** A file the app cannot show in place: its name, size and Download. */
 export function FileDownloadCard({
-	mailboxId,
 	attachment,
 	download,
 	title,
 }: {
-	mailboxId: string;
 	attachment: PreviewAttachment;
 	download: AttachmentDownload;
 	title?: ReactNode;
 }) {
-	const isPdf = previewTypeForAttachment(attachment.filename, attachment.mimetype) === "pdf";
 	return (
 		<FileSummary attachment={attachment} title={title} sentence="Download this file to open it on your device.">
-			{isPdf && (
-				<LinkButton
-					href={attachmentsApi.attachmentDownloadUrl(mailboxId, attachment.emailId, attachment.id)}
-					target="_blank"
-					rel="noopener noreferrer"
-					variant="primary"
-					size="sm"
-					icon={<ArrowSquareOutIcon size={16} />}
-				>
-					Open
-				</LinkButton>
-			)}
-			<DownloadButton attachment={attachment} download={download} variant={isPdf ? "secondary" : "primary"} />
+			<DownloadButton attachment={attachment} download={download} variant="primary" />
 		</FileSummary>
 	);
 }
 
 function PdfView({ url, filename, onFail }: { url: string; filename: string; onFail: () => void }) {
+	// A phone's own viewer shows one page, or none, inside an app; the app draws every page itself there.
+	const phone = useIsPhone();
+	if (phone || !navigator.pdfViewerEnabled) {
+		return <Suspense fallback={<div aria-hidden="true" className="size-full animate-pulse bg-kumo-recessed motion-reduce:animate-none" />}>
+			<PdfPages url={url} filename={filename} onFail={onFail} />
+		</Suspense>;
+	}
 	return (
 		<iframe
 			src={url}

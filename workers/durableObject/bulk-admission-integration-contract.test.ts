@@ -140,8 +140,11 @@ test("bulk progress returns a strict public projection rather than the stored jo
 	const getStart = source.indexOf("async getBulkJob(");
 	const getEnd = source.indexOf("async getBulkJobByOperation", getStart);
 	const getter = source.slice(getStart, getEnd);
+	// Progress is counted from the outbox, in the tally Sent's campaign row reads too.
+	const tally = source.slice(source.indexOf("#bulkTally(jobId: string"), getStart);
 	assert.match(getter, /BULK_JOB_ID_PATTERN/);
-	assert.match(getter, /count\("sent"\)/);
+	assert.match(getter, /this\.#bulkTally\(jobId, job\)/);
+	assert.match(tally, /count\("sent"\)/);
 	assert.doesNotMatch(getter, /slice\(0, 10\)/);
 	assert.doesNotMatch(getter, /return job/);
 	assert.doesNotMatch(getter, /subject:|html:|text:|actorUserId:|attachments:/);

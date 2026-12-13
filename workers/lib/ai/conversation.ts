@@ -5,13 +5,15 @@ import { AiPaused, cacheSelectedResponse, readSelectedResponse, modelJson, model
 import type { MailEvidence } from "./drafts.ts";
 import { arabicText } from "./draft-language.ts";
 import { readCompanyNotes } from "./writing.ts";
+import { mailboxDisplayName } from "../mailbox.ts";
 import { EXPLICIT_OWED, isMachineMail, qualifiesForBrief, REQUEST, rulePeopleLabel } from "./mail-signals.ts";
 import { z } from "zod";
 import { firstUsable } from "./hedge.ts";
 import { QWEN } from "./model-rates.ts";
 import { codeCommitments, repeatsCommitment, type BriefLine } from "./brief-commitments.ts";
 
-const citationSchema = z.object({ text: z.string().trim().min(1).max(260), citations: z.array(z.string()).min(1).max(4) });
+// A line links to at most four messages; a model that cites more keeps its first four.
+const citationSchema = z.object({ text: z.string().trim().min(1).max(260), citations: z.array(z.string()).min(1).transform((ids) => ids.slice(0, 4)) });
 const briefSchema = z.object({
 	about: citationSchema, owedByUs: z.unknown(), owedByThem: z.unknown(), next: z.unknown(),
 });
@@ -59,6 +61,7 @@ function findSentQuote(messages: MailEvidence[], mailboxId: string) {
 }
 
 const CLOSED = /\b(?:clos(?:e|ing|ed) (?:this|the) (?:case|ticket|conversation)|close this out|no (?:further )?action (?:is )?(?:needed|required))\b/i;
+const SIDE_TAG = /\s*\((?:us|them|we|our side|their side|correspondent)\)/giu;
 const COMPLETED = /\b(?:(?:project|film|production|deliverable) (?:was |is |has been )?completed|completed the (?:project|film|production|deliverable))\b/i;
 const SOURCE_COMPLETION = /\b(?:complete[d]?|delivered|wrapped up|finished)\b/i;
 
@@ -114,17 +117,27 @@ export async function conversationBrief(env: Env, mailboxId: string, conversatio
 	const shallow = messages.length > 12;
 	const arabic = arabicText(latest.body) && (messages.length <= 3 || messages.slice(-5).filter((mail) => arabicText(mail.body)).length >= 2);
 	const recent = new Set(messages.slice(-5));
+	// Our side is named as the company knows them: the name on the mailbox (as on Team), else the name we sent with.
+	const ourNames = new Map(await Promise.all([...new Set(messages.filter((m) => briefSide(m, mailboxId) === "us").map((m) => address(m.sender)))]
+		.map(async (from) => [from, await mailboxDisplayName(env, from)] as const)));
+	const senderName = (m: MailEvidence) => {
+		const name = briefSide(m, mailboxId) === "us"
+			? ourNames.get(address(m.sender)) || messages.find((mail) => address(mail.sender) === address(m.sender) && mail.senderName)?.senderName
+			: m.senderName;
+		const named = name?.trim() || address(m.sender);
+		return named === named.toLowerCase() && !named.includes("@") ? named.replace(/^\p{L}/u, (first) => first.toUpperCase()) : named;
+	};
 	// Keep the full chronology on long threads. The newest messages and direct decision or quote sources get more room.
 	const earlier = Math.max(50, Math.min(1300, Math.floor(5700 / Math.max(1, messages.length - 5)) - 55));
 	const evidence = messages.map((m, index) => ({
-		source: String(index + 1), sender: (m.senderName || m.sender).slice(0, shallow && !recent.has(m) ? 42 : 100),
+		source: String(index + 1), sender: senderName(m).slice(0, shallow && !recent.has(m) ? 42 : 100),
 		side: briefSide(m, mailboxId),
 		...(!shallow || recent.has(m) ? { subject: m.subject.slice(0, 100) } : {}),
 		body: briefExcerpt(m.body, m === latest ? 2500 : m === quote?.mail || m.id === split?.citations[0] ? 1300 : recent.has(m) ? 900 : earlier),
 		id: m.id,
 	}));
 	const policy = { firstReplies: (company.rulesForFirstReplies ?? "").slice(0, 850) };
-	const cacheKey = [29, conversationId, evidence, policy];
+	const cacheKey = [30, conversationId, evidence, policy];
 	const identity = { feature: "selected_brief", mailboxId };
 	if (cachedOnly) return readSelectedResponse<BriefResult>(env, identity, cacheKey);
 	const prior = fresh ? await readSelectedResponse<BriefResult>(env, identity, cacheKey) : null;
@@ -136,6 +149,9 @@ export async function conversationBrief(env: Env, mailboxId: string, conversatio
 		return stable && !repeatsCommitment(stable, committed) && !stable.citations.some((id) => committed.some((item) => item.citations.includes(id))) ? stable : null;
 	};
 	const sources = new Map(evidence.map((mail) => [mail.source, mail]));
+	// A quote line says who quoted: we, or one of us by name.
+	const ourPeople = [...new Set(evidence.filter((mail) => mail.side === "us").map((mail) => mail.sender.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))];
+	const quotedByUs = new RegExp(String.raw`\b(?:we|our${ourPeople.map((name) => `|${name}`).join("")})\b.{0,30}\b(?:quoted|quote|quotation|offer|estimate)\b|قدمنا عرض|عرضنا`, "iu");
 	const generate = (model?: string) => {
 		const work = runTextModel(env, { feature: "conversation_brief", mailboxId }, {
 		model, cacheVersion: fresh ? [cacheKey, Date.now()] : cacheKey,
@@ -143,7 +159,7 @@ export async function conversationBrief(env: Env, mailboxId: string, conversatio
 		messages: [
 			{ role: "system", content: `Summarize for the mailbox owner in ${arabic ? "Arabic, matching the conversation’s register" : "English"}. Return JSON with about, owedByUs, owedByThem and next. A filled field has {text, citations}, with a short line and one to four source numbers as strings. Each fact needs the source that states it.
 
-Start with the recipient’s latest contribution when it is still the open point. When US wrote last, summarize the open outcome or who is expected to act, taking latest US wording as evidence rather than the summary. Trace earlier requests, promises, decisions and deliveries. Lead About with the newest open point and its concrete detail. Once the thread is settled, lead with its outcome. Keep names, dependencies, quantities, alternative options and dates that matter. Preserve the difference between proposed, promised, sent and confirmed. In Egyptian Arabic بعت/بعتت is past while هبعت/هنبعت is future. Preserve conditions such as هبعت ... بعد ما ... تراجع.
+The text of About is one or two short sentences, under 240 characters, that tell the conversation to someone who has not read it. Name each person by the sender name given with their message. Start with the recipient’s latest contribution when it is still the open point. When US wrote last, the first sentence says what the correspondent asked or sent that our reply answers, and the second how we answered and anything still open, citing their message and ours. Trace earlier requests, promises, decisions and deliveries. Lead About with the newest open point and its concrete detail. Once the thread is settled, lead with its outcome. Keep names, dependencies, quantities, alternative options and dates that matter. Preserve the difference between proposed, promised, sent and confirmed. In Egyptian Arabic بعت/بعتت is past while هبعت/هنبعت is future. Preserve conditions such as هبعت ... بعد ما ... تراجع.
 
 ${committed.length ? "The application displays EXTRACTED COMMITMENTS beside About. Use About for the decision, status or topic that gives those commitments context. Use the owed fields for other actionable items with cited evidence." : "Track each open item separately."} Use the supplied side and the words that show who agreed or was asked to act. “I owe you a replacement contact next week” is a concrete commitment by the side that wrote it. Carry that item and its timing alongside any other open items from that side. A later answer, withdrawal or actual delivery resolves the specific item it addresses. Cite the original request or promise and any newer message that changes its terms. Put unanswered requests we sent under owedByThem. Set owedByUs, owedByThem and next to null when the thread is closed. Next is an optional additional action for the mailbox owner and stays null when the next step belongs to the correspondent.
 
@@ -161,7 +177,8 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 					if (required) throw new Error("Brief returned no supported summary");
 					return null;
 				}
-				const line = parsed.data;
+				// The side is ours to know; a person is named by name alone.
+				const line = { ...parsed.data, text: parsed.data.text.replace(SIDE_TAG, "") };
 				const citations = [...new Set(line.citations)].map((source) => sources.get(source));
 				if (citations.some((mail) => !mail)) {
 					if (required) throw new Error("Brief returned an unknown message");
@@ -205,7 +222,7 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 			};
 			const unprovenPayment = (line: { text: string; citations: string[] } | null) => line && sentQuote &&
 				PAYMENT.test(line.text) && !messages.some((mail) => line.citations.includes(mail.id) && PAYMENT_DUE.test(mail.body));
-			const anonymousQuote = quote && !/\b(?:we|our)\b.{0,30}\b(?:quoted|quote|quotation|offer|estimate)\b|قدمنا عرض|عرضنا/iu.test(about.text) &&
+			const anonymousQuote = quote && !quotedByUs.test(about.text) &&
 				quote.amounts.some((amount) => about.text.toLowerCase().replace(/[ ,]/g, "").includes(amount.toLowerCase().replace(/[ ,]/g, "")));
 			if (sentQuote && (unprovenPayment(about) || anonymousQuote)) about = sentQuote;
 			else if (sentQuote && !about.citations.includes(sentQuote.citations[0]!) && about.text.length + sentQuote.text.length < 250) {
@@ -267,8 +284,10 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 		const message = direct.body.replace(/\s+/g, " ").trim();
 		const question = message.match(/[^.!؟?]{10,240}[؟?]/u)?.[0].trim();
 		const excerpt = message.length > 245 ? message.slice(0, 245).replace(/\s+\S*$/, "…") : message;
+		// After our own reply the conversation is named by its subject, never by our reply's words.
+		const subject = direct.subject.replace(/^(?:(?:re|fwd?):\s*)+/i, "");
 		const about = latestSide === "them" && latestQuestion ? { text: latestQuestion, citations: [direct.id] }
-			: split ?? { text: question || excerpt || direct.subject, citations: [direct.id] };
+			: split ?? { text: latestSide === "us" && subject ? subject : question || excerpt || direct.subject, citations: [direct.id] };
 		return { about, owedByUs: prior?.owedByUs ?? null, owedByThem: prior?.owedByThem ?? null, ...(commitments ? { commitments } : {}), next: null };
 	});
 	// A side shows only when it adds something the summary sentence lacks.

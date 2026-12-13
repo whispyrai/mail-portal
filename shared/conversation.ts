@@ -6,7 +6,7 @@ export type MailCategory = "people" | "updates";
 /** What the AI says a conversation needs. The AI slice writes it; null until it has. */
 export const AI_LABELS = ["needs_reply", "waiting", "fyi"] as const;
 export type AiLabel = (typeof AI_LABELS)[number];
-export type SenderTrust = "verified_meta" | "verified_meta_policy" | "suspected_phishing" | "reported" | null;
+export type SenderTrust = "verified" | "verified_meta" | "verified_meta_policy" | "suspected_phishing" | "reported" | null;
 
 /** One row of a threaded list: the conversation's latest message in the listed folder plus conversation-wide facts. */
 export interface ConversationListRow {

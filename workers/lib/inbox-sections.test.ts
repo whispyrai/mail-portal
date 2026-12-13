@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { accountNotice } from "../../shared/account-notice.ts";
-import { senderVerified, sections, type MachineRow, type PeopleFact } from "./inbox-sections.ts";
+import { sections, type MachineRow, type PeopleFact } from "./inbox-sections.ts";
+import { senderVerified } from "./ai/mail-signals.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const at = (day: number) => new Date(Date.UTC(2026, 11, 1) + day * DAY).toISOString();

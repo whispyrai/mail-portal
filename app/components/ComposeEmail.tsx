@@ -84,6 +84,8 @@ function ComposeChrome({
   onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
   children: ReactNode;
 }) {
+  // Notices raised while writing rise from the composer's top edge, over what is behind it, never over the message.
+  const notices = <ToastSlot rank={3} ambient={false} />;
   const header = (
     <div className={`flex shrink-0 items-center gap-2 ${variant === "inline" ? "px-4 pt-3 sm:px-6" : "border-b border-kumo-line px-4 py-2.5"}`}>
       <h2 className="truncate text-sm font-semibold text-kumo-default">{title}</h2>
@@ -119,10 +121,13 @@ function ComposeChrome({
 
   if (variant === "inline" && inlineHost) {
     return createPortal(
-      <section ref={surfaceRef} data-compose-surface aria-label={title} onKeyDownCapture={closeFromEditor} onKeyDown={onKeyDown} className="flex flex-1 flex-col border-t border-kumo-line bg-kumo-base">
-        {header}
-        {children}
-      </section>,
+      <>
+        {notices}
+        <section ref={surfaceRef} data-compose-surface aria-label={title} onKeyDownCapture={closeFromEditor} onKeyDown={onKeyDown} className="flex flex-1 flex-col border-t border-kumo-line bg-kumo-base">
+          {header}
+          {children}
+        </section>
+      </>,
       inlineHost,
     );
   }
@@ -140,13 +145,20 @@ function ComposeChrome({
       }}
       className={dock
         ? "flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-kumo-base"
-        : "fixed inset-x-0 top-14 bottom-0 flex min-w-0 flex-col overflow-hidden bg-kumo-base shadow-xl sm:inset-x-auto sm:top-auto sm:end-4 sm:h-[min(40rem,calc(100dvh-5rem))] sm:w-[min(38rem,calc(100vw-2rem))] sm:rounded-t-lg sm:border sm:border-b-0 sm:border-kumo-line"}
+        : "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-kumo-base shadow-xl sm:rounded-t-lg sm:border sm:border-b-0 sm:border-kumo-line"}
     >
       {header}
       {children}
     </section>
   );
-  return dock ? createPortal(frame, dock) : frame;
+  // Docked beside the list, the list's own foot carries the notices.
+  if (dock) return createPortal(frame, dock);
+  return (
+    <div className="fixed inset-x-0 top-14 bottom-0 z-30 flex flex-col sm:inset-x-auto sm:top-auto sm:end-4 sm:h-[min(40rem,calc(100dvh-5rem))] sm:w-[min(38rem,calc(100vw-2rem))]">
+      {notices}
+      {frame}
+    </div>
+  );
 }
 
 export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxId?: string } = {}) {
@@ -182,6 +194,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     setDock(isComposing && !isInline && !phone ? document.getElementById(COMPOSE_DOCK_ID) : null);
   }, [isComposing, isInline, phone, route]);
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [draftPreview, setDraftPreview] = useState<string | null>(null);
   // Replying starts in the message. Everything else starts at the recipient
   // the writer still has to choose or confirm.
   const focusesBody =
@@ -356,7 +369,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   const fileDragDepthRef = useRef(0);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const blanksLeft = ownerBlankCount(extractAiAuthoredContent(body));
-  const sendBlocked = isSending || isResolvingClose || isUploading || hasAttachmentIssue || blanksLeft > 0;
+  const sendBlocked = isSending || isResolvingClose || isUploading || hasAttachmentIssue || blanksLeft > 0 || draftPreview !== null;
   const sendButtonLabel = isSending
     ? "Sending…"
     : isUploading
@@ -621,7 +634,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
             )}
 
             {bulkMode ? (
-              <BulkRecipients bulk={bulk} editor={editor} onOnePerson={() => setBulkMode(false)} disabled={isSending || isResolvingClose} />
+              <BulkRecipients bulk={bulk} editor={editor} setSubject={setSubject} onOnePerson={() => setBulkMode(false)} disabled={isSending || isResolvingClose} />
             ) : showRecipientFields ? (
               <>
                 {recipientField(
@@ -696,26 +709,32 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
 
             {composeOptions.mode === "forward" && attachmentList}
             <div ref={editorAreaRef} className={isInline ? "min-w-0 scroll-mb-40" : "flex min-h-[200px] flex-1 flex-col"}>
-              <RichTextEditor
-                value={body}
-                autoFocus={focusesBody}
-                compact={isInline}
-                onEditor={setEditor}
-                onChange={handleBodyChange}
-                onFiles={acceptTransferredFiles}
-                onInlineImages={addInlineImages}
-                inlineImagePreviews={inlineImagePreviews}
-                fileTransfersDisabled={fileTransfersDisabled}
-              />
+              <div className={draftPreview ? "hidden" : "contents"}>
+                <RichTextEditor
+                  value={body}
+                  autoFocus={focusesBody}
+                  compact={isInline}
+                  onEditor={setEditor}
+                  onChange={handleBodyChange}
+                  onFiles={acceptTransferredFiles}
+                  onInlineImages={addInlineImages}
+                  inlineImagePreviews={inlineImagePreviews}
+                  fileTransfersDisabled={fileTransfersDisabled}
+                />
+              </div>
+              {draftPreview && (
+                <div dir="auto" aria-label="Draft preview" className={`whitespace-pre-wrap break-words text-base leading-[1.6] sm:text-sm ${isInline ? "px-1 py-1" : "min-h-[180px] p-3"}`}>
+                  {draftPreview.replace(/\{\{([^{}]*)\}\}/g, "[$1]")}
+                </div>
+              )}
             </div>
 
             {composeOptions.mode !== "forward" && attachmentList}
           </div>
 
           {/* Send, attach, Draft with AI and Discard stay in sight while writing: the foot rides the bottom of the
-              visible conversation, and the line being typed is kept above it. Notices raised meanwhile sit on top of it. */}
+              visible conversation, and the line being typed is kept above it. */}
           <div className={`flex shrink-0 flex-col gap-2 border-t border-kumo-line bg-kumo-base px-4 py-2.5 pb-safe sm:px-6 ${isInline ? "sticky bottom-0 z-10" : "relative"}`}>
-            <div className="absolute inset-x-0 top-0"><ToastSlot rank={3} ambient={false} /></div>
             {blanksLeft > 0 && <p role="status" className="text-sm text-kumo-default">{ownerBlankMessage(blanksLeft)}</p>}
             {isInline && showRecipientFields && <WhoGetsIt to={to} cc={cc} bcc={bcc} mailboxAddress={originMailboxId ?? ""} />}
             <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -753,6 +772,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                     setSubject={isInline ? undefined : setSubject}
                     autoStart={composeOptions.aiDraft === "follow-up"}
                     resumeSaved={Boolean(composeOptions.draftEmail)}
+                    setDraftPreview={setDraftPreview}
                   />
                 )}
                 {canInsertSignature && (

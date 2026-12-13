@@ -7,6 +7,7 @@ const read = (relativePath: string) =>
 
 test("draft save and send share the fail-closed attachment policy instead of filtering refs", () => {
 	const form = read("../hooks/useComposeForm.ts");
+	const send = read("../hooks/useComposeSend.ts");
 	const delivery = read("../lib/compose-delivery.ts");
 
 	assert.match(form, /evaluateComposeAttachments\(attachments, body\)/);
@@ -18,8 +19,8 @@ test("draft save and send share the fail-closed attachment policy instead of fil
 		delivery,
 		/const attachmentPolicy = evaluateComposeAttachments[\s\S]*?if \(!attachmentPolicy\.ok\)[\s\S]*?message: attachmentPolicy\.error[\s\S]*?attachmentRefs: attachmentPolicy\.refs/,
 	);
-	assert.match(form, /const plan = planComposeSend/);
-	assert.doesNotMatch(form, /attachmentsToRefs/);
+	assert.match(send, /const plan = planComposeSend/);
+	assert.doesNotMatch(form + send, /attachmentsToRefs/);
 });
 
 test("reopened drafts retain inline existing references and upload failures can be retried", () => {

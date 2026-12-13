@@ -208,7 +208,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 		if (answersThisConversation) return;
 		const draft = [...allMessages].reverse().find((candidate) => draftMessageIds.has(candidate.id) && candidate.in_reply_to);
 		if (!draft) startCompose({ mode, originalEmail: message, aiDraft });
-		else startCompose({ mode, originalEmail: answeredBy(draft) ?? message, draftEmail: draft });
+		else startCompose({ mode, originalEmail: answeredBy(draft) ?? message, draftEmail: draft, aiDraft });
 	};
 
 	// A keyboard Reply, Reply all or Forward from the list runs here against the same newest message, once it has loaded.
@@ -700,7 +700,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 				<div id={INLINE_COMPOSE_HOST_ID} data-subject={email.subject} className="flex flex-1 flex-col" />
 			</div>
 			{/* A reply being sent says so at the conversation's foot, with its Undo: in sight however far up the reader is, and
-			    floating over the messages, so its coming and going moves nothing. Above the list's foot, below a composer's. */}
+			    floating over the messages, so its coming and going moves nothing. Above the list's foot; a composer's top edge is the conversation's foot while one is open. */}
 			{conversationId && <ToastSlot rank={2.5} place={conversationId} />}
 			<ToastSlot rank={1} />
 			<EmailPanelDialogs

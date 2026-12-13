@@ -151,3 +151,29 @@ test("a recap keeps explicit debts and uses the latest version of each promised 
 	assert.deepEqual(result?.commitments?.us.map((item) => item.citations[0]), ["copy", "copy"]);
 	assert.deepEqual(result?.commitments?.them.map((item) => item.citations[0]), ["contact", "rota", "sheet"]);
 });
+
+test("the Brief names our side as the company knows them, with no side tag", async () => {
+	const f = fixture([{ about: { text: "Zeyad (US) will send the routing checklist on Thursday.", citations: ["2"] }, owedByUs: null, owedByThem: null, next: null }]);
+	await f.env.BUCKET.put(`mailboxes/${mailboxId}.json`, JSON.stringify({ fromName: "zeyad" }));
+	const result = await conversationBrief(f.env, mailboxId, "named", [
+		withBriefContext({ ...thread[0]!, id: "them", sender: "zmoustafa@example.com", senderName: "Zeyad Moustafa", body: "Could you show us the WhatsApp routing?" }),
+		{ ...thread[0]!, id: "us", sender: mailboxId, folderId: "sent", recipient: "zmoustafa@example.com", body: "I'll send you the WhatsApp routing checklist on Thursday." },
+	]);
+	const evidence = JSON.stringify((f.prompts[0] as { messages: { content: string }[] }).messages[1]!.content);
+	assert.match(evidence, /\\"sender\\":\\"Zeyad\\",\\"side\\":\\"us\\"/);
+	assert.match(evidence, /\\"sender\\":\\"Zeyad Moustafa\\",\\"side\\":\\"them\\"/);
+	assert.equal(result?.about.text, "Zeyad will send the routing checklist on Thursday.");
+});
+
+test("after our reply the Brief keeps a quote we name ourselves, and without a model shows the subject", async () => {
+	const messages = [
+		withBriefContext({ ...thread[0]!, id: "ask", sender: "sherif@example.com", senderName: "Sherif", subject: "Shoot schedule", body: "Could you send a quotation, and can everyone confirm the load-in?" }),
+		{ ...thread[0]!, id: "quote", sender: mailboxId, senderName: "Rawan", folderId: "sent", subject: "Re: Shoot schedule", body: "Our quote is EGP 465,000 before VAT." },
+		{ ...thread[0]!, id: "confirm", sender: mailboxId, senderName: "Rawan", folderId: "sent", subject: "Re: Shoot schedule", body: "Confirmed for load-in. We'll line-check audio before 8:45." },
+	];
+	const named = fixture([{ about: { text: "Sherif asked for a quote and the load-in; Rawan quoted EGP 465,000 before VAT and confirmed.", citations: ["1", "2", "3"] }, owedByUs: null, owedByThem: null, next: null }]);
+	assert.equal((await conversationBrief(named.env, mailboxId, "shoot", messages))?.about.text,
+		"Sherif asked for a quote and the load-in; Rawan quoted EGP 465,000 before VAT and confirmed.");
+	const silent = fixture([]);
+	assert.deepEqual((await conversationBrief(silent.env, mailboxId, "shoot", messages))?.about, { text: "Shoot schedule", citations: ["confirm"] });
+});

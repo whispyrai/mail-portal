@@ -1,4 +1,5 @@
 import { Folders } from "../../../shared/folders.ts";
+import { accountMail } from "../../../shared/account-notice.ts";
 
 type SignalMail = { body?: string; sender: string; senderName?: string; subject: string; rawHeaders?: string | null };
 type Header = { key: string; value: string };
@@ -129,6 +130,16 @@ export function qualifiesForBrief(messages: Array<SignalMail & { body: string }>
 }
 
 
+/** Our MX found the mail signed for the From domain: DMARC passed on it, or a DKIM signature aligned with it passed. */
+export function senderVerified(sender: string, rawHeaders: string | null) {
+	const domain = (/<([^<>]+)>\s*$/.exec(sender)?.[1] ?? sender).split("@").at(-1)?.trim().toLowerCase() ?? "";
+	const auth = readMessageHeaders(rawHeaders).find(({ key, value }) => key.toLowerCase() === "authentication-results" && /^(?:i=\d+;\s*)?mx\.cloudflare\.net\s*;/i.test(value))?.value.toLowerCase() ?? "";
+	const parts = auth.split(";").map((part) => part.trim());
+	const aligned = (signer?: string) => Boolean(signer) && (signer === domain || signer!.endsWith(`.${domain}`) || domain.endsWith(`.${signer}`));
+	return Boolean(domain) && (parts.some((part) => part.startsWith("dmarc=pass") && /\bheader\.from=([^\s;]+)/.exec(part)?.[1] === domain)
+		|| parts.some((part) => part.startsWith("dkim=pass") && aligned(/\bheader\.d=([^\s;]+)/.exec(part)?.[1])));
+}
+
 export function listSenderTrust(
 	row: { folder_id?: string | null; sender?: string | null; sender_name?: string | null; subject?: string | null },
 	rawHeaders?: string | null,
@@ -138,7 +149,14 @@ export function listSenderTrust(
 	const trust = senderTrust({ sender: row.sender ?? "", senderName: row.sender_name ?? undefined, subject, rawHeaders });
 	// In Junk every row says why it is there: impersonation, or reported (spam, by hand or by Block).
 	if (row.folder_id === Folders.JUNK) return trust === "suspected_phishing" ? trust : "reported";
-	return trust === "verified_meta" && POLICY_NOTICE.test(subject) ? "verified_meta_policy" : trust;
+	// Any other sender is verified where who sent it is the question, on its account, billing and security mail, once
+	// signed for its own domain. Its marketing earns no badge.
+	if (trust === null) return accountMail(subject) && senderVerified(row.sender ?? "", rawHeaders ?? null) ? "verified" : null;
+	if (trust !== "verified_meta") return trust;
+	// Meta's own notices (account, review, billing, policy) come from its notification system, which names each one in
+	// X-Facebook-Notify. Its marketing comes from elsewhere and earns no badge.
+	if (!readMessageHeaders(rawHeaders).some(({ key }) => key.toLowerCase() === "x-facebook-notify")) return null;
+	return POLICY_NOTICE.test(subject) ? "verified_meta_policy" : trust;
 }
 
 export function incomingFolder(folderId: string, mail: SignalMail): string {

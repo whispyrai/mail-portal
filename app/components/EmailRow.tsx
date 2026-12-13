@@ -15,9 +15,8 @@ import {
 	WarningOctagonIcon,
 } from "@phosphor-icons/react";
 import { lazy, memo, Suspense, Fragment, type PointerEvent, type ReactNode, useRef, useState } from "react";
-import { accountNotice } from "shared/account-notice";
 import { Folders } from "shared/folders";
-import { useReportPhishing } from "~/components/email-panel/MessageTrust";
+import { senderDomain, useReportPhishing } from "~/components/email-panel/MessageTrust";
 import { Moment } from "~/components/ui/Moment";
 import { Initials, PersonChip } from "~/components/ui/PersonChip";
 import { SnippetLine } from "~/components/SnippetLine";
@@ -223,10 +222,10 @@ export default function EmailRow({
 								<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-danger-tint px-1.5 py-px text-2xs font-semibold text-kumo-danger"><WarningCircleIcon size={12} aria-hidden="true" />Urgent</span>
 							</Tooltip>
 						)}
-						{/* Who sent it matters on account, billing and security mail; on Meta's marketing it would only be noise. Urgent already says its sender was verified. */}
-						{email.sender_trust === "verified_meta" && !email.urgent && accountNotice(email.subject) && (
-							<Tooltip content="Sent by Meta, checked against Meta's own signature" asChild>
-								<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-success/10 px-1.5 py-px text-2xs font-medium text-kumo-success"><ShieldCheckIcon size={12} aria-hidden="true" />Verified</span>
+						{/* Account, billing and security mail says it is genuine; beside Urgent, on a narrow row, the shield alone says it. */}
+						{(email.sender_trust === "verified_meta" || email.sender_trust === "verified" || (email.sender_trust === "verified_meta_policy" && email.urgent)) && (
+							<Tooltip content={email.sender_trust === "verified" ? `Sent by ${senderDomain(email.sender)}, checked against its own signature` : "Sent by Meta, checked against Meta's own signature"} asChild>
+								<span aria-label="Verified" className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-success/10 px-1.5 py-px text-2xs font-medium text-kumo-success"><ShieldCheckIcon size={12} aria-hidden="true" /><span className={email.urgent ? "hidden @xl:inline" : undefined}>Verified</span></span>
 							</Tooltip>
 						)}
 						{email.sender_trust === "verified_meta_policy" && !email.urgent && (

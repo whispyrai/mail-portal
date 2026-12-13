@@ -4,18 +4,20 @@ import type { Env } from "../../types.ts";
 import { draftBodyHtml, getFullEmail, getMailboxStub } from "../email-helpers.ts";
 import { arabicSignOffName, identitySignOff, resolveMailboxSignature } from "../mailbox-signature-settings.ts";
 import { conversationBrief } from "./conversation.ts";
-import { draftContext, draftTarget, makeDraft, NothingToAnswer, sentAnswerQuery, sentByMailbox, UnsupportedDraft, type DraftRequest } from "./drafts.ts";
+import { draftContext, draftTarget, makeDraft, NothingToAnswer, sentAnswerQuery, sentByMailbox, UnsupportedDraft, type DraftRequest, type DraftProgress } from "./drafts.ts";
 import { emailAddress, isReplyableDraftMail } from "./replyable-mail.ts";
 import { threadEvidence, writingBody, type MailEvidenceRow } from "./thread.ts";
 import { personalHistory } from "./voice-history.ts";
 import { isPracticeWriting, mailWritingText, readCompanyNotes, type SentWriting } from "./writing.ts";
 import { arabicSentSignOff, shortSentSignOff } from "./draft-format.ts";
 import { arabicText } from "./draft-language.ts";
+import { resolveBrand } from "../../routes/brand.ts";
+import type { CompanyNotes } from "../prompts.ts";
 import { conversationDraftJob } from "./conversation-draft-job.ts";
 
 type MailStub = ReturnType<typeof getMailboxStub>;
-type ThreadAttachmentsReader = {
-	getThreadEmails(id: string): Promise<Pick<MailEvidenceRow, "id" | "attachments">[]>;
+type ThreadContentReader = {
+	getThreadEmails(id: string): Promise<Pick<MailEvidenceRow, "id" | "body" | "attachments">[]>;
 };
 export type DraftMailbox = { id: string; shared: boolean; owner: string | null };
 
@@ -28,9 +30,9 @@ async function draftMailbox(env: Env, id: string) {
 export async function readDraftThread(stub: MailStub, id: string, env?: Env) {
 	const rows: MailEvidenceRow[] = await stub.getThreadWritingRows(id);
 	if (!rows.length) return threadEvidence(stub, [await getFullEmail(stub, id)].filter((m) => m !== null), env);
-	const messages = await (stub as unknown as ThreadAttachmentsReader).getThreadEmails(id);
-	const attachments = new Map(messages.map((message) => [message.id, message.attachments]));
-	return threadEvidence(stub, rows.map((row) => ({ ...row, attachments: attachments.get(row.id) })), env);
+	const messages = await (stub as unknown as ThreadContentReader).getThreadEmails(id);
+	const content = new Map(messages.map(({ id, ...message }) => [id, message]));
+	return threadEvidence(stub, rows.map((row) => ({ ...row, ...content.get(row.id) })), env);
 }
 
 async function teamExamples(env: Env, stub: MailStub, id: string): Promise<SentWriting[]> {
@@ -65,8 +67,16 @@ async function relatedDraftWriting(env: Env, stub: MailStub, mailboxId: string, 
 			folder_id !== Folders.TRASH && folder_id !== Folders.JUNK).slice(-2), env)));
 }
 
+type DraftOptions = {
+	signal?: AbortSignal;
+	alreadyNeedsReply?: boolean;
+	defer?: (work: Promise<unknown>) => void;
+	progress?: DraftProgress;
+};
+
 async function writeMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequest,
-	thread: Awaited<ReturnType<typeof readDraftThread>>, signal?: AbortSignal, alreadyNeedsReply = false, defer?: (work: Promise<unknown>) => void) {
+	thread: Awaited<ReturnType<typeof readDraftThread>>, company: CompanyNotes, options: DraftOptions) {
+	const { signal, alreadyNeedsReply, defer, progress } = options;
 	const { id, shared, owner } = box;
 	const stub = getMailboxStub(env, id);
 	const threadMailboxId = "threadMailboxId" in request ? request.threadMailboxId?.toLowerCase() : undefined;
@@ -75,8 +85,7 @@ async function writeMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequ
 	const contact = target && (outbound && sentByMailbox(target, threadMailboxId ?? id)
 		? parseRecipientText(target.recipient ?? "")[0] : emailAddress(target.sender));
 	const source = threadMailboxId && threadMailboxId !== id ? getMailboxStub(env, threadMailboxId) : stub;
-	const [company, history, settings, brief, sentAnswers, related, greeting] = await Promise.all([
-		readCompanyNotes(env),
+	const [history, settings, brief, sentAnswers, related, greeting] = await Promise.all([
 		request.kind === "refine" ? [] : shared ? teamExamples(env, stub, id) :
 			owner ? personalHistory(env, stub, id, owner).then((h) => h.samples) : [],
 		env.BUCKET.get(`mailboxes/${id}.json`).then((o) => o?.json<{ signature?: unknown; fromName?: string }>()),
@@ -90,11 +99,13 @@ async function writeMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequ
 	const fallback = resolveMailboxSignature(settings?.signature, { enabled: true, text: identitySignOff(id) ?? "" }).text;
 	const sent = [...thread].reverse().filter((mail) => sentByMailbox(mail, id) && emailAddress(mail.sender) === id);
 	const senderName = settings?.fromName?.trim() || sent.find((m) => m.senderName)?.senderName;
-	const signature = fallback || shortSentSignOff(examples, id, sent.map((mail) => mail.body));
+	const brandName = resolveBrand(env.BRAND).name;
+	const signature = fallback || (shared ? `The ${brandName} team`
+		: shortSentSignOff(examples, id, sent.map((mail) => mail.body)) || ["Best regards,", senderName || id, brandName].join("\n"));
 	const input = {
 		request, mailboxId: id, actorUserId: shared ? id : owner ?? id, shared, company, senderName, examples, greeting: greeting ?? undefined, sentAnswers, related,
-		signature, thread, threadMailboxId, signal, alreadyNeedsReply, defer,
-		mode: (!signal && (alreadyNeedsReply || request.kind === "follow-up") ? "background" : "on-demand") as "background" | "on-demand",
+		signature, thread, threadMailboxId, signal, alreadyNeedsReply, defer, progress,
+		mode: (request.kind === "reply" && request.automatic ? "background" : "on-demand") as "background" | "on-demand",
 		cachedOwed: brief ? {
 			owedByUs: [brief.owedByUs, ...(brief.commitments?.us ?? [])].flatMap((line) => line ? [line.text] : []).join(" "),
 			owedByThem: [brief.owedByThem, ...(brief.commitments?.them ?? [])].flatMap((line) => line ? [line.text] : []).join(" "),
@@ -102,33 +113,34 @@ async function writeMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequ
 	};
 	const { language } = draftContext(input);
 	const arabicName = [senderName, ...sent.map((mail) => mail.senderName)].find((name) => name && arabicText(name)) ?? arabicSignOffName(id);
-	const signOff = request.kind !== "refine" && language === "Arabic"
+	const signOff = !shared && request.kind !== "refine" && language === "Arabic"
 		? arabicSentSignOff([...sent.map((mail) => ({ ...mail, recipients: mail.recipient ?? "" })), ...examples], arabicName)
 			|| (arabicText(signature) ? signature : arabicName)
 		: undefined;
-	const result = await makeDraft(env, { ...input, signature: signOff ?? signature });
-	return { ...result, ...(signOff ? { signOff } : {}) };
+	const finalSignOff = signOff || signature;
+	const result = await makeDraft(env, { ...input, signature: finalSignOff });
+	return { ...result, ...(request.kind === "refine" ? {} : { signOff: finalSignOff }) };
 }
 
 export async function prepareMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequest,
-	thread: Awaited<ReturnType<typeof readDraftThread>>, signal?: AbortSignal, alreadyNeedsReply = false, defer?: (work: Promise<unknown>) => void) {
+	thread: Awaited<ReturnType<typeof readDraftThread>>, options: DraftOptions = {}) {
+	const company = await readCompanyNotes(env);
+	const write = () => writeMailboxDraft(env, box, request, thread, company, options);
 	const latest = thread.at(-1);
-	if (!latest || !("conversationId" in request) || request.regeneration || (request.kind === "reply" && request.note)) {
-		return writeMailboxDraft(env, box, request, thread, signal, alreadyNeedsReply, defer);
-	}
+	if (!latest || request.kind !== "reply" || request.regeneration || request.note) return write();
 	const source = request.threadMailboxId?.toLowerCase() || box.id;
 	const { target, outbound } = draftTarget({ request, thread, mailboxId: box.id, threadMailboxId: source });
-	if (request.kind === "follow-up" && !outbound) throw new NothingToAnswer("They’ve already replied.", false);
-	if (request.kind === "reply" && request.automatic && outbound) throw new NothingToAnswer("We sent the latest message.", false);
-	if (!target) return writeMailboxDraft(env, box, request, thread, signal, alreadyNeedsReply, defer);
-	const kind = target === latest && sentByMailbox(target, source) ? "follow-up" : "reply";
-	const key = draftJobKey(kind, source, request.conversationId, target.id, latest.id);
-	return conversationDraftJob(env, box.id, key).run(
-		() => writeMailboxDraft(env, box, request, thread, undefined, alreadyNeedsReply, defer), signal, defer);
+	if (!target || (!request.automatic && target !== latest)) return write();
+	if (request.automatic && outbound) throw new NothingToAnswer("We sent the latest message.", false);
+	if (outbound) return write();
+
+	const job = conversationDraftJob(env, box.id, draftJobKey(source, request.conversationId, latest.id, company));
+	if (request.automatic) return job.run(write, options.signal, options.defer);
+	return (await job.ready<MailboxDraft>()) ?? write();
 }
 
-function draftJobKey(kind: "reply" | "follow-up", source: string, conversationId: string, messageId: string, latestId: string) {
-	return [kind, source, conversationId, messageId, latestId, ...(kind === "follow-up" ? [new Date().toISOString().slice(0, 10)] : [])];
+function draftJobKey(source: string, conversationId: string, latestId: string, company: CompanyNotes) {
+	return ["company-notes", source, conversationId, latestId, JSON.stringify(company)];
 }
 
 type MailboxDraft = Awaited<ReturnType<typeof writeMailboxDraft>>;
@@ -140,7 +152,8 @@ export function readyDraft(draft: MailboxDraft) {
 export async function readPreparedReply(env: Env, mailboxId: string, conversationId: string, messageId: string) {
 	const latest = (await getMailboxStub(env, mailboxId).getThreadWritingRows(conversationId)).at(-1);
 	if (latest?.id !== messageId || latest.folder_id !== Folders.INBOX) return null;
-	return conversationDraftJob(env, mailboxId, draftJobKey("reply", mailboxId, conversationId, messageId, messageId)).ready<MailboxDraft>();
+	const notes = await readCompanyNotes(env);
+	return conversationDraftJob(env, mailboxId, draftJobKey(mailboxId, conversationId, messageId, notes)).ready<MailboxDraft>();
 }
 
 export async function warmArrivalDraft(env: Env, id: string, conversationId: string, messageId: string, defer?: (work: Promise<unknown>) => void) {
@@ -148,7 +161,7 @@ export async function warmArrivalDraft(env: Env, id: string, conversationId: str
 	const newest = thread.at(-1);
 	if (!box || newest?.id !== messageId || newest.folderId !== Folders.INBOX || !isReplyableDraftMail(newest, id)) return;
 	try {
-		await prepareMailboxDraft(env, box, { kind: "reply", automatic: true, conversationId, messageId }, thread, undefined, true, defer);
+		await prepareMailboxDraft(env, box, { kind: "reply", automatic: true, conversationId, messageId }, thread, { alreadyNeedsReply: true, defer });
 	} catch (error) {
 		if (!(error instanceof UnsupportedDraft)) throw error;
 	}

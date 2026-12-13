@@ -71,7 +71,7 @@ test("compose recipient behavior preserves free-form input and isolates mailbox 
 test("Reply-All self exclusion uses the pinned origin before mailbox settings hydrate", () => {
 	assert.match(
 		composeForm,
-		/buildInitialComposeFields\(\{[\s\S]*?composeOptions,[\s\S]*?mailboxEmail: composeMailboxId,[\s\S]*?signature: signatureSnapshotRef\.current/,
+		/buildInitialComposeFields\(\{[\s\S]*?composeOptions,[\s\S]*?mailboxEmail: composeMailboxId,[\s\S]*?signature: signature\.signatureRef\.current/,
 	);
 	assert.doesNotMatch(
 		composeForm,

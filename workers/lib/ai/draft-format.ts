@@ -1,7 +1,7 @@
 import { arabicText } from "./draft-language.ts";
 import { extractSentSignature, type SentWriting } from "./writing.ts";
 
-const GREETING = /^(Hi|Hello|Dear|Hey|أهلاً|أهلا|مرحباً|مرحبا|السلام عليكم|(?:يا )?[أا]ستاذ(?:ة)?|صباح (?:الخير|النور)|مساء (?:الخير|النور))(?=[\s،,!]|$)/iu;
+const GREETING = /^(Hi|Hello|Dear|Hey|[أا]هل(?:اً|ًا|ا)|مرحب(?:اً|ًا|ا)|السلام عليكم|(?:يا )?[أا]ستاذ(?:ة)?|صباح (?:الخير|النور)|مساء (?:الخير|النور))(?=[\s،,!]|$)/iu;
 
 const ROLE_NAME = /(?:^|[^\p{L}])(?:team|support|helpdesk|sales|billing|accounts|operations|marketing|office|admin|contact|info|hello|notifications?|onboarding|customer service|inc|llc|ltd|company|network|summit|app|startups|labs|builders|router|فريق|شركة|مؤسسة|الدعم|المبيعات|خدمة العملاء|الحسابات|الإدارة)(?=$|[^\p{L}])/iu;
 const ROLE_ADDRESS = /^(?:info|contact|hello|hi|team|support|help|sales|billing|office|admin|accounts|marketing|service|enquiries|notifications?|vendor[._-]?onboarding|no[._-]?reply)(?:[._+\-]|$)/iu;

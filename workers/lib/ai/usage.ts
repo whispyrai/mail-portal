@@ -1,7 +1,7 @@
 import type { Env } from "../../types.ts";
 import { buildAiCacheKey, resolveAiCostControlConfig } from "../ai-cost-control.ts";
 import { createAiCostController, getCachedAiResponse, putCachedAiResponse } from "../ai-cost-control-d1.ts";
-import { readModelUsage, runChatModel, type ModelMessage } from "./model-output.ts";
+import { readChatStream, readModelUsage, runChatModel, type ModelMessage } from "./model-output.ts";
 import { LLAMA, MARKDOWN, SCOUT, NEURON_RATES, neuronCount, neuronMicros } from "./model-rates.ts";
 import { raiseAlert } from "../admin-alerts.ts";
 
@@ -18,6 +18,7 @@ type RunParams<T> = AiIdentity & {
 	key: unknown;
 	inputTokens: number;
 	maxOutputTokens: number;
+	independent?: boolean;
 	run(): Promise<unknown>;
 	decode(raw: unknown): T;
 };
@@ -37,7 +38,7 @@ export async function costedCached<T>(env: Env, input: RunParams<T>): Promise<T>
 		inflight.set(env.DB, pending);
 	}
 	const existing = pending.get(cacheKey);
-	if (existing) return existing as Promise<T>;
+	if (existing && !input.independent) return existing as Promise<T>;
 
 	const work = async () => {
 		const controller = createAiCostController(env, config);
@@ -75,6 +76,7 @@ export async function costedCached<T>(env: Env, input: RunParams<T>): Promise<T>
 			throw error;
 		}
 	};
+	if (input.independent) return work();
 	const joined = work();
 	pending.set(cacheKey, joined);
 	try { return await joined; }
@@ -129,14 +131,23 @@ export function runTextModel<T>(
 	env: Env, identity: AiIdentity,
 	input: {
 		model?: string; messages: ModelMessage[]; cacheVersion?: unknown; maxTokens: number; temperature?: number; jsonObject?: boolean; decode(raw: unknown): T;
+		progress?: (text: string) => Promise<void>; signal?: AbortSignal;
 	},
 ) {
 	const model = input.model ?? SCOUT;
 	return costedCached(env, {
 		...identity, model, key: input.cacheVersion ?? (input.jsonObject ? ["json-object", input.messages] : input.messages), inputTokens: new TextEncoder().encode(JSON.stringify(input.messages)).length,
 		maxOutputTokens: input.maxTokens, decode: input.decode,
-		run: () => runChatModel(env.AI, model, { messages: input.messages, max_tokens: input.maxTokens, temperature: input.temperature ?? 0,
-			...(input.jsonObject ? { response_format: { type: "json_object" as const } } : {}) }),
+		independent: Boolean(input.signal),
+		run: async () => {
+			input.signal?.throwIfAborted();
+			const raw = await runChatModel(env.AI, model, {
+				messages: input.messages, max_tokens: input.maxTokens, temperature: input.temperature ?? 0,
+				...(input.jsonObject ? { response_format: { type: "json_object" as const } } : {}),
+				...(input.progress ? { stream: true } : {}),
+			});
+			return input.progress ? readChatStream(raw, input.signal, input.progress) : raw;
+		},
 	});
 }
 

@@ -376,13 +376,14 @@ const CONVERSATION_ROW_COLUMNS = `
 	CASE WHEN ${lastHandledSql("actor_id")} IS NULL THEN ${lastSentSql("date")} END AS imported_sent_at,
 	CASE WHEN ${lastHandledSql("actor_id")} IS NULL THEN substr(${lastSentSql("body")}, -1800) END AS imported_signature_candidate`;
 
-const BULK_SENT_ROWS = `
+/** A folder's conversations, each copy of a send to many people tagged with its campaign. Sent and Outbox list a campaign as one row. */
+const bulkRows = (folderId: string) => `
   SELECT f.conversation_id, f.latest_at, f.latest_email_id,
     CASE WHEN d.idempotency_key GLOB 'bulk:*:*'
       THEN substr(d.idempotency_key, 6, instr(substr(d.idempotency_key, 6), ':') - 1) END AS bulk_job_id
   FROM conversation_folders f
   LEFT JOIN outbound_deliveries d ON d.email_id = f.latest_email_id AND d.kind = 'bulk'
-  WHERE f.folder_id = 'sent'
+  WHERE f.folder_id = '${folderId}'
 `;
 
 const ALLOWED_SORT_COLUMNS = [
@@ -983,10 +984,10 @@ export class MailboxDO extends DurableObject<Env> {
       }));
     }
 
-    if (visibleFolderId === Folders.SENT) {
+    if (visibleFolderId === Folders.SENT || visibleFolderId === Folders.OUTBOX) {
       const rows = [
         ...this.ctx.storage.sql.exec(
-          `WITH rows AS (${BULK_SENT_ROWS}), ranked AS (
+          `WITH rows AS (${bulkRows(visibleFolderId)}), ranked AS (
             SELECT *, ROW_NUMBER() OVER (
               PARTITION BY bulk_job_id ORDER BY latest_at DESC, conversation_id
             ) AS batch_rank
@@ -1012,7 +1013,8 @@ export class MailboxDO extends DurableObject<Env> {
         const job = this.ctx.storage.kv.get<BulkJob>(`bulk:job:${id}`);
         const subject = this.ctx.storage.kv.get<string>(`bulk:sent-subject:${id}`)
           ?? job?.displaySubject ?? job?.subject;
-        return { ...row, ...(subject ? { subject } : {}), ...(job ? { bulk_total: job.total } : {}) };
+        const { sent, queued, failed } = this.#bulkTally(id, job);
+        return { ...row, ...(subject ? { subject } : {}), ...(job ? { bulk_total: job.total } : {}), bulk_sent: sent, bulk_queued: queued, bulk_failed: failed };
       }));
     }
 
@@ -1175,8 +1177,8 @@ export class MailboxDO extends DurableObject<Env> {
       return count(`SELECT COUNT(DISTINCT COALESCE(in_reply_to, id)) as total FROM emails e
         WHERE folder_id = ?1 AND NOT ${draftOfAnotherSql("e", "?2")}`, visibleFolderId, viewer ?? null);
     }
-    if (visibleFolderId === Folders.SENT) {
-      return count(`WITH rows AS (${BULK_SENT_ROWS})
+    if (visibleFolderId === Folders.SENT || visibleFolderId === Folders.OUTBOX) {
+      return count(`WITH rows AS (${bulkRows(visibleFolderId)})
         SELECT COUNT(CASE WHEN bulk_job_id IS NULL THEN 1 END) + COUNT(DISTINCT bulk_job_id) AS total FROM rows`);
     }
     return visibleFolderId === Folders.ARCHIVE ? count(`SELECT COUNT(*) AS total FROM (${DONE_ROWS_SQL})`) : count("SELECT COUNT(*) AS total FROM conversation_folders WHERE folder_id = ?1", visibleFolderId);
@@ -11776,24 +11778,30 @@ export class MailboxDO extends DurableObject<Env> {
     };
   }
 
-  async getBulkJob(jobId: string, page = 1): Promise<BulkJobProgress | null> {
-    if (!BULK_JOB_ID_PATTERN.test(jobId)) return null;
-    const job = await this.ctx.storage.get<BulkJob>(`bulk:job:${jobId}`);
-    const prefix = `bulk:${jobId}:`;
+  /** Where each copy of a send to many people stands, counted from the outbox. */
+  #bulkTally(jobId: string, job: BulkJob | undefined) {
     const tally = [...this.ctx.storage.sql.exec<{ status: string; count: number; lastSentAt: string | null }>(
       `SELECT status, COUNT(*) AS count, MAX(sent_at) AS lastSentAt FROM outbound_deliveries
        WHERE kind = 'bulk' AND idempotency_key GLOB ? GROUP BY status`,
-      prefix + "*",
+      `bulk:${jobId}:*`,
     )];
     const statuses = new Map(tally.map(({ status, count }) => [status, count]));
     const count = (status: string) => statuses.get(status) ?? 0;
     const recorded = [...statuses.values()].reduce((sum, size) => sum + size, 0);
-    if (!job && recorded === 0) return null;
     const failed = (job?.failed ?? 0) + count("failed") + count("bounced") + count("cancelled");
     const sent = count("sent");
     const unconfirmed = count("unknown");
     const terminal = !job || job.status === "cancelled" || job.status === "failed";
     const queued = terminal ? count("queued") + count("sending") + count("retrying") : Math.max(0, job.total - sent - failed - unconfirmed);
+    return { tally, recorded, failed, sent, unconfirmed, terminal, queued };
+  }
+
+  async getBulkJob(jobId: string, page = 1): Promise<BulkJobProgress | null> {
+    if (!BULK_JOB_ID_PATTERN.test(jobId)) return null;
+    const job = await this.ctx.storage.get<BulkJob>(`bulk:job:${jobId}`);
+    const prefix = `bulk:${jobId}:`;
+    const { tally, recorded, failed, sent, unconfirmed, terminal, queued } = this.#bulkTally(jobId, job);
+    if (!job && recorded === 0) return null;
     const now = Date.now();
     const pausedUntil = this.ctx.storage.kv.get<number>("ses:paused-until") ?? 0;
     // Campaigns ahead of this one in the mailbox's queue go first, at the same rate.

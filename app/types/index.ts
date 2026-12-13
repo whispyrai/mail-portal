@@ -28,6 +28,10 @@ export interface Email {
 	bulk_job_id?: string | null;
 	/** How many people a message sent to many people went to, while its campaign record is kept. */
 	bulk_total?: number;
+	/** Its copies sent, still to go out, and failed, when the list was read. */
+	bulk_sent?: number;
+	bulk_queued?: number;
+	bulk_failed?: number;
 	sender_trust?: ConversationListRow["sender_trust"];
 	urgent?: boolean;
 	id: string;

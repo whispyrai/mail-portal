@@ -5,44 +5,24 @@
 import { useKumoToastManager } from "@cloudflare/kumo";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  type FormEvent,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { getNonInlineAttachments, toEmailListValue } from "~/lib/utils";
-import { parseRecipientText, sendableRecipients } from "../../shared/recipient-addresses";
+import { getNonInlineAttachments } from "~/lib/utils";
 import { useDiscardDraft } from "~/queries/emails";
-import {
-  useForwardEmail,
-  useReplyToEmail,
-  useSaveDraft,
-  useSendEmail,
-} from "~/queries/compose";
+import { useSaveDraft } from "~/queries/compose";
 import { useMailbox } from "~/queries/mailboxes";
-import { useMailboxSignatureSettings } from "~/queries/mailbox-signature-settings";
 import { useUIStore } from "~/hooks/useUIStore";
 import { useAttachments } from "~/hooks/useAttachments";
-import type { AttachmentRef, Mailbox, OutboundEnqueueResponse } from "~/types";
+import { useComposeSignature } from "~/hooks/useComposeSignature";
+import { useComposeSend, type ConfirmedDraft } from "~/hooks/useComposeSend";
+import type { Mailbox } from "~/types";
 import { queryKeys } from "~/queries/keys";
 import { LogicalSendIdentity } from "~/lib/compose-send-identity";
-import { planComposeEnqueueResult } from "~/lib/outbound-enqueue-outcome";
-import {
-	composeDeliveryPersistenceKey,
-	planComposeSend,
-} from "~/lib/compose-delivery";
-import {
-  insertComposeSignature,
-  insertComposeSignatureManually,
-  planDelayedComposeSignature,
-  localizeComposeSignature,
-  removeComposeSignatures,
-  replaceWithAiDraft,
-} from "~/lib/compose-signature";
 import { ApiError } from "~/services/api-request";
-import type { MailboxSignature } from "../../shared/mailbox-signature-settings";
 import {
 	composeRecoveryLifecycleForRender,
 	peekComposeRecovery,
@@ -77,11 +57,6 @@ interface DraftIdentity {
   version: number;
 }
 
-interface ConfirmedDraft {
-  identity: DraftIdentity | null;
-  attachmentRefs: AttachmentRef[];
-}
-
 interface ComposeFormSnapshot extends Omit<ComposeDraftSnapshot, "attachments"> {
   attachments: ComposeAttachmentRecord[];
 }
@@ -90,11 +65,6 @@ interface ComposeClosePrompt {
   reason: "unsaved" | "save-failed" | "discard" | "access-revoked";
   message?: string;
 }
-
-type PendingMissingAttachment = {
-  fingerprint: string;
-  scheduledFor?: string;
-};
 
 /** Every change reaches the server draft this soon; edits made while a save runs follow as soon as it returns. */
 const AUTOSAVE_MS = 150;
@@ -105,7 +75,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
   const mailboxId = openedIn ?? routeMailboxId;
   const toastManager = useKumoToastManager();
   const queryClient = useQueryClient();
-  const { composeOptions, closeCompose, trackSend } = useUIStore();
+  const { composeOptions, closeCompose } = useUIStore();
   const recoveryAtMountRef = useRef(peekComposeRecovery());
   // The mailbox this message is written in and sent from. It starts where the
   // composer opened and moves only when the writer picks another From.
@@ -121,20 +91,8 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     composeMailboxId && mailboxId && composeMailboxId !== mailboxId,
   );
   const { data: currentMailbox } = useMailbox(composeMailboxId);
-  const { data: signatureSettings } = useMailboxSignatureSettings(composeMailboxId);
-  const signatureSnapshotRef = useRef<MailboxSignature | undefined>(
-    signatureSettings?.signature
-      ? { ...signatureSettings.signature }
-      : undefined,
-  );
-  const signatureResolutionHandledRef = useRef(
-    signatureSnapshotRef.current !== undefined,
-  );
-  const sendEmailMutation = useSendEmail();
   const saveDraftMutation = useSaveDraft();
   const discardDraftMutation = useDiscardDraft();
-  const replyMutation = useReplyToEmail();
-  const forwardMutation = useForwardEmail();
   const {
     attachments,
     addFiles,
@@ -154,9 +112,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
   const [bcc, setBcc] = useState("");
   const [subject, setSubject] = useState("");
   const [body, setBodyState] = useState("");
-  const [canInsertSignature, setCanInsertSignature] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isSending, setIsSending] = useState(false);
   const [draftIdentity, setDraftIdentity] = useState<DraftIdentity | null>(null);
   const [lifecycle, setLifecycle] = useState<ComposeDraftLifecycle>(() =>
 		recoveryAtMountRef.current
@@ -165,8 +121,6 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
 	);
   const [closePrompt, setClosePrompt] =
     useState<ComposeClosePrompt | null>(null);
-  const [pendingMissingAttachment, setPendingMissingAttachment] =
-    useState<PendingMissingAttachment | null>(null);
   const [isResolvingClose, setIsResolvingClose] = useState(false);
   const lifecycleRef = useRef(lifecycle);
   const draftIdentityRef = useRef<DraftIdentity | null>(null);
@@ -241,7 +195,6 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     [],
   );
 
-  const signatureContext = composeOptions.originalEmail ? `${composeOptions.originalEmail.subject} ${composeOptions.originalEmail.snippet ?? ""}` : "";
   const handleBodyChange = useCallback((nextBody: string) => {
     bodyUserDirtyRef.current = true;
     setBodyState(nextBody);
@@ -280,6 +233,18 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     [applyLifecycleEvent],
   );
 
+  const signature = useComposeSignature({
+    composeMailboxId,
+    composeOptions,
+    initializedOptionsRef: lastInitializedOptionsRef,
+    bodyRef: snapshotRef,
+    bodyUserDirtyRef,
+    openedBodyRef,
+    fingerprint: renderFingerprint,
+    setBody: setBodyState,
+    setBodyProgrammatically,
+  });
+
   const formTitle = useMemo(() => {
     // A reply picked up again is still the reply; only a new message reads as a draft.
     if (isDraftEdit && composeOptions.mode === "new") return "Edit Draft";
@@ -314,7 +279,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
 					composeOptions,
 					mailboxEmail: composeMailboxId,
 					threadMailboxEmail: mailboxId,
-					signature: signatureSnapshotRef.current,
+					signature: signature.signatureRef.current,
 				});
 	    const initialIdentity = recovery?.identity ?? (composeOptions.draftEmail?.id
 	      ? {
@@ -330,8 +295,7 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     setBodyState(initialFields.body);
     openedBodyRef.current = recovery || composeOptions.draftEmail ? null : initialFields.body;
     bodyUserDirtyRef.current = Boolean(recovery || composeOptions.draftEmail);
-    setCanInsertSignature(false);
-    setPendingMissingAttachment(null);
+    signature.withdrawOffer();
     setDraftIdentity(initialIdentity);
     draftIdentityRef.current = initialIdentity;
     const initialAttachmentPolicy = initialIdentity
@@ -435,71 +399,8 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     }
   }, [applyLifecycleEvent, fingerprint]);
 
-  useEffect(() => {
-    if (
-      signatureResolutionHandledRef.current ||
-      !signatureSettings?.signature ||
-      initializationFingerprintRef.current !== null ||
-      lastInitializedOptionsRef.current !== composeOptions
-    ) {
-      return;
-    }
-    const signature = { ...signatureSettings.signature };
-    signatureSnapshotRef.current = signature;
-    signatureResolutionHandledRef.current = true;
-    const signatureMode = composeOptions.draftEmail
-      ? "draft"
-      : composeOptions.mode;
-    const plan = planDelayedComposeSignature({
-      bodyHtml: snapshotRef.current.body,
-      signatureText: signature.text,
-      logo: signature.logo,
-      enabled: signature.enabled,
-      mode: signatureMode,
-      pristine: !bodyUserDirtyRef.current,
-    });
-    if (plan.action === "insert") {
-      setBodyProgrammatically(localizeComposeSignature(plan.bodyHtml, signatureContext));
-      setCanInsertSignature(false);
-    } else {
-      setCanInsertSignature(plan.action === "offer-manual");
-    }
-  }, [composeOptions, fingerprint, setBodyProgrammatically, signatureContext, signatureSettings?.signature]);
-
-  const insertSignature = useCallback(() => {
-    const signature = signatureSnapshotRef.current;
-    if (!signature?.enabled) return;
-    const signatureMode = composeOptions.draftEmail
-      ? "draft"
-      : composeOptions.mode;
-    const result = insertComposeSignatureManually(
-      snapshotRef.current.body,
-      signature.text,
-      signatureMode,
-      signature.logo,
-    );
-    setCanInsertSignature(false);
-    if (!result.inserted) return;
-    bodyUserDirtyRef.current = true;
-    setBodyState(localizeComposeSignature(result.bodyHtml, signatureContext));
-  }, [composeOptions.draftEmail, composeOptions.mode, signatureContext]);
-
-  /** An AI draft replaces the body above the signature. */
-  const applyAiBody = useCallback((nextAiBody: string) => {
-    bodyUserDirtyRef.current = true;
-    const signature = signatureSnapshotRef.current;
-    const body = replaceWithAiDraft(snapshotRef.current.body, nextAiBody);
-    const next = localizeComposeSignature(signature?.enabled
-      ? insertComposeSignature(body, signature.text, "new", signature.logo).bodyHtml
-      : body);
-    setBodyState(next);
-    if (signature?.enabled) setCanInsertSignature(false);
-    return next;
-  }, []);
-
   // Choosing another From moves the message to that mailbox: the draft there
   // starts fresh, the one already saved here goes, and the signature follows.
-  const signatureFollowsFromRef = useRef(false);
   const changeFrom = useCallback((nextMailboxId: string) => {
     if (!composeMailboxId || nextMailboxId === composeMailboxId) return;
     const left = draftIdentityRef.current;
@@ -510,21 +411,9 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     setDraftIdentity(null);
     lastConfirmedDraftRef.current = { identity: null, attachmentRefs: [] };
     draftCreateKeyRef.current = crypto.randomUUID();
-    signatureSnapshotRef.current = undefined;
-    signatureFollowsFromRef.current = true;
-    setCanInsertSignature(false);
-    setBodyState(removeComposeSignatures(snapshotRef.current.body));
+    signature.followFrom();
     setComposeMailboxState(nextMailboxId);
-  }, [composeMailboxId, discardDraftMutation]);
-  useEffect(() => {
-    const signature = signatureSettings?.signature;
-    if (!signatureFollowsFromRef.current || !signature) return;
-    signatureFollowsFromRef.current = false;
-    signatureSnapshotRef.current = { ...signature };
-    if (!signature.enabled) return;
-    setBodyState(localizeComposeSignature(insertComposeSignature(snapshotRef.current.body, signature.text, composeOptions.mode, signature.logo).bodyHtml, signatureContext));
-  }, [composeOptions.mode, signatureSettings?.signature]);
-
+  }, [composeMailboxId, discardDraftMutation, signature.followFrom]);
 	const removeAttachment = useCallback((localId: string) => {
 		const attachment = snapshotRef.current.attachments.find(
 			(candidate) => candidate.localId === localId,
@@ -718,6 +607,31 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     ],
   );
 
+  const finishClose = useCallback(() => {
+    const complete = closeCompletionRef.current;
+    closeCompletionRef.current = null;
+    closeCompose(!leftOriginMailbox);
+    complete?.();
+  }, [closeCompose, leftOriginMailbox]);
+
+  const send = useComposeSend({
+    currentMailbox,
+    composeMailboxId,
+    threadMailboxId: mailboxId,
+    leftOriginMailbox,
+    composeOptions,
+    snapshotRef,
+    lifecycleRef,
+    draftIdentityRef,
+    sendIdentityRef,
+    hasUnpersistedInitialDraft,
+    observeLatestRevision,
+    saveCurrentDraft,
+    finishClose,
+    setError,
+  });
+  const { isSending } = send;
+
   // Keyed on the phase alone: typing keeps the phase "pending", so the timer
   // runs from the first unsaved keystroke and is never pushed back by the next.
   const saveCurrentDraftRef = useRef(saveCurrentDraft);
@@ -752,13 +666,6 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     window.addEventListener("beforeunload", warnBeforeUnload);
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
 	}, [hasUnconfirmedWork, isSending]);
-
-  const finishClose = useCallback(() => {
-    const complete = closeCompletionRef.current;
-    closeCompletionRef.current = null;
-    closeCompose(!leftOriginMailbox);
-    complete?.();
-  }, [closeCompose, leftOriginMailbox]);
 
   const discardAndClose = useCallback(async (quiet = false) => {
     if (isResolvingClose || !composeMailboxId) return;
@@ -938,188 +845,6 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     }
   }, [isResolvingClose, isSending, saveCurrentDraft, toastManager]);
 
-  const performSend = async (
-    scheduledFor: string | undefined,
-    attachmentRefs: AttachmentRef[],
-  ) => {
-    if (!currentMailbox || !composeMailboxId) return;
-    setIsSending(true);
-    try {
-      observeLatestRevision();
-      const needsDraftFlush =
-        composeDraftIsDirty(lifecycleRef.current) ||
-        lifecycleRef.current.phase === "saving" ||
-        lifecycleRef.current.phase === "failed" ||
-        (hasUnpersistedInitialDraft && !draftIdentityRef.current);
-      let confirmedDraft = needsDraftFlush
-        ? await saveCurrentDraft()
-        : {
-            identity: draftIdentityRef.current,
-            attachmentRefs,
-          };
-      const fromName = currentMailbox.settings?.fromName || currentMailbox.name;
-      const from =
-        fromName && fromName !== currentMailbox.email
-          ? { email: currentMailbox.email, name: fromName }
-          : currentMailbox.email;
-      const mode = composeOptions.mode;
-      const originalId =
-        composeOptions.originalEmail?.id || composeOptions.draftEmail?.in_reply_to;
-			const enqueueConfirmedDraft = async (
-				draft: ConfirmedDraft,
-			): Promise<OutboundEnqueueResponse> => {
-				const finalSnapshot = snapshotRef.current;
-				const recipients = sendableRecipients(finalSnapshot);
-
-				const sendPayload = {
-					source_draft_id: draft.identity?.id,
-					source_draft_version: draft.identity?.version,
-					to: toEmailListValue(recipients.to),
-					cc: toEmailListValue(recipients.cc),
-					bcc: toEmailListValue(recipients.bcc),
-					from,
-					subject: finalSnapshot.subject,
-					html: finalSnapshot.body,
-					attachments: draft.attachmentRefs,
-					...(!leftOriginMailbox && composeOptions.correctsEmailId ? {
-						corrects_email_id: composeOptions.correctsEmailId,
-						thread_id: composeOptions.draftEmail?.thread_id ?? undefined,
-					} : {}),
-					...(scheduledFor ? { scheduled_for: scheduledFor } : {}),
-				};
-				const sendPersistenceKey = draft.identity
-					? composeDeliveryPersistenceKey({
-							mailboxId: composeMailboxId,
-							draftId: draft.identity.id,
-							draftVersion: draft.identity.version,
-							scheduledFor,
-							mode,
-							originalEmailId: composeOptions.originalEmail?.id,
-						})
-					: undefined;
-				const emailData = {
-					...sendPayload,
-					idempotency_key: sendIdentityRef.current.keyFor(
-						sendPayload,
-						sendPersistenceKey,
-					),
-				};
-				// From another mailbox the message it answers is not there, so it goes as new mail
-				// that still threads for the recipient.
-				if (leftOriginMailbox) {
-					const original = mode === "reply" || mode === "reply-all" ? composeOptions.originalEmail : null;
-					return sendEmailMutation.mutateAsync({
-						mailboxId: composeMailboxId,
-						threadMailboxId: mailboxId,
-						email: { ...emailData, ...(original ? { ...replyHeaders(original), thread_mailbox_id: mailboxId } : {}) },
-					});
-				}
-				if ((mode === "reply" || mode === "reply-all") && originalId) {
-					return replyMutation.mutateAsync({
-						mailboxId: composeMailboxId,
-						emailId: originalId,
-						email: emailData,
-					});
-				}
-				if (mode === "forward" && originalId) {
-					return forwardMutation.mutateAsync({
-						mailboxId: composeMailboxId,
-						emailId: originalId,
-						email: emailData,
-					});
-				}
-				return sendEmailMutation.mutateAsync({
-					mailboxId: composeMailboxId,
-					email: emailData,
-				});
-			};
-			let result = await enqueueConfirmedDraft(confirmedDraft);
-			let enqueuePlan = planComposeEnqueueResult(result);
-			if (enqueuePlan.action === "renew_revision_and_resend") {
-				confirmedDraft = await saveCurrentDraft(true);
-				result = await enqueueConfirmedDraft(confirmedDraft);
-				enqueuePlan = planComposeEnqueueResult(result);
-			}
-			if (enqueuePlan.action !== "finish") {
-				const message = enqueuePlan.action === "block"
-					? enqueuePlan.message
-					: "A prior delivery still owns this draft revision. Review it before sending again.";
-				setError(message);
-				toastManager.add({ title: message, variant: "error" });
-				return;
-			}
-      // Handed to the mailbox-level watcher: this composer unmounts on the very
-      // next line, so it can never see the delivery reach its outcome.
-      trackSend({
-        deliveryId: result.deliveryId,
-        emailId: result.id,
-        mailboxId: composeMailboxId,
-        ...(leftOriginMailbox && mailboxId ? { threadMailboxId: mailboxId } : {}),
-        undoUntil: result.undoUntil,
-        scheduledFor: result.scheduledFor ?? undefined,
-        title: enqueuePlan.title,
-        canUndo: enqueuePlan.canUndo,
-        mode: composeOptions.mode,
-        originalEmailId: composeOptions.originalEmail?.id,
-        correctsEmailId: leftOriginMailbox ? undefined : composeOptions.correctsEmailId,
-        conversationId: composeOptions.mode === "new" || !composeOptions.originalEmail ? undefined
-          : composeOptions.originalEmail.conversation_id ?? composeOptions.originalEmail.thread_id ?? composeOptions.originalEmail.id,
-        to: sendingTo(composeOptions.mode !== "forward" ? composeOptions.originalEmail : undefined, to, cc, bcc),
-      });
-      finishClose();
-    } catch (sendError) {
-      const message =
-        sendError instanceof Error ? sendError.message : "Failed to send email.";
-      setError(message);
-      toastManager.add({ title: message, variant: "error" });
-    } finally {
-      setIsSending(false);
-    }
-  };
-
-  const requestSend = async (
-    scheduledFor?: string,
-    confirmedMissingAttachmentFingerprint?: string,
-  ) => {
-    if (isSending) return;
-    setError(null);
-    if (!currentMailbox || !composeMailboxId) {
-      setError("No mailbox selected.");
-      return;
-    }
-    const plan = planComposeSend({
-			snapshot: snapshotRef.current,
-			scheduledFor,
-			confirmedMissingAttachmentFingerprint,
-		});
-		if (plan.action === "error") {
-			setPendingMissingAttachment(null);
-			setError(plan.message);
-			return;
-		}
-		if (plan.action === "confirm-missing-attachment") {
-			setPendingMissingAttachment({ fingerprint: plan.fingerprint, scheduledFor });
-			return;
-		}
-
-		setPendingMissingAttachment(null);
-		await performSend(scheduledFor, plan.attachmentRefs);
-  };
-
-  const handleSend = (e: FormEvent, scheduledFor?: string) => {
-    e.preventDefault();
-    void requestSend(scheduledFor);
-  };
-
-  const confirmMissingAttachment = () => {
-    const pending = pendingMissingAttachment;
-    if (!pending) return;
-    setPendingMissingAttachment(null);
-    void requestSend(pending.scheduledFor, pending.fingerprint);
-  };
-
-  const cancelMissingAttachment = () => setPendingMissingAttachment(null);
-
   // Saves follow typing within a fraction of a second, so the face says only what holds: saved, or a save that failed.
   const draftStatusLabel =
     lifecycle.phase === "failed"
@@ -1140,19 +865,19 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     body,
     setBody: handleBodyChange,
     handleBodyChange,
-    applyAiBody,
-    canInsertSignature,
-    insertSignature,
+    applyAiBody: signature.applyAiBody,
+    canInsertSignature: signature.canInsertSignature,
+    insertSignature: signature.insertSignature,
     error,
     setError,
     isSavingDraft: lifecycle.phase === "saving",
     isSending,
     formTitle,
     handleSaveDraft,
-    handleSend,
-    isMissingAttachmentWarningOpen: Boolean(pendingMissingAttachment),
-    confirmMissingAttachment,
-    cancelMissingAttachment,
+    handleSend: send.handleSend,
+    isMissingAttachmentWarningOpen: send.isMissingAttachmentWarningOpen,
+    confirmMissingAttachment: send.confirmMissingAttachment,
+    cancelMissingAttachment: send.cancelMissingAttachment,
     requestClose,
     requestDiscard,
     closePrompt,
@@ -1177,28 +902,4 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     isUploading,
     hasAttachmentIssue: !attachmentPolicy.ok,
   };
-}
-
-/** What makes a reply sent from another mailbox land in the same conversation for the person who gets it. */
-function replyHeaders(original: { message_id?: string | null; email_references?: string | null }) {
-  if (!original.message_id) return {};
-  let earlier: string[] = [];
-  try {
-    const parsed: unknown = JSON.parse(original.email_references ?? "[]");
-    if (Array.isArray(parsed)) earlier = parsed.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
-  } catch {
-    // Unreadable references leave just the message being answered.
-  }
-  return { in_reply_to: original.message_id, references: [...earlier, original.message_id] };
-}
-
-/** The first name of who a send goes to, as its toast names it: the person answered, else the first address. */
-/** Who a send goes to, as the countdown names it: the person answered by name when it goes to them, and how many more. */
-function sendingTo(answered: { sender: string; sender_name?: string | null } | null | undefined, ...fields: string[]): string | undefined {
-  const recipients = fields.flatMap((field) => parseRecipientText(field));
-  if (!recipients.length) return undefined;
-  const answeredName = answered?.sender_name?.trim().split(/\s+/)[0];
-  const first = answeredName && recipients.some((address) => address.toLowerCase() === answered!.sender.trim().toLowerCase()) ? answeredName : recipients[0]!;
-  const others = recipients.length - 1;
-  return others > 0 ? `${first} and ${others} ${others === 1 ? "other" : "others"}` : first;
 }

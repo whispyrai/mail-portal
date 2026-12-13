@@ -11,7 +11,7 @@ import { teamApi } from "shared/team-api";
 import { useCurrentActor, useSavePreferences } from "~/queries/shell";
 import { useMailbox, useMailboxes } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
-import { mailboxPath } from "~/lib/mail-path";
+import { mailboxInView, mailboxPath } from "~/lib/mail-path";
 import BrandLogo from "./BrandLogo";
 import { Initials } from "./ui/PersonChip";
 import { useIsPhone } from "./ui/Sheet";
@@ -93,7 +93,7 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 	const filter = search.get("mailbox");
 	const inInbox = pathname === "/inbox" || pathname.startsWith("/inbox/");
 	// Sent and the folders under More belong to one mailbox: the one in view, else the person's own.
-	const current = (pathname.startsWith("/mailbox/") ? params.mailboxId : filter) ?? null;
+	const current = mailboxInView(pathname, search, params.mailboxId);
 	const folderBox = current ?? actor?.mailbox;
 	const folderOpen = pathname.startsWith("/mailbox/") ? params.folder : undefined;
 	// The change feed fills this; a send that failed shows on Sent, where it waits for a retry.

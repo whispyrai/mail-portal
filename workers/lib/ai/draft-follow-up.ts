@@ -13,8 +13,8 @@ export function mailTokens(text: string) {
 const sentences = (text: string) => text.split(/(?<=[.!?؟])\s*|\n+/u).map((part) => part.trim()).filter(Boolean);
 const ASK = /[?؟]|^(?:please|let me know|can you|could you|would you|if you can)\b|^(?:ممكن|هل|تقدر|تقدري|لو تقدر|لو تقدري)\s/iu;
 const CLAUSE = /[,،;؛]|\s+(?:عشان|علشان|حتى|so that|in order to)\s+/iu;
-const BUDGET = /\bbudget\b|\b(?:price|cost|spend(?:ing)?) range\b|(?:^|\s)(?:ال)?(?:ميزانية|ميزانيتك|رينج)(?=[\s،.!؟?]|$)/iu;
-const ASK_AMOUNT = /\b(?:what(?:'s| is)|how much|tell (?:me|us)|share|confirm|know)\b|(?:تقولي|تقولنا|تشارك|نعرف|اعرف|تحدد|إيه|ايه|كام)/iu;
+const BUDGET = /\bbudget\b|\b(?:price|cost|spend(?:ing)?) range\b|(?:^|[\s\[])(?:ال)?(?:ميزانية|ميزانيتك|رينج)(?=[\s\]،.!؟?]|$)/iu;
+const ASK_AMOUNT = /\b(?:what(?:'s| is)|how much|tell (?:me|us)|share|confirm|know)\b|(?:تقولي|تقولنا|تشارك|نعرف|اعرف|تحدد|تبلغنا|تبعتلنا|تقدر لنا|تقرب لنا|محتاجين|إيه|ايه|كام)/iu;
 const terms = (text: string) => new Set(mailTokens(text));
 
 export function asksForBudget(text: string) {
@@ -22,7 +22,10 @@ export function asksForBudget(text: string) {
 }
 
 export function repeatsEarlierAsk(draft: string, sent: string) {
-	if (asksForBudget(sent) && asksForBudget(draft)) return true;
+	if (asksForBudget(sent)) {
+		const anotherChannel = /\bWhatsApp\b|واتساب/iu;
+		return !BUDGET.test(draft) || (asksForBudget(draft) && !(anotherChannel.test(draft) && !anotherChannel.test(sent)));
+	}
 	const earlier = sentences(stripDraftGreeting(mailWritingText(sent)));
 	const asks = earlier.filter((part) => ASK.test(part));
 	const comparisons = (asks.length ? asks : earlier).map((part) => [terms(part), terms(part.split(CLAUSE)[0]!)] as const);
@@ -41,10 +44,10 @@ export function repeatsEarlierAsk(draft: string, sent: string) {
 	});
 }
 
-export function budgetFollowUpByWhatsApp(sent: string, facts: string, reference: string | undefined, language: DraftLanguage) {
+export function budgetFollowUpByWhatsApp(sent: string, facts: string, language: DraftLanguage) {
 	if (language !== "Arabic" || !asksForBudget(sent)) return undefined;
 	const whatsapp = /(?:WhatsApp|واتساب)\s+(?:(?:at|على)\s+)?(\+[0-9][0-9 ()-]{6,}[0-9])/iu.exec(facts)?.[1];
-	return whatsapp ? `بخصوص ${reference ?? "رسالتنا السابقة"}، لو أسهل لك نكمل على واتساب، ابعتلنا على ${whatsapp}.` : undefined;
+	return whatsapp ? `بخصوص ميزانية الشقة، لو أسهل لك تبعتلنا رقم تقريبي على واتساب، ده رقمنا ${whatsapp}.` : undefined;
 }
 
 const DAY = 86_400_000;

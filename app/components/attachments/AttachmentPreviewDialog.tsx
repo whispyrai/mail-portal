@@ -73,7 +73,6 @@ export default function AttachmentPreviewDialog({
 					<>
 						<div className="absolute end-2 top-2">{close}</div>
 						<FileDownloadCard
-							mailboxId={mailboxId}
 							attachment={shown}
 							download={download}
 							title={<Dialog.Title className="text-sm font-semibold">{shown.filename}</Dialog.Title>}

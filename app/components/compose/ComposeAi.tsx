@@ -48,6 +48,7 @@ export default function ComposeAi({
 	setSubject,
 	autoStart,
 	resumeSaved,
+	setDraftPreview,
 }: {
 	mailboxId: string;
 	/** What a full draft asks for; null for a composer that only rewrites (a forward). */
@@ -60,6 +61,7 @@ export default function ComposeAi({
 	setSubject?(subject: string): void;
 	autoStart: boolean;
 	resumeSaved: boolean;
+	setDraftPreview(text: string | null): void;
 }) {
 	const phone = useIsPhone();
 	const draft = useAiDraft();
@@ -80,25 +82,27 @@ export default function ComposeAi({
 	const controls = useRef<HTMLDivElement>(null);
 	const started = useRef(false);
 	const userEdited = useRef(false);
+	const applying = useRef(false);
 	const [busy, setBusy] = useState(false);
 	const previousDraft = useRef<string>(undefined);
 	const [hasDrafted, setHasDrafted] = useState(false);
 	const fullRequest = request?.("");
 	const asksPrompt = fullRequest?.kind === "new";
-	const readPrepared = fullRequest?.kind === "reply" && !resumeSaved && (fullRequest.threadMailboxId ?? mailboxId) === mailboxId;
+	const readPrepared = fullRequest?.kind === "reply" && !autoStart && !resumeSaved && (fullRequest.threadMailboxId ?? mailboxId) === mailboxId;
 	const prepared = usePreparedReply(mailboxId, readPrepared ? fullRequest.conversationId : undefined, readPrepared ? fullRequest.messageId : undefined);
 
 	const insertDraft = (result: AiDraft) => {
-		if (!editor || editor.isDestroyed) return;
+		if (!editor || editor.isDestroyed) return false;
 		const body = draftWithIsolatedNumbers(result);
 		const html = result.signOff ? body + renderComposeSignature(result.signOff, logo.current) : body;
-		replaceEditorBody(editor, applyDraft(html));
+		const changed = applyDraft(html) !== editor.getHTML();
 		if (result.subject) setSubject?.(result.subject);
+		return changed;
 	};
 
 	useEffect(() => {
 		const result = prepared.data;
-		if (!result || !editor || started.current) return;
+		if (!result || !prepared.isFetchedAfterMount || prepared.isFetching || !editor || started.current) return;
 		const fill = () => {
 			if (editor.isDestroyed || started.current || userEdited.current || hasAiAuthoredContent(editor.getHTML())) return;
 			started.current = true;
@@ -111,7 +115,7 @@ export default function ComposeAi({
 		if (editor.isInitialized) fill();
 		else editor.on("create", fill);
 		return () => { editor.off("create", fill); };
-	}, [prepared.data, editor]);
+	}, [prepared.data, prepared.isFetchedAfterMount, prepared.isFetching, editor]);
 
 	useEffect(() => {
 		if (!editor) return;
@@ -136,12 +140,14 @@ export default function ComposeAi({
 		pending.current = null;
 		controller.abort();
 		setBusy(false);
+		setDraftPreview(null);
 	};
 
 	useEffect(() => {
 		if (!editor) return;
 		const form = controls.current?.closest("form");
 		const edited = () => {
+			if (applying.current) return;
 			userEdited.current = true;
 			cancel();
 			setUndo(null);
@@ -154,51 +160,55 @@ export default function ComposeAi({
 			form?.removeEventListener("submit", cancel, true);
 			form?.removeEventListener("input", edited, true);
 			if (pending.current) {
-				pending.current.abort();
-				pending.current = null;
+				cancel();
 				started.current = false;
-				setBusy(false);
 			}
 		};
 	}, [editor]);
 
-	const run = async (input: AiDraftRequest, apply: (result: AiDraft) => void) => {
-		if (!editor || pending.current) return;
+	const run = async (input: AiDraftRequest, apply: (result: AiDraft) => boolean) => {
+		if (!editor || editor.isDestroyed || pending.current) return;
 		const controller = new AbortController();
 		pending.current = controller;
 		const subjectField = controls.current?.closest("form")?.elements.namedItem("subject");
 		const beforeSubject = subjectField instanceof HTMLInputElement ? subjectField.value : subject;
 		const live = () => pending.current === controller && !editor.isDestroyed;
 		setBusy(true);
+		if (input.kind !== "refine") setDraftPreview("");
 		setHeld(null);
-		const timer = window.setTimeout(() => {
-			if (!live()) return;
-			cancel();
-			setHeld("Couldn’t write this one. Try again.");
-		}, "conversationId" in input ? 74_000 : 30_000);
 		try {
-			const result = await draft.mutateAsync({ mailboxId, request: input, signal: controller.signal });
+			const result = await draft.mutateAsync({
+				mailboxId, request: input, signal: controller.signal,
+				progress: (text) => {
+					if (input.kind !== "refine" && live()) setDraftPreview(text);
+				},
+			});
 			if (!live()) return;
-			pending.current = null;
 			if (result.state !== "ready") {
 				setPaused(result.state === "budget_paused");
 				setHeld(result.message);
 				return;
 			}
 			const before = editor.getHTML();
-			apply(result);
-			if (editor.getHTML() !== before) setUndo({ before, beforeSubject: result.subject ? beforeSubject : undefined });
+			applying.current = true;
+			try {
+				if (apply(result)) setUndo({ before, beforeSubject: result.subject ? beforeSubject : undefined });
+			} finally {
+				applying.current = false;
+			}
 			if (input.kind !== "refine") {
 				previousDraft.current = result.text;
 				setNotes(result.notes);
 			}
 		} catch (error) {
 			if (!live()) return;
-			setHeld(error instanceof ApiError && error.status < 500 && error.status !== 404 ? error.message : "Couldn’t write this one. Try again.");
+			setHeld(error instanceof ApiError ? error.message : "Lost the connection. Try again.");
 		} finally {
-			window.clearTimeout(timer);
-			if (pending.current === controller) pending.current = null;
-			if (!controller.signal.aborted) setBusy(false);
+			if (pending.current === controller) {
+				pending.current = null;
+				setBusy(false);
+				setDraftPreview(null);
+			}
 		}
 	};
 
@@ -219,19 +229,19 @@ export default function ComposeAi({
 		const target = selection;
 		setMenuOpen(false);
 		if (!target || !editor) return;
-		void run({ kind: "refine", action, text: target.text }, ({ body: html }) => {
-			editor.chain().focus().insertContentAt({ from: target.from, to: target.to }, html, { parseOptions: { preserveWhitespace: true } }).run();
-		});
+		void run({ kind: "refine", action, text: target.text }, ({ body: html }) =>
+			editor.chain().focus().insertContentAt({ from: target.from, to: target.to }, html, { parseOptions: { preserveWhitespace: true } }).run());
 	};
 
 	useEffect(() => {
 		if (!autoStart || started.current || userEdited.current || !request || !editor || hasAiAuthoredContent(body)) return;
-		// The inline editor can remount while the From identity and saved draft are restored.
-		const start = window.setTimeout(() => {
+		const start = () => {
 			if (editor.isDestroyed || started.current || userEdited.current || hasAiAuthoredContent(editor.getHTML())) return;
 			draftWhole("");
-		}, 120);
-		return () => window.clearTimeout(start);
+		};
+		if (editor.isInitialized) start();
+		else editor.on("create", start);
+		return () => { editor.off("create", start); };
 	}, [autoStart, editor]);
 
 	// Nothing to draft (a forward) and nothing selected: the control waits until there is text to rewrite.

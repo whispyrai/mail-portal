@@ -7,17 +7,38 @@ test("Meta is verified only with Cloudflare perimeter authentication and a Meta 
 	const pass = { key: "authentication-results", value: "mx.cloudflare.net; dkim=pass header.d=facebookmail.com; spf=pass smtp.mailfrom=notice@facebookmail.com; dmarc=pass header.from=facebookmail.com" };
 	const mail = { sender: "notice@facebookmail.com", subject: "Your WhatsApp Business account has been disabled" };
 	assert.equal(senderTrust({ ...mail, rawHeaders: JSON.stringify([start, pass]) }), "verified_meta");
-	const headers = JSON.stringify([start, pass]);
+	const notify = { key: "x-facebook-notify", value: "whatsapp_business_integrity_violation; mailid=U1" };
+	const headers = JSON.stringify([start, pass, notify]);
 	assert.equal(listSenderTrust({ ...mail, folder_id: "inbox" }, headers), "verified_meta_policy");
 	assert.equal(listSenderTrust({ ...mail, subject: "Your WhatsApp Business account is violating policy" }, headers), "verified_meta_policy");
 	assert.equal(listSenderTrust({ ...mail, subject: "تم تعطيل حساب واتساب للأعمال" }, headers), "verified_meta_policy");
-	assert.equal(listSenderTrust({ ...mail, subject: "What's new in WhatsApp for Business — September 2026" }, headers), "verified_meta");
+	// Every notice from Meta's notification system is verified, whatever its subject says (v14 J9: a review that completed).
+	assert.equal(listSenderTrust({ ...mail, subject: "Your WhatsApp Business account review was completed" }, headers), "verified_meta");
+	assert.equal(listSenderTrust({ ...mail, subject: "Your Meta ads receipt (Account ID: 28216278174679290)" }, headers), "verified_meta");
+	// Meta's marketing is genuine too, but a badge on it would only be noise.
+	assert.equal(listSenderTrust({ ...mail, subject: "What's new in WhatsApp for Business — September 2026" }, JSON.stringify([start, pass])), null);
 	assert.equal(listSenderTrust({ ...mail, folder_id: "spam" }, headers), "reported");
 	assert.equal(listSenderTrust({ ...mail, folder_id: "spam" }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, rawHeaders: JSON.stringify([pass]) }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, rawHeaders: JSON.stringify([start, { key: "received", value: "by attacker.invalid" }, pass]) }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, sender: "notice@facebookmail.com.attacker.invalid", rawHeaders: JSON.stringify([start, pass]) }), "suspected_phishing");
 	assert.equal(senderTrust({ sender: "person@example.com", subject: "Dinner tomorrow" }), null);
+});
+
+test("any sender's account, billing and security mail is verified when signed for its own domain; its marketing is not", () => {
+	const signed = (domain: string) => JSON.stringify([
+		{ key: "authentication-results", value: `mx.cloudflare.net; dkim=pass header.d=mail.${domain}; dmarc=pass header.from=${domain}` },
+		{ key: "list-unsubscribe", value: `<https://${domain}/unsubscribe>` },
+	]);
+	const row = (sender: string, subject: string) => ({ folder_id: "inbox", sender, subject });
+	assert.equal(listSenderTrust(row("receipts@stripe.com", "Your receipt from Upstash, Inc. #2116-6592"), signed("stripe.com")), "verified");
+	assert.equal(listSenderTrust(row("billing@upstash.com", "Action Required - Upstash Payment Failure"), signed("upstash.com")), "verified");
+	assert.equal(listSenderTrust(row("no-reply@mail.anthropic.com", "Security alert: new trusted device added to your Claude account"), signed("mail.anthropic.com")), "verified");
+	assert.equal(listSenderTrust(row("news@upstash.com", "New in Upstash: Insights, Blob, Box and a hosted MCP server"), signed("upstash.com")), null);
+	assert.equal(listSenderTrust(row("support@mail.anthropic.com", "Re: Charged the Wrong Payment method"), signed("mail.anthropic.com")), null);
+	assert.equal(listSenderTrust(row("billing@upstash.com", "Action Required - Upstash Payment Failure"),
+		JSON.stringify([{ key: "authentication-results", value: "mx.cloudflare.net; dkim=pass header.d=mailer.example; dmarc=fail header.from=upstash.com" }])), "suspected_phishing");
+	assert.equal(listSenderTrust(row("billing@upstash.com", "Action Required - Upstash Payment Failure"), null), null);
 });
 
 test("automated notices do not get briefs", () => {

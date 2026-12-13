@@ -7,6 +7,11 @@ export function emailAddress(value: string) {
 		value.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? "").toLowerCase();
 }
 
+export function isReplyFeedback(mail: MailEvidence) {
+	const text = mail.body.trim();
+	return text.length <= 420 && /^rate (?:your|this) (?:conversation|support experience)\b/iu.test(text);
+}
+
 export function isReplyableDraftMail(mail: MailEvidence, mailboxId = "") {
 	const from = emailAddress(mail.sender);
 	if (!from || [Folders.JUNK, Folders.TRASH, "suspicious", "junk"].some((folder) => folder === mail.folderId)) return false;
@@ -14,7 +19,7 @@ export function isReplyableDraftMail(mail: MailEvidence, mailboxId = "") {
 	const replyTo = emailAddress(headers.get("reply-to") ?? "");
 	const domain = mailboxId.toLowerCase().split("@")[1];
 	const internal = domain && from.endsWith("@" + domain) && emailAddress(mail.recipient || mailboxId).endsWith("@" + domain);
-	return !internal && !isMachineMail(mail) &&
+	return !internal && !isReplyFeedback(mail) && !isMachineMail(mail) &&
 		!(replyTo && isMachineMail({ ...mail, sender: replyTo })) &&
 		!headers.has("list-id") && !headers.has("list-unsubscribe") &&
 		!["bulk", "list", "junk"].includes(headers.get("precedence") ?? "") &&

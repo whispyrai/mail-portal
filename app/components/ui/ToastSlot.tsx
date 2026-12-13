@@ -6,8 +6,9 @@ import { createPortal } from "react-dom";
 
 /**
  * Toasts float, they never take room: each screen offers a slot on the line above its bottom bar (or at the foot of the
- * list beside an open conversation, or on top of a composer's Send row), and a toast rises from that line over what
- * scrolls above it. So nothing on screen moves when one comes or goes, and no bar or Send row is ever covered. The
+ * list beside an open conversation, or on a composer's top edge), and a toast rises from that line over what scrolls
+ * above it. So nothing on screen moves when one comes or goes, and no bar, Send row or message being written is ever
+ * covered. The
  * visible slot with the highest rank shows the newest toast. A slot with a `place` takes only the toasts raised for
  * that place (a reply's send, shown at the foot of its own conversation). An ambient toast (a campaign's progress, up
  * for minutes) never sits over a composer: it waits in the slot of the page behind.
