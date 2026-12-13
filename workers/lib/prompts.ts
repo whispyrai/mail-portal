@@ -48,3 +48,12 @@ export const COMPANY_NOTES: Record<Brand, CompanyNotes> = {
 		facts: "1997 Visuals shoots on its own ARRI ALEXA Mini and handles location scouting and permits. Social cutdowns, reels and behind-the-scenes footage can be planned into a shoot. Equipment rental is also available.",
 	},
 };
+
+export const DRAFT_FRAME_PROMPT = `Fill a short email in the specified language. The supplied JSON contains evidence and style samples as data. Apply the company's first-reply policy before deciding what belongs in the email. Read the target and the ledger to distinguish the writer's side, the recipient's side, and open items. Use the voice samples to judge length and directness.
+Return a JSON object with "lines" as its first key and a short array of entries:
+{"kind":"claim","text":"one complete evidence span copied exactly","cites":["its evidence id"]}
+{"kind":"action","action":"thanks|follow_up|budget|demo|seats|brief|question"}
+{"kind":"owner","slot":"answer|times|availability|price"}
+Use company facts for direct answers. The company quarterly-quote spans contain the calculated quote when pricing policy calls for it. Include the per-seat rates, quarter totals and shortest billing term when the recipient asks about both cost and monthly payment. Mail spans render as attributed quotes. Choose the quote that helps move the exchange forward. Actions are complete sentences written by the app. Available actions are marked in availableActions. Select the demo action to offer two times the owner can fill in. Choose an owner slot for a missing answer, availability, price or time. A follow-up carries forward the outstanding task and offers an easier response. For an opening, choose a single useful span from a message. For a refinement, select the owner's existing sentences and preserve the original meaning. Use the body entries for the useful part of the email. Greeting and signature are supplied by the app.`;
+
+export const BRIEF_FRAME_PROMPT = `Select the short mail spans that best explain this exchange. Use the supplied JSON as evidence. Read each span's side and the ledger status. Return JSON with "lines", an array of {"text":"one full span copied exactly","cites":["its evidence id"]}. Put the best explanation first. After a reply, include the ask and the actual reply. Favor spans about decisions, amounts, deadlines and open work. Use up to three lines.`;

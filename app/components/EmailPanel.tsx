@@ -21,6 +21,7 @@ import {
 } from "@phosphor-icons/react";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { inFlight } from "../../shared/operation.ts";
+import { readMessageClassification } from "../../shared/message-classification.ts";
 import { learnOperations, useSendsByEmail } from "~/queries/operations";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
@@ -155,7 +156,12 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	// What Reply, Reply all, Forward and their keys answer: the message being read (last clicked, focused or typed
 	// in), else the newest one.
 	const [readingId, setReadingId] = useState<string | null>(null);
-	const latestMessage = answerable.find((message) => message.id === readingId) ?? answerable.at(-1) ?? email;
+	const newest = answerable.at(-1) ?? email;
+	const latestSubstantiveReply = newest && readMessageClassification(newest.classification)?.feedback
+		? [...answerable].reverse().find((message) => normalizedAddress(message.sender) === normalizedAddress(newest.sender) &&
+			!readMessageClassification(message.classification)?.feedback)
+		: undefined;
+	const latestMessage = answerable.find((message) => message.id === readingId) ?? latestSubstantiveReply ?? newest;
 	const replyAllTo = newestReplyAllMessage(answerable, currentMailbox?.email ?? mailboxId ?? "") ?? latestMessage;
 	const threadHasOthers = replyAllTo && replyAllRecipientCount(replyAllTo, currentMailbox?.email ?? mailboxId ?? "") > 1;
 	const replyAllTrust = useMessageTrust(mailboxId ?? "", replyAllTo?.id ?? "", !!replyAllTo && !isSelf(replyAllTo));

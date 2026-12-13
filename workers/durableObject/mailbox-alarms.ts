@@ -487,28 +487,6 @@ export abstract class MailboxAlarms extends MailboxProviderEvents {
     return readRelationshipBriefEvidence(this.ctx.storage.sql, id);
   }
 
-  async claimRelationshipBriefGeneration(
-    cacheKey: string,
-    ownerUserId: string,
-    claimToken: string,
-    expiresAt: number,
-  ) {
-    return this._claimBriefGeneration(
-      cacheKey,
-      ownerUserId,
-      claimToken,
-      expiresAt,
-    );
-  }
-
-  async releaseRelationshipBriefGeneration(
-    cacheKey: string,
-    ownerUserId: string,
-    claimToken: string,
-  ) {
-    return this._releaseBriefGeneration(cacheKey, ownerUserId, claimToken);
-  }
-
   protected async _consumeAcceptedSourceDraft(
     draftId: string | undefined,
     draftVersion: number | undefined,

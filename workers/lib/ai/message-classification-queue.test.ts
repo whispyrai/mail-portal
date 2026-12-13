@@ -21,6 +21,7 @@ async function world(responses: string[]) {
 	const ledger = new DatabaseSync(":memory:");
 	ledger.exec(await readFile(new URL("../../../migrations/0004_create_ai_cost_controls.sql", import.meta.url), "utf8"));
 	ledger.exec(await readFile(new URL("../../../migrations/0018_add_ai_usage_neurons.sql", import.meta.url), "utf8"));
+	ledger.exec(await readFile(new URL("../../../migrations/0025_create_ai_inference_leases.sql", import.meta.url), "utf8"));
 	let calls = 0;
 	const env = {
 		BRAND: "whispyr", DB: sqliteD1(ledger),

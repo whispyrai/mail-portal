@@ -1,7 +1,8 @@
 import type { Context } from "hono";
 import { z } from "zod";
-import { FREE_MAIL } from "../lib/sender-identity.ts";
+import { readDraftMailbox, readDraftVoice } from "../lib/ai/prepare-draft.ts";
 import { writeOpeningLine } from "../lib/ai/opening-line.ts";
+import { readCompanyNotes } from "../lib/ai/writing.ts";
 import { threadEvidence } from "../lib/ai/thread.ts";
 import { AiPaused } from "../lib/ai/usage.ts";
 import { BULK_LIMITS } from "../lib/bulk-job-admission.ts";
@@ -17,7 +18,7 @@ const FirstLinesBody = z.object({
 
 /**
  * An optional first line per bulk recipient, written only from what this mailbox already knows about them (the latest
- * conversation with that person, or with their company's domain). A recipient we know nothing about gets no line,
+ * conversation with that person). A recipient we know nothing about gets no line,
  * and the engine may still abstain; the writer reviews every line before anything is sent.
  */
 export async function handleBulkFirstLines(c: Context<MailboxContext>) {
@@ -27,11 +28,13 @@ export async function handleBulkFirstLines(c: Context<MailboxContext>) {
 	if (!parsed.success) return c.json({ error: "Send up to 25 recipients and the message." }, 400);
 	const { message, recipients } = parsed.data;
 	const stub = c.var.mailboxStub;
-	const history = await stub.bulkRecipientHistory(recipients.map(({ email }) => {
-		const domain = email.split("@")[1]?.toLowerCase() ?? "";
-		return { email, companyDomain: domain && !FREE_MAIL.test(domain) ? domain : null };
-	}));
 	try {
+		const [history, box, company] = await Promise.all([
+			stub.bulkRecipientHistory(recipients.map(({ email }) => email)),
+			readDraftMailbox(c.env, c.var.authorizedMailboxId),
+			readCompanyNotes(c.env),
+		]);
+		const examples = box ? await readDraftVoice(c.env, stub, box) : [];
 		// Five at a time keeps a batch of people we know well inside one request's time.
 		const lines: { email: string; line: string | null }[] = [];
 		for (let start = 0; start < recipients.length; start += 5) {
@@ -41,7 +44,7 @@ export async function handleBulkFirstLines(c: Context<MailboxContext>) {
 				const written = await writeOpeningLine(c.env, {
 					mailboxId: c.var.authorizedMailboxId,
 					actorUserId: session.sub,
-					recipient,
+					recipient, ledger: history[start + offset]?.ledger, examples, company, shared: box?.shared ?? false,
 					evidence: await threadEvidence(stub, rows, c.env),
 					message,
 				});

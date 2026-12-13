@@ -10,6 +10,7 @@ export function fixture(responses: unknown[]) {
 	database.exec(readFileSync(new URL("../../../migrations/0004_create_ai_cost_controls.sql", import.meta.url), "utf8"));
 	database.exec(readFileSync(new URL("../../../migrations/0018_add_ai_usage_neurons.sql", import.meta.url), "utf8"));
 	database.exec(readFileSync(new URL("../../../migrations/0020_ai_usage_neurons_all_models.sql", import.meta.url), "utf8"));
+	database.exec(readFileSync(new URL("../../../migrations/0025_create_ai_inference_leases.sql", import.meta.url), "utf8"));
 	const objects = new Map<string, string>();
 	let calls = 0;
 	const prompts: unknown[] = [];

@@ -1,4 +1,4 @@
-import { Button } from "@cloudflare/kumo";
+import { Button, Tooltip } from "@cloudflare/kumo";
 import { ArrowRightIcon } from "@phosphor-icons/react";
 import { Fragment, useState } from "react";
 import { AiSurface } from "~/components/ui/AiSurface";
@@ -38,9 +38,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 			onError: (error) => notice.failed("Couldn't write the Brief again", error),
 		})}>Not right</Button>;
 	const retry = <Button type="button" variant="ghost" size="sm" onClick={() => void refetch()}>Retry Brief</Button>;
-	const [absent, setAbsent] = useState<boolean | null>(null);
-	if (absent === null && data) setAbsent(data.state === "not_needed");
-	if (absent || data?.state === "not_needed") return null;
+	if (data?.state === "not_needed") return null;
 	if (!data && !isError) return <AiSurface title="Brief" className={card}>
 		<div aria-hidden="true" className="grid min-h-10 content-center gap-2">
 			<div className="h-3 w-2/3 animate-pulse rounded bg-ai/15 motion-reduce:animate-none" />
@@ -51,7 +49,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 	if (data?.state !== "ready") return <AiSurface title="Brief" className={card}>
 		{isError ? retry : data?.message}
 	</AiSurface>;
-	const { about, owedByUs, owedByThem, next, commitments } = data.brief;
+	const { about, context = [], owedByUs, owedByThem, next, commitments } = data.brief;
 	const ourItems = [...(owedByUs ? [owedByUs] : []), ...(commitments?.us ?? [])];
 	const theirItems = [...(owedByThem ? [owedByThem] : []), ...(commitments?.them ?? [])];
 	const newestCommitment = [ourItems.at(-1), theirItems.at(-1), next].find((item) => item?.citations.includes(latestMessageId))
@@ -73,12 +71,16 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 			return <span key={sender} className="ms-1 inline-block whitespace-nowrap text-xs font-medium text-ai">
 				<bdi dir="auto">{name}</bdi>
 				{/* One name, then its messages: "Rawan · 6, 3", so no number reads as a source without a name. */}
-				<bdi dir="ltr">{group.map(({ id, index }, at) => <Fragment key={id}>{at === 0 ? " · " : ", "}<button
-					type="button"
-					onClick={() => onCite(id)}
-					aria-label={`Go to message ${index + 1} from ${name}`}
-					className="rounded-sm px-0.5 underline decoration-ai/50 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
-				>{index + 1}</button></Fragment>)}</bdi>
+				<bdi dir="ltr">{group.map(({ id, index }, at) => {
+					const cite = <button
+						type="button"
+						onClick={() => onCite(id)}
+						aria-label={`Go to message ${index + 1} from ${name}`}
+						className="rounded-sm px-0.5 underline decoration-ai/50 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+					>{index + 1}</button>;
+					const quoted = line.spans?.find(({ messageId }) => messageId === id)?.text;
+					return <Fragment key={id}>{at === 0 ? " · " : ", "}{quoted ? <Tooltip content={quoted} asChild>{cite}</Tooltip> : cite}</Fragment>;
+				})}</bdi>
 			</span>;
 		});
 	};
@@ -94,11 +96,12 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 				{notRight}
 			</>}
 		>
-			{!expanded ? <p dir={lineDir(about.text)} className="line-clamp-2 min-h-10 break-words leading-5">
-				{sentences(about.text)}
-				{newestCommitment && <><br />{sentences(newestCommitment.text)}</>}
+			{!expanded ? <p dir={lineDir(about.text)} className="min-h-10 break-words leading-5">
+				{sentences(about.text)}{citations(about)}
+				{newestCommitment && <><br />{sentences(newestCommitment.text)}{citations(newestCommitment)}</>}
 			</p> : <div className="grid gap-2 pb-1">
 				{line(about)}
+				{context.map((entry) => <Fragment key={entry.text}>{line(entry)}</Fragment>)}
 				{(ourItems.length > 0 || theirItems.length > 0) && <dl dir={arabic ? "rtl" : undefined} className="grid gap-2">
 					{[
 						{ label: arabic ? "من ناحيتنا" : "Our side", items: ourItems },

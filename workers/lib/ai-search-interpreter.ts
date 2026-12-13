@@ -11,14 +11,11 @@ import {
 } from "../../shared/ai-search-interpreter.ts";
 import { wrapUntrustedAiContext } from "../../shared/ai-untrusted-context.ts";
 import { parseSearchQuery } from "../../shared/mail-search.ts";
-import { buildAiCacheKey } from "./ai-cost-control.ts";
 import { buildMailSearchPlan } from "./mail-search.ts";
 
 export const AI_SEARCH_INTERPRETER_AI_CONFIG = {
 	feature: "search_interpreter",
 	requestedTier: "cheap",
-	promptVersion: "ai-search-interpreter-v6",
-	sourceVersion: "search-v2-folder-catalog-v1",
 	estimatedCostMicros: 5_000,
 	maxTokens: 700,
 	temperature: 0,
@@ -390,32 +387,36 @@ export function parseCachedAiSearchInterpreterModelOutput(
 	return parseModelValue(value, catalog, "cached");
 }
 
-export async function buildAiSearchInterpreterCacheKey(input: {
-	environment: string;
-	model: string;
-	actorUserId: string;
-	mailboxId: string;
-	intent: string;
-	timezone: string;
-	localDate: string;
-	catalogFingerprint: string;
-}): Promise<string> {
-	return buildAiCacheKey({
-		feature: AI_SEARCH_INTERPRETER_AI_CONFIG.feature,
-		tier: AI_SEARCH_INTERPRETER_AI_CONFIG.requestedTier,
-		model: input.model,
-		promptVersion: AI_SEARCH_INTERPRETER_AI_CONFIG.promptVersion,
-		sourceVersion: AI_SEARCH_INTERPRETER_AI_CONFIG.sourceVersion,
-		mailboxId: input.mailboxId,
-		input: {
-			environment: input.environment,
-			actorUserId: input.actorUserId,
-			intent: input.intent,
-			timezone: input.timezone,
-			localDate: input.localDate,
-			catalogFingerprint: input.catalogFingerprint,
-		},
-	});
+export function validateSearchInterpretation(
+	output: ParsedAiSearchInterpreterModelOutput,
+	input: { intent: string; localDate: string; catalog: AiSearchCatalog },
+) {
+	if (output.modelOutput.status !== "ready") return output.response;
+	const { filters } = output.modelOutput;
+	const intent = input.intent.normalize("NFC").toLowerCase();
+	const appears = (value: string) => intent.includes(value.normalize("NFC").toLowerCase());
+	const sourceText = [...filters.terms, ...filters.phrases, ...filters.from, ...filters.to, ...filters.subject];
+	const badText = sourceText.some((value) => !appears(value));
+	const requestedFolders = input.catalog.folders.filter(({ name, id }) => appears(name) || appears(id));
+	const folders = requestedFolders.length ? filters.folders : [];
+	const badFolder = folders.some((id) => !requestedFolders.some((row) => row.id === id));
+	const extensions: Record<string, RegExp> = { ".xlsx": /\b(?:spreadsheet|excel)s?\b/iu, ".pdf": /\bpdfs?\b/iu,
+		".docx": /\bword documents?\b/iu, ".pptx": /\b(?:powerpoint|presentation)s?\b/iu };
+	const badFile = filters.filename.some((name) => !appears(name) && !extensions[name]?.test(intent));
+	if (badText || badFolder || badFile) return { state: "ambiguous" as const };
+	const lastMonth = /\b(?:last|previous) month\b/iu.test(intent);
+	if (lastMonth) {
+		const [year, month] = input.localDate.split("-").map(Number);
+		if (!year || !month) return { state: "ambiguous" as const };
+		const from = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 10);
+		const to = new Date(Date.UTC(year, month - 1, 1)).toISOString().slice(0, 10);
+		return readyResponse({ ...filters, folders, after: from, before: to }, output.response.state === "cached" ? "cached" : "generated");
+	} else if (filters.after || filters.before) {
+		const computed = interpretDatedFileQuery(input.intent, input.localDate) ?? interpretDatedMailQuery(input.intent, input.localDate);
+		const grounded = (date: string | null, expected?: string | null) => date === null || appears(date) || date === expected;
+		if (!grounded(filters.after, computed?.after) || !grounded(filters.before, computed?.before)) return { state: "ambiguous" as const };
+	}
+	return readyResponse({ ...filters, folders }, output.response.state === "cached" ? "cached" : "generated");
 }
 
 function completeSearchModelFilters(value: unknown) {

@@ -390,6 +390,7 @@ export async function getCachedAiResponse<T>(
 		mailboxId?: string;
 		cacheScope?: string;
 		now?: number;
+		newerThan?: number;
 	},
 ): Promise<T | null> {
 	const config = resolveAiCostControlConfig(
@@ -400,46 +401,19 @@ export async function getCachedAiResponse<T>(
 		`SELECT value_json
 		 FROM ai_response_cache
 		 WHERE cache_key = ? AND environment = ? AND mailbox_scope = ?
-		   AND expires_at > ?`,
+		   AND expires_at > ? AND created_at > ?`,
 	)
 		.bind(
 			input.cacheKey,
 			config.environment,
 			mailboxScope,
 			input.now ?? Date.now(),
+		input.newerThan ?? -1,
 		)
 		.first<{ value_json: string }>();
 	if (!row) return null;
 	try {
 		return JSON.parse(row.value_json) as T;
-	} catch {
-		return null;
-	}
-}
-
-export async function getLatestCachedAiResponseForScope<T>(
-	env: Env,
-	input: {
-		cacheScope: string;
-		feature: string;
-		now?: number;
-	},
-): Promise<{ cacheKey: string; createdAt: number; value: T } | null> {
-	const config = resolveAiCostControlConfig(env as unknown as AiCostEnvironment);
-	const mailboxScope = cacheScope(input);
-	const row = await env.DB.prepare(
-		`SELECT cache_key, value_json, created_at
-		 FROM ai_response_cache
-		 WHERE environment = ? AND mailbox_scope = ? AND feature = ?
-		   AND expires_at > ?
-		 ORDER BY created_at DESC, cache_key ASC
-		 LIMIT 1`,
-	)
-		.bind(config.environment, mailboxScope, input.feature, input.now ?? Date.now())
-		.first<{ cache_key: string; value_json: string; created_at: number }>();
-	if (!row) return null;
-	try {
-		return { cacheKey: row.cache_key, createdAt: row.created_at, value: JSON.parse(row.value_json) as T };
 	} catch {
 		return null;
 	}

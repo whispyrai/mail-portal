@@ -10,7 +10,6 @@ import { readLists, type ListAnswer, type ListRequest } from "./list-engine.ts";
 import { queueExpired } from "./membership.ts";
 import { locationOf, messageNamedBy, stateOf } from "./state.ts";
 import { type Owed, type Place } from "../../shared/conversation-state.ts";
-import { readSentAnswers, type SentAnswerQuery } from "../lib/ai/sent-answers.ts";
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
 import { signatureSamplesSql } from "../lib/mailbox-signature-settings.ts";
 import { messageTrust } from "../../shared/message-classification.ts";
@@ -316,8 +315,8 @@ export abstract class MailboxReads extends DurableObject<Env> {
   }
 
   /** The Brief's one line, kept on the conversation for its row; it stands until a newer message arrives. */
-  async setBriefLine(conversationId: string, text: string) {
-    this.ctx.storage.sql.exec("UPDATE conversations SET brief_line = ?, brief_line_email_id = latest_email_id WHERE id = ?", text.slice(0, 300), conversationId);
+  async setBriefLine(conversationId: string, latestId: string, text: string) {
+    this.ctx.storage.sql.exec("UPDATE conversations SET brief_line = ?, brief_line_email_id = latest_email_id WHERE id = ? AND latest_email_id = ?", text.slice(0, 300), conversationId, latestId);
   }
 
   // ── Single email operations (Drizzle) ──────────────────────────
@@ -353,10 +352,6 @@ export abstract class MailboxReads extends DurableObject<Env> {
     return this.ctx.storage.sql.exec<{
       id: string; threadId: string; subject: string; recipients: string; body: string;
     }>(signatureSamplesSql, address, ownerUserId).toArray();
-  }
-
-  async getSentDraftAnswers(query: SentAnswerQuery) {
-    return readSentAnswers(this.ctx.storage.sql, query);
   }
 
   async getOwnSentWriting(userId: string) {
@@ -471,17 +466,16 @@ export abstract class MailboxReads extends DurableObject<Env> {
    * What this mailbox already knows about each address, for a bulk first line: the latest conversation with that
    * person, or else with someone at the same company domain. An address with neither gets nothing.
    */
-  async bulkRecipientHistory(recipients: { email: string; companyDomain: string | null }[]) {
-    // Indexed through the people projection; a conversation where they wrote to us comes before one we only sent.
-    const latest = (match: "address" | "domain", value: string) => this.ctx.storage.sql.exec<{ conversation: string }>(
-      `SELECT p.conversation_id AS conversation
-       FROM mail_people mp JOIN mail_message_participants p ON p.person_id = mp.id
-       WHERE mp.${match} = ?1
-       ORDER BY p.role = 'from' DESC, p.occurred_at DESC LIMIT 1`, value).toArray()[0]?.conversation;
-    return Promise.all(recipients.map(async ({ email, companyDomain }) => {
-      const conversation = latest("address", email.toLowerCase()) ??
-        (companyDomain ? latest("domain", companyDomain) : undefined);
-      return { email, rows: conversation ? (await this.getThreadWritingRows(conversation)).slice(-6) : [] };
+  async bulkRecipientHistory(recipients: string[]) {
+    return Promise.all(recipients.map(async (email) => {
+      const match = this.ctx.storage.sql.exec<{ conversation: string }>(
+        `SELECT p.conversation_id AS conversation
+         FROM mail_people mp JOIN mail_message_participants p ON p.person_id = mp.id
+         WHERE mp.address = ?1
+         ORDER BY p.role = 'from' DESC, p.occurred_at DESC LIMIT 1`, email.toLowerCase()).toArray()[0];
+      if (!match) return { email, rows: [], ledger: null };
+      const rows = (await this.getThreadWritingRows(match.conversation)).slice(-6);
+      return { email, rows, ledger: await this.getConversationLedger(match.conversation) };
     }));
   }
 

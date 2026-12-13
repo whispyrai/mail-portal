@@ -44,12 +44,6 @@ export function readModelUsage(raw: unknown, fallbackInput = 0) {
 	return { promptTokens: Math.max(0, Math.floor(input)), completionTokens: Math.max(0, Math.floor(output)) };
 }
 
-export function readStructuredModelResult(raw: unknown) {
-	const value = modelContent(raw);
-	// Leave validation to the feature parser so rejected output still settles provider usage.
-	return { text: typeof value === "string" ? value : JSON.stringify(value) ?? "", ...readModelUsage(raw) };
-}
-
 export type ModelMessage = { role: "user" | "system"; content: string };
 
 export async function runChatModel(ai: Ai, model: string, inputs: {

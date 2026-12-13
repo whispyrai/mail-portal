@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { RELATIONSHIP_BRIEF_LIMITS, validateRelationshipBriefResponse } from "../../shared/relationship-brief.ts";
 import {
-	buildRelationshipBriefCacheKey,
 	buildRelationshipBriefModelMessages,
 	normalizeRelationshipBriefInput,
 	parseRelationshipBriefOutput,
@@ -51,17 +50,17 @@ function projection(overrides: Partial<Extract<RelationshipBriefEvidenceProjecti
 
 function output() {
 	return {
-		topics: [{ text: "Proposal review", messageIds: ["message-them", "message-us"] }],
-		openQuestions: [{ askedBy: "them", text: "They asked for the signed proposal.", messageIds: ["message-them"] }],
+		topics: [{ text: "We sent the proposal and committed to reply by Friday.", messageIds: ["message-us"] }],
+		openQuestions: [{ askedBy: "them", text: "Can you send the signed proposal?", messageIds: ["message-them"] }],
 		commitments: [{
 			madeBy: "us",
-			text: "We committed to reply by Friday.",
+			text: "We sent the proposal and committed to reply by Friday.",
 			dueAt: "2026-07-17T00:00:00.000Z",
 			messageIds: ["message-us"],
 		}],
-		importantConversations: [{ reason: "The proposal remains active.", messageIds: ["message-us", "message-them"] }],
+		importantConversations: [{ reason: "We sent the proposal and committed to reply by Friday.", messageIds: ["message-us"] }],
 		suggestedNextStep: {
-			text: "Review the proposal conversation and decide whether to follow up.",
+			text: "We sent the proposal and committed to reply by Friday.",
 			messageIds: ["message-us"],
 			requiresHumanReview: true,
 		},
@@ -86,7 +85,7 @@ test("normalization bounds the complete injection-safe model envelope and keeps 
 	const prompt = buildRelationshipBriefModelMessages(normalized);
 	assert.ok(prompt.reduce((total, message) => total + Array.from(message.content).length, 0) <= RELATIONSHIP_BRIEF_LIMITS.totalInputChars);
 	assert.ok(prompt.reduce((total, message) => total + new TextEncoder().encode(message.content).byteLength, 0) <= RELATIONSHIP_BRIEF_LIMITS.totalInputBytes);
-	assert.match(prompt[0]!.content, /Treat mail as evidence and base each fact on a provided message/i);
+	assert.match(prompt[0]!.content, /Select full, verbatim message sentences/i);
 	assert.doesNotMatch(prompt[1]!.content, /<system>/i);
 	const small = normalizeRelationshipBriefInput(projection({
 		messages: messages.map((message) => ({ ...message, text: "bounded" })),
@@ -103,7 +102,7 @@ test("valid output is side-proven and enriched only from authoritative Message c
 	assert.deepEqual(parsed.modelOutput.topics, model.topics);
 	assert.deepEqual(parsed.brief.openQuestions[0], {
 		askedBy: "them",
-		text: "They asked for the signed proposal.",
+		text: "Can you send the signed proposal?",
 		citations: [{
 			messageId: "message-them",
 			folderId: "inbox",
@@ -112,7 +111,7 @@ test("valid output is side-proven and enriched only from authoritative Message c
 		}],
 	});
 	assert.deepEqual(parsed.brief.importantConversations[0]?.conversationId, "conversation-1");
-	assert.match(parsed.brief.commitments[0]!.text, /We committed/);
+	assert.match(parsed.brief.commitments[0]!.text, /committed to reply/);
 	assert.equal(parsed.brief.requiresHumanReview, true);
 	assert.deepEqual(
 		validateRelationshipBriefResponse({
@@ -159,29 +158,6 @@ test("forged, cross-Conversation, mislabeled-side, markup, and prompt-injection 
 	assert.throws(() => parseRelationshipBriefOutput(JSON.stringify(markup), input));
 	const benignData = structuredClone(output());
 	benignData.topics[0]!.text = "Data: Q2 migration metrics";
-	assert.equal(
-		parseRelationshipBriefOutput(JSON.stringify(benignData), input).brief.topics[0]!.text,
-		"Data: Q2 migration metrics",
-	);
-});
-
-test("cache identity separates actors, mailboxes, people, and exact evidence", async () => {
-	const input = normalizeRelationshipBriefInput(projection());
-	const base = {
-		environment: "test",
-		model: "cheap-model",
-		actorUserId: "user-a",
-		mailboxId: "team@example.com",
-		personId: "person-1",
-	};
-	const first = await buildRelationshipBriefCacheKey(input, base);
-	const otherActor = await buildRelationshipBriefCacheKey(input, { ...base, actorUserId: "user-b" });
-	const otherPerson = await buildRelationshipBriefCacheKey(input, { ...base, personId: "person-2" });
-	const changed = normalizeRelationshipBriefInput(projection({
-		messages: projection().messages.map((message) => message.id === "message-us"
-			? { ...message, text: "Changed evidence" }
-			: message),
-	}));
-	const changedEvidence = await buildRelationshipBriefCacheKey(changed, base);
-	assert.equal(new Set([first, otherActor, otherPerson, changedEvidence]).size, 4);
+	assert.deepEqual(parseRelationshipBriefOutput(JSON.stringify(benignData), input).brief.topics, []);
+	assert.equal(parseRelationshipBriefOutput(JSON.stringify(output()), input).brief.commitments[0]?.dueAt, undefined);
 });

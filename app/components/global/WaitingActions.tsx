@@ -1,6 +1,7 @@
 import { Button } from "@cloudflare/kumo";
 import { SparkleIcon } from "@phosphor-icons/react";
 import { useUIStore } from "~/hooks/useUIStore";
+import { conversationIdOf } from "~/queries/conversations";
 import { recipientOf } from "~/lib/mail-participants";
 import type { CrossMailboxRow } from "../../../shared/conversation";
 
@@ -18,7 +19,7 @@ export function useWaitingRow(reading: boolean) {
 			correspondent: { address: recipient.address, name: row.follow_up_name || recipient.name, company },
 			action: <Button variant="ghost" size="xs" className="shrink-0 text-ai" aria-label="Draft follow-up" icon={<SparkleIcon size={14} />} onClick={() => {
 				open();
-				requestThreadAction({ emailId: row.id, action: "reply", aiDraft: "follow-up" });
+				requestThreadAction({ emailId: conversationIdOf(row), action: "reply", aiDraft: "follow-up" });
 			}}>{!reading && <span>Draft<span className="hidden @xl:inline"> follow-up</span></span>}</Button>,
 			waiting: true,
 		};

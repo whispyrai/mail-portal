@@ -6,7 +6,6 @@ import { AI_SEARCH_INTERPRETER_LIMITS } from "../../shared/ai-search-interpreter
 import {
 	AI_SEARCH_INTERPRETER_AI_CONFIG,
 	AiSearchInterpreterValidationError,
-	buildAiSearchInterpreterCacheKey,
 	buildAiSearchInterpreterModelMessages,
 	localDateForTimezone,
 	normalizeAiSearchCatalog,
@@ -173,35 +172,6 @@ test("model output is closed and rejects unknown catalog IDs, markup, empty, and
 		{ state: "unsupported" },
 	);
 });
-
-test("cache key covers private identity, local date, timezone, model, and catalog freshness", async () => {
-	const snapshot = await snapshotAiSearchCatalog(catalog);
-	const base = {
-		environment: "wiser",
-		model: "cheap-model",
-		actorUserId: "user-1",
-		mailboxId: "team@example.com",
-		intent: "Unread proposals",
-		timezone: "Africa/Cairo",
-		localDate: "2026-07-12",
-		catalogFingerprint: snapshot.fingerprint,
-	};
-	const first = await buildAiSearchInterpreterCacheKey(base);
-	assert.match(first, /^aic:v1:search_interpreter:cheap:[a-f0-9]{64}$/);
-	for (const changed of [
-		{ ...base, actorUserId: "user-2" },
-		{ ...base, mailboxId: "other@example.com" },
-		{ ...base, timezone: "UTC" },
-		{ ...base, localDate: "2026-07-13" },
-		{ ...base, catalogFingerprint: "asic:v1:changed" },
-		{ ...base, model: "other-model" },
-	]) {
-		assert.notEqual(await buildAiSearchInterpreterCacheKey(changed), first);
-	}
-	assert.equal(AI_SEARCH_INTERPRETER_AI_CONFIG.requestedTier, "cheap");
-	assert.equal(AI_SEARCH_INTERPRETER_AI_CONFIG.temperature, 0);
-});
-
 
 test("provider sparse structured output becomes a validated filename and date search", () => {
 	const raw = { status: "ready", folders: ["inbox"], filters: { after: "2026-11-01", before: "2026-12-01", filename: ["*.pdf"], hasAttachment: true } };

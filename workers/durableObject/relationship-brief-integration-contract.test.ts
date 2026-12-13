@@ -15,10 +15,7 @@ test("Durable Object evidence drives People replay/building before exposing AI e
 		durableObject,
 		/async getRelationshipBriefEvidence[\s\S]*?createMailPeopleProjector[\s\S]*?projector\.getPerson\(id\)[\s\S]*?prepared\.status === "building"[\s\S]*?return readRelationshipBriefEvidence/,
 	);
-	assert.match(
-		durableObject,
-		/claimRelationshipBriefGeneration[\s\S]*?_claimBriefGeneration\([\s\S]*?ownerUserId/,
-	);
+
 	assert.match(worker, /requireMailbox[\s\S]*?app\.route\("\/", relationshipBriefRoutes\)/);
 });
 

@@ -111,4 +111,11 @@ export const operationMigrations: Migration[] = [{
 			NEW.actor_kind, NEW.actor_id, NEW.created_at, NEW.updated_at
 		FROM outbound_deliveries NEW LEFT JOIN emails e ON e.id = NEW.email_id WHERE NEW.kind <> 'bulk';
 	`,
+},
+{
+	name: "61_cited_ai",
+	sql: `
+		DROP TABLE IF EXISTS today_brief_generation_claims;
+		UPDATE conversations SET brief_line = NULL, brief_line_email_id = NULL WHERE brief_line IS NOT NULL;
+	`,
 }];

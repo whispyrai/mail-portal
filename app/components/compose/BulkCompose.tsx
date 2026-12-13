@@ -232,7 +232,7 @@ export function BulkRecipients({ bulk, editor, setSubject, onOnePerson, disabled
 								? `Writing first lines · ${bulk.writing.done.toLocaleString()} of ${bulk.writing.total.toLocaleString()}`
 								: bulk.firstLinesOn
 									? firstLineCount(bulk) > 0
-										? `${plural(firstLineCount(bulk), "person", "people")} get a first line from your past mail with them or their company. You see each one before sending.`
+										? `${plural(firstLineCount(bulk), "person", "people")} get a first line from your past mail with them. You see each one before sending.`
 										: "No first line came from your past mail with these people, so everyone gets the message as written."
 									: "AI adds one opening line for each person you have written with before, from that mail only."}
 					</p>

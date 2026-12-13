@@ -92,7 +92,6 @@ export default function ComposeAi({
 	const started = useRef(false);
 	const userEdited = useRef(false);
 	const applying = useRef(false);
-	const previousDraft = useRef<string>(undefined);
 	const [hasDrafted, setHasDrafted] = useState(false);
 	const fullRequest = request?.("");
 	const asksPrompt = fullRequest?.kind === "new";
@@ -108,7 +107,8 @@ export default function ComposeAi({
 		if (!editor || editor.isDestroyed) return false;
 		const body = draftWithIsolatedNumbers(result);
 		const html = result.signOff ? body + renderComposeSignature(result.signOff, logo.current) : body;
-		const changed = applyDraft(html) !== editor.getHTML();
+		const before = editor.getHTML();
+		const changed = applyDraft(html) !== before;
 		if (result.subject) setSubject?.(result.subject);
 		return changed;
 	};
@@ -120,10 +120,13 @@ export default function ComposeAi({
 			if (editor.isDestroyed || started.current || userEdited.current || hasAiAuthoredContent(editor.getHTML())) return;
 			started.current = true;
 			const before = editor.getHTML();
-			insertDraft(result);
-			previousDraft.current = result.text;
+			applying.current = true;
+			try {
+				if (insertDraft(result)) setUndo({ before });
+			} finally {
+				applying.current = false;
+			}
 			setNotes(result.notes);
-			setUndo({ before });
 		};
 		if (editor.isInitialized) fill();
 		else editor.on("create", fill);
@@ -208,8 +211,7 @@ export default function ComposeAi({
 				applying.current = false;
 			}
 			if (input.kind !== "refine") {
-				previousDraft.current = result.text;
-				setNotes(result.notes);
+					setNotes(result.notes);
 			}
 		} catch (error) {
 			if (!live()) return;
@@ -233,7 +235,7 @@ export default function ComposeAi({
 		const input = requested.kind === "reply" ? { ...requested, note } : requested;
 		if (input.kind === "refine") return;
 		setHasDrafted(true);
-		void run(hasDrafted || previousDraft.current ? { ...input, regeneration: { id: crypto.randomUUID(), previous: previousDraft.current?.slice(0, 2200) } } : input, insertDraft);
+		void run(hasDrafted || Boolean(prepared.data) ? { ...input, regeneration: { id: crypto.randomUUID() } } : input, insertDraft);
 	};
 
 	const rewrite = (action: AiRefineAction) => {

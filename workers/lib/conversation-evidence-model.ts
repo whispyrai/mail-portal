@@ -20,7 +20,7 @@ export function reviewLedgerArrival(env: Env, mailboxId: string, ledger: LedgerV
 	const mail = body.slice(0, 3_000);
 	const input = { by, mail, implicitAsk: implicitAsk && !hasOwnEvidence, related: related.map(({ source }, item) => ({ item, text: source.text.slice(0, 260) })) };
 	return runTextModel(env, { feature: "conversation_ledger", mailboxId }, {
-		cacheVersion: [1, id, input],
+
 		maxTokens: 330,
 		messages: [
 			{ role: "system", content: "Return JSON with ask, commitment, and resolved. For ask and commitment, use null or copy one exact span from mail when implicitAsk is true and the mail contains a concrete request or promise. For each related item that the mail specifically answers, delivers or withdraws, return {item, status, evidence}, with status fulfilled or withdrawn and evidence an exact span from mail. An acknowledgement, an offer to do something later, and a request for clarification leave the underlying item open. Return an empty resolved array when each item stays open." },

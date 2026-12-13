@@ -67,14 +67,15 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 			stdin: {
 				resolveDir: repo,
 				contents: [
-					...["drafts", "draft-language", "sent-answers", "writing", "conversation", "usage", "projection", "model-rates", "follow-up", "replyable-mail"].map((name) =>
+					...["drafts", "draft-language", "writing", "conversation", "usage", "projection", "model-rates", "follow-up", "replyable-mail"].map((name) =>
 						`export * from "./workers/lib/ai/${name}.ts";`),
 					'export { classifyMessage } from "./workers/lib/classify-message.ts";',
-					'export { emptyLedger } from "./workers/lib/conversation-evidence.ts";',
+					'export { emptyLedger, addMessageEvidence } from "./workers/lib/conversation-evidence.ts";',
 					'export { reviewLedgerArrival } from "./workers/lib/conversation-evidence-model.ts";',
 					'export { refineMessageClassification } from "./workers/lib/classify-message-model.ts";',
 					'export { stripHtmlToText, textToHtml } from "./workers/lib/email-helpers.ts";',
 					'export { foldArabicSql } from "./shared/arabic-search.ts";',
+					'export { emailAddress as parseAddress } from "./workers/lib/ai/replyable-mail.ts";',
 					'export { attachmentNames } from "./workers/lib/ai/thread.ts";',
 					'export { insertComposeSignature, renderComposeSignature } from "./app/lib/compose-signature.ts";',
 					'export { COMPANY_NOTES } from "./workers/lib/prompts.ts";',
@@ -138,6 +139,9 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 	const d1File = readdirSync(d1Root).find((f) => f.endsWith(".sqlite"));
 	if (!d1File) throw new Error(`No D1 database for ${brand}`);
 	const db = new DatabaseSync(join(d1Root, d1File));
+	if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'ai_inference_leases'").get()) {
+		db.exec(readFileSync(new URL("../../../migrations/0025_create_ai_inference_leases.sql", import.meta.url), "utf8"));
+	}
 	const r2Root = join(root, "v3/r2");
 	const r2 = readdirSync(join(r2Root, "miniflare-R2BucketObject")).filter((f) => f.endsWith(".sqlite")).map((f) =>
 		new DatabaseSync(join(r2Root, "miniflare-R2BucketObject", f), { readOnly: true }));
@@ -190,7 +194,7 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 			n: rows.filter((m) => ids.has(unescape(m.message_id)) || anchors.has(m.id)).length,
 		})).sort((a, b) => b.n - a.n)[0];
 		if (!match?.n && ids.size) throw new Error(`Seed mailbox missing for ${email}`);
-		return match?.n ? [[email, { sql: match.sql, hasDraftSearchIndex: false, real: (m) => ids.has(unescape(m.message_id)) || anchors.has(m.id) }]] : [];
+		return match?.n ? [[email, { sql: match.sql, real: (m) => ids.has(unescape(m.message_id)) || anchors.has(m.id) }]] : [];
 	}));
 	const active = new Set(manifest.accounts.filter((a) => a.active !== false && !a.detached).map((a) => a.email));
 	const activeMailboxes = new Set(manifest.mailboxes.all.filter((mailbox) =>
@@ -245,31 +249,17 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 	return {
 		manifest, brand, env, db, activity, activeMailboxCount: activeMailboxes.size,
 		close() { for (const sql of [...dbs, ...r2]) sql.close(); db.close(); },
-		sentAnswers(input) {
-			const { mailboxId, shared } = input;
-			const box = boxes.get(mailboxId);
-			const owner = manifest.accounts.find(({ email }) => email === mailboxId);
-			if (!box || (!shared && !owner)) return [];
-			const query = lib.sentAnswerQuery(input, shared ? null : owner.userId);
-			if (!query) return [];
-			// Old frozen snapshots predate the mailbox FTS migration.
-			if (!box.hasDraftSearchIndex) {
-				if (!box.sql.prepare("SELECT 1 FROM sqlite_master WHERE name = 'emails_fts'").get()) {
-					box.sql.exec(`
-						CREATE TEMP TABLE email_search_docs (doc INTEGER PRIMARY KEY, email_id TEXT NOT NULL);
-						INSERT INTO email_search_docs SELECT rowid, id FROM emails WHERE folder_id <> '_cancelled_outbound';
-						CREATE VIRTUAL TABLE temp.emails_fts USING fts5(subject, sender, recipients, body, files,
-							content = '', tokenize = 'unicode61 remove_diacritics 2');
-						INSERT INTO emails_fts (rowid, subject, body)
-							SELECT rowid, ${lib.foldArabicSql("COALESCE(subject, '')")}, ${lib.foldArabicSql("COALESCE(body, '')")}
-							FROM emails WHERE folder_id <> '_cancelled_outbound';
-					`);
-				}
-				box.hasDraftSearchIndex = true;
+		ledger(mailbox, thread, owed) {
+			const ledger = lib.emptyLedger(mailbox);
+			for (const mail of thread) {
+				const by = lib.sentByMailbox(mail, mailbox) ? "us" : "them";
+				lib.addMessageEvidence(ledger, {
+					id: mail.id, at: mail.date, by, body: mail.body, recipient: mail.recipient ?? "", rosterName: null,
+					author: { address: lib.parseAddress(mail.sender), name: mail.senderName ?? null,
+						company: mail.classification?.company ?? null, role: mail.classification?.role ?? null },
+				});
 			}
-			return lib.readSentAnswers({
-				exec: (statement, ...params) => ({ toArray: () => box.sql.prepare(statement).all(...params) }),
-			}, query);
+			return { ...ledger, owed, eventSeq: thread.length };
 		},
 		signatureSamples(mailbox) {
 			const owner = manifest.accounts.find(({ email }) => email === mailbox);

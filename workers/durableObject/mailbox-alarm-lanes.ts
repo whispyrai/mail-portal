@@ -1,8 +1,9 @@
 import { conversationBrief } from "../lib/ai/conversation.ts";
-import { threadEvidence } from "../lib/ai/thread.ts";
+import { readDraftThread } from "../lib/ai/prepare-draft.ts";
+import { runAiOperation } from "../lib/ai/operation.ts";
 import { processMessageClassificationQueue } from "./mailbox-classification.ts";
 import { and, or, sql } from "drizzle-orm";
-import { generateMessageId, escapeHtml } from "../lib/email-helpers";
+import { generateMessageId, escapeHtml, getMailboxStub } from "../lib/email-helpers";
 import { attachmentSha256, outboundAttachmentByteIdentities } from "../lib/attachments";
 import { pushDeliveryPreferences } from "../lib/push/delivery-preferences";
 import { ALARM_LANE_ALERT_FAILURES, raiseAlert } from "../lib/admin-alerts";
@@ -54,10 +55,14 @@ export abstract class MailboxAlarmLanes extends MailboxR2Deletion {
           const mailboxId = this._mailboxId;
           const warmBrief = (id: string) => {
             this.ctx.waitUntil((async () => {
-              const rows = await this.getThreadWritingRows(id);
-              const brief = await conversationBrief(this.env, mailboxId, id, await threadEvidence(this, rows, this.env),
-                (work) => this.ctx.waitUntil(work.catch(() => undefined)), false, false, await this.getConversationLedger(id));
-              if (brief) await this.setBriefLine(id, brief.about.text);
+              const thread = await readDraftThread(this, id, this.env);
+              const ledger = await this.getConversationLedger(id);
+              const stub = getMailboxStub(this.env, mailboxId);
+              await runAiOperation(stub, { kind: "system", id: null }, "brief", id, undefined, async (writing) => {
+                const brief = await conversationBrief(this.env, mailboxId, id, thread, (work) => this.ctx.waitUntil(work.catch(() => undefined)), false, false, ledger,
+                  { onStart: async () => writing() });
+                if (brief && thread.at(-1)) await this.setBriefLine(id, thread.at(-1)!.id, brief.about.text);
+              }, true);
             })().catch(() => undefined));
           };
           if (await processMessageClassificationQueue(this.env, this.ctx.storage, mailboxId, warmBrief)) {

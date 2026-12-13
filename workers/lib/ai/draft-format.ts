@@ -12,13 +12,24 @@ export function firstContactName(address: string, display?: string) {
 	const visible = display?.trim().replace(/^"(.*)"$/u, "$1") ?? "";
 	const [name = "", affiliation] = visible.split(/\s+(?:at|from|by|@|[–—|])\s+/iu, 2);
 	const key = nameKey(name);
-	if (!key || !/^[\p{L}\p{M}.'’ -]+$/u.test(name) || ROLE_NAME.test(name) ||
+	if (ROLE_ADDRESS.test(local) || !key || !/^[\p{L}\p{M}.'’ -]+$/u.test(name) || ROLE_NAME.test(name) ||
 		domain.split(".").slice(0, -1).some((part) => nameKey(part) === key)) return undefined;
 	const first = name.split(/\s+/u)[0];
 	if (name !== first || affiliation || (!ROLE_ADDRESS.test(local) && key === nameKey(local.split(/[.+_-]/u)[0] ?? "")) || /^(?:\p{Lu}[\p{Ll}\p{M}]+|\p{Script=Arabic}[\p{Script=Arabic}\p{M}]+)$/u.test(name)) {
 		return first;
 	}
 	return undefined;
+}
+
+const arabicFirstNames = new Map([
+	["ahmed", "أحمد"], ["ali", "علي"], ["hesham", "هشام"], ["ibrahim", "إبراهيم"], ["ibrahem", "إبراهيم"],
+	["ismail", "إسماعيل"], ["mahmoud", "محمود"], ["mohamed", "محمد"], ["mohammed", "محمد"],
+	["nour", "نور"], ["omar", "عمر"], ["rawan", "روان"], ["sara", "سارة"], ["zeyad", "زياد"], ["zeinab", "زينب"],
+]);
+
+export function arabicContactName(first: string | undefined, written: string | null | undefined) {
+	if (!first) return undefined;
+	return written?.trim().split(/\s+/u)[0] || arabicFirstNames.get(first.toLowerCase());
 }
 
 export function replyGreeting(examples: SentWriting[], arabic: boolean, configured?: string) {
@@ -86,38 +97,4 @@ export function plainDraftText(text: string) {
 
 export function stripDraftGreeting(text: string) {
 	return GREETING.test(text) ? text.replace(/^[^\n]*?(?:[,،!](?=\s|$)|(?=\n|$))\s*/u, "") : text;
-}
-
-export function shortenBlankLabels(text: string) {
-	return text.replace(/\{\{([^{}\[\]<>\r\n]{81,300})\}\}/gu, (_match, label: string) => {
-		const prefix = label.trim().slice(0, 80);
-		return `{{${prefix.slice(0, prefix.lastIndexOf(" ") > 20 ? prefix.lastIndexOf(" ") : 80)}}}`;
-	});
-}
-
-// Claims about current stock and specific software behavior require evidence at the same level of detail.
-const PRODUCT_CLAIMS = [
-	{
-		assertion: /\b(?:we (?:currently )?have|there (?:are|is))\s+(?:[^.!?]{0,100}\b)?(?:units?|apartments?|villas?)\b[^.!?]{0,100}\b(?:available|ready|near|in)\b/iu,
-		evidence: /\b(?:units?|apartments?|villas?)\b[^.!?]{0,100}\b(?:currently available|ready (?:for|to) move|in stock)\b/iu,
-		blank: "current availability", arabic: "الوحدات المتاحة حالياً",
-	},
-	{
-		assertion: /\b(?:automatically (?:merges?|attaches?|links?|deduplicates?)|(?:same|original) (?:owner|lead) (?:stays|remains|keeps)|(?:keeps?|stays? (?:under|with)) the same owner|(?:won’t|won't|doesn’t|doesn't) (?:create|duplicate) (?:a |another )?(?:new |second |duplicate )?(?:lead|record))\b/iu,
-		evidence: /\b(?:duplicate (?:contacts?|leads?|records?)|deduplicat\w*|merg\w* (?:the |an? )?(?:lead|contact|record)|same owner)\b/iu,
-		blank: "how duplicate leads are handled", arabic: "طريقة التعامل مع العملاء المكررين",
-	},
-	{
-		assertion: /\b(?:start|activate|open|try|offer|provide|set up)\b[^.!?]{0,70}\b(?:free|monthly|\d+-day) trial\b/iu,
-		evidence: /\b(?:free|monthly|\d+-day) trial\b/iu,
-		blank: "trial availability", arabic: "إمكانية تجربة النظام",
-	},
-];
-
-export function groundDraftClaims(body: string, sources: string, arabic = false) {
-	return body.replace(/(^|(?<=[.!?])\s+|\n)([^\n.!?]+)([.!?](?=\s|$)|(?=\n|$))/gu, (whole, prefix: string, sentence: string, punctuation: string) => {
-		if (sentence.includes("{{")) return whole;
-		const unmet = PRODUCT_CLAIMS.find(({ assertion, evidence }) => assertion.test(sentence) && !evidence.test(sources));
-		return unmet ? `${prefix}{{${arabic ? unmet.arabic : unmet.blank}}}${punctuation}` : whole;
-	});
 }

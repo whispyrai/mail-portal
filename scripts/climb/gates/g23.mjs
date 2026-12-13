@@ -64,7 +64,8 @@ const gate = {
 		const out = ctx.evidence("g23");
 		const requested = process.env.CLIMB_G23_SPLIT ?? "dev";
 		if (!["dev", "hold-out", "both", "inventory"].includes(requested)) throw new Error("Select dev, hold-out, both or inventory");
-		const calibration = requested === "inventory" ? null : await calibrateJudge(out).catch((error) => ({ passed: false, error: error.message }));
+		const providerOnly = process.env.CLIMB_G23_PROVIDER_ONLY === "1";
+		const calibration = requested === "inventory" || providerOnly ? null : await calibrateJudge(out).catch((error) => ({ passed: false, error: error.message }));
 		if (calibration) {
 			ctx.log(`G23 owner calibration ${calibration.agreements ?? "unavailable"}/25 (requires 23)`);
 			if (process.env.CLIMB_G23_CALIBRATION_ONLY === "1" || (!calibration.passed && process.env.CLIMB_G23_DIAGNOSTICS !== "1")) {
@@ -157,11 +158,11 @@ const gate = {
 						gateError = `PeopleLabel:${e.constructor?.name ?? "Error"}`;
 					}
 					const writerInput = {
-						request: { kind: outgoing ? "follow-up" : "reply", automatic: !outgoing, conversationId: id, messageId: latest.id },
+						request: { kind: outgoing ? "follow-up" : "reply", conversationId: id, messageId: latest.id },
 						mailboxId: box.address, shared: !!box.shared, model, company,
 						senderName: writer, examples, signature, thread, now, alreadyNeedsReply: offered,
+						ledger: brand.ledger(box.address, thread, outgoing ? "them" : offered ? "us" : "nobody"),
 					};
-					const sentAnswers = offered ? brand.sentAnswers(writerInput) : [];
 					const draft = async (mode) => {
 						const deferred = [];
 						const actorUserId = `${actor.userId}:${key}:${mode}`;
@@ -172,7 +173,8 @@ const gate = {
 						let hold = null;
 						try {
 							({ text, ownerBlanks } = await lib.makeDraft(brand.env, {
-								...writerInput, actorUserId, sentAnswers, mode, defer: (work) => deferred.push(work),
+								...writerInput, request: { ...writerInput.request, automatic: !outgoing && mode === "background" },
+								actorUserId, mode, defer: (work) => deferred.push(work),
 							}));
 						} catch (e) {
 							if (!(e instanceof lib.UnsupportedDraft)) error = e.constructor?.name ?? "Error";
@@ -184,14 +186,12 @@ const gate = {
 						const neurons = ledger.all(actorUserId).reduce((n, row) => n + lib.neuronCount(row.model, row.prompt_tokens, row.completion_tokens), 0);
 						return { text, ownerBlanks, ms, neurons, error, hold };
 					};
-					const background = offered ? await draft("background") : { text: null, ms: 0, neurons: 0, error: gateError };
+					const background = offered && !outgoing ? await draft("background") : null;
 					let onDemand = null;
 					// Measure every cold request in small cohorts. Sample large cohorts with a stable hash.
-					if (offered && (evaluation.length <= 80 || parseInt(key.slice(-2), 16) < 32)) {
-						const { text, ...measure } = await draft("on-demand");
-						onDemand = { ...measure, drafted: !!text };
-					}
-					return { ...item, ...background, onDemand, offered, attempted: offered, signature, moment, writer, sentAnswers, shared: !!box.shared,
+					if (offered && (outgoing || evaluation.length <= 80 || parseInt(key.slice(-2), 16) < 32)) onDemand = await draft("on-demand");
+					const judged = outgoing ? onDemand : background;
+					return { ...item, ...(judged ?? { text: null, ms: 0, neurons: 0, error: gateError }), background, onDemand, offered, attempted: offered, signature, moment, writer, shared: !!box.shared,
 						company: { ...company, neverSay: undefined }, samples: examples.slice(0, 3).map((m) => m.body.slice(0, 700)),
 						thread: lib.draftEvidence(thread, box.address, latest.id) };
 				});
@@ -201,12 +201,19 @@ const gate = {
 		}, { port });
 		privateJson(join(out, `inventory-${split}.json`), inventory);
 		if (split === "inventory") return { status: "not-measured", value: { cases: inventory.length, splits: Object.fromEntries([...Map.groupBy(inventory, (x) => x.partition)].map(([k, v]) => [k, v.length])) } };
+		const measured = all.filter((row) => row.partition !== "regression");
+		const timing = (field) => performance(measured.flatMap((row) => row[field] ? [{ ...row[field], drafted: !!row[field].text }] : []));
+		const background = timing("background");
+		const onDemand = timing("onDemand");
+		if (process.env.CLIMB_G23_PROVIDER_ONLY === "1") {
+			return { status: "not-measured", value: { split, evaluated: all.length, background, onDemand }, detail: out };
+		}
 		ctx.log(`G23 blind judgements: ${all.length} ${split} candidates`);
 		const batches = Array.from({ length: Math.ceil(all.length / 5) }, (_, i) => all.slice(i * 5, i * 5 + 5));
 		const scored = await mapPool(batches, 3, async (batch, i) => {
 			try {
-				return await judgeDraftBatch(batch.map(({ key, moment, writer, shared, company, samples, thread, text, signature, ownerBlanks, sentAnswers }) => ({
-					id: key, moment, writer, shared, company, samples, thread, configuredSignature: signature, draft: text, ownerBlanks, sentAnswers,
+				return await judgeDraftBatch(batch.map(({ key, moment, writer, shared, company, samples, thread, text, signature, ownerBlanks }) => ({
+					id: key, moment, writer, shared, company, samples, thread, configuredSignature: signature, draft: text, ownerBlanks,
 				})), out, split === "hold-out" ? 3 : 1, i);
 			} catch (error) {
 				ctx.log(`G23 judge batch ${i} failed: ${error.name}`);
@@ -217,9 +224,7 @@ const gate = {
 		const rows = all.flatMap((d) => votes.has(d.key) ? [{ ...d, ...votes.get(d.key), id: d.id, drafted: !!d.text }] : []);
 		const real = rows.filter((d) => d.partition !== "regression");
 		const summary = metrics(real);
-		const measured = all.filter((d) => d.partition !== "regression");
-		const background = performance(measured.filter((d) => d.attempted).map((d) => ({ ...d, drafted: !!d.text })));
-		const onDemand = performance(measured.flatMap((d) => d.onDemand ? [d.onDemand] : []));
+
 		const comparable = real.filter((row) => row.moment === "reply" && baseline.some((b) => b.brand === row.brand && b.id === row.id));
 		const before = baseline.filter((b) => !b.judgeError && comparable.some((d) => d.brand === b.brand && d.id === b.id))
 			.map((b) => ({ ...b, offered: true, attempted: b.calls?.length > 0 || b.neurons > 0 }));

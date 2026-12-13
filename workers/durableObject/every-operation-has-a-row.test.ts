@@ -224,8 +224,8 @@ function files(dir: string): string[] {
 
 test("AI drafts and Briefs are written as operations by the worker that runs them", () => {
 	const routes = source("workers/lib/ai/routes.ts");
-	assert.match(routes, /asOperation\(c, "draft"/);
-	assert.match(routes, /asOperation\(c, "brief"/);
+	assert.match(routes, /runAiOperation\([^\n]+"draft"/);
+	assert.match(routes, /runAiOperation\([^\n]+"brief"/);
 	const { sql } = mailbox();
 	for (const state of ["queued", "running", "done"] as const) {
 		recordOperation(sql, { id: "draft_1", kind: "draft", subject: { kind: "conversation", id: "c-1" }, state, actor: { kind: "user", id: "user-1" } });
