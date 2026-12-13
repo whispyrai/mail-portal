@@ -557,7 +557,7 @@ export interface SeedReport {
 }
 
 /**
- * Idempotently insert the two bundled quizzes + their questions. A quiz whose `key`
+ * Idempotently insert the bundled quizzes + their questions. A quiz whose `key`
  * already exists is skipped; `force` deletes and re-seeds it (safe only before any
  * attempts exist — wipes questions, which would orphan attempt answers otherwise).
  */

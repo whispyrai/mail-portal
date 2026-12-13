@@ -601,7 +601,7 @@ export class EmailMCP extends McpAgent<Env, unknown, McpProps> {
 			}
 		};
 
-		/** Resolve a quiz by its id or its key ('real-estate-market' | 'whispyr-system'). */
+		/** Resolve a quiz by its id or its key. */
 		const resolveQuiz = async (ref: string) =>
 			(await getQuizById(env, ref)) ?? (await getQuizByKey(env, ref));
 
@@ -634,7 +634,7 @@ export class EmailMCP extends McpAgent<Env, unknown, McpProps> {
 		this.server.tool(
 			"quiz_results",
 			"ADMIN: the results table for one quiz — every rep with their MCQ / short / total scores, status, and attemptId (pass attemptId to quiz_attempt for the full breakdown).",
-			{ quiz: z.string().describe("Quiz id or key (real-estate-market | whispyr-system)") },
+			{ quiz: z.string().describe("Quiz id or key") },
 			async ({ quiz }) => {
 				const read = await runQuizRead(async () => {
 					const q = await resolveQuiz(quiz);
