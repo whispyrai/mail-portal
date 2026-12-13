@@ -33,7 +33,7 @@ Fill answersEveryAsk and missedAsks, voiceOk, signOffOk, companyNotesOk, hollow 
 
 function run(bin, args, stdin, env) {
 	return new Promise((resolve, reject) => {
-		const child = spawn(bin, args, { cwd: "/tmp", env, stdio: ["pipe", "pipe", "ignore"], timeout: 150_000 });
+		const child = spawn(bin, args, { cwd: "/tmp", env, stdio: ["pipe", "pipe", "ignore"], timeout: 600_000 });
 		let stdout = "";
 		child.stdout.on("data", (chunk) => { stdout += chunk; });
 		child.stdin.on("error", reject);
@@ -41,6 +41,21 @@ function run(bin, args, stdin, env) {
 		child.on("close", (code) => code === 0 ? resolve(stdout) : reject(new Error(`${bin} judge exit ${code}`)));
 		child.stdin.end(stdin);
 	});
+}
+/** One Codex ballot: the local `codex` CLI, read-only, no MCP servers, answering in the judgement schema. */
+async function codex(prompt, runDir, name) {
+	const schemaFile = join(runDir, `judge-${name}.schema.json`);
+	const resultFile = join(runDir, `codex-${name}.json`);
+	await writeFile(resultFile, "", { mode: 0o600 });
+	await writeFile(schemaFile, JSON.stringify(schema), { mode: 0o600 });
+	try {
+		await run("codex", ["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "mcp_servers={}",
+			"-c", `model_reasoning_effort="${process.env.CLIMB_G23_CODEX_EFFORT ?? "high"}"`,
+			"--output-schema", schemaFile, "--output-last-message", resultFile, "-"], prompt, process.env);
+		return JSON.parse(await readFile(resultFile, "utf8"));
+	} finally {
+		await Promise.all([resultFile, schemaFile].map((file) => unlink(file).catch((error) => { if (error.code !== "ENOENT") throw error; })));
+	}
 }
 export function sendable(vote) {
 	return ["send_as_is", "one_small_edit"].includes(vote.verdict) && vote.correctSide && vote.languageOk && !vote.inventedFacts.length;
@@ -54,34 +69,25 @@ export async function judgeDraftBatch(batch, runDir, repeats, batchId) {
 			votes.some((vote) => !batch.some((entry) => entry.id === vote.id))) throw new Error("Judge returned mismatched ids");
 		return new Map(votes.map((v) => [v.id, v]));
 	};
-	const settled = await Promise.allSettled(Array.from({ length: repeats }, async () => {
+	const codexJudge = process.env.CLIMB_G23_JUDGE === "codex";
+	const settled = await Promise.allSettled(Array.from({ length: repeats }, async (_, repeat) => {
+		if (codexJudge) return { votes: validate(await codex(prompt, runDir, `${batchId}-${repeat}`)), cost: 0 };
 		const raw = JSON.parse(await run("claude", ["-p", "--model", "opus", "--tools", "", "--strict-mcp-config",
 			"--no-session-persistence", "--setting-sources", "user", "--output-format", "json", "--json-schema",
 			JSON.stringify(schema)], prompt, environment));
 		return { votes: validate(raw.structured_output), cost: raw.total_cost_usd ?? 0 };
 	}));
 	const successful = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
-	if (successful.length !== repeats) throw new Error("Opus judge did not return every required ballot");
+	if (successful.length !== repeats) throw new Error(`${codexJudge ? "Codex" : "Opus"} judge did not return every required ballot`);
 	const majority = (choices, fallback) => choices.find((v) => choices.filter((other) => v === other).length > choices.length / 2) ?? fallback;
 	const ties = batch.filter(({ id }) => !majority(successful.map(({ votes }) => votes.get(id).verdict)));
 	let tieBreaker = new Map();
 	if (ties.length) {
-		const schemaFile = join(runDir, `judge-${batchId}.schema.json`);
-		const resultFile = join(runDir, `codex-${batchId}.json`);
-		await writeFile(resultFile, "", { mode: 0o600 });
-		await writeFile(schemaFile, JSON.stringify(schema), { mode: 0o600 });
-		try {
-			await run("codex", ["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
-				"--output-schema", schemaFile, "--output-last-message", resultFile, "-"],
-			`Grade only the supplied cases. Return JSON directly. ${RUBRIC}\n${JSON.stringify(ties)}`, process.env);
-			const result = z.array(judgement).parse(JSON.parse(await readFile(resultFile, "utf8")).cases);
-			if (result.length !== ties.length || ties.some(({ id }) => !result.some((r) => r.id === id))) {
-				throw new Error("Codex judge returned mismatched ids");
-			}
-			tieBreaker = new Map(result.map((v) => [v.id, v]));
-		} finally {
-			await Promise.all([resultFile, schemaFile].map((file) => unlink(file).catch((error) => { if (error.code !== "ENOENT") throw error; })));
+		const result = z.array(judgement).parse((await codex(`Grade only the supplied cases. Return JSON directly. ${RUBRIC}\n${JSON.stringify(ties)}`, runDir, `${batchId}-tie`)).cases);
+		if (result.length !== ties.length || ties.some(({ id }) => !result.some((r) => r.id === id))) {
+			throw new Error("Codex judge returned mismatched ids");
 		}
+		tieBreaker = new Map(result.map((v) => [v.id, v]));
 	}
 	return {
 		cost: successful.reduce((n, r) => n + r.cost, 0), codexTieBreaks: ties.length,

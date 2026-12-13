@@ -11,7 +11,7 @@ import { isPracticeWriting, mailWritingText, readCompanyNotes, type SentWriting 
 import { arabicSentSignOff, shortSentSignOff } from "./draft-format.ts";
 import { arabicText } from "./draft-language.ts";
 import { resolveBrand } from "../../routes/brand.ts";
-import { runAiOperation } from "./operation.ts";
+import { conversationSubject, runAiOperation } from "./operation.ts";
 import type { CompanyNotes } from "../prompts.ts";
 
 type MailStub = ReturnType<typeof getMailboxStub>;
@@ -140,7 +140,7 @@ export async function warmArrivalDraft(env: Env, id: string, conversationId: str
 	const newest = thread.at(-1);
 	if (!box || newest?.id !== messageId || newest.folderId !== Folders.INBOX || !isReplyableDraftMail(newest, id)) return;
 	try {
-		await runAiOperation(stub, { kind: "system", id: null }, "draft", conversationId, undefined, (writing) =>
+		await runAiOperation(stub, { kind: "system", id: null }, "draft", conversationSubject(conversationId), undefined, (writing) =>
 			prepareMailboxDraft(env, box, { kind: "reply", automatic: true, conversationId, messageId }, thread,
 				{ alreadyNeedsReply: true, onStart: async () => writing(), defer }), true);
 	} catch (error) {

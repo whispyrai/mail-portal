@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { draftContext, makeDraft, NothingToAnswer, writerExamples } from "./drafts.ts";
 import { arabicSentSignOff } from "./draft-format.ts";
+import { renderDraftLines } from "./draft-lines.ts";
+import type { Evidence } from "./evidence.ts";
 import { draftInput, fixture, mailboxId, thread } from "./writing-fixture.test.ts";
 
 const thanks = { lines: [{ kind: "action", action: "thanks" }] };
@@ -76,4 +78,28 @@ test("a request for per-seat pricing uses the price book and one owner time blan
 	assert.match(demo.text, /walkthrough/u);
 	assert.doesNotMatch(demo.text, /EGP/u);
 	assert.equal(demo.ownerBlanks.length, 1);
+});
+
+test("a reply answers instead of handing the correspondent their own words back", async () => {
+	const evidence: Evidence[] = [
+		{ id: "1", kind: "body", messageId: "theirs", side: "them", text: "Can you send the deck by Thursday?" },
+		{ id: "2", kind: "attachment", messageId: "theirs", side: "them", text: "Brief.pdf" },
+		{ id: "3", kind: "ask", status: "open", messageId: "ours", side: "us", text: "Could you share your budget range?" },
+		{ id: "4", kind: "company", text: "Setup takes two days." },
+		{ id: "5", kind: "body", messageId: "ours", side: "us", text: "Thank you, really appreciate it." },
+	];
+	const claim = (id: string) => ({ kind: "claim", text: evidence.find((source) => source.id === id)!.text, cites: [id] });
+	const options = { language: "English" as const, following: false, targetId: "theirs" };
+	assert.deepEqual(renderDraftLines(["1", "2", "3", "4", "5"].map(claim), evidence, options).map(({ text }) => text), [
+		"{{your answer}}", "Thanks for sending “Brief.pdf”.", "From our earlier email: “Could you share your budget range?”", "Setup takes two days.",
+	]);
+	assert.deepEqual(renderDraftLines([{ kind: "owner" }, { kind: "action", action: "thanks" }], evidence, options).map(({ text }) => text),
+		["Thanks for your email.", "{{your answer}}"]);
+	assert.equal(renderDraftLines([claim("1")], evidence, { ...options, bulk: true })[0]!.source, "evidence");
+
+	const f = fixture([{ lines: [{ kind: "action", action: "thanks" }] }]);
+	await makeDraft(f.env, input);
+	const pack = JSON.parse((f.prompts[0] as { messages: { content: string }[] }).messages.at(-1)!.content);
+	assert.ok(pack.context.some(({ text }: Evidence) => text === thread[0]!.body));
+	assert.ok(!pack.evidence.some(({ side, kind }: Evidence) => side === "them" && kind !== "attachment"));
 });

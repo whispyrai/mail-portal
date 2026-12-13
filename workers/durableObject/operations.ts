@@ -2,7 +2,7 @@ import { CAMPAIGN_COPY_COUNTS } from "./migrations-operations.ts";
 import { RECENT_OPERATION_MS, type Operation, type OperationKind, type OperationState } from "../../shared/operation.ts";
 
 type Row = {
-	id: string; kind: OperationKind; subject_kind: "conversation" | "campaign"; subject_id: string; email_id: string | null;
+	id: string; kind: OperationKind; subject_kind: Operation["subject"]["kind"]; subject_id: string; email_id: string | null;
 	state: OperationState; title: string; progress_done: number | null; progress_failed: number | null; progress_total: number | null;
 	skipped: number; error_code: string | null; error_retryable: number | null; deadline_at: string | null; scheduled: number;
 	resent_as: string | null; actor_kind: string; actor_id: string | null; created_at: string; updated_at: string;

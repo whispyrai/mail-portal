@@ -8,7 +8,7 @@ import { resolveLiveSessionUser } from "../live-session.ts";
 import { LiveReadAuthorizationError, LiveReadAuthorizationUnavailableError, runLiveAuthorizedRead } from "../live-authorized-read.ts";
 import { hasExactLiveMailboxAccess, runLiveMailboxAuthorizedRead } from "../live-mailbox-authorization.ts";
 import { SearchQueryError } from "../../../shared/mail-search.ts";
-import { runAiOperation } from "./operation.ts";
+import { conversationSubject, runAiOperation, type AiSubject } from "./operation.ts";
 import { writingBody } from "./thread.ts";
 import { prepareMailboxDraft, readDraftGreeting, readDraftThread, readPreparedReply, readyDraft, writeDraftGreeting } from "./prepare-draft.ts";
 import { conversationBrief, translateMessage } from "./conversation.ts";
@@ -108,8 +108,14 @@ mailboxRoutes.put("/greeting", async (c) => {
 	}));
 });
 
+// A draft answers a conversation or is written in a composer that answers none: then the composer's draft is its subject.
+const draftRequest = draftSchema.and(z.object({ composeId: z.string().uuid().optional() }));
+
 mailboxRoutes.post("/draft", async (c) => {
-	const request = await jsonInput(c, draftSchema);
+	const request = await jsonInput(c, draftRequest);
+	const subject: AiSubject | null = "conversationId" in request ? conversationSubject(request.conversationId)
+		: request.composeId ? { kind: "draft", id: request.composeId } : null;
+	if (!subject) throw new AiRequestError(400, "Request is invalid");
 	const id = c.var.authorizedMailboxId;
 	const source = ("threadMailboxId" in request && request.threadMailboxId?.toLowerCase()) || id;
 	const session = c.var.session;
@@ -129,10 +135,9 @@ mailboxRoutes.post("/draft", async (c) => {
 		}, draft);
 	});
 
-	const conversationId = "conversationId" in request ? request.conversationId : null;
 	c.header("cache-control", "no-store");
 	if (c.req.header("accept") !== "application/x-ndjson") {
-		return c.json(readyDraft(await runAiOperation(getMailboxStub(c.env, id), { kind: "user", id: session.sub }, "draft", conversationId, c.req.raw.signal, (writing) => generate(c.req.raw.signal, writing))));
+		return c.json(readyDraft(await runAiOperation(getMailboxStub(c.env, id), { kind: "user", id: session.sub }, "draft", subject, c.req.raw.signal, (writing) => generate(c.req.raw.signal, writing))));
 	}
 
 	c.header("content-type", "application/x-ndjson; charset=UTF-8");
@@ -144,7 +149,7 @@ mailboxRoutes.post("/draft", async (c) => {
 			hasExactLiveMailboxAccess(c.env, mailboxId, session.sub, session.sessionVersion)));
 		let lastUpdate = 0;
 		try {
-			const result = await runAiOperation(getMailboxStub(c.env, id), { kind: "user", id: session.sub }, "draft", conversationId, signal, (writing) => generate(signal, writing, async (text) => {
+			const result = await runAiOperation(getMailboxStub(c.env, id), { kind: "user", id: session.sub }, "draft", subject, signal, (writing) => generate(signal, writing, async (text) => {
 				signal.throwIfAborted();
 				if (text && Date.now() - lastUpdate < 150) return;
 				if (!(await authorize()).every(Boolean)) {
@@ -169,7 +174,7 @@ const brief = (fresh: boolean) => async (c: AiContext) => {
 	const id = c.req.param("id")!;
 	const result = await mailbox(c, async (scope) => {
 		const [thread, ledger] = await Promise.all([threadFrom(scope.stub, id, c.env), scope.stub.getConversationLedger(id)]);
-		return runAiOperation(scope.stub, { kind: "user", id: scope.actor }, "brief", id, c.req.raw.signal, async (writing) => {
+		return runAiOperation(scope.stub, { kind: "user", id: scope.actor }, "brief", conversationSubject(id), c.req.raw.signal, async (writing) => {
 			const value = await conversationBrief(c.env, scope.id, id, thread, (work) => c.executionCtx.waitUntil(work.catch(() => undefined)), false, fresh, ledger,
 				{ signal: c.req.raw.signal, onStart: async () => writing() });
 			if (value && thread.at(-1)) await scope.stub.setBriefLine(id, thread.at(-1)!.id, value.about.text);

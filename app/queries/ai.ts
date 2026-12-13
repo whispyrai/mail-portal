@@ -9,10 +9,12 @@ export type DraftHold = AiHeld | { state: "nothing_to_answer"; message: string; 
 
 export type AiDraft = { state: "ready"; body: string; text: string; ownerBlanks: OwnerBlank[]; subject?: string; signOff?: string; notes: { label: string; value: string }[] };
 type Regeneration = { regeneration?: { id: string } };
-export type AiDraftRequest =
+/** What a composer asks for. A new message or a rewrite answers no conversation: its operation is about the composer's draft. */
+export type AiDraftAsk =
 	| ({ kind: "reply" | "follow-up"; conversationId: string; messageId?: string; threadMailboxId?: string; note?: string } & Regeneration)
 	| ({ kind: "new"; prompt: string; recipient?: string } & Regeneration)
 	| { kind: "refine"; action: AiRefineAction; text: string };
+export type AiDraftRequest = AiDraftAsk & { composeId?: string };
 export type AiRefineAction = "shorter" | "warmer" | "more-formal" | "arabic" | "english";
 
 export type BriefLine = { text: string; citations: string[]; spans?: { messageId?: string; text: string; start?: number; end?: number }[] };

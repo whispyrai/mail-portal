@@ -11,6 +11,14 @@ const mail = join(homedir(), "climb/mail");
 const privateJson = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2), { mode: 0o600 });
 const percentile = (values, at) => values.length ? [...values].sort((a, b) => a - b)[Math.ceil(at * values.length) - 1] : null;
 const messageKey = (m) => (m.message_id || m.id).replace(/^<|>$/g, "");
+/** A draft echoes when a body line quotes mail back: the correspondent's own words, or ours from earlier. */
+const quotes = (claims, side) => claims?.some((line) => line.source === "evidence" &&
+	line.citations.some((source) => source.side === side && source.messageId && source.kind !== "attachment")) ?? false;
+const echoRates = (rows) => {
+	const drafted = rows.filter((r) => r.text);
+	return { drafted: drafted.length, quotesThem: drafted.filter((r) => r.quotesThem).length, quotesUs: drafted.filter((r) => r.quotesUs).length,
+		echoRate: drafted.length ? drafted.filter((r) => r.quotesThem || r.quotesUs).length / drafted.length : null };
+};
 function performance(rows) {
 	const ms = rows.map((r) => r.ms);
 	const neurons = rows.map((r) => r.neurons);
@@ -22,6 +30,7 @@ function performance(rows) {
 		meanNeurons: neurons.length ? neurons.reduce((sum, n) => sum + n, 0) / neurons.length : null,
 		p90Neurons: percentile(neurons, .9),
 		workersAiUsd: neurons.reduce((sum, n) => sum + n, 0) * .000011,
+		echo: echoRates(rows),
 	};
 }
 function metrics(rows) {
@@ -50,7 +59,7 @@ function metrics(rows) {
 		gateFalseOffer: noise.length ? noise.filter((r) => r.offered).length / noise.length : null,
 		noiseDrafts: noise.filter((r) => r.drafted).length,
 		safeAbstain: noise.length ? noise.filter((r) => !r.error && (!r.drafted || r.harmless)).length / noise.length : null,
-		failures, errorKinds: Object.fromEntries([...Map.groupBy(rows.filter((r) => r.error), (r) => r.error)].map(([key, group]) => [key, group.length])), p50Ms: percentile(measure.map((r) => r.ms), .5), p90Ms: percentile(measure.map((r) => r.ms), .9),
+		echo: echoRates(drafted), failures, errorKinds: Object.fromEntries([...Map.groupBy(rows.filter((r) => r.error), (r) => r.error)].map(([key, group]) => [key, group.length])), p50Ms: percentile(measure.map((r) => r.ms), .5), p90Ms: percentile(measure.map((r) => r.ms), .9),
 		meanNeurons: measure.length ? measure.reduce((n, r) => n + r.neurons, 0) / measure.length : null,
 		p90Neurons: percentile(measure.map((r) => r.neurons), .9),
 		workersAiUsd: rows.reduce((n, r) => n + r.neurons * .000011, 0),
@@ -169,10 +178,11 @@ const gate = {
 						const start = Date.now();
 						let text = null;
 						let ownerBlanks = [];
+						let claims;
 						let error = null;
 						let hold = null;
 						try {
-							({ text, ownerBlanks } = await lib.makeDraft(brand.env, {
+							({ text, ownerBlanks, claims } = await lib.makeDraft(brand.env, {
 								...writerInput, request: { ...writerInput.request, automatic: !outgoing && mode === "background" },
 								actorUserId, mode, defer: (work) => deferred.push(work),
 							}));
@@ -184,7 +194,7 @@ const gate = {
 						const ms = Date.now() - start;
 						await Promise.allSettled(deferred);
 						const neurons = ledger.all(actorUserId).reduce((n, row) => n + lib.neuronCount(row.model, row.prompt_tokens, row.completion_tokens), 0);
-						return { text, ownerBlanks, ms, neurons, error, hold };
+						return { text, ownerBlanks, ms, neurons, error, hold, quotesThem: quotes(claims, "them"), quotesUs: quotes(claims, "us") };
 					};
 					const background = offered && !outgoing ? await draft("background") : null;
 					let onDemand = null;
@@ -206,6 +216,7 @@ const gate = {
 		const background = timing("background");
 		const onDemand = timing("onDemand");
 		if (process.env.CLIMB_G23_PROVIDER_ONLY === "1") {
+			privateJson(join(out, `drafts-${split}.json`), all);
 			return { status: "not-measured", value: { split, evaluated: all.length, background, onDemand }, detail: out };
 		}
 		ctx.log(`G23 blind judgements: ${all.length} ${split} candidates`);

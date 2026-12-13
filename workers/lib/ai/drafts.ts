@@ -15,8 +15,9 @@ import { QWEN } from "./model-rates.ts";
 import type { SentWriting } from "./writing.ts";
 import { buildEvidencePack, sentByMailbox, type Evidence } from "./evidence.ts";
 import { runAiFrame, streamedEntries } from "./frame.ts";
-import { renderDraftLines } from "./draft-lines.ts";
+import { quotableInDraft, renderDraftLines } from "./draft-lines.ts";
 import { companyDraftLines } from "./company-draft-policy.ts";
+import { refineText } from "./refine.ts";
 
 export { draftEvidence, sentByMailbox } from "./evidence.ts";
 export const DRAFT_MODEL = QWEN;
@@ -62,7 +63,7 @@ export function draftTarget(input: Pick<DraftInput, "request" | "mailboxId" | "t
 	const inbound = received.find((m) => !m.classification?.feedback) ?? received[0];
 	const selected = request.kind === "reply" && request.messageId && !request.automatic
 		? received.find((m) => m.id === request.messageId && (!m.classification?.feedback || m === inbound)) : undefined;
-	const target = request.kind === "new" || request.kind === "refine" ? undefined : selected ?? (outbound ? latest : inbound);
+	const target = request.kind === "new" ? undefined : selected ?? (outbound ? latest : inbound);
 	return { isOurs, latest, outbound, inbound, target };
 }
 
@@ -85,12 +86,10 @@ export function draftContext(input: DraftInput) {
 	const { request, mailboxId, thread } = input;
 	const { target, inbound, outbound, latest, isOurs } = draftTarget(input);
 	const following = Boolean(target && target === latest && outbound);
-	const instruction = request.kind === "new" ? request.prompt : request.kind === "refine" ? request.text :
-		request.kind === "reply" ? request.note : undefined;
+	const instruction = request.kind === "new" ? request.prompt : request.kind === "reply" ? request.note : undefined;
 	const source = following ? inbound ?? target : target;
 	const languageText = source?.body.trim() || source?.subject || instruction || "";
-	const language: DraftLanguage = request.kind === "refine" && request.action === "arabic" ? "Arabic" :
-		request.kind === "refine" && request.action === "english" ? "English" : draftLanguage(languageText);
+	const language: DraftLanguage = draftLanguage(languageText);
 	const correspondent = request.kind === "new" ? parseRecipientText(request.recipient ?? "")[0] ?? "" :
 		following ? parseRecipientText(target?.recipient ?? "")[0] ?? "" : emailAddress(target?.sender ?? "");
 	const contact = [...thread].reverse().find((mail) => !isOurs(mail) && emailAddress(mail.sender) === correspondent);
@@ -105,7 +104,7 @@ export function draftContext(input: DraftInput) {
 	const fromSent = thread.filter(isOurs).map((mail) => ({ ...mail, recipients: mail.recipient ?? "" }));
 	const prior = [...fromSent, ...input.examples].filter(({ recipients }) => parseRecipientText(recipients).includes(correspondent));
 	const greeting = replyGreeting(prior, arabic) ?? replyGreeting(input.examples, arabic, input.greeting) ?? (arabic ? "أهلاً" : "Hi");
-	const salutation = input.bulkOpening || request.kind === "refine" || (!correspondent && request.kind !== "new") ? "" :
+	const salutation = input.bulkOpening || (!correspondent && request.kind !== "new") ? "" :
 		name ? `${greeting} ${name}${arabic ? "،" : ","}` : arabic ? "مرحباً،" : "Hello,";
 	const voice = writerExamples(input, correspondent, languageText);
 	const lengths = voice.map((text) => text.split(/\s+/u).length).sort((a, b) => a - b);
@@ -115,12 +114,12 @@ export function draftContext(input: DraftInput) {
 		thread: thread.filter(({ folderId }) => folderId !== Folders.JUNK && folderId !== Folders.TRASH), mailboxId, targetId: target?.id, threadMailboxId: input.threadMailboxId, ledger: input.ledger,
 		company: input.company, voice, today, instruction,
 	});
-	if (instruction && (request.kind === "new" || request.kind === "refine") && !input.bulkOpening) {
+	if (instruction && request.kind === "new" && !input.bulkOpening) {
 		pack.evidence.push(...instruction.split(/(?<=[.!?؟])\s+|\n+/u)
 			.map((text, index): Evidence => ({ id: `owner-${index}`, kind: "owner", text: text.trim() }))
 			.filter(({ text }) => text && text.length <= 640));
 	}
-	const companyLines = following || input.bulkOpening || request.kind === "refine" ? [] :
+	const companyLines = following || input.bulkOpening ? [] :
 		companyDraftLines(input.company, target, arabic, pack.evidence);
 	const budget = pack.evidence.some(({ kind, side, status, text }) =>
 		kind === "ask" && side === "us" && status === "open" && /\bbudget\b|الميزانية|الرينج/iu.test(text));
@@ -139,10 +138,26 @@ export function draftContext(input: DraftInput) {
 
 const draftOutput = z.object({ lines: z.array(z.unknown()).max(12) });
 
+/** The model sees what it may copy as evidence and the rest of the conversation as context it reads but never copies. */
+const quotable = (evidence: Evidence[], options: Parameters<typeof quotableInDraft>[1]) => ({
+	evidence: evidence.filter((source) => quotableInDraft(source, options)),
+	context: evidence.filter((source) => !quotableInDraft(source, options)),
+});
+
 export async function makeDraft(env: Env, input: DraftInput & { cachedOnly: true }): Promise<DraftResult | null>;
 export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResult>;
 export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResult | null> {
 	const { request, mailboxId, actorUserId } = input;
+	if (request.kind === "refine") {
+		if (input.cachedOnly) return null;
+		const rewritten = await refineText(env, { mailboxId, actorUserId }, { action: request.action, text: request.text, model: input.model, signal: input.signal })
+			.catch((error: unknown) => {
+				if (input.signal?.aborted || error instanceof AiPaused) throw error;
+				throw new UnsupportedDraft(undefined, "A rewrite needs the original meaning");
+			});
+		if (!rewritten) throw new UnsupportedDraft(undefined, "A rewrite needs the original meaning");
+		return { ...parseOwnerBlanks(rewritten.text), claims: [], notes: [], language: rewritten.language };
+	}
 	const background = input.mode === "background" || (request.kind === "reply" && request.automatic);
 	const ctx = draftContext(input);
 	if (background && (request.kind !== "reply" || ctx.outbound || !ctx.target || !isReplyableDraftMail(ctx.target, input.threadMailboxId ?? mailboxId))) {
@@ -154,19 +169,18 @@ export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResul
 		if (input.cachedOnly) return null;
 		throw new NothingToAnswer("There’s no open ask in their message.");
 	}
-	const feature = input.bulkOpening ? "bulk_first_line" : request.kind === "refine" ? "draft_refinement" : "writing_draft";
+	const feature = input.bulkOpening ? "bulk_first_line" : "writing_draft";
 	const render = (lines: unknown[]) => renderDraftLines(lines, ctx.pack.evidence, {
 		language: ctx.language, targetId: ctx.target?.id, following: ctx.following, bulk: input.bulkOpening,
 		shared: input.shared, sentDate: ctx.sentDate, budget: ctx.budget, demo: ctx.demo,
-		refine: request.kind === "refine",
 	});
 	const join = (lines: ReturnType<typeof render>) => [ctx.salutation, lines.map(({ text }) => text).join("\n")].filter(Boolean).join("\n\n");
 	let preview = "";
 	input.signal?.throwIfAborted();
 	const result = ctx.fixed.length ? render(ctx.fixed) : await runAiFrame(env, { feature, mailboxId, actorUserId }, {
 		prompt: DRAFT_FRAME_PROMPT,
-		pack: { ...ctx.pack, kind: input.bulkOpening ? "opening" : ctx.following ? "follow-up" : request.kind,
-			action: request.kind === "refine" ? request.action : undefined,
+		pack: { ...ctx.pack, ...quotable(ctx.pack.evidence, { bulk: input.bulkOpening, targetId: ctx.target?.id }),
+			kind: input.bulkOpening ? "opening" : ctx.following ? "follow-up" : request.kind,
 			writer: input.senderName || mailboxId, team: input.shared, language: ctx.language, typicalWords: ctx.typicalWords,
 			availableActions: { budget: ctx.budget, demo: ctx.demo } },
 		model: input.model, signal: input.signal, cachedOnly: input.cachedOnly,
@@ -187,13 +201,10 @@ export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResul
 			if (input.bulkOpening && (!lines.length || lines.some(({ source }) => source !== "evidence"))) {
 				throw new UnsupportedDraft(undefined, "A first line needs a source");
 			}
-			if (request.kind === "refine" && (!lines.length || lines.some(({ source }) => source === "owner"))) {
-				throw new UnsupportedDraft(undefined, "A rewrite needs the original meaning");
-			}
 			return lines;
 		},
 	}).catch((error: unknown) => {
-		if (background || request.kind === "refine" || input.signal?.aborted || error instanceof AiPaused) throw error;
+		if (background || input.signal?.aborted || error instanceof AiPaused) throw error;
 		return [];
 	});
 	if (!result) return null;
@@ -202,7 +213,7 @@ export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResul
 	const lines = result.length ? result : render(proposal
 		? [{ kind: "claim", text: proposal.text.trim(), cites: [proposal.id] }]
 		: [{ kind: "owner" }]);
-	const notes = input.bulkOpening || request.kind === "refine" ? [] : COMPANY_NOTE_FIELDS.flatMap(([field, label]) => {
+	const notes = input.bulkOpening ? [] : COMPANY_NOTE_FIELDS.flatMap(([field, label]) => {
 		const value = input.company[field];
 		return value ? [{ label, value }] : [];
 	});

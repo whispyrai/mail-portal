@@ -1,6 +1,6 @@
 import { conversationBrief } from "../lib/ai/conversation.ts";
 import { readDraftThread } from "../lib/ai/prepare-draft.ts";
-import { runAiOperation } from "../lib/ai/operation.ts";
+import { conversationSubject, runAiOperation } from "../lib/ai/operation.ts";
 import { processMessageClassificationQueue } from "./mailbox-classification.ts";
 import { backfillMessageUnderstanding } from "./migrations-message-understanding.ts";
 import { and, or, sql } from "drizzle-orm";
@@ -65,7 +65,7 @@ export abstract class MailboxAlarmLanes extends MailboxR2Deletion {
               const thread = await readDraftThread(this, id, this.env);
               const ledger = await this.getConversationLedger(id);
               const stub = getMailboxStub(this.env, mailboxId);
-              await runAiOperation(stub, { kind: "system", id: null }, "brief", id, undefined, async (writing) => {
+              await runAiOperation(stub, { kind: "system", id: null }, "brief", conversationSubject(id), undefined, async (writing) => {
                 const brief = await conversationBrief(this.env, mailboxId, id, thread, (work) => this.ctx.waitUntil(work.catch(() => undefined)), false, false, ledger,
                   { onStart: async () => writing() });
                 if (brief && thread.at(-1)) await this.setBriefLine(id, thread.at(-1)!.id, brief.about.text);

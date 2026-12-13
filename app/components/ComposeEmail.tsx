@@ -35,7 +35,7 @@ import {
   replyRecipientFields,
   serializeRecipients,
 } from "~/lib/recipient-input";
-import type { AiDraftRequest } from "~/queries/ai";
+import type { AiDraftAsk } from "~/queries/ai";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { operationsKey } from "~/queries/operations";
@@ -526,12 +526,12 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
 
   const aiRequest = useMemo(() => {
     if (composeOptions.mode === "new") {
-      return (prompt: string): AiDraftRequest => ({ kind: "new", prompt, recipient: parseRecipientText(to)[0] });
+      return (prompt: string): AiDraftAsk => ({ kind: "new", prompt, recipient: parseRecipientText(to)[0] });
     }
     if ((composeOptions.mode === "reply" || composeOptions.mode === "reply-all") && conversationId) {
       const kind = composeOptions.aiDraft ?? "reply";
       // Drafted as the chosen From, from the conversation where it lives.
-      return (): AiDraftRequest => ({ kind, conversationId, threadMailboxId, messageId: original?.id });
+      return (): AiDraftAsk => ({ kind, conversationId, threadMailboxId, messageId: original?.id });
     }
     return null;
   }, [composeOptions.aiDraft, composeOptions.mode, conversationId, original?.id, threadMailboxId, to]);

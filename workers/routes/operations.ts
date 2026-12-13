@@ -41,7 +41,7 @@ export async function handleCancelOperation(c: AppContext) {
 		return stopped ? c.json({ operation: stopped }) : c.json({ error: "Every copy has already gone." }, 409);
 	}
 	const cancelled = await c.var.mailboxStub.recordWork({
-		id: operation.id, kind: operation.kind, conversationId: operation.subject.id, state: "cancelled", actor: actorFromSession(c.get("session")),
+		id: operation.id, kind: operation.kind, subject: operation.subject, state: "cancelled", actor: actorFromSession(c.get("session")),
 	});
 	return c.json({ operation: cancelled });
 }

@@ -15,8 +15,8 @@ test("the draft and Brief reject mutations even when the cited message has all t
 		const text = arabic ? `السعر ${amount} جنيه يوم ${date} مارس.` : `The price is ${amount} EGP on March ${date}.`;
 		const options = { language: arabic ? "Arabic" as const : "English" as const, following: false };
 		const evidence: Evidence[] = [
-			{ id: "1", kind: "body", messageId: "mail", side: "them", text },
-			{ id: "2", kind: "body", messageId: "mail", side: "them", text: arabic ? "لن نرسل أي شيء." : "We will not send anything." },
+			{ id: "1", kind: "ask", status: "open", messageId: "mail", side: "us", text },
+			{ id: "2", kind: "ask", status: "open", messageId: "mail", side: "us", text: arabic ? "لن نرسل أي شيء." : "We will not send anything." },
 		];
 		const evaluate = (text: string, cites: string[], passes: boolean) => {
 			const modelLine = { kind: "claim", text, cites };
@@ -62,7 +62,7 @@ test("a draft click still writes on FYI, a warm result shares the same cache, an
 });
 
 test("partial JSON cannot stream an incomplete claim or a fabricated number", () => {
-	const evidence: Evidence[] = [{ id: "3", kind: "body", messageId: "mail", text: "The price is 20 EGP." }];
+	const evidence: Evidence[] = [{ id: "3", kind: "ask", status: "open", messageId: "mail", side: "us", text: "The price is 20 EGP." }];
 	const first = '{"kind":"claim","text":"The price is 200 EGP.","cites":["3"]}';
 	const second = '{"kind":"claim","text":"The price is 20 EGP.","cites":["3"]}';
 	const partial = `{"lines":[${first},${second.slice(0, -1)}`;

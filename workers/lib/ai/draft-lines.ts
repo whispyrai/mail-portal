@@ -26,9 +26,25 @@ const line = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("owner"), slot: z.enum(["answer", "times", "availability", "price"]).default("answer") }),
 ]);
 type DraftLine = { text: string; source: "evidence" | "shell" | "owner"; citations: Evidence[] };
+type Options = { bulk?: boolean; targetId?: string };
+
+/**
+ * What a draft may say in words copied from the evidence. A reply answers; it never hands mail back to its reader, so
+ * the conversation is context only, apart from thanking them for an attachment they sent and carrying forward a
+ * question of ours they have not answered. The company's facts and the owner's own words can be said. A first line of
+ * a campaign opens on the recipient's own mail.
+ */
+export function quotableInDraft(source: Evidence, options: Options) {
+	if (source.kind === "company") return !options.bulk;
+	if (source.kind === "owner") return true;
+	if (!source.messageId) return false;
+	if (options.bulk) return true;
+	if (source.kind === "attachment") return source.side === "them" && source.messageId === options.targetId;
+	return source.kind === "ask" && source.side === "us" && source.status === "open";
+}
 
 export function renderDraftLines(lines: unknown[], evidence: Evidence[], options: {
-	language: DraftLanguage; targetId?: string; following: boolean; bulk?: boolean; refine?: boolean;
+	language: DraftLanguage; targetId?: string; following: boolean; bulk?: boolean;
 	shared?: boolean; sentDate?: string; demo?: boolean; budget?: boolean;
 }): DraftLine[] {
 	const ar = Number(options.language === "Arabic") as 0 | 1;
@@ -39,7 +55,7 @@ export function renderDraftLines(lines: unknown[], evidence: Evidence[], options
 		const item = parsed.data;
 		if (item.kind === "owner") return blank(item.slot);
 		if (item.kind === "action") {
-			if (options.bulk || options.refine || (options.language !== "English" && options.language !== "Arabic")) return blank();
+			if (options.bulk || (options.language !== "English" && options.language !== "Arabic")) return blank();
 			if (item.action === "budget" && !options.budget || item.action === "demo" && !options.demo) return blank();
 			if (item.action === "follow_up") {
 				if (!options.following) return blank();
@@ -51,10 +67,7 @@ export function renderDraftLines(lines: unknown[], evidence: Evidence[], options
 			}
 			return { text: actions[item.action][ar], source: item.action === "demo" ? "owner" : "shell", citations: [] };
 		}
-		const checked = validateClaim(item, evidence, (source) =>
-			(source.kind === "company" && !options.bulk && !options.refine) ||
-			source.kind === "owner" ||
-			(Boolean(source.messageId) && (source.kind !== "subject" || options.bulk === true) && !options.refine));
+		const checked = validateClaim(item, evidence, (source) => quotableInDraft(source, options));
 		if (!checked || !draftLanguageMatches(checked.text, options.language)) return blank();
 		const source = checked.sources[0]!;
 		if (source.kind === "subject") return {
@@ -62,16 +75,17 @@ export function renderDraftLines(lines: unknown[], evidence: Evidence[], options
 			source: "evidence", citations: checked.sources,
 		};
 		const quote = source.messageId ? `“${checked.text}”` : checked.text;
-		if (source.kind === "attachment" && source.side === "them" && source.messageId === options.targetId) {
+		if (source.kind === "attachment" && source.side === "them") {
 			return { text: `${ar ? "شكراً على إرسال" : "Thanks for sending"} ${quote}.`, source: "evidence", citations: checked.sources };
 		}
 		const text = source.side === "us" ? `${ar ? "في رسالة سابقة من عندنا" : "From our earlier email"}: ${quote}` :
-			source.side === "them" ? `${source.messageId === options.targetId || options.bulk
-				? (ar ? "بخصوص اللي ذكرته" : "On the point you raised")
-				: (ar ? "في رسالة سابقة" : "Earlier in this thread")}: ${quote}` : quote;
+			source.side === "them" ? `${ar ? "بخصوص اللي ذكرته" : "On the point you raised"}: ${quote}` : quote;
 		return { text, source: "evidence", citations: checked.sources };
 	});
-	const unique = [...new Map(rendered.map((entry) => [entry.text, entry])).values()];
+	// Thanks opens the reply, before anything the owner still has to fill in.
+	const opening = new Set<string>([...actions.thanks, ...actions.support_thanks]);
+	const unique = [...new Map(rendered.map((entry) => [entry.text, entry])).values()]
+		.sort((a, b) => Number(opening.has(b.text)) - Number(opening.has(a.text)));
 	const suppliedTimes = unique.some(({ text }) => text === actions.demo[ar]);
 	return unique.filter(({ text }) => !suppliedTimes || text !== blank("times").text).slice(0, options.bulk ? 1 : 8);
 }

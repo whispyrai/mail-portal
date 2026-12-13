@@ -7,7 +7,7 @@ import { isolateLtrRuns } from "~/lib/bidi";
 import { hasAiAuthoredContent, renderComposeSignature } from "~/lib/compose-signature";
 import { replaceEditorBody } from "~/components/RichTextEditor";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
-import { type AiDraft, type AiDraftRequest, type AiRefineAction, useAiDraft, usePreparedReply } from "~/queries/ai";
+import { type AiDraft, type AiDraftAsk, type AiRefineAction, useAiDraft, usePreparedReply } from "~/queries/ai";
 import { useMailboxSignatureSettings } from "~/queries/mailbox-signature-settings";
 import { useConversationOperation } from "~/queries/operations";
 import { useCurrentActor } from "~/queries/shell";
@@ -58,7 +58,7 @@ export default function ComposeAi({
 }: {
 	mailboxId: string;
 	/** What a full draft asks for; null for a composer that only rewrites (a forward). */
-	request: ((prompt: string) => AiDraftRequest) | null;
+	request: ((prompt: string) => AiDraftAsk) | null;
 	editor: Editor | null;
 	body: string;
 	setBody(next: string): void;
@@ -99,6 +99,8 @@ export default function ComposeAi({
 	// A draft of this conversation this person asked for before the composer opened (another tab, or before a reload) is
 	// still being written: its operation says so until it settles. The composer's own request streams its words here.
 	const [openedAt] = useState(() => new Date().toISOString());
+	// The draft this composer writes: the subject of its AI operations when it answers no conversation.
+	const [composeId] = useState(() => crypto.randomUUID());
 	const earlier = useConversationOperation(mailboxId, "draft", fullRequest && "conversationId" in fullRequest ? fullRequest.conversationId : undefined);
 	const writingEarlier = Boolean(earlier && inFlight(earlier) && earlier.actor.id === actor?.id && earlier.createdAt < openedAt);
 	const prepared = usePreparedReply(mailboxId, readPrepared ? fullRequest.conversationId : undefined, readPrepared ? fullRequest.messageId : undefined);
@@ -182,7 +184,7 @@ export default function ComposeAi({
 		};
 	}, [editor]);
 
-	const run = async (input: AiDraftRequest, apply: (result: AiDraft) => boolean) => {
+	const run = async (input: AiDraftAsk, apply: (result: AiDraft) => boolean) => {
 		if (!editor || editor.isDestroyed || pending.current) return;
 		const controller = new AbortController();
 		pending.current = controller;
@@ -193,7 +195,7 @@ export default function ComposeAi({
 		if (input.kind !== "refine") setDraftPreview("");
 		try {
 			const result = await draft.mutateAsync({
-				mailboxId, request: input, signal: controller.signal,
+				mailboxId, request: "conversationId" in input ? input : { ...input, composeId }, signal: controller.signal,
 				progress: (text) => {
 					if (input.kind !== "refine" && live()) setDraftPreview(text);
 				},

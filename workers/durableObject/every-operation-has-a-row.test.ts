@@ -315,6 +315,29 @@ test("AI drafts and Briefs are written as operations by the worker that runs the
 	assert.equal(readOperation(sql, MAILBOX, "draft_1")!.state, "done");
 });
 
+test("a draft or rewrite in a composer that answers no conversation is an operation about that composer's draft", async () => {
+	const { runAiOperation } = await import("../lib/ai/operation.ts");
+	const { UnsupportedDraft } = await import("../lib/ai/drafts.ts");
+	const { sql } = mailbox();
+	const stub = { recordWork: async (input: Parameters<typeof recordOperation>[1]) => { recordOperation(sql, input); return null; } };
+	const subject = { kind: "draft" as const, id: "5cbda523-8196-45d8-a378-46bea1170b9e" };
+	assert.equal(await runAiOperation(stub as never, { kind: "user", id: "user-1" }, "draft", subject, undefined, async (writing) => {
+		writing();
+		return "words";
+	}), "words");
+	await assert.rejects(runAiOperation(stub as never, { kind: "user", id: "user-1" }, "draft", subject, undefined, async () => {
+		throw new UnsupportedDraft();
+	}), UnsupportedDraft);
+	const rows = liveOperations(sql, MAILBOX).filter((operation) => operation.subject.kind === "draft");
+	assert.deepEqual(rows.map(({ subject, state, error }) => [subject.id, state, error?.code ?? null]).sort(),
+		[[subject.id, "done", null], [subject.id, "failed", "unsupported"]]);
+	assert.throws(() => recordOperation(sql, { id: "x", kind: "draft", subject: { kind: "nothing" as never, id: "x" }, state: "queued", actor: { kind: "user" } }));
+	// The route gives every draft request a subject: its conversation, or its composer's draft. None is refused.
+	const routes = source("workers/lib/ai/routes.ts");
+	assert.match(routes, /request\.composeId \? \{ kind: "draft", id: request\.composeId \} : null;\n\tif \(!subject\) throw new AiRequestError\(400/);
+	assert.match(source("app/components/compose/ComposeAi.tsx"), /"conversationId" in input \? input : \{ \.\.\.input, composeId \}/);
+});
+
 test("no screen tells a long operation's progress itself: toasts are views of operation rows", () => {
 	const views = new Set(["app/components/OperationToasts.tsx", "app/lib/operation-copy.ts"]);
 	const progress = /(?:toast\w*\.add|notice\.\w+)\(\s*(?:\{\s*title:\s*)?["'`](?:Sending|Sent\b|Send canceled|Scheduled for|Done around|Sending again)/;

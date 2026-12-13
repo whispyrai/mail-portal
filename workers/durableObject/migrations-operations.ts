@@ -54,7 +54,7 @@ export const operationMigrations: Migration[] = [{
 		CREATE TABLE operations (
 			id TEXT PRIMARY KEY,
 			kind TEXT NOT NULL CHECK(kind IN (${list(OPERATION_KINDS)})),
-			subject_kind TEXT NOT NULL CHECK(subject_kind IN ('conversation', 'campaign')),
+			subject_kind TEXT NOT NULL CHECK(subject_kind IN ('conversation', 'campaign', 'draft')),
 			subject_id TEXT NOT NULL,
 			email_id TEXT,
 			state TEXT NOT NULL CHECK(state IN (${list(OPERATION_STATES)})),

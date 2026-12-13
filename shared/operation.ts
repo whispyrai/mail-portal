@@ -32,8 +32,11 @@ export interface Operation {
 	id: string;
 	mailboxId: string;
 	kind: OperationKind;
-	/** What it is about: the conversation a send or draft lands in, or the campaign. */
-	subject: { kind: "conversation" | "campaign"; id: string };
+	/**
+	 * What it is about: the conversation a send, draft or Brief lands in, the campaign, or, for an AI draft or rewrite in
+	 * a composer that answers no conversation, that composer's draft.
+	 */
+	subject: { kind: "conversation" | "campaign" | "draft"; id: string };
 	/** The message a send places in its conversation. */
 	emailId: string | null;
 	state: OperationState;

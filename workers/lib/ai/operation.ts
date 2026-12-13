@@ -3,23 +3,25 @@ import type { getMailboxStub } from "../email-helpers.ts";
 import { NothingToAnswer, UnsupportedDraft } from "./drafts.ts";
 import { AiPaused, AiTimedOut } from "./usage.ts";
 
+export type AiSubject = Operation["subject"] & { kind: "conversation" | "draft" };
+export const conversationSubject = (id: string): AiSubject => ({ kind: "conversation", id });
+
 export async function runAiOperation<T>(
 	stub: Pick<ReturnType<typeof getMailboxStub>, "recordWork">,
 	actor: Operation["actor"],
 	kind: "draft" | "brief",
-	conversationId: string | null,
+	subject: AiSubject,
 	signal: AbortSignal | undefined,
 	run: (writing: () => void) => Promise<T>,
 	onInferenceOnly = false,
 ) {
-	if (!conversationId) return run(() => {});
 	const id = `${kind}_${crypto.randomUUID()}`;
 	let written = Promise.resolve();
 	let opened = false;
 	let running = false;
 	const record = (state: OperationState, error?: Operation["error"]) => {
 		written = written.then(async () => {
-			await stub.recordWork({ id, kind, conversationId, state, actor, error });
+			await stub.recordWork({ id, kind, subject, state, actor, error });
 		}).catch((failure: unknown) => console.warn("[ai] operation row not written", {
 			kind, state, error: failure instanceof Error ? failure.name : "Unknown",
 		}));

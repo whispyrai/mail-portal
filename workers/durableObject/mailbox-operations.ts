@@ -15,13 +15,12 @@ export abstract class MailboxOperations extends MailboxAlarmLanes {
   }
 
   /** The worker running an AI draft or a Brief says where it is; the row reaches every open tab through the feed. */
-  async recordWork(input: Omit<Parameters<typeof recordOperation>[1], "kind" | "subject"> & { kind: "draft" | "brief"; conversationId: string }) {
-    const { conversationId, ...rest } = input;
+  async recordWork(input: Omit<Parameters<typeof recordOperation>[1], "kind"> & { kind: "draft" | "brief" }) {
     const sql = this.ctx.storage.sql;
     // A draft or Brief already settled is not reopened by a late writer: the person's Cancel or a newer run stands.
     const current = readOperation(sql, this._mailboxId, input.id);
     if (current && (current.state === "cancelled" || (current.state !== input.state && !["queued", "running"].includes(current.state)))) return current;
-    recordOperation(sql, { ...rest, subject: { kind: "conversation", id: conversationId } });
+    recordOperation(sql, input);
     return readOperation(sql, this._mailboxId, input.id)!;
   }
 
