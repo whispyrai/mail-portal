@@ -1,10 +1,11 @@
-// Bundled seed content for the two default quizzes. The JSON files are the
+// Bundled seed content for the default quizzes. The JSON files are the
 // reviewed source (copied from the vault); after `POST /admin/quizzes/seed`
 // upserts them, D1 is the source of truth and questions are edited in-panel.
 // See design.md §8.
 
 import realEstateMarket from "./seed/real-estate-market-quiz-2026-08.json";
 import whispyrSystem from "./seed/whispyr-system-quiz-2026-08.json";
+import whispyrWeek1 from "./seed/whispyr-week-1-quiz-2026-12.json";
 
 export type Lang = "en" | "ar";
 export interface Bilingual {
@@ -43,4 +44,5 @@ export interface SeedQuiz {
 export const SEED_QUIZZES: SeedQuiz[] = [
 	realEstateMarket as unknown as SeedQuiz,
 	whispyrSystem as unknown as SeedQuiz,
+	whispyrWeek1 as unknown as SeedQuiz,
 ];
