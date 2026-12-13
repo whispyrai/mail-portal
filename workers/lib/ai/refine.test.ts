@@ -19,11 +19,13 @@ test("a translation keeps the facts across scripts and digits", async () => {
 	const f = fixture([{ text: "شكراً على تواصلك. ممكن نتكلم يوم الخميس عن الـ ١٢ مستخدم؟" }]);
 	assert.equal((await makeDraft(f.env, refine("arabic"))).language, "Arabic");
 	assert.deepEqual(factTokens("يوم الخميس عن الـ ١٢ مستخدم"), factTokens("on Thursday about the 12 seats"));
+	assert.deepEqual(factTokens("خصم ١٠٪"), factTokens("a 10 percent discount"));
 });
 
 test("a rewrite that adds a number, a day or a link is refused on both models", async () => {
 	for (const added of ["Could we talk on Thursday about the 15 seats?", "Could we talk on Friday about the 12 seats?",
-		"Could we talk on Thursday about the 12 seats? See www.example.com", "Could we talk tomorrow, Thursday, about the 12 seats?"]) {
+		"Could we talk on Thursday about the 12 seats? See www.example.com", "Could we talk tomorrow, Thursday, about the 12 seats?",
+		"Could we talk on Thursday about 12% more seats?"]) {
 		const f = fixture([{ text: added }, { text: added }]);
 		await assert.rejects(makeDraft(f.env, refine("shorter")), UnsupportedDraft);
 		assert.equal(f.calls(), 2);

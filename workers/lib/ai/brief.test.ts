@@ -49,3 +49,8 @@ test("a changed amount and an invented commitment disappear from the Brief", asy
 	assert.equal(brief?.about.text, quote.body);
 	assert.deepEqual(brief?.context, []);
 });
+
+test("a Brief the model could not write fails visibly instead of repeating the subject", async () => {
+	const f = fixture([]);
+	await assert.rejects(conversationBrief(f.env, mailboxId, "one", messages));
+});

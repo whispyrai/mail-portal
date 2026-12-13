@@ -24,8 +24,8 @@ const RELATIVE: [string, RegExp][] = [
 ];
 
 /**
- * The checkable facts of a text, in a form that survives translation: every number (Arabic-Indic digits read as
- * Western), link, address, weekday, month and relative day. A rewrite of the owner's text may drop some; it may add none.
+ * The checkable facts of a text, in a form that survives translation: every number and percentage (Arabic-Indic
+ * digits read as Western), link, address, weekday, month and relative day. A rewrite of the owner's text may drop some; it may add none.
  */
 export function factTokens(text: string) {
 	const western = text.replace(/[٠-٩]/gu, (digit) => String(digit.charCodeAt(0) - 0x660)).replace(/[۰-۹]/gu, (digit) => String(digit.charCodeAt(0) - 0x6f0));
@@ -33,7 +33,10 @@ export function factTokens(text: string) {
 	const links = western.match(/(?:https?:\/\/|www\.)[^\s<>()]+|[^\s<>()@]+@[\w-]+(?:\.[\w-]+)+/giu) ?? [];
 	for (const link of links) tokens.add(`link:${link.toLowerCase().replace(/[.,;:!?)]+$/u, "")}`);
 	const rest = links.reduce((value, link) => value.replace(link, " "), western);
-	for (const number of rest.match(/\d+(?:[.,]\d+)*/gu) ?? []) tokens.add(`number:${number.replace(/,(?=\d{3}\b)/gu, "")}`);
+	// A percentage is its own fact: "Growth 80 EGP" rewritten as "80% growth" changes what the 80 is.
+	for (const [, number, percent] of rest.matchAll(/(\d+(?:[.,]\d+)*)(\s*(?:%|٪|per\s?cent\b|في الم[يئ]ة|بالم[يئ]ة))?/giu)) {
+		tokens.add(`number:${number!.replace(/,(?=\d{3}\b)/gu, "")}${percent ? "%" : ""}`);
+	}
 	for (const [name, pattern] of [...WEEKDAYS, ...MONTHS.map(([month, regex]) => [`month ${month}`, regex] as [string, RegExp]), ...RELATIVE]) {
 		if (pattern.test(rest)) tokens.add(`day:${name}`);
 		pattern.lastIndex = 0;

@@ -54,7 +54,8 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 	const theirItems = [...(owedByThem ? [owedByThem] : []), ...(commitments?.them ?? [])];
 	const newestCommitment = [ourItems.at(-1), theirItems.at(-1), next].find((item) => item?.citations.includes(latestMessageId))
 		?? ourItems.at(-1) ?? theirItems.at(-1) ?? next;
-	const arabic = lineDir(about.text) === "rtl";
+	// The lines are quoted from the mail, each in its own language; the headings follow what most of the Brief is in.
+	const arabic = lineDir([about, ...context, ...ourItems, ...theirItems].map(({ text }) => text).join(" ")) === "rtl";
 	const citations = (line: BriefLine) => {
 		const sources = [...new Set(line.citations)].flatMap((id) => {
 			const index = messages.findIndex((candidate) => candidate.id === id);
@@ -96,10 +97,10 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 				{notRight}
 			</>}
 		>
-			{!expanded ? <p dir={lineDir(about.text)} className="min-h-10 break-words leading-5">
-				{sentences(about.text)}{citations(about)}
-				{newestCommitment && <><br />{sentences(newestCommitment.text)}{citations(newestCommitment)}</>}
-			</p> : <div className="grid gap-2 pb-1">
+			{!expanded ? <div className="min-h-10 leading-5">
+				{line(about)}
+				{newestCommitment && line(newestCommitment)}
+			</div> : <div className="grid gap-2 pb-1">
 				{line(about)}
 				{context.map((entry) => <Fragment key={entry.text}>{line(entry)}</Fragment>)}
 				{(ourItems.length > 0 || theirItems.length > 0) && <dl dir={arabic ? "rtl" : undefined} className="grid gap-2">

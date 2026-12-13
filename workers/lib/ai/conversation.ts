@@ -46,21 +46,27 @@ export async function conversationBrief(env: Env, mailboxId: string, _conversati
 	if (!qualifiesForBrief(messages, ledger)) return null;
 	const thread = messages.filter((mail) => !mail.classification || mail.classification.kind === "person");
 	const pack = buildEvidencePack({ mailboxId, thread, targetId: thread.at(-1)?.id, ledger });
+	let failure: unknown;
 	const selected = await runAiFrame(env, { feature: "conversation_brief", mailboxId }, {
 		prompt: BRIEF_FRAME_PROMPT, pack, maxTokens: 580, cachedOnly, fresh, defer, ...options,
 		decode: (raw) => renderBriefLines(output.parse(raw).lines, pack.evidence).slice(0, 3),
 	}).catch((error: unknown) => {
 		if (error instanceof AiPaused || options.signal?.aborted) throw error;
+		failure = error;
 		return [];
 	});
 	if (cachedOnly && !selected) return null;
 	const open = pack.evidence.filter(({ kind, status }) => status === "open" && kind === "commitment");
 	const owed = (side: "us" | "them") => renderBriefLines(open.filter((item) =>
 		item.side === side).slice(-4).map(briefClaim), pack.evidence);
-	const lines = selected?.length ? selected : renderBriefLines(pack.evidence
-		.filter(({ kind, messageId }) => kind === "subject" && messageId === thread.at(-1)?.id).map(briefClaim), pack.evidence);
+	// Without the model, the newest open commitment leads; the subject would only repeat the title above it. With
+	// nothing to lead, a failed write fails visibly (the screen offers Retry) instead of passing for a Brief.
+	const lines = selected?.length ? selected : renderBriefLines(open.slice(-1).map(briefClaim), pack.evidence);
 	const [about, ...context] = lines;
-	if (!about) return null;
+	if (!about) {
+		if (failure) throw failure;
+		return null;
+	}
 	const displayed = new Set(lines.map(({ text }) => text));
 	const commitments = {
 		us: owed("us").filter(({ text }) => !displayed.has(text)),
