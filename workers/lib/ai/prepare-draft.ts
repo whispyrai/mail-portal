@@ -3,7 +3,6 @@ import { Folders } from "../../../shared/folders.ts";
 import type { Env } from "../../types.ts";
 import { draftBodyHtml, getFullEmail, getMailboxStub } from "../email-helpers.ts";
 import { arabicSignOffName, identitySignOff, resolveMailboxSignature } from "../mailbox-signature-settings.ts";
-import { conversationBrief } from "./conversation.ts";
 import { draftContext, draftTarget, makeDraft, NothingToAnswer, sentAnswerQuery, sentByMailbox, UnsupportedDraft, type DraftRequest, type DraftProgress } from "./drafts.ts";
 import { emailAddress, isReplyableDraftMail } from "./replyable-mail.ts";
 import { threadEvidence, writingBody, type MailEvidenceRow } from "./thread.ts";
@@ -85,12 +84,11 @@ async function writeMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequ
 	const contact = target && (outbound && sentByMailbox(target, threadMailboxId ?? id)
 		? parseRecipientText(target.recipient ?? "")[0] : emailAddress(target.sender));
 	const source = threadMailboxId && threadMailboxId !== id ? getMailboxStub(env, threadMailboxId) : stub;
-	const [history, settings, brief, sentAnswers, related, greeting] = await Promise.all([
+	const [history, settings, ledger, sentAnswers, related, greeting] = await Promise.all([
 		request.kind === "refine" ? [] : shared ? teamExamples(env, stub, id) :
 			owner ? personalHistory(env, stub, id, owner).then((h) => h.samples) : [],
 		env.BUCKET.get(`mailboxes/${id}.json`).then((o) => o?.json<{ signature?: unknown; fromName?: string }>()),
-		"conversationId" in request && thread.length
-			? conversationBrief(env, request.threadMailboxId ?? id, request.conversationId, thread, undefined, true).catch(() => null) : null,
+		"conversationId" in request ? source.getConversationLedger(request.conversationId).catch(() => null) : null,
 		answerQuery ? stub.getSentDraftAnswers(answerQuery).catch(() => []) : [],
 		contact && "conversationId" in request ? relatedDraftWriting(env, source, threadMailboxId ?? id, contact, request.conversationId).catch(() => []) : [],
 		request.kind === "refine" ? null : readDraftGreeting(env, id),
@@ -98,7 +96,7 @@ async function writeMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequ
 	const examples = history.map((m) => ({ ...m, body: mailWritingText(m.body) }));
 	const fallback = resolveMailboxSignature(settings?.signature, { enabled: true, text: identitySignOff(id) ?? "" }).text;
 	const sent = [...thread].reverse().filter((mail) => sentByMailbox(mail, id) && emailAddress(mail.sender) === id);
-	const senderName = settings?.fromName?.trim() || sent.find((m) => m.senderName)?.senderName;
+	const senderName = settings?.fromName?.trim() || (ledger?.mailbox === id ? ledger.persona : null) || sent.find((m) => m.senderName)?.senderName;
 	const brandName = resolveBrand(env.BRAND).name;
 	const signature = fallback || (shared ? `The ${brandName} team`
 		: shortSentSignOff(examples, id, sent.map((mail) => mail.body)) || ["Best regards,", senderName || id, brandName].join("\n"));
@@ -106,9 +104,11 @@ async function writeMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequ
 		request, mailboxId: id, actorUserId: shared ? id : owner ?? id, shared, company, senderName, examples, greeting: greeting ?? undefined, sentAnswers, related,
 		signature, thread, threadMailboxId, signal, alreadyNeedsReply, defer, progress,
 		mode: (request.kind === "reply" && request.automatic ? "background" : "on-demand") as "background" | "on-demand",
-		cachedOwed: brief ? {
-			owedByUs: [brief.owedByUs, ...(brief.commitments?.us ?? [])].flatMap((line) => line ? [line.text] : []).join(" "),
-			owedByThem: [brief.owedByThem, ...(brief.commitments?.them ?? [])].flatMap((line) => line ? [line.text] : []).join(" "),
+		cachedOwed: ledger ? {
+			owedByUs: [...ledger.asks.filter((item) => item.by === "them"), ...ledger.commitments.filter((item) => item.by === "us")]
+				.filter((item) => item.status === "open").slice(-6).map((item) => item.source.text.slice(0, 240)).join(" "),
+			owedByThem: [...ledger.asks.filter((item) => item.by === "us"), ...ledger.commitments.filter((item) => item.by === "them")]
+				.filter((item) => item.status === "open").slice(-6).map((item) => item.source.text.slice(0, 240)).join(" "),
 		} : undefined,
 	};
 	const { language } = draftContext(input);

@@ -1,3 +1,4 @@
+import { historicalAutomaticMailSql } from "../lib/ai/follow-up.ts";
 import { apply } from "./commands.ts";
 import type { Migration } from "./migrations.ts";
 import type { ConversationState, Place } from "../../shared/conversation-state.ts";
@@ -181,7 +182,7 @@ export const conversationStateMigrations: Migration[] = [{
 			sql.exec("INSERT INTO conversation_state (conversation_id, place, owed, read, later_until, seq) VALUES (?, ?, ?, ?, ?, ?)",
 				id, state.place, state.owed, state.read ? 1 : 0, state.laterUntil, seq);
 		}
-		apply(sql, { actor, command: { kind: "settle", reason: "message" }, conversationIds: [...places.keys()], batch: "57_conversation_state_owed", at });
+		apply(sql, { actor, command: { kind: "settle", reason: "message" }, conversationIds: [...places.keys()], batch: "57_conversation_state_owed", at }, historicalAutomaticMailSql);
 		sql.exec("DELETE FROM conversation_settle_queue");
 
 		sql.exec(`
@@ -211,7 +212,7 @@ const readNow = (sql: SqlStorage, id: string) => sql.exec<{ unread: number }>(
 ).one().unread === 0;
 
 /**
- * The feed's resource list gains the conversation and loses the two label resources nothing writes since v12. SQLite
+ * The feed's resource list gains the conversation and the operation (60_operations) and loses the two label resources nothing writes since v12. SQLite
  * cannot change a CHECK in place: the triggers that write the feed are set aside, the table is copied, and they come back.
  */
 function rebuildChangeFeed(sql: SqlStorage) {
@@ -225,7 +226,7 @@ function rebuildChangeFeed(sql: SqlStorage) {
 			schema_version INTEGER NOT NULL CHECK(schema_version = 1),
 			committed_at TEXT NOT NULL,
 			resource TEXT NOT NULL CHECK(resource IN (
-				'message', 'attachment', 'folder', 'conversation', 'delivery', 'delivery_attempt', 'automation_rule', 'automation_run'
+				'message', 'attachment', 'folder', 'conversation', 'delivery', 'delivery_attempt', 'automation_rule', 'automation_run', 'operation'
 			)),
 			entity_id TEXT NOT NULL,
 			parent_id TEXT,

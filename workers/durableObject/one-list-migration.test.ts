@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mailboxMigrations } from "./migrations.ts";
 import { applySqliteMigrations } from "../testing/sqlite-migrations.test.ts";
 
-const FORGED = JSON.stringify([{ key: "authentication-results", value: "mx.cloudflare.net; dmarc=fail header.from=gmail.com" }]);
+const FORGED = JSON.stringify([{ key: "received", value: "from relay.example by cloudflare-email.net with ESMTP" }, { key: "authentication-results", value: "mx.cloudflare.net; dmarc=fail header.from=gmail.com" }]);
 
 /** A mailbox as it stood before v12: custom folders, labels, stars, Suspicious mail and rules that used them. */
 function before() {

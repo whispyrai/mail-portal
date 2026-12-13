@@ -49,7 +49,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 		<span className="sr-only">Writing the Brief…</span>
 	</AiSurface>;
 	if (data?.state !== "ready") return <AiSurface title="Brief" className={card}>
-		{isError || data?.state === "timed_out" ? retry : data?.message}
+		{isError ? retry : data?.message}
 	</AiSurface>;
 	const { about, owedByUs, owedByThem, next, commitments } = data.brief;
 	const ourItems = [...(owedByUs ? [owedByUs] : []), ...(commitments?.us ?? [])];

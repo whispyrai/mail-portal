@@ -47,10 +47,6 @@ export const queryKeys = {
 	push: {
 		health: pushHealthKey,
 	},
-	outbound: {
-		list: (mailboxId: string, emailIdsKey = "") =>
-			["outbound", mailboxId, emailIdsKey] as const,
-	},
 	automations: {
 		all: (mailboxId: string) => ["automations", mailboxId] as const,
 		rules: (mailboxId: string) => ["automations", mailboxId, "rules"] as const,

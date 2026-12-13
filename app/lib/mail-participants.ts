@@ -101,33 +101,13 @@ export function formatSenderLabel(email: {
 	};
 }
 
-const FREE_MAIL = /^(?:gmail|googlemail|hotmail|outlook|live|yahoo|icloud|me|aol|proton|protonmail)\./i;
-/**
- * The company a person writes from, named from their address's domain ("silvia@ottomans.ae" is Ottomans,
- * "rockyrealestate.com" Rocky Real Estate). None for free mail, for a machine sender (its name already is
- * the company), for a teammate on the mailbox's own domain, or when the name already says it.
- */
-export function companyOf(address: string | null | undefined, name: string, mailbox: string): string | null {
-	const [local = "", domain = ""] = (address ?? "").toLowerCase().split("@");
-	if (!domain || FREE_MAIL.test(domain) || GENERIC_MAILBOXES.has(local) || domain === mailbox.toLowerCase().split("@")[1]) return null;
-	// The name people know is the label before the public suffix ("id.apple.com" is Apple, "x.co.uk" is X); a reserved
-	// ".invalid" ending is set aside first.
-	const labels = domain.replace(/\.invalid$/, "").split(".");
-	const host = labels.at(labels.length > 2 && /^(?:co|com|net|org|gov|edu|ac)$/.test(labels.at(-2)!) ? -3 : -2) ?? labels[0] ?? "";
-	if (!host || name.toLowerCase().replace(/[^a-z0-9]/g, "").includes(host.replace(/[^a-z0-9]/g, ""))) return null;
-	return host.replace(/(realestate|properties|brokerage|holdings|group)$/, (_, word: string) => `-${word.replace(/^realestate$/, "real-estate")}`)
-		.split(/[-_]+/).filter(Boolean).map((part) => part[0]!.toUpperCase() + part.slice(1)).join(" ") || null;
-}
-
 /** Who a message went to: each recipient by their name when the address carries one, else by the address. */
 export function recipientOf(value: string) {
 	const people = [...value.matchAll(/(?:"?([^",<]*?)"?\s*<)?([^\s<>,"]+@[^\s<>,"]+)>?/g)].map(([, name, address]) => ({ address, name: name?.trim() || address }));
 	const first = people[0];
-	if (!first) return { address: "", name: value, company: null };
-	const domain = first.address.split("@")[1] ?? "";
+	if (!first) return { address: "", name: value };
 	return {
 		address: first.address,
 		name: people.map((person) => person.name).join(", "),
-		company: FREE_MAIL.test(domain) ? null : domain,
 	};
 }

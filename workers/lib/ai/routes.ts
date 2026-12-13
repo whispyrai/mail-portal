@@ -1,15 +1,12 @@
 import { Hono, type Context } from "hono";
 import { stream } from "hono/streaming";
 import { z } from "zod";
-import { Folders } from "../../../shared/folders.ts";
-import { listSenderTrust } from "./mail-signals.ts";
 import type { Env } from "../../types.ts";
 import type { SessionClaims } from "../auth.ts";
 import { getFullEmail, getMailboxStub } from "../email-helpers.ts";
 import { resolveLiveSessionUser } from "../live-session.ts";
 import { LiveReadAuthorizationError, LiveReadAuthorizationUnavailableError, runLiveAuthorizedRead } from "../live-authorized-read.ts";
 import { hasExactLiveMailboxAccess, runLiveMailboxAuthorizedRead } from "../live-mailbox-authorization.ts";
-import { searchWithAi } from "../semantic-unified-search.ts";
 import { SearchQueryError } from "../../../shared/mail-search.ts";
 import { writingBody } from "./thread.ts";
 import { prepareMailboxDraft, readDraftGreeting, readDraftThread, readPreparedReply, readyDraft, writeDraftGreeting } from "./prepare-draft.ts";
@@ -75,6 +72,54 @@ const errors = (error: Error, c: AiContext) => {
 mailAiRoutes.onError(errors);
 mailboxRoutes.onError(errors);
 
+/** Why an AI draft or Brief came back without one, as its operation records it. */
+const failureCode = (error: unknown) =>
+	error instanceof AiTimedOut ? "timeout"
+	: error instanceof AiPaused ? "budget_paused"
+	: error instanceof NothingToAnswer ? "nothing_to_answer"
+	: error instanceof UnsupportedDraft ? "unsupported"
+	: "unavailable";
+
+/**
+ * An AI draft or Brief about a conversation is an operation: its row says requested, writing, ready or failed to every
+ * open tab, and to this one after a reload. The words themselves still stream on the request. A Brief already written
+ * answers from cache at once, so it only gets a row once it has taken longer than a moment (`after`).
+ */
+async function asOperation<T>(c: AiContext, kind: "draft" | "brief", conversationId: string | null, signal: AbortSignal, run: (writing: () => void) => Promise<T>, after = 0) {
+	const actor = c.var.session?.sub;
+	if (!conversationId || !actor) return run(() => {});
+	const stub = getMailboxStub(c.env, c.var.authorizedMailboxId);
+	const id = `${kind}_${crypto.randomUUID()}`;
+	let written = Promise.resolve();
+	let opened = false;
+	// Rows are written one after another, so "ready" never lands before the "writing" it follows.
+	const record = (state: "queued" | "running" | "done" | "failed" | "cancelled", error?: unknown) => {
+		if (state === "queued" || state === "running") opened = true;
+		else if (!opened) return written;
+		written = written.then(() => stub.recordWork({
+			id, kind, conversationId, state, actor: { kind: "user", id: actor },
+			error: state === "failed" ? { code: failureCode(error), retryable: !(error instanceof UnsupportedDraft || error instanceof NothingToAnswer) } : null,
+		})).then(() => undefined, (failure: unknown) => console.warn("[ai] operation row not written", { kind, state, error: failure instanceof Error ? failure.name : "Unknown" }));
+		return written;
+	};
+	const slow = after ? setTimeout(() => void record("running"), after) : (void record("queued"), undefined);
+	let writing = false;
+	try {
+		const result = await run(() => {
+			if (writing) return;
+			writing = true;
+			void record("running");
+		});
+		clearTimeout(slow);
+		await record("done");
+		return result;
+	} catch (error) {
+		clearTimeout(slow);
+		await record(signal.aborted ? "cancelled" : "failed", error);
+		throw error;
+	}
+}
+
 async function mailbox<T>(c: AiContext, callback: (scope: {
 	id: string; actor: string; owner: string | null; shared: boolean; stub: ReturnType<typeof getMailboxStub>;
 }) => Promise<T>) {
@@ -130,9 +175,10 @@ mailboxRoutes.post("/draft", async (c) => {
 		}, draft);
 	});
 
+	const conversationId = "conversationId" in request ? request.conversationId : null;
 	c.header("cache-control", "no-store");
 	if (c.req.header("accept") !== "application/x-ndjson") {
-		return c.json(readyDraft(await generate(c.req.raw.signal)));
+		return c.json(readyDraft(await asOperation(c, "draft", conversationId, c.req.raw.signal, () => generate(c.req.raw.signal))));
 	}
 
 	c.header("content-type", "application/x-ndjson; charset=UTF-8");
@@ -144,8 +190,9 @@ mailboxRoutes.post("/draft", async (c) => {
 			hasExactLiveMailboxAccess(c.env, mailboxId, session.sub, session.sessionVersion)));
 		let lastUpdate = 0;
 		try {
-			const result = await generate(signal, async (text) => {
+			const result = await asOperation(c, "draft", conversationId, signal, (writing) => generate(signal, async (text) => {
 				signal.throwIfAborted();
+				if (text) writing();
 				if (text && Date.now() - lastUpdate < 150) return;
 				if (!(await authorize()).every(Boolean)) {
 					const error = new LiveReadAuthorizationError();
@@ -154,7 +201,7 @@ mailboxRoutes.post("/draft", async (c) => {
 				}
 				lastUpdate = Date.now();
 				await output.writeln(JSON.stringify({ state: "writing", text }));
-			});
+			}));
 			if (!signal.aborted) await output.writeln(JSON.stringify(readyDraft(result)));
 		} catch (error) {
 			if (output.aborted || c.req.raw.signal.aborted) return;
@@ -167,12 +214,12 @@ mailboxRoutes.post("/draft", async (c) => {
 
 const brief = (fresh: boolean) => async (c: AiContext) => {
 	const id = c.req.param("id")!;
-	const result = await mailbox(c, async (scope) => {
+	const result = await asOperation(c, "brief", id, c.req.raw.signal, () => mailbox(c, async (scope) => {
 		const value = await conversationBrief(c.env, scope.id, id, await threadFrom(scope.stub, id, c.env),
-			(work) => c.executionCtx.waitUntil(work.catch(() => undefined)), false, fresh);
+			(work) => c.executionCtx.waitUntil(work.catch(() => undefined)), false, fresh, await scope.stub.getConversationLedger(id));
 		if (value) await scope.stub.setBriefLine(id, value.about.text);
 		return value;
-	});
+	}), 400);
 	return c.json(result ? { state: "ready", brief: result } : { state: "not_needed" });
 };
 mailboxRoutes.get("/conversations/:id/brief", brief(false));
@@ -193,37 +240,10 @@ mailboxRoutes.get("/messages/:id/trust", async (c) => {
 	const trust = await mailbox(c, async ({ stub }) => {
 		const m = await stub.getEmail(c.req.param("id"));
 		if (!m) throw new AiRequestError(404, "Message was not found");
-		if (m.folder_id === Folders.SENT || m.folder_id === Folders.DRAFT) return null;
-		// A person's report lives in Suspicious with what the app caught itself (older reports in Spam still read as reported).
-		return listSenderTrust(m, m.raw_headers);
+		return m.sender_trust;
 	});
 	return c.json({ trust });
 });
-mailboxRoutes.post("/search", async (c) => {
-	const input = await jsonInput(c, z.object({
-		query: z.string().trim().min(1).max(500), timezone: z.string().trim().min(1).max(80),
-		page: z.number().int().min(1).max(1000).default(1), limit: z.number().int().min(1).max(50).default(25),
-		files: z.boolean().optional(),
-	}));
-	const result = await mailbox(c, async ({ id, actor, stub }) => {
-		const results = await searchWithAi(c.env, {
-			mailboxId: id, actorUserId: actor, stub, ...input, waitUntil: (work) => c.executionCtx.waitUntil(work),
-		});
-		if (!input.files) return results;
-		const filenames = results.filters?.filename ?? [];
-		const files = await Promise.all(results.results.map(async ({ lexical }) => {
-			if (!lexical) return [];
-			const message = await stub.getEmail(lexical.id);
-			const attachments = (message?.attachments ?? []).filter(({ filename, disposition }) =>
-				disposition?.toLowerCase() !== "inline" && (!filenames.length || filenames.some((filter) =>
-					filename?.toLowerCase().includes(filter.toLowerCase()))));
-			return (await Promise.all(attachments.map((attachment) => stub.getMailboxAttachment(attachment.id)))).filter((file) => file !== null);
-		}));
-		return { files: files.flat(), totalCount: results.totalCount, filters: results.filters };
-	});
-	return c.json(result);
-});
-
 mailAiRoutes.route(BOX, mailboxRoutes);
 mailAiRoutes.get(`${TEAM}/company`, async (c) => {
 	const notes = await runLiveAuthorizedRead(adminAccess(c), () => readCompanyNotes(c.env));

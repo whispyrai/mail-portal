@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { z } from "zod";
-import { FREE_MAIL } from "../lib/ai/mail-signals.ts";
+import { FREE_MAIL } from "../lib/sender-identity.ts";
 import { writeOpeningLine } from "../lib/ai/opening-line.ts";
 import { threadEvidence } from "../lib/ai/thread.ts";
 import { AiPaused } from "../lib/ai/usage.ts";

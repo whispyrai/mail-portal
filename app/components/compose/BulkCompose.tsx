@@ -252,7 +252,7 @@ export function BulkReview({ bulk, open, onOpenChange, fromLabel, onQueued }: {
 	open: boolean;
 	onOpenChange(open: boolean): void;
 	fromLabel: string;
-	onQueued(job: { jobId: string; total: number }): void;
+	onQueued(): void;
 }) {
 	const operation = useRef(crypto.randomUUID());
 	const [sample, setSample] = useState(0);
@@ -273,8 +273,8 @@ export function BulkReview({ bulk, open, onOpenChange, fromLabel, onQueued }: {
 		setSending(true);
 		setError("");
 		try {
-			const admitted = await bulkSend.submit(bulk.mailboxId, bulk.request(operation.current));
-			onQueued({ jobId: admitted.jobId, total: count });
+			await bulkSend.submit(bulk.mailboxId, bulk.request(operation.current));
+			onQueued();
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : "It could not be queued. Try again.");
 		} finally {

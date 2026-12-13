@@ -1,3 +1,4 @@
+import { classifyMessage } from "../lib/classify-message.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -11,7 +12,7 @@ import { mailboxPath } from "../../app/lib/mail-path.ts";
 import { buildMailSearchPlan } from "../lib/mail-search.ts";
 import { buildPushPayload } from "../lib/push/payload.ts";
 import { readActivity, replayState } from "./events.ts";
-import { PLACE_PAGE_SQL } from "./lists.ts";
+import { readLists } from "./list-engine.ts";
 import { mailboxMigrations } from "./migrations.ts";
 import { fromStateRow, locationOf, messageNamedBy } from "./state.ts";
 
@@ -39,13 +40,16 @@ function mailbox() {
 	const sql = sqlStorage(db);
 	let clock = Date.parse("2026-12-01T09:00:00Z");
 	let serial = 0;
-	const insert = db.prepare(`INSERT INTO emails (id, thread_id, folder_id, date, sender, recipient, subject, body, read)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+	const insert = db.prepare(`INSERT INTO emails (id, thread_id, folder_id, date, sender, recipient, subject, body, read, classification, category)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 	const message = (conversation: string, folder: "inbox" | "sent", other: string, body: string) => {
 		const id = `m${++serial}`;
 		clock += 60_000;
 		const [sender, recipient] = folder === "inbox" ? [other, ME] : [ME, other];
-		insert.run(id, conversation, folder, new Date(clock).toISOString(), sender, recipient, `About ${conversation}`, body, folder === "sent" ? 1 : 0);
+		const subject = "About " + conversation;
+		const classification = classifyMessage({ sender, subject, body }, folder === "sent");
+		insert.run(id, conversation, folder, new Date(clock).toISOString(), sender, recipient, subject, body, folder === "sent" ? 1 : 0,
+			JSON.stringify(classification), classification.kind === "person" ? "people" : "updates");
 		apply(sql, { actor: folder === "sent" ? PERSON : SYSTEM, command: { kind: "arrive", emailId: id, arrival: folder === "inbox" ? "received" : "sent" }, conversationIds: [conversation] });
 		return id;
 	};
@@ -148,9 +152,9 @@ test("owed follows who wrote last: Needs You, Waiting on Them, or nobody", () =>
 	assert.equal(owed("deal"), "us", "they wrote last, with a question");
 	assert.equal(owed("thanks"), "nobody", "they wrote last, and it needs nothing");
 	assert.equal(owed("news"), "nobody", "machine mail");
-	m.message("lead", "inbox", "omar@lead.example", "Tuesday works. What time suits you?");
+	const reply = m.message("lead", "inbox", "omar@lead.example", "Tuesday works. What time suits you?");
 	assert.equal(owed("lead"), "us", "their answer turns it around");
-	m.db.prepare("UPDATE conversations SET ai_label = 'fyi' WHERE id = 'lead'").run();
+	m.db.prepare("UPDATE emails SET classification = json_set(classification, '$.label', 'fyi') WHERE id = ?").run(reply);
 	apply(m.sql, { actor: SYSTEM, command: { kind: "settle", reason: "label" }, conversationIds: ["lead"] });
 	assert.equal(owed("lead"), "nobody", "triage says it needs nothing");
 });
@@ -165,7 +169,7 @@ test("facts that change outside apply() (a send accepted, triage) queue their co
 		('q2', 'quote', 'outbox', '2026-12-02T09:01:00Z', '${ME}', 'nour@client.example', 'Quote', 'And the delivery date?', 1)`);
 	for (const id of ["q1", "q2"]) apply(m.sql, { actor: PERSON, command: { kind: "arrive", emailId: id, arrival: "sent" }, conversationIds: ["quote"] });
 	m.db.exec("UPDATE emails SET folder_id = 'sent' WHERE thread_id = 'quote'");
-	m.db.prepare("UPDATE conversations SET ai_label = 'fyi' WHERE id = 'buyer'").run();
+	m.db.prepare("UPDATE emails SET classification = json_set(classification, '$.label', 'fyi') WHERE thread_id = 'buyer'").run();
 	assert.deepEqual(m.db.prepare("SELECT conversation_id FROM conversation_settle_queue ORDER BY 1").all().map((row) => row.conversation_id), ["buyer", "quote"]);
 	settleQueued(m.sql, "message");
 	assert.equal(owed("quote"), "them");
@@ -233,7 +237,8 @@ test("one conversation id round-trips through its list row, link, search hit, no
 	apply(m.sql, { actor: PERSON, command: { kind: "place", place: "done" }, conversationIds: ["deal"] });
 
 	// The list row of Done.
-	const row = m.db.prepare(PLACE_PAGE_SQL).all("done", 50, 0).find((each) => each.conversation_id === "deal");
+	const [done] = readLists(m.sql, [{ kind: "rows", list: "done", after: null, limit: 50 }]);
+	const row = done.kind === "rows" && done.rows.find((each) => each.conversation_id === "deal");
 	assert.ok(row, "Done lists the conversation");
 	// A notification names a message; its link resolves to the conversation where it is now, as does any message's link.
 	const clickUrl = buildPushPayload({ emailId: newest, mailboxId: ME, fromAddress: "ali@deal.example", icon: "/i.png", badge: "/b.png" }).clickUrl;
@@ -241,7 +246,7 @@ test("one conversation id round-trips through its list row, link, search hit, no
 	for (const emailId of [notified, first]) {
 		const location = locationOf(m.sql, emailId)!;
 		assert.deepEqual([location.conversationId, location.folderId], ["deal", "archive"]);
-		assert.equal(mailboxPath(ME, location.folderId, location.conversationId), `/mailbox/${encodeURIComponent(ME)}/archive/deal`);
+		assert.equal(mailboxPath(ME, location.folderId, location.conversationId), `/done/${encodeURIComponent(ME)}/archive/deal`);
 	}
 	// A search hit, grouped by conversation.
 	const plan = buildMailSearchPlan({ terms: ["deposit"], groupByConversation: true });

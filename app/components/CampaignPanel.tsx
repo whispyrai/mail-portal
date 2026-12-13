@@ -1,5 +1,8 @@
 import { Button } from "@cloudflare/kumo";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { canStop, inFlight } from "../../shared/operation.ts";
+import { campaignLine } from "~/lib/operation-copy";
+import { useCancelOperation, useOperation, useRetryOperation } from "~/queries/operations";
 import { Link } from "react-router";
 import EmailPanelToolbar, { BackButton } from "~/components/email-panel/EmailPanelToolbar";
 import { MoreRows } from "~/components/global/MailPage";
@@ -9,7 +12,7 @@ import { useIsPhone } from "~/components/ui/Sheet";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { TemplateText } from "~/components/ui/TemplateText";
 import { mailboxPath } from "~/lib/mail-path";
-import { bulkSend, type BulkProgress } from "~/services/bulk-send";
+import { bulkSend } from "~/services/bulk-send";
 import type { Email } from "~/types";
 
 const PAGE = 25;
@@ -24,36 +27,13 @@ const STATUS: Record<string, { label: string; tone: string }> = {
 };
 const SENDING = { label: "Sending", tone: "text-kumo-subtle" };
 
-const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-
 /**
- * A send to many people's line in Sent: "Sending 40 of 75" while copies are still going out, counting up as they do,
- * and "Sent to 75 people" once the last one has.
+ * A send to many people's line in Sent, read from its operation: "Sending 40 of 75" while copies are still going out,
+ * counting up as they do, and "Sent to 75 people" once the last one has.
  */
 export function CampaignRowStatus({ mailboxId, email }: { mailboxId: string; email: Email }) {
-	const live = useQuery({
-		queryKey: ["bulk-progress", mailboxId, email.bulk_job_id],
-		queryFn: () => bulkSend.progress(mailboxId, email.bulk_job_id!, 1),
-		enabled: Boolean(email.bulk_queued),
-		refetchInterval: (query) => (query.state.data?.queued === 0 ? false : 2_000),
-	});
-	const total = live.data?.total ?? email.bulk_total;
-	const sent = live.data?.sent ?? email.bulk_sent;
-	const failed = live.data?.failed ?? email.bulk_failed ?? 0;
-	if (total === undefined || sent === undefined) return "Sent to many people";
-	if ((live.data?.queued ?? email.bulk_queued ?? 0) > 0) return `Sending ${sent.toLocaleString()} of ${total.toLocaleString()}`;
-	return `Sent to ${count(sent, "person", "people")}${failed > 0 ? ` · ${failed.toLocaleString()} couldn't be delivered` : ""}`;
-}
-
-/** What happened to the whole send, in one line: only what did happen. */
-function summary(progress: BulkProgress): string[] {
-	return [
-		`Sent to ${count(progress.sent, "person", "people")}`,
-		progress.replied > 0 && `${progress.replied.toLocaleString()} replied`,
-		progress.failed > 0 && `${progress.failed.toLocaleString()} couldn't be delivered`,
-		progress.unconfirmed > 0 && `${progress.unconfirmed.toLocaleString()} not confirmed`,
-		progress.queued > 0 && `${progress.queued.toLocaleString()} still sending`,
-	].filter((part): part is string => Boolean(part));
+	const operation = useOperation(mailboxId, email.bulk_job_id);
+	return operation ? campaignLine(operation) : "Sent to many people";
 }
 
 /**
@@ -62,16 +42,21 @@ function summary(progress: BulkProgress): string[] {
  */
 export default function CampaignPanel({ mailboxId, jobId, subject, onClose }: { mailboxId: string; jobId: string; subject: string; onClose(): void }) {
 	const phone = useIsPhone();
+	const operation = useOperation(mailboxId, jobId);
+	const retry = useRetryOperation();
+	const stop = useCancelOperation();
 	const query = useInfiniteQuery({
-		queryKey: ["bulk-recipients", mailboxId, jobId],
-		queryFn: ({ pageParam }) => bulkSend.progress(mailboxId, jobId, pageParam),
+		// Who got what is read again whenever the campaign's operation moves; nothing here polls.
+		queryKey: ["bulk-recipients", mailboxId, jobId, operation?.updatedAt],
+		queryFn: ({ pageParam }) => bulkSend.recipients(mailboxId, jobId, pageParam),
 		initialPageParam: 1,
 		getNextPageParam: (last, pages) => (last.recipients.length < PAGE ? undefined : pages.length + 1),
-		refetchInterval: (state) => (state.state.data?.pages[0]?.queued ? 3_000 : false),
+		placeholderData: keepPreviousData,
 	});
 	const first = query.data?.pages[0];
 	const recipients = query.data?.pages.flatMap((page) => page.recipients) ?? [];
-	const retry = () => void Promise.allSettled((first?.retryable ?? []).map(({ id }) => bulkSend.retry(mailboxId, id))).then(() => void query.refetch());
+	const failed = operation?.progress?.failed ?? 0;
+	const summary = operation ? [campaignLine(operation), first && first.replied > 0 && `${first.replied.toLocaleString()} replied`].filter((part): part is string => Boolean(part)) : [];
 	return (
 		<div className="flex h-full min-w-0 flex-col">
 			<EmailPanelToolbar onClose={onClose} label="Sent to Many People" />
@@ -82,8 +67,13 @@ export default function CampaignPanel({ mailboxId, jobId, subject, onClose }: { 
 						<h2 dir="auto" className="text-lg font-semibold text-kumo-default">{subject ? <TemplateText text={subject} /> : "(no subject)"}</h2>
 						{/* The line keeps its room while the counts load, so the list under it never moves. */}
 						<p className="mt-1 flex min-h-5 flex-wrap items-center gap-x-1.5 text-sm text-kumo-subtle">
-							{first && summary(first).map((part, index) => <span key={part} className="whitespace-nowrap">{index > 0 && <span aria-hidden="true">· </span>}{part}</span>)}
-							{first && first.retryable.length > 0 && <Button variant="secondary" size="xs" className="ms-1" onClick={retry}>Retry {first.retryable.length.toLocaleString()}</Button>}
+							{summary.map((part, index) => <span key={part} className="whitespace-nowrap">{index > 0 && <span aria-hidden="true">· </span>}{part}</span>)}
+							{operation && canStop(operation) && (
+								<Button variant="secondary" size="xs" className="ms-1" loading={stop.isPending} onClick={() => stop.mutate(operation)}>Stop Sending</Button>
+							)}
+							{operation && failed > 0 && !inFlight(operation) && operation.state !== "cancelled" && (
+								<Button variant="secondary" size="xs" className="ms-1" loading={retry.isPending} onClick={() => retry.mutate({ operation })}>Retry {failed.toLocaleString()}</Button>
+							)}
 						</p>
 					</div>
 				</div>

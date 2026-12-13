@@ -6,12 +6,12 @@ import type { SentAnswer, SentAnswerQuery } from "./sent-answers.ts";
 import { Folders } from "../../../shared/folders.ts";
 import type { Env } from "../../types.ts";
 import { arabicSignOffName } from "../mailbox-signature-settings.ts";
-import type { CompanyNotes } from "../prompts.ts";
+import { COMPANY_NOTES, type CompanyNotes } from "../prompts.ts";
 import { aiContextAsUntrustedData } from "../ai-input-bounds.ts";
-import { classifyPeopleConversation } from "./conversation.ts";
+import type { MessageClassification } from "../../../shared/message-classification.ts";
 import { arabicSignedName, firstContactName, groundDraftClaims, plainDraftText, replyGreeting, shortenBlankLabels, stripDraftGreeting } from "./draft-format.ts";
 import { arabicText, draftLanguage, draftLanguageMatches } from "./draft-language.ts";
-import { emailAddress, isReplyFeedback, isReplyableDraftMail } from "./replyable-mail.ts";
+import { emailAddress, isReplyableDraftMail } from "./replyable-mail.ts";
 import { aiDeadline, AiPaused, AiTimedOut, cacheSelectedResponse, modelText, runTextModel } from "./usage.ts";
 import { GPT_OSS, QWEN } from "./model-rates.ts";
 import type { SentWriting } from "./writing.ts";
@@ -23,7 +23,7 @@ export const DRAFT_MODEL = QWEN;
 const VERSION = 19;
 export const BACKGROUND_DRAFT_MS = 60_000;
 
-export type MailEvidence = { id: string; date?: string; authored?: boolean; sender: string; senderName?: string; subject: string; body: string; attachmentNames?: string[]; recipient?: string; folderId?: string; rawHeaders?: string | null };
+export type MailEvidence = { id: string; date?: string; authored?: boolean; sender: string; senderName?: string; subject: string; body: string; attachmentNames?: string[]; recipient?: string; folderId?: string; rawHeaders?: string | null; classification?: MessageClassification | null };
 const regeneration = { regeneration: z.object({ id: z.string().uuid(), previous: z.string().max(3600).optional() }).optional() };
 const conversation = { conversationId: z.string().min(1).max(200), threadMailboxId: z.string().min(1).max(320).optional(), messageId: z.string().min(1).max(200).optional() };
 export const draftSchema = z.discriminatedUnion("kind", [
@@ -134,9 +134,9 @@ export function draftTarget(input: Pick<DraftInput, "request" | "mailboxId" | "t
 	const latest = thread.at(-1);
 	const outbound = latest && isOurs(latest);
 	const received = [...thread].reverse().filter((m) => !isOurs(m));
-	const inbound = received.find((m) => !isReplyFeedback(m)) ?? received[0];
+	const inbound = received.find((m) => !m.classification?.feedback) ?? received[0];
 	const selected = request.kind === "reply" && request.messageId && !request.automatic
-		? received.find((m) => m.id === request.messageId && (!isReplyFeedback(m) || m === inbound)) : undefined;
+		? received.find((m) => m.id === request.messageId && (!m.classification?.feedback || m === inbound)) : undefined;
 	const target = request.kind === "new" || request.kind === "refine" ? undefined : selected ?? (outbound ? latest : inbound);
 	return { isOurs, latest, outbound, inbound, target };
 }
@@ -182,7 +182,7 @@ export function draftContext(input: DraftInput) {
 	const writingAsCustomer = /^(?:support|help|helpdesk)(?:[-+.@]|$)/iu.test(correspondent) &&
 		thread.some((mail) => isOurs(mail) && new RegExp(`\\b(?:my|our) ${accountTerms}\\b`, "iu").test(mail.body));
 	const supportClosed = writingAsCustomer && (
-		Boolean(latest && isReplyFeedback(latest) && target !== latest) ||
+		Boolean(latest && latest.classification?.feedback && target !== latest) ||
 		/\b(?:clos(?:e|ing) (?:this|the (?:ticket|case)) (?:out|here)|(?:ticket|case) (?:is|has been) closed)\b/iu.test(target?.body ?? "")
 	);
 	const source = followingSent ? inbound ?? target : target;
@@ -211,7 +211,8 @@ export function draftContext(input: DraftInput) {
 		`[${i + 1}] ${m.side === "mailbox" ? "US" : "THEM"} | ${m.senderName ?? ""} <${emailAddress(m.sender)}> | ${m.date ?? ""}${m.id === target?.id ? " | TARGET" : ""}\nSubject: ${m.subject}${m.attachmentNames?.length ? `\nAttached files: ${JSON.stringify(m.attachmentNames)}` : ""}\n${m.body}`).join("\n\n");
 	const reference = moment === "nudge" ? mailTimeReference(target?.date, input.now ?? Date.now(), language, true) : undefined;
 	const { whatWeDo, whoWeWriteTo, rulesForFirstReplies, tone, facts } = input.company;
-	const quote = whispyrQuarterlyQuote(facts, `${target?.subject ?? ""} ${target?.body ?? ""}`);
+	const quote = facts === COMPANY_NOTES.whispyr.facts
+		? whispyrQuarterlyQuote(facts, `${target?.subject ?? ""} ${target?.body ?? ""}`) : undefined;
 	const walkthrough = quote || (/\b(?:demo|walkthrough)\b/iu.test(rulesForFirstReplies ?? "") &&
 		/\b(?:demo|walkthrough|pric\w*|per seat)\b|(?:السعر|الأسعار|ديمو)/iu.test(target?.body ?? ""))
 		? walkthroughOptions(input.now ?? Date.now(), language) : undefined;
@@ -233,7 +234,7 @@ THE CONVERSATION (oldest first)
 ${conversation}
 
 WHAT WE ALREADY SAID (see our messages): ${ours.join(", ")}
-Open items from cached Brief: Us: ${input.cachedOwed?.owedByUs ?? ""} | Them: ${input.cachedOwed?.owedByThem ?? ""}
+Open items from the conversation ledger: Us: ${input.cachedOwed?.owedByUs ?? ""} | Them: ${input.cachedOwed?.owedByThem ?? ""}
 
 ${input.related?.length ? `OTHER THREADS WITH THIS PERSON (most recent messages; use to reconcile earlier replies)
 ${input.related.map((related) => related.map((mail) => `${isOurs(mail) ? "US" : "THEM"} | ${mail.date ?? ""} | ${mail.subject.slice(0, 180)}\n${mail.body.slice(0, 650)}`).join("\n")).join("\n---\n")}
@@ -330,9 +331,7 @@ export async function makeDraft(env: Env, input: DraftInput) {
 			throw new NothingToAnswer("This message doesn’t accept replies.", false);
 		}
 		if (!input.alreadyNeedsReply) {
-			const newest = ctx.target;
-			const label = await run(() => classifyPeopleConversation(env, { mailboxId, category: "people", newest, outgoing: false }));
-			noReply = label?.label !== "needs_reply";
+			noReply = ctx.target.classification?.label !== "needs_reply";
 		}
 	}
 	const model = input.model ?? DRAFT_MODEL;
@@ -340,7 +339,7 @@ export async function makeDraft(env: Env, input: DraftInput) {
 	const regen = "regeneration" in request ? request.regeneration : undefined;
 	const canAbstain = input.bulkOpening || needsOpenAsk || (background && request.kind === "follow-up");
 	if (noReply) throw new NothingToAnswer("There’s no open ask in their message.");
-	const result = await cacheSelectedResponse(env, identity, [VERSION, model, input.signature, ctx.salutation, canAbstain, ctx.authoritative.replace(/^Open items from cached Brief:.*$/m, ""), ctx.writing, regen ?? null], async () => {
+	const result = await cacheSelectedResponse(env, identity, [VERSION, model, input.signature, ctx.salutation, canAbstain, ctx.authoritative, ctx.writing, regen ?? null], async () => {
 		let preview = "";
 		const write = async (retry: boolean, repeated = false) => {
 			if (retry && preview) {

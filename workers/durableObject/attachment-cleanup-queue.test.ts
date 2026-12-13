@@ -45,7 +45,7 @@ test("mailbox reads restore a lost legacy attachment-cleanup alarm", async () =>
 	assert.match(selfHeal, /Math\.max\(now, Math\.min\(\.\.\.candidates\)\)/);
 	assert.match(selfHeal, /await this\._scheduleAlarmAt/);
 
-	for (const methodName of ["getEmails", "getEmail", "getThreadedEmails"]) {
+	for (const methodName of ["getEmails", "getEmail", "readLists"]) {
 		assert.match(
 			classMethodText(parsed, methodName),
 			/await this\._selfHealCleanupAlarm\(\)/,

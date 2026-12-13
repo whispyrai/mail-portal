@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { mailboxMigrations } from "../../workers/durableObject/migrations.ts";
-import { WAITING_PAGE_SQL } from "../../workers/durableObject/lists.ts";
-import { applySqliteMigrations } from "../../workers/testing/sqlite-migrations.test.ts";
+import { readLists } from "../../workers/durableObject/list-engine.ts";
+import { applySqliteMigrations, sqlStorage } from "../../workers/testing/sqlite-migrations.test.ts";
 import { parseRecipientText } from "../../shared/recipient-addresses.ts";
 import { sesProviderMessageId } from "../../workers/lib/thread-reference.ts";
 
@@ -32,17 +32,18 @@ function matchingMailbox(db, byMessageId) {
 
 /** Every conversation Waiting on Them lists, read through every keyset page. */
 function followUp(db) {
-	const select = db.prepare(WAITING_PAGE_SQL);
+	const sql = sqlStorage(db);
 	const ids = new Set();
-	let cursor = null;
+	let after = null;
 	for (;;) {
-		const rows = select.all(cursor?.latest_at ?? null, cursor ? 1 : 0, cursor?.conversation_id ?? "", 11);
-		for (const row of rows) {
+		const [page] = readLists(sql, [{ kind: "rows", list: "waiting", after, limit: 11 }]);
+		for (const row of page.rows) {
 			assert(!ids.has(row.conversation_id), "Waiting on Them repeated a conversation");
 			ids.add(row.conversation_id);
 		}
-		if (rows.length < 11) return ids;
-		cursor = rows.at(-1);
+		if (page.rows.length < 11) return ids;
+		const last = page.rows.at(-1);
+		after = { rank: last.rank, at: last.latest_at, ties: "after", conversationId: last.conversation_id };
 	}
 }
 

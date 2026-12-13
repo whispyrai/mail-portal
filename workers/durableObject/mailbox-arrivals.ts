@@ -1,4 +1,4 @@
-import { listSenderTrust } from "../lib/ai/mail-signals.ts";
+import { messageTrust } from "../../shared/message-classification.ts";
 import { eq, and, or, inArray, ne, sql, type SQL } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { Folders, getFolderDisplayName, listOfPlace, placeOfList } from "../../shared/folders";
@@ -139,10 +139,10 @@ export abstract class MailboxArrivals extends MailboxFeedImports {
     const plan = buildMailSearchPlan(options);
     const result = this.ctx.storage.sql.exec(plan.dataSql, ...plan.dataParams);
     const rows = [...result] as any[];
-    return rows.map(({ raw_headers, ...row }: any) => ({
+    return rows.map((row: any) => ({
       ...row,
       folder_name: getFolderDisplayName(row.folder_id === Folders.INBOX && row.place ? listOfPlace(row.place) : row.folder_id),
-      sender_trust: listSenderTrust(row, raw_headers),
+      sender_trust: messageTrust(row),
       snippet: searchSnippet(String(row.snippet ?? ""), plan.needles),
       read: !!row.read,
       has_attachments: !!row.has_attachments,

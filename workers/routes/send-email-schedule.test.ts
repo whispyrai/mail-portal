@@ -17,6 +17,7 @@ function fixture(
 		disposition?: string;
 	}>> = [];
 	const stub = {
+		async getOperation() { return null; },
 		async resolveOutboundReplay() {
 			if (replayConflictReason) {
 				return {
@@ -102,6 +103,7 @@ test("terminal idempotency replay returns an explicit non-enqueue outcome", asyn
 		scheduledFor: null,
 		replayed: true,
 		outcome: "terminal_replay",
+		operation: null,
 	});
 	assert.equal(enqueued.length, 0);
 });

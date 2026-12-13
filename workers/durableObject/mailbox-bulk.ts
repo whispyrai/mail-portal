@@ -5,6 +5,9 @@ import { bulkCleanupNextAt, type BulkCleanupIntent } from "../lib/bulk-cleanup-i
 import { bulkAttachmentPreparationKey, BULK_OPERATION_ID_PATTERN, BULK_LIMITS, BULK_PREPARATION_MAX_AGE_MS, completeBulkAdmission, ensureBulkQueueMembership, failBulkAdmission, planBulkAdmissionReservation, type BulkAdmissionRecord, type BulkAdmissionReservation, type BulkReservationResult } from "../lib/bulk-job-admission.ts";
 import { BULK_QUEUE_KEY, BULK_ACTIVE_KEY, BULK_TERMINAL_HISTORY_KEY, BULK_RESERVATION_PREFIX, BULK_ATTACHMENT_CLEANUP_PREFIX, BULK_RECIPIENT_PREPARATION_PREFIX, type BulkAttachment, type BulkJob, type BulkActiveEntry, type BulkTerminalEntry, type BulkRecipientPreparation } from "./mailbox-support.ts";
 import { MailboxOutboundDispatch } from "./mailbox-outbound-dispatch.ts";
+import { bulkEtaAt, sesSendRate } from "../lib/bulk-pace.ts";
+import { syncCampaign } from "./operations.ts";
+import { InvalidDeliveryTransitionError, type OutboundDeliveryActor } from "../lib/outbound-delivery-contract.ts";
 
 export abstract class MailboxBulk extends MailboxOutboundDispatch {
   // ── Bulk send (mail merge) — alarm-scheduled, throttled (F-06) ──
@@ -14,6 +17,52 @@ export abstract class MailboxBulk extends MailboxOutboundDispatch {
     const out = new Set<string>();
     for (const m of tpl.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)) out.add(m[1]);
     return [...out];
+  }
+
+  /** A job is written only with its campaign's operation, so what the app shows is the job as stored. */
+  protected _waitingCampaignCopies(jobId: string) {
+    return this.ctx.storage.sql.exec<{ id: string }>(
+      `SELECT id FROM outbound_deliveries WHERE kind = 'bulk' AND status IN ('queued', 'retrying') AND idempotency_key GLOB ?`,
+      `bulk:${jobId}:*`,
+    ).toArray().map((row) => row.id);
+  }
+
+  /** Cancel a stopped campaign's copies that have not left; one that left meanwhile lands and counts. */
+  protected async _stopCampaignCopies(jobId: string, actor: OutboundDeliveryActor) {
+    const at = new Date().toISOString();
+    for (const id of this._waitingCampaignCopies(jobId)) {
+      let cancelled;
+      try {
+        cancelled = this._outboxService().cancel(id, actor, at).delivery;
+      } catch (error) {
+        if (error instanceof InvalidDeliveryTransitionError) continue;
+        throw error;
+      }
+      try {
+        await this._recoverCancelledOutboundSnapshot(cancelled, actor, at);
+        this._completeCancelledOutboundRecovery(id);
+      } catch (error) {
+        // The outbox alarm retires the copy's snapshot later; the copy is already cancelled and will not go.
+        await this._deferCancelledOutboundRecovery(id, error);
+      }
+    }
+  }
+
+  protected _putBulkJobSync(job: BulkJob): void {
+    this.ctx.storage.kv.put(`bulk:job:${job.id}`, job);
+    syncCampaign(this.ctx.storage.sql, job, (remaining) => this._bulkEtaSync(job.id, remaining));
+  }
+
+  /** When a campaign's last `remaining` copies will have gone: campaigns ahead of it in the queue go first, at the same rate. */
+  protected _bulkEtaSync(jobId: string, remaining: number, now = Date.now()): string {
+    const pausedUntil = this.ctx.storage.kv.get<number>("ses:paused-until") ?? 0;
+    const queue = this.ctx.storage.kv.get<string[]>(BULK_QUEUE_KEY) ?? [];
+    const position = queue.indexOf(jobId);
+    const ahead = queue.slice(0, position < 0 ? queue.length : position).reduce((sum, id) => {
+      const other = this.ctx.storage.kv.get<BulkJob>(`bulk:job:${id}`);
+      return sum + (other ? Math.max(0, other.total - other.cursor) : 0);
+    }, 0);
+    return new Date(bulkEtaAt(ahead + remaining, sesSendRate(this.env), now, pausedUntil)).toISOString();
   }
 
   protected _removeBulkActiveSync(jobId: string): void {
@@ -213,7 +262,7 @@ export abstract class MailboxBulk extends MailboxOutboundDispatch {
         ],
         updatedAt: now,
       };
-      this.ctx.storage.kv.put(`bulk:job:${entry.jobId}`, failedJob);
+      this._putBulkJobSync(failedJob);
       this._dropBulkRowsSync(entry.jobId);
       this._createBulkCleanupIntentSync({
         ownerId: `${entry.jobId}:expired-preparation`,
@@ -387,7 +436,7 @@ export abstract class MailboxBulk extends MailboxOutboundDispatch {
         );
         if (!failed) return false;
         this.ctx.storage.kv.put(entry.admissionKey, failed);
-        this.ctx.storage.kv.put(`bulk:job:${job.id}`, {
+        this._putBulkJobSync({
           ...job,
           status: "failed",
           errors: [{ email: "", error: publicError }],
@@ -449,7 +498,7 @@ export abstract class MailboxBulk extends MailboxOutboundDispatch {
       delete queuedJob.preparationCleanupIntentId;
       delete queuedJob.preparationGeneration;
       const queue = this.ctx.storage.kv.get<string[]>(BULK_QUEUE_KEY) ?? [];
-      this.ctx.storage.kv.put(`bulk:job:${job.id}`, queuedJob);
+      this._putBulkJobSync(queuedJob);
       this.ctx.storage.kv.put(
         BULK_QUEUE_KEY,
         ensureBulkQueueMembership(queue, job.id),

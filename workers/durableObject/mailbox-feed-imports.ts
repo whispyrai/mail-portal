@@ -1,5 +1,6 @@
 import { apply } from "./commands.ts";
 import { eventsBySeq, readActivity, type MailboxFeedSlice } from "./events.ts";
+import { liveOperations, operationsById } from "./operations.ts";
 import { eq, and, sql, type SQL } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { InternalFolders } from "../../shared/folders";
@@ -105,8 +106,7 @@ export abstract class MailboxFeedImports extends MailboxDraftCleanup {
   }
 
   /**
-   * One mailbox's slice of the unified feed: what changed (with the conversation events among it), counts when anything
-   * moved, who is here, and on a shared mailbox what teammates did. An open of a shared conversation is an event,
+   * One mailbox's slice of the unified feed: what changed (with the conversation events and operations among it), who is here, and on a shared mailbox what teammates did. An open of a shared conversation is an event,
    * recorded once per person per conversation per ten minutes.
    */
   async feed(after: string | null, viewer: Omit<PresenceEntry, "conversationId"> & { conversationId: string | null }, shared: { activity: string | null } | null = null, now = Date.now()): Promise<MailboxFeedSlice> {
@@ -131,18 +131,17 @@ export abstract class MailboxFeedImports extends MailboxDraftCleanup {
     const read = shared && readActivity(sql, now);
     const activity = read && read.version !== shared.activity ? read : undefined;
     if (after && page.changes.length === 0) return { ...page, presence, activity };
+    // The first answer carries every live operation, so a reload keeps a send's Undo and a campaign's count; later
+    // answers carry the operations that moved.
+    const operations = after
+      ? operationsById(sql, this._mailboxId, page.changes.flatMap((change) => change.resource === "operation" ? [change.entityId] : []))
+      : liveOperations(sql, this._mailboxId);
     const events = eventsBySeq(sql, page.changes.flatMap((change) =>
       change.resource === "conversation" && change.parentId ? [Number(change.parentId)] : []));
-    const outbox = sql.exec<{ pending: number; failed: number }>(
-      // A bounce was accepted and lives in Sent, flagged there; the Outbox counts only what it lists.
-      `SELECT COALESCE(SUM(status IN ('queued', 'sending', 'retrying')), 0) AS pending,
-				COALESCE(SUM(status IN ('failed', 'unknown')), 0) AS failed
-			 FROM outbound_deliveries WHERE status IN ('queued', 'sending', 'retrying', 'failed', 'unknown')`,
-    ).one();
     return {
       ...page,
       ...(events.length ? { events } : {}),
-      counts: { outbox: { pending: Number(outbox.pending), failed: Number(outbox.failed) } },
+      ...(operations.length ? { operations } : {}),
       presence,
       activity,
     };

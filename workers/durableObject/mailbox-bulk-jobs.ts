@@ -5,7 +5,7 @@ import { isCanonicalAttachmentUploadId } from "../lib/attachment-upload-id.ts";
 import { ATTACHMENT_LIMITS } from "../../shared/attachments";
 import { type OutboundDeliveryStatus } from "../lib/outbound-delivery-contract";
 import { type PendingOutboundAttachment } from "./outbound-storage";
-import { bulkEtaAt, sesSendRate } from "../lib/bulk-pace.ts";
+import { sesSendRate } from "../lib/bulk-pace.ts";
 import { bulkAdmissionFingerprint, bulkAttachmentPreparationKey, bulkPersonalizedHtmlValidationError, BULK_JOB_ID_PATTERN, BULK_OPERATION_ID_PATTERN, BULK_LIMITS, BULK_PREPARATION_MAX_AGE_MS, BULK_STALE_WRITER_VERIFY_MS, ensureBulkQueueMembership, planBulkAdmissionClaim, type BulkAdmissionRecord, type BulkAdmissionReservation, type BulkEnqueueResult } from "../lib/bulk-job-admission.ts";
 import { BULK_QUEUE_KEY, BULK_ACTIVE_KEY, BULK_ROW_CHUNK, BULK_RESERVATION_PREFIX, BULK_ATTACHMENT_CLEANUP_PREFIX, BULK_RECIPIENT_PREPARATION_PREFIX, SAFE_BULK_ERRORS, type BulkRecipient, type BulkJob, type BulkActiveEntry, type BulkRecipientPreparation, type BulkJobProgress } from "./mailbox-support.ts";
 import { MailboxBulk } from "./mailbox-bulk.ts";
@@ -234,7 +234,7 @@ export abstract class MailboxBulkJobs extends MailboxBulk {
         const existingJob = this.ctx.storage.kv.get<BulkJob>(
           `bulk:job:${planned.record.jobId}`,
         );
-        this.ctx.storage.kv.put(`bulk:job:${planned.record.jobId}`, {
+        this._putBulkJobSync({
           ...(existingJob ?? {
             id: planned.record.jobId,
             operationId: input.operationId,
@@ -278,9 +278,9 @@ export abstract class MailboxBulkJobs extends MailboxBulk {
           `bulk:job:${planned.record.jobId}`,
         );
         if (preparingJob) {
-          this.ctx.storage.kv.put(`bulk:job:${planned.record.jobId}`, {
+          this._putBulkJobSync({
             ...preparingJob,
-            preparationCleanupIntentId: generationCleanupIntentId,
+            preparationCleanupIntentId: generationCleanupIntentId ?? undefined,
             preparationGeneration: planned.record.generation,
           });
         }
@@ -396,13 +396,6 @@ export abstract class MailboxBulkJobs extends MailboxBulk {
     if (!job && recorded === 0) return null;
     const now = Date.now();
     const pausedUntil = this.ctx.storage.kv.get<number>("ses:paused-until") ?? 0;
-    // Campaigns ahead of this one in the mailbox's queue go first, at the same rate.
-    const queue = this.ctx.storage.kv.get<string[]>(BULK_QUEUE_KEY) ?? [];
-    const position = queue.indexOf(jobId);
-    const ahead = queue.slice(0, position < 0 ? queue.length : position).reduce((sum, id) => {
-      const other = this.ctx.storage.kv.get<BulkJob>(`bulk:job:${id}`);
-      return sum + (other ? Math.max(0, other.total - other.cursor) : 0);
-    }, 0);
     const lastSentAt = tally.find((row) => row.status === "sent")?.lastSentAt ?? null;
     const retryable = [...this.ctx.storage.sql.exec<{ id: string; email: string }>(
       `SELECT d.id, e.recipient AS email FROM outbound_deliveries d
@@ -432,7 +425,7 @@ export abstract class MailboxBulkJobs extends MailboxBulk {
       status: queued > 0 && (!job || job.status === "done") ? "running" : job?.status ?? "done",
       sent, replied, queued, unconfirmed, retryable,
       ratePerSecond: sesSendRate(this.env),
-      etaAt: queued > 0 && !terminal ? new Date(bulkEtaAt(ahead + queued, sesSendRate(this.env), now, pausedUntil)).toISOString() : null,
+      etaAt: queued > 0 && !terminal ? this._bulkEtaSync(jobId, queued, now) : null,
       pausedUntil: pausedUntil > now ? new Date(pausedUntil).toISOString() : null,
       finishedAt: queued === 0 ? lastSentAt : null,
       total: job?.total ?? recorded,

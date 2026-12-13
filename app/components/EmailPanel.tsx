@@ -19,7 +19,9 @@ import {
 	TrayIcon,
 	WarningOctagonIcon,
 } from "@phosphor-icons/react";
-import { skipToken, useQueries } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { inFlight } from "../../shared/operation.ts";
+import { learnOperations, useSendsByEmail } from "~/queries/operations";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
 import type { MailCommand } from "~/lib/mail-keyboard";
@@ -47,13 +49,12 @@ import { useUIStore, type ThreadAction } from "~/hooks/useUIStore";
 import { evaluateStoredDraftAttachments } from "~/lib/compose-attachment-policy";
 import { LogicalSendIdentity } from "~/lib/compose-send-identity";
 import { composeSurface, INLINE_COMPOSE_HOST_ID } from "~/lib/compose-surface";
-import { deliveryFailureQuery } from "~/components/email-panel/DeliveryFailureNotice";
 import { planComposeEnqueueResult } from "~/lib/outbound-enqueue-outcome";
 import { recipientProblem } from "~/lib/recipient-input";
 import { toEmailListValue, toIsoDate } from "~/lib/utils";
 import { buildEmailBodyQueryOptions } from "~/queries/email-body";
 import { useConversationState, useRun } from "~/queries/conversations";
-import { useDiscardDraft, useEmail, useOutboundDeliveries, useThreadReplies } from "~/queries/emails";
+import { useDiscardDraft, useEmail, useThreadReplies } from "~/queries/emails";
 import { useReplyToEmail, useSaveDraft, useSendEmail } from "~/queries/compose";
 import { useMailbox, useMailboxes } from "~/queries/mailboxes";
 import { useConversationActivity, useConversationPresence, useReportPresence } from "~/queries/presence";
@@ -62,6 +63,9 @@ import api from "~/services/api";
 import { ApiError } from "~/services/api-request";
 import type { Email, Mailbox } from "~/types";
 import { ToastSlot } from "~/components/ui/ToastSlot";
+
+/** How long a reply that left keeps its quiet "Sent" beside its time. */
+const JUST_SENT_MS = 60 * 60_000;
 
 function EmailPanelSkeleton() {
 	return (
@@ -107,9 +111,10 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const saveDraftMut = useSaveDraft();
 	const { data: currentMailbox } = useMailbox(mailboxId) as { data?: Mailbox };
 	const { data: mailboxes = [] } = useMailboxes();
-	const { closePanel, startCompose, isComposing, composeOptions, selectedEmailId, trackSend, pendingThreadAction, clearThreadAction } = useUIStore();
+	const { closePanel, startCompose, isComposing, composeOptions, selectedEmailId, pendingThreadAction, clearThreadAction } = useUIStore();
 	const isInlineComposing = isComposing && composeSurface(composeOptions, selectedEmailId) === "inline";
 	const toastManager = useKumoToastManager();
+	const queryClient = useQueryClient();
 	const ask = useConfirm();
 	const notice = useNotice();
 	const phone = useIsPhone();
@@ -124,8 +129,8 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const [isLaterOpen, setIsLaterOpen] = useState(false);
 	const isDraftFolder = folder === Folders.DRAFT;
 	const isOutboxFolder = folder === Folders.OUTBOX || email?.folder_id === Folders.OUTBOX;
-	const { data: outboundDeliveries = [] } = useOutboundDeliveries(mailboxId, email ? [email] : [], isOutboxFolder);
-	const outboundDelivery = outboundDeliveries.find((delivery) => delivery.emailId === emailId);
+	const sends = useSendsByEmail(mailboxId);
+	const outboxSend = isOutboxFolder && emailId ? sends.get(emailId) : undefined;
 
 	// A thread reads like a chat: oldest at the top, newest at the bottom.
 	const allMessages = useMemo(() => {
@@ -297,23 +302,20 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 
 	// Mail of ours that did not arrive answered nobody: the header never says "You sent" over a failure.
 	const ownSent = allMessages.filter((message) => isSelf(message) && !draftMessageIds.has(message.id) && message.folder_id !== Folders.OUTBOX);
-	const failures = useQueries({ queries: ownSent.map((message) => ({ ...deliveryFailureQuery(mailboxId ?? "", message.id), enabled: Boolean(mailboxId) })) });
-	const undelivered = new Set(ownSent.filter((_, index) => failures[index]?.data).map((message) => message.id));
+	const undelivered = new Set(ownSent.filter((message) => sends.get(message.id)?.state === "failed").map((message) => message.id));
 
 	// A reply just sent stays in view, open, and says "Sent" once it has left: it never just vanishes with its countdown.
-	const pendingSends = useUIStore((state) => state.pendingSends);
-	const sendsHere = pendingSends.filter((send) => allMessages.some((message) => message.id === send.emailId));
-	const sendDeliveries = useQueries({ queries: sendsHere.map((send) => ({ queryKey: ["outbound", send.mailboxId, "send", send.deliveryId], queryFn: skipToken })) });
-	const leftAt = new Set(sendsHere.filter((_, index) => (sendDeliveries[index]?.data as { status?: string } | null | undefined)?.status === "sent").map((send) => send.emailId));
+	const sendsHere = allMessages.flatMap((message) => sends.get(message.id) ?? []);
+	const leftAt = new Set(sendsHere.filter((send) => send.state === "done" && Date.parse(send.updatedAt) > Date.now() - JUST_SENT_MS).map((send) => send.emailId!));
 	const shownSendsRef = useRef(new Set<string>());
 	useEffect(() => {
-		const fresh = sendsHere.map((send) => send.emailId).filter((id) => !shownSendsRef.current.has(id));
+		const fresh = sendsHere.filter(inFlight).map((send) => send.emailId!).filter((id) => !shownSendsRef.current.has(id));
 		if (!fresh.length) return;
 		for (const id of fresh) shownSendsRef.current.add(id);
 		pendingMessageFocusRef.current = fresh.at(-1)!;
 		revealOnlyRef.current = true;
 		setExpandedMessages((current) => new Set([...current, ...fresh]));
-	}, [sendsHere.map((send) => send.emailId).join()]);
+	}, [sendsHere.filter(inFlight).map((send) => send.emailId).join()]);
 
 	const conversationId = email ? (email.conversation_id ?? email.thread_id ?? email.id) : undefined;
 	useEffect(() => { if (email) document.title = email.subject || "(no subject)"; }, [email?.subject, emailId]);
@@ -519,16 +521,8 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 				});
 				return;
 			}
-			// Handed to the mailbox-level watcher: this panel closes when sending from Drafts and cannot see the delivery settle.
-			trackSend({
-				deliveryId: result.deliveryId,
-				emailId: result.id,
-				mailboxId,
-				undoUntil: result.undoUntil,
-				scheduledFor: result.scheduledFor ?? undefined,
-				title: enqueuePlan.title,
-				canUndo: enqueuePlan.canUndo,
-			});
+			// This panel closes when sending from Drafts; the send lives on as its operation row.
+			if (result.operation) learnOperations(queryClient, mailboxId, [result.operation]);
 			if (isDraftFolder) closePanel();
 		} catch (error) {
 			notice.failed("Couldn't send the draft", error);
@@ -587,9 +581,9 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 			{phone && header}
 			<EmailPanelToolbar onClose={closePanel} label={isOutboxFolder ? "Delivery Details" : undefined} actions={bar.filter((action) => action !== false)} more={menu.filter((item) => item !== false)} composing={isInlineComposing} />
 
-			{isOutboxFolder && outboundDelivery && (
+			{outboxSend && (
 				<div className="border-b border-kumo-line bg-kumo-tint px-4 py-3 md:px-6">
-					<OutboundDeliveryActions mailboxId={mailboxId} delivery={outboundDelivery} />
+					<OutboundDeliveryActions operation={outboxSend} />
 				</div>
 			)}
 

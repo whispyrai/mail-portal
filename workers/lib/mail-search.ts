@@ -349,10 +349,10 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 	const relevanceOrder = options.groupByConversation ? "hits.relevance, e.date DESC, hits.doc DESC" : "hits.relevance, hits.doc DESC";
 	const dataSql = `
 		WITH ${candidates}
-		SELECT e.id, ${ranked ? "hits.relevance" : "0"} AS search_relevance, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date,
+		SELECT e.id, e.message_id, ${ranked ? "hits.relevance" : "0"} AS search_relevance, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date,
 			e.read, e.in_reply_to, e.email_references,
 			${hasAttachmentsSql("e")} AS has_attachments,
-			e.thread_id, e.folder_id, e.raw_headers,
+			e.thread_id, e.folder_id, e.classification,
 			c.id AS conversation_id, c.ai_label, st.place, st.owed, st.later_until, st.seq AS state_seq,
 			c.message_count - COALESCE((SELECT d.message_count FROM conversation_folders d
 				WHERE d.conversation_id = c.id AND d.folder_id = '${Folders.DRAFT}'), 0) AS thread_count,

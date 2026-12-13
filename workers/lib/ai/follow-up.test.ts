@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { mailboxMigrations } from "../../durableObject/migrations.ts";
-import { WAITING_PAGE_SQL } from "../../durableObject/lists.ts";
+import { classifyMessage } from "../classify-message.ts";
 import { applySqliteMigrations, fileConversations } from "../../testing/sqlite-migrations.test.ts";
 import { describeFollowUp, followUpResolvedSql, followUpWaitingSql } from "./follow-up.ts";
 
@@ -62,6 +62,11 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 	insert.run("dsn", "delivery-failures", "inbox", later, "mailer-daemon@example.com", "rep@example.com",
 		"Delivery Status Notification (Failure)", "An error occurred while trying to deliver the mail to the following recipients:\r\nFinal-Recipient: rfc822; <INVALID@example.org>\r\n");
 	sent("unrelated-bounce", "invalid@example.org", "A different email");
+	for (const row of db.prepare("SELECT id, sender, subject, body, raw_headers, folder_id FROM emails").all()) {
+		const classification = classifyMessage({ sender: String(row.sender ?? ""), subject: String(row.subject ?? ""),
+			body: String(row.body ?? ""), rawHeaders: typeof row.raw_headers === "string" ? row.raw_headers : null }, row.folder_id !== "inbox");
+		db.prepare("UPDATE emails SET classification = ? WHERE id = ?").run(JSON.stringify(classification), row.id);
+	}
 	assert.deepEqual(waiting(db), ["auto-thread", "waiting"]);
 	const resolved = db.prepare(`SELECT e.id FROM emails e WHERE folder_id='sent' AND
 		${followUpResolvedSql("e", "e.thread_id")} ORDER BY id`).all().map(({ id }) => id);
@@ -74,14 +79,13 @@ test("Follow Up SQL fits the Durable Object expression depth of 100", () => {
 	applySqliteMigrations(db, mailboxMigrations);
 	// node:sqlite allows depth 1000; 900 levels of NOT leave the Durable Object's 100.
 	const prepareInDurableObject = (sql: string) => db.prepare(`SELECT ${"NOT ".repeat(900)}(${sql})`);
-	prepareInDurableObject(`SELECT count(*) FROM (${WAITING_PAGE_SQL.replace(/\?\d/g, "NULL")})`);
 	prepareInDurableObject(`SELECT ${followUpWaitingSql("e", "e.thread_id")} FROM emails e`);
 	db.close();
 });
 
 test("Follow Up derives the correspondent from To or the greeting, not the sender", () => {
 	assert.deepEqual(describeFollowUp("Amanda Lee <amanda@brokerage.example>", "Hi Amanda,"), {
-		follow_up_name: "Amanda Lee", follow_up_company: "Brokerage",
+		follow_up_name: "Amanda Lee", follow_up_company: null,
 	});
 	assert.deepEqual(describeFollowUp("sales@example.org", "Hi Rocky Real Estate team,\n\nI'm reaching out"), {
 		follow_up_name: "Rocky Real Estate", follow_up_company: null,

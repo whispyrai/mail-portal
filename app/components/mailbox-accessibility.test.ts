@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-const list = read("../routes/email-list.tsx");
+const list = read("../routes/list.tsx");
 const search = read("../routes/search-results.tsx");
 
 const row = read("./EmailRow.tsx");

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const suites = [
 	["G1", "command-inverse"],
-	["G2", null],
+	["G2", "message-understanding"],
 	["C1", "list-membership-equals-spec"],
 	["C2", "every-operation-has-a-row"],
 	["C3", "every-ai-claim-cited"],
@@ -24,7 +24,7 @@ if (requested.some((id) => !suites.some(([foundation]) => id === foundation))) {
 
 const results = suites.filter(([id]) => requested.includes(id)).map(([foundation, suite]) => {
 	const files = suite ? ["app", "workers", "shared", "scripts"].flatMap((dir) =>
-		globSync(`${dir}/**/${suite}.test.{ts,tsx,mjs,js}`, { cwd: root }),
+		globSync(`${dir}/**/${suite}{,-snapshot}.test.{ts,tsx,mjs,js}`, { cwd: root }),
 	).sort() : [];
 	if (files.length === 0) return { foundation, suite, status: "not built", files };
 

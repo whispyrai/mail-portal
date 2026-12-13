@@ -5,18 +5,7 @@ import { conversationIdOf, useRun } from "~/queries/conversations";
 import { useCurrentActor } from "~/queries/shell";
 import { useMailboxes } from "~/queries/mailboxes";
 import type { Email } from "~/types";
-import type { ConversationListRow } from "../../../shared/conversation";
 import type { ComponentProps } from "react";
-
-export function asEmail(row: ConversationListRow): Email {
-	return {
-		...row,
-		subject: row.subject ?? "",
-		sender: row.sender ?? "",
-		recipient: row.recipient ?? "",
-		date: row.date ?? "",
-	};
-}
 
 /**
  * Where a hit lives, said when it is not plain inbox mail (a search finds Done, Later, drafts and sent mail too): its
@@ -57,12 +46,16 @@ export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, listF
 	const openConversation = useOpenConversation();
 	const place = showMailbox && folderId !== listFolder ? WHERE[email.place && email.place !== "inbox" ? email.place : folderId] : undefined;
 	// The person's own mailbox goes unsaid; a shared or teammate's mailbox, and a folder other than the inbox, are named.
-	const box = showMailbox && mailboxId !== actor?.mailbox ? data?.find((entry) => entry.id === mailboxId)?.email ?? mailboxId : null;
-	// A narrow row names the mailbox by its first part, so the person's name keeps the room.
-	const [local, domain] = box?.split("@") ?? [];
-	const where = (box || place) && <>
-		{box && <bdi dir="ltr" className="min-w-0 truncate">{local}{domain && <span className="hidden @xl:inline">@{domain}</span>}</bdi>}
-		{place && <span className={`min-w-0 truncate font-medium ${folderId === "draft" ? "text-kumo-danger" : "text-kumo-strong"}`}>{box && "· "}{place}</span>}
+	// A message that reached several mailboxes names each one it reached.
+	const reached = email.copies && email.copies.length > 1 ? email.copies.map((copy) => copy.mailboxId) : mailboxId !== actor?.mailbox ? [mailboxId] : [];
+	const boxes = showMailbox ? reached.map((id) => data?.find((entry) => entry.id === id)?.email ?? id) : [];
+	const where = (boxes.length > 0 || place) && <>
+		{boxes.length > 0 && <bdi dir="ltr" className="min-w-0 truncate">{boxes.map((box, index) => {
+			// A narrow row names a mailbox by its first part, so the person's name keeps the room.
+			const [local, domain] = box.split("@");
+			return <span key={box}>{index > 0 && " · "}{local}{domain && <span className="hidden @xl:inline">@{domain}</span>}</span>;
+		})}</bdi>}
+		{place && <span className={`min-w-0 truncate font-medium ${folderId === "draft" ? "text-kumo-danger" : "text-kumo-strong"}`}>{boxes.length > 0 && "· "}{place}</span>}
 	</>;
 	return <EmailRow {...props} email={email} mailboxId={mailboxId} folderId={folderId} shared={shared} current={opened.mailboxId === mailboxId && opened.conversationId === conversationIdOf(email)} where={where || undefined} onOpen={() => openConversation(mailboxId, folderId, email)} />;
 }

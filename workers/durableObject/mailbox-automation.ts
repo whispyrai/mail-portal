@@ -7,9 +7,9 @@ import { AUTOMATION_RUN_STATES } from "../../shared/automation-rules.ts";
 import { AutomationRuleError, type AutomationRuleVersionRecord, type AutomationRuleRecord, type AutomationDryRunRecord, type AutomationRunRecord } from "../lib/automation-rules/index.ts";
 import { readAutomationDryRunContexts } from "../lib/automation-rules/mailbox-runtime.ts";
 import { resolveBrand } from "../routes/brand.ts";
-import { MailboxAlarmLanes } from "./mailbox-alarm-lanes.ts";
+import { MailboxOperations } from "./mailbox-operations.ts";
 
-export abstract class MailboxAutomation extends MailboxAlarmLanes {
+export abstract class MailboxAutomation extends MailboxOperations {
   // ── Deterministic inbound Automation Rules ─────────────────────
 
   protected _automationRuleHistory() {

@@ -29,6 +29,7 @@ function testApp(options: {
 	let idempotencyLookups = 0;
 	let originalLookups = 0;
 	const stub = {
+		async getOperation() { return null; },
 		async getAttachment() { return null; },
 		async getEmail(id: string) {
 			if (id === "original-1") {
@@ -176,6 +177,7 @@ test("reply snapshots the message and source draft into the truthful outbox", as
 		scheduledFor: null,
 		replayed: false,
 		outcome: "enqueued",
+		operation: null,
 	});
 	assert.deepEqual(enqueued[0]!.actor, { kind: "user", id: "user-1" });
 	assert.equal(enqueued[0]!.source, "ui");
@@ -376,6 +378,7 @@ test("an enqueue response lost after commit reconciles the authoritative deliver
 		scheduledFor: null,
 		replayed: true,
 		outcome: "active_replay",
+		operation: null,
 	});
 });
 

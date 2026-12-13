@@ -76,7 +76,7 @@ const END = "(?=[\"'`?#]|\\$\\{|$)";
 /**
  * A caller writes the path with ${...} (or "+...+") for each :param: whole; from
  * a base variable, as the tail after it; relative to the mailbox, as the suffix
- * after a param; or as the collection path it then appends an id to. Past the
+ * after a param or after mailboxPath(...); or as the collection path it then appends an id to. Past the
  * path, a non-GET route needs its method named in the same file.
  */
 function callsRoute(route, text) {
@@ -91,6 +91,8 @@ function callsRoute(route, text) {
 		if (segments[start - 1].startsWith(":") && !rest[0].startsWith(":")) shapes.push(new RegExp(`["'\`]${tail}${END}`, "m"));
 		if (!rest[0].startsWith(":")) shapes.push(new RegExp(`\\+\\s*["']/${tail}(?=["',;)]|$)`, "m"));
 	}
+	// shared/api-request.ts `mailboxPath(id)` is /api/v1/mailboxes/:mailboxId: a caller writes the rest after it.
+	if (path.startsWith("/api/v1/mailboxes/:mailboxId/")) shapes.push(new RegExp(`mailboxPath\\([^)]*\\)\\}/${segments.slice(4).map(piece).join("/")}${END}`, "m"));
 	let collection = segments.length;
 	while (collection > 0 && segments[collection - 1].startsWith(":")) collection--;
 	if (collection < segments.length && collection > 1) shapes.push(new RegExp(`["'\`]/${segments.slice(0, collection).map(piece).join("/")}(?=["'\`?#/]|\\$\\{|$)`, "m"));

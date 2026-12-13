@@ -1,4 +1,4 @@
-import type { AiLabel, ConversationListRow, MailCategory } from "../../shared/conversation.ts";
+import type { AiLabel, ConversationListRow, MailCategory, MessageCopy } from "../../shared/conversation.ts";
 import type { Owed, Place } from "../../shared/conversation-state.ts";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
@@ -26,15 +26,12 @@ export interface Mailbox {
 }
 
 export interface Email {
+	classification?: string | null;
 	bulk_job_id?: string | null;
-	/** How many people a message sent to many people went to, while its campaign record is kept. */
-	bulk_total?: number;
-	/** Its copies sent, still to go out, and failed, when the list was read. */
-	bulk_sent?: number;
-	bulk_queued?: number;
-	bulk_failed?: number;
 	sender_trust?: ConversationListRow["sender_trust"];
 	urgent?: boolean;
+	/** The conversations a message that reached several mailboxes is in (the list shows it once; an action takes them all). */
+	copies?: MessageCopy[];
 	id: string;
 	/** Stable grouping key returned by threaded folder lists. */
 	conversation_id?: string | null;
@@ -126,44 +123,9 @@ export interface Folder {
 	unreadCount: number;
 }
 
-export type OutboundDeliveryStatus =
-	| "queued"
-	| "sending"
-	| "retrying"
-	| "sent"
-	| "bounced"
-	| "failed"
-	| "unknown"
-	| "cancelled";
-
-export interface OutboundDelivery {
-	id: string;
-	emailId: string;
-	/** Present on conversation-highlight lookups, including older thread messages. */
-	threadId?: string;
-	draftId?: string;
-	mailboxId: string;
-	status: OutboundDeliveryStatus;
-	kind: "compose" | "reply" | "forward" | "bulk";
-	createdAt: string;
-	updatedAt: string;
-	availableAt: string;
-	undoUntil: string;
-	scheduledFor?: string;
-	nextAttemptAt?: string;
-	attemptCount: number;
-	maxAttempts: number;
-	lastErrorCode?: string;
-	lastErrorMessage?: string;
-	sentAt?: string;
-	/** When the provider said the mail reached the recipient's server; present on lookups by email id. */
-	deliveredAt?: string;
-	failedAt?: string;
-	unknownAt?: string;
-	cancelledAt?: string;
-	cancelRecoveryPending?: boolean;
-	storageIntegrityCode?: "outbound_delivery_record_invalid";
-}
+export type { OutboundDeliveryStatus } from "../../shared/delivery-status.ts";
+import type { OutboundDeliveryStatus } from "../../shared/delivery-status.ts";
+import type { Operation } from "../../shared/operation.ts";
 
 export interface OutboundEnqueueResponse {
 	deliveryId: string;
@@ -173,4 +135,6 @@ export interface OutboundEnqueueResponse {
 	scheduledFor: string | null;
 	replayed: boolean;
 	outcome: "enqueued" | "active_replay" | "terminal_replay";
+	/** The send's operation row: its toast and row show from this at once. */
+	operation: Operation | null;
 }

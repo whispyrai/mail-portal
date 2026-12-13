@@ -1,3 +1,4 @@
+import { readMessageClassification } from "../../shared/message-classification.ts";
 import { Button, Checkbox, DropdownMenu, Tooltip } from "@cloudflare/kumo";
 import {
 	ArrowCounterClockwiseIcon,
@@ -14,14 +15,14 @@ import {
 	WarningCircleIcon,
 	WarningOctagonIcon,
 } from "@phosphor-icons/react";
-import { lazy, memo, Suspense, Fragment, type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { lazy, Suspense, Fragment, type PointerEvent, type ReactNode, useRef, useState } from "react";
 import { Folders, getFolderDisplayName, placeOfList } from "shared/folders";
 import { senderDomain, useReportPhishing } from "~/components/email-panel/MessageTrust";
 import { Moment } from "~/components/ui/Moment";
 import { Initials, PersonChip } from "~/components/ui/PersonChip";
 import { SnippetLine } from "~/components/SnippetLine";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
-import { companyOf, formatSenderLabel, recipientOf } from "~/lib/mail-participants";
+import { formatSenderLabel, recipientOf } from "~/lib/mail-participants";
 import { formatListDate, getSnippetText } from "~/lib/utils";
 import { formatRelative } from "~/lib/zoned-time";
 import { splitArabicRuns, splitSubjectPrefix, subjectDir } from "~/lib/bidi";
@@ -131,7 +132,8 @@ export default function EmailRow({
 	const senderAddress = sentTo?.address ?? email.sender;
 	const primaryName = sentTo?.name ?? formatSenderLabel({ sender: email.sender, sender_name: email.sender_name }).text;
 	const participants = sender.text.split(", ");
-	const company = correspondent ? correspondent.company ?? null : sentTo ? null : companyOf(email.sender, sender.text, mailboxId);
+	const company = correspondent ? correspondent.company ?? null : sentTo ? null : readMessageClassification(email.classification)?.company ?? null;
+	const companyLabel = company && !sender.text.toLowerCase().includes(company.toLowerCase()) ? company : null;
 	const nameParts = participants.length > 1 ? participants.map((name, index) => <Fragment key={index}>
 		{index > 0 && ", "}<bdi dir="auto">{name}</bdi>
 	</Fragment>) : undefined;
@@ -241,7 +243,7 @@ export default function EmailRow({
 						{/* Company and who handled it get only the room the name leaves, and each shows whole or not at all: one
 						    that doesn't fit wraps onto a hidden second line (the empty, full-height first item holds line one). */}
 						<span className="flex h-5 min-w-0 flex-[1_1_0] flex-wrap items-center gap-x-1.5 overflow-hidden whitespace-nowrap text-sm before:-me-1.5 before:h-full before:w-0 before:content-['']">
-							{company && <span dir="auto" className="text-kumo-subtle">· {company}</span>}
+							{companyLabel && <span dir="auto" className="text-kumo-subtle">· {companyLabel}</span>}
 							{handled && <span className={`hidden text-xs @xl:inline ${handled.live ? "font-medium text-kumo-default" : "text-kumo-subtle"}`}>· {handled.live && <LiveDot />}{handled.text}</span>}
 						</span>
 						{/* Where the conversation lives gives its room up before the sender's name does; a narrow row says it
@@ -325,12 +327,6 @@ export default function EmailRow({
 		</div>
 	);
 }
-
-/** Folder rows call through the current route's handlers without rebuilding every row. */
-export const StableFolderRow = memo(EmailRow, (before, after) =>
-	(Object.keys({ ...before, ...after }) as (keyof RowProps)[]).every((key) =>
-		key === "menuExtra" || typeof before[key] === "function" || before[key] === after[key]),
-);
 
 export type RowAction = { key: string; label: string; hint?: string; icon: ReactNode; run(): void };
 

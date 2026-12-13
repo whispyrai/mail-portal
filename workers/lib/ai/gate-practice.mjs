@@ -67,8 +67,12 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 			stdin: {
 				resolveDir: repo,
 				contents: [
-					...["drafts", "draft-language", "sent-answers", "writing", "conversation", "usage", "projection", "mail-signals", "model-rates", "follow-up", "replyable-mail"].map((name) =>
+					...["drafts", "draft-language", "sent-answers", "writing", "conversation", "usage", "projection", "model-rates", "follow-up", "replyable-mail"].map((name) =>
 						`export * from "./workers/lib/ai/${name}.ts";`),
+					'export { classifyMessage } from "./workers/lib/classify-message.ts";',
+					'export { emptyLedger } from "./workers/lib/conversation-evidence.ts";',
+					'export { reviewLedgerArrival } from "./workers/lib/conversation-evidence-model.ts";',
+					'export { refineMessageClassification } from "./workers/lib/classify-message-model.ts";',
 					'export { stripHtmlToText, textToHtml } from "./workers/lib/email-helpers.ts";',
 					'export { foldArabicSql } from "./shared/arabic-search.ts";',
 					'export { attachmentNames } from "./workers/lib/ai/thread.ts";',
@@ -157,12 +161,16 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 	};
 	const unescape = (v) => (v ?? "").replace(/^<|>$/g, "");
 	const clean = (sql, m) => {
+		const evidence = (body) => {
+			const message = { ...m, sender: m.sender ?? "", subject: m.subject ?? "", body: lib.mailWritingText(body) };
+			return { ...message, classification: lib.classifyMessage(message, m.folderId === "sent") };
+		};
 		const attachmentNames = lib.attachmentNames(sql.prepare("SELECT filename, disposition FROM attachments WHERE email_id=? ORDER BY rowid").all(m.id));
-		if (m.body) return { ...m, attachmentNames, body: lib.mailWritingText(m.body) };
+		if (m.body) return { ...evidence(m.body), attachmentNames };
 		const parts = sql.prepare(`SELECT r2_key FROM email_body_objects WHERE email_id=?
 			ORDER BY content_type='text/html' DESC, part_index`).all(m.id);
 		const body = parts.map(({ r2_key }) => blobPath(r2_key)).find(Boolean);
-		return { ...m, attachmentNames, body: body ? lib.mailWritingText(readFileSync(body, "utf8")) : "" };
+		return { ...evidence(body ? readFileSync(body, "utf8") : ""), attachmentNames };
 	};
 	const corpus = JSON.parse(readFileSync(manifest.corpus, "utf8"));
 	const topUps = new Set(Object.values(manifest.keys ?? {}).filter((m) => m.source === "top-up").map((m) => m.messageId));
@@ -210,16 +218,16 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 				const mail = clean(box.sql, { ...row, sender: row.sender ?? "", subject: row.subject ?? "" });
 				day.files += box.files.get(mail.id).n;
 				if (folder.toLowerCase() === "sent") {
-					if (lib.isMachineMail(mail)) continue;
+					if (mail.classification.kind !== "person") continue;
 					day.sent++;
-					if (lib.rulePeopleLabel(mail, true) === undefined) day.ambiguous++;
+					if (mail.classification.needsModelLabel) day.ambiguous++;
 					continue;
 				}
 				if (["draft", "drafts", "outbox", "spam", "trash"].includes(folder.toLowerCase())) continue;
 				day.inbound++;
-				if (lib.isMachineMail(mail)) continue;
+				if (mail.classification.kind !== "person") continue;
 				day.people++;
-				const rule = lib.rulePeopleLabel(mail, false);
+				const rule = mail.classification.needsModelLabel ? undefined : mail.classification.label;
 				if (rule === undefined) day.ambiguous++;
 				if (lib.isReplyableDraftMail(mail, mailbox) && (rule === "needs_reply" || rule === undefined)) day.draftArrivals++;
 				if (mail.body.length >= 1300 || (mail.thread_id && box.thread.get(mail.thread_id).n >= 3)) day.briefs++;

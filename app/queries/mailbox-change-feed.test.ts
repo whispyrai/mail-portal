@@ -24,7 +24,6 @@ test("each feed resource invalidates only its deterministic non-AI mailbox proje
 		peopleDetail: ["people", mailboxId, "detail", "person-1"],
 		peopleTimeline: ["people", mailboxId, "timeline", "person-1"],
 		relationshipBrief: ["relationship-brief", mailboxId, "person-1"],
-		outbound: ["outbound", mailboxId, "message-1"],
 		ai: ["conversation-intelligence", mailboxId, "message-1"],
 		today: ["today-brief", mailboxId, "Africa/Cairo"],
 		settings: ["mailbox-signature-settings", mailboxId],
@@ -82,7 +81,6 @@ test("each feed resource invalidates only its deterministic non-AI mailbox proje
 		keys.peopleList,
 		keys.peopleDetail,
 		keys.peopleTimeline,
-		keys.outbound,
 	]) {
 		assert.equal(queryClient.getQueryState(key)?.isInvalidated, true, JSON.stringify(key));
 	}

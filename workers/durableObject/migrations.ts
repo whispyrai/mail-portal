@@ -2,12 +2,15 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { isMachineMail, senderTrust } from "../lib/ai/mail-signals.ts";
+import { classifyMessage } from "../lib/classify-message.ts";
+import { messageUnderstandingMigrations } from "./migrations-message-understanding.ts";
 import { sesProviderMessageId } from "../lib/thread-reference.ts";
 import { foldArabicSql } from "../../shared/arabic-search.ts";
 import { oneListMigrations } from "./migrations-one-list.ts";
+import { operationMigrations } from "./migrations-operations.ts";
 import { preparedReplyMigrations } from "./migrations-prepared-replies.ts";
 import { conversationStateMigrations } from "./migrations-conversation-state.ts";
+import { conversationListMigrations } from "./migrations-conversation-lists.ts";
 
 const latestForTriage = (conversation: string) => `SELECT e.id FROM emails e
 	WHERE COALESCE(e.thread_id, e.id) = +${conversation}
@@ -2983,10 +2986,10 @@ export const mailboxMigrations: Migration[] = [
 			)];
 			for (const row of rows) {
 				const mail = { sender: row.sender ?? "", senderName: row.sender_name ?? undefined, subject: row.subject ?? "", rawHeaders: row.raw_headers };
-				const trust = senderTrust(mail);
-				if (trust === "suspected_phishing") {
+				const classification = classifyMessage(mail);
+				if (classification.authenticity === "lookalike") {
 					sql.exec("UPDATE emails SET folder_id = 'suspicious', category = 'updates' WHERE id = ? AND folder_id = 'inbox'", row.id);
-				} else if (row.category === "people" && isMachineMail(mail)) {
+				} else if (row.category === "people" && classification.kind !== "person") {
 					sql.exec("UPDATE emails SET category = 'updates' WHERE id = ?", row.id);
 				}
 			}
@@ -3063,8 +3066,8 @@ export const mailboxMigrations: Migration[] = [
 				 WHERE folder_id NOT IN ('sent', 'draft', 'outbox') AND category = 'people'`,
 			)];
 			for (const row of rows) {
-				if (isMachineMail({ sender: row.sender ?? "", senderName: row.sender_name ?? undefined,
-					subject: row.subject ?? "", rawHeaders: row.raw_headers })) {
+				if (classifyMessage({ sender: row.sender ?? "", senderName: row.sender_name ?? undefined,
+					subject: row.subject ?? "", rawHeaders: row.raw_headers }).kind !== "person") {
 					sql.exec("UPDATE emails SET category = 'updates' WHERE id = ?", row.id);
 				}
 			}
@@ -3083,4 +3086,7 @@ export const mailboxMigrations: Migration[] = [
 	},
 	...preparedReplyMigrations,
 	...conversationStateMigrations,
+	...messageUnderstandingMigrations(RECOMPUTE_CONVERSATION_SQL),
+	...conversationListMigrations,
+	...operationMigrations,
 ];

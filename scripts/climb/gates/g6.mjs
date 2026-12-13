@@ -51,19 +51,16 @@ export default {
 		let statuses = new Map();
 		while (Date.now() < deadline) {
 			await delay(10_000);
-			statuses = new Map();
-			for (const entry of keys) {
-				const id = deliveryOf(entry);
-				if (!id) continue;
-				const delivery = await api(app.baseUrl, app.cookie, `${app.mailboxPath}/outbound-deliveries/${encodeURIComponent(id)}`).catch(() => null);
-				statuses.set(entry.key, delivery?.delivery?.status ?? delivery?.status ?? "unreadable");
-			}
-			if ([...statuses.values()].every((status) => ["sent", "failed", "bounced", "cancelled", "unknown"].includes(status))) break;
+			// What the person is shown: each send's operation (its id is the delivery's).
+			const operations = await api(app.baseUrl, app.cookie, "/api/v1/operations").then((answer) => answer.mailboxes[app.mailbox] ?? [], () => []);
+			const stateOf = new Map(operations.map((operation) => [operation.id, operation.state]));
+			statuses = new Map(keys.filter(deliveryOf).map((entry) => [entry.key, stateOf.get(deliveryOf(entry)) ?? "unreadable"]));
+			if ([...statuses.values()].every((state) => ["done", "failed", "cancelled"].includes(state))) break;
 		}
 		const acceptedByDelivery = new Map();
 		for (const sent of app.outbound.sends.filter((entry) => entry.accepted)) acceptedByDelivery.set(sent.deliveryId, (acceptedByDelivery.get(sent.deliveryId) ?? 0) + 1);
 		const duplicates = keys.filter((entry) => (acceptedByDelivery.get(deliveryOf(entry)) ?? 0) > 1);
-		const falseSent = keys.filter((entry) => statuses.get(entry.key) === "sent" && !acceptedByDelivery.get(deliveryOf(entry)));
+		const falseSent = keys.filter((entry) => statuses.get(entry.key) === "done" && !acceptedByDelivery.get(deliveryOf(entry)));
 		const rejected = keys.filter((entry) => !deliveryOf(entry));
 		const tally = {};
 		for (const status of statuses.values()) tally[status] = (tally[status] ?? 0) + 1;
@@ -71,7 +68,7 @@ export default {
 		return {
 			status: rejected.length > KEYS / 2 ? "not-measured" : violations === 0 ? "pass" : "fail",
 			value: violations,
-			detail: `${posts} posts over ${KEYS} keys, ${attempt} SES attempts (${app.outbound.sends.filter((entry) => entry.accepted).length} accepted). Keys with >1 accepted send: ${duplicates.length}; keys shown 'sent' with no accepted send: ${falseSent.length}; keys that got 2+ deliveries: ${distinctDeliveries.length}; keys never enqueued: ${rejected.length}${rejected.length ? ` (${responses.get(rejected[0].key)[0].error})` : ""}. Final statuses: ${JSON.stringify(tally)}.`,
+			detail: `${posts} posts over ${KEYS} keys, ${attempt} SES attempts (${app.outbound.sends.filter((entry) => entry.accepted).length} accepted). Keys with >1 accepted send: ${duplicates.length}; keys shown sent (done) with no accepted send: ${falseSent.length}; keys that got 2+ deliveries: ${distinctDeliveries.length}; keys never enqueued: ${rejected.length}${rejected.length ? ` (${responses.get(rejected[0].key)[0].error})` : ""}. Final statuses: ${JSON.stringify(tally)}.`,
 		};
 	},
 };

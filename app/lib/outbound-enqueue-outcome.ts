@@ -1,31 +1,15 @@
-import type {
-	OutboundDeliveryStatus,
-	OutboundEnqueueResponse,
-} from "../types";
+import type { OutboundEnqueueResponse } from "../types";
 
 export type ComposeEnqueuePlan =
-	| { action: "finish"; title?: string; canUndo: boolean }
+	| { action: "finish" }
 	| { action: "renew_revision_and_resend" }
 	| { action: "block"; message: string };
 
-const activeReplayTitles: Partial<Record<OutboundDeliveryStatus, string>> = {
-	queued: "This email is already sending",
-	sending: "This email is already sending",
-	retrying: "This email is already retrying",
-};
-
+/** What the composer does with the mailbox's answer to a send; how the send then goes is its operation's to say. */
 export function planComposeEnqueueResult(
 	result: Pick<OutboundEnqueueResponse, "outcome" | "status">,
 ): ComposeEnqueuePlan {
-	const canUndo = result.status === "queued" || result.status === "retrying";
-	if (result.outcome === "enqueued") return { action: "finish", canUndo };
-	if (result.outcome === "active_replay") {
-		return {
-			action: "finish",
-			title: activeReplayTitles[result.status] ?? "Email is already active",
-			canUndo,
-		};
-	}
+	if (result.outcome === "enqueued" || result.outcome === "active_replay") return { action: "finish" };
 	if (result.status === "cancelled" || result.status === "failed") {
 		return { action: "renew_revision_and_resend" };
 	}

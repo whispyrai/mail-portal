@@ -3,9 +3,18 @@ export const HOUSE_TIME_ZONE = "Africa/Cairo";
 
 export type WallTime = { year: number; month: number; day: number; hour: number; minute: number };
 
+/** A formatter is costly to build and rows format on every render: one per shape and zone, kept. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function formatter(timeZone: string, options: Intl.DateTimeFormatOptions) {
+	const key = `${timeZone} ${JSON.stringify(options)}`;
+	let made = formatters.get(key);
+	if (!made) formatters.set(key, made = new Intl.DateTimeFormat("en-US", { timeZone, ...options }));
+	return made;
+}
+
 export function wallTime(date: Date, timeZone = HOUSE_TIME_ZONE): WallTime {
 	const parts = Object.fromEntries(
-		new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" })
+		formatter(timeZone, { hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" })
 			.formatToParts(date)
 			.map((part) => [part.type, Number(part.value)]),
 	);
@@ -29,11 +38,12 @@ export function formatClock(hour: number, minute: number, arabic = false): strin
 	return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${half}`;
 }
 
+const words = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
+
 /** "3 hours ago", "in 2 days", "just now": how long ago or how soon, for the house time (law 4.6). */
 export function formatRelative(date: Date, now = new Date()): string {
 	const seconds = Math.round((date.getTime() - now.getTime()) / 1000);
 	if (Math.abs(seconds) < 45) return "just now";
-	const words = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
 	if (Math.abs(seconds) < 3600 * 22) {
 		const unit = Math.abs(seconds) < 3600 ? 60 : 3600;
 		return words.format(Math.round(seconds / unit), unit === 60 ? "minute" : "hour");
@@ -55,10 +65,10 @@ function calendarDay(date: Date): number {
 
 /** "Mon, Oct 19, 2026, 12:57 PM", the exact time behind a relative one. */
 export function formatExact(date: Date, timeZone = HOUSE_TIME_ZONE): string {
-	return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(date);
+	return formatter(timeZone, { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(date);
 }
 
 /** "Sun, Dec 14, 9:00 AM", read on the house clock. */
 export function formatWallTime(date: Date, timeZone = HOUSE_TIME_ZONE): string {
-	return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(date);
+	return formatter(timeZone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(date);
 }

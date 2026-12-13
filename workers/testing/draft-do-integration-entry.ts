@@ -113,12 +113,10 @@ export class DraftTestMailboxDO extends MailboxDO {
 		return this.ctx.storage.getAlarm();
 	}
 
-	// Exercises all three list projections. The draft branch and the flat list
-	// have no other runtime caller in the suite, so a malformed column or
-	// subquery in either only surfaces here.
+	// Exercises the list engine's three kinds of list (a stored one, the mail we wrote, drafts) and the flat list in
+	// the runtime, so a malformed column or subquery surfaces here.
 	async readListProjectionsForTest(): Promise<void> {
-		await this.getThreadedEmails({ folder: "inbox", page: 1, limit: 25 });
-		await this.getThreadedEmails({ folder: "draft", page: 1, limit: 25 });
+		await this.readLists(this._mailboxId, ["needs-you", "sent", "drafts"].map((list) => ({ kind: "rows" as const, list: list as "needs-you", after: null, limit: 25 })));
 		await this.getEmails({ folder: "inbox", page: 1, limit: 25 });
 	}
 

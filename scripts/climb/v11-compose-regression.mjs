@@ -51,18 +51,19 @@ async function proveArrival(page, shot, width) {
 }
 
 async function proveCorrection(page, shot, cookie, width) {
-	const { id: failureId } = await api(app.baseUrl, cookie, `/api/v1/mailboxes/${encodeURIComponent(box)}/emails`, { method: "POST", body: {
+	const { id: failureId, deliveryId } = await api(app.baseUrl, cookie, `/api/v1/mailboxes/${encodeURIComponent(box)}/emails`, { method: "POST", body: {
 		to: `bad-${width}@invalid-domain.example`, from: box, subject: `Delivery correction check ${width}`,
 		text: "Local delivery correction check.", idempotency_key: crypto.randomUUID(),
 	} });
-	const path = `/api/v1/mailboxes/${encodeURIComponent(box)}/emails/${failureId}/delivery-failure`;
+	// The send is an operation; its row says it bounced, and later which send answered it.
+	const operation = async (id) => (await api(app.baseUrl, cookie, "/api/v1/operations")).mailboxes[box]?.find((entry) => entry.id === id);
 	let before;
 	for (let i = 0; i < 25; i++) {
-		before = await api(app.baseUrl, cookie, path);
-		if (before.failure) break;
+		before = await operation(deliveryId);
+		if (before?.state === "failed") break;
 		await delay(1_000);
 	}
-	assert.equal(before?.failure?.fix, "edit");
+	assert.match(before?.error?.code ?? "", /^bounced/);
 	await page.goto(app.baseUrl + route(box, failureId));
 	const fix = page.getByRole("button", { name: "Fix and resend", exact: true });
 	await fix.waitFor();
@@ -77,11 +78,13 @@ async function proveCorrection(page, shot, cookie, width) {
 	const queued = await enqueue;
 	assert.equal(queued.request().postDataJSON().corrects_email_id, failureId);
 	assert.ok(queued.ok());
+	let after;
 	for (let i = 0; i < 35; i++) {
-		if (!(await api(app.baseUrl, cookie, path)).failure) break;
+		after = await operation(deliveryId);
+		if (after?.resentAs && (await operation(after.resentAs))?.state === "done") break;
 		await delay(1_000);
 	}
-	assert.equal((await api(app.baseUrl, cookie, path)).failure, null);
+	assert.equal((await operation(after.resentAs))?.state, "done");
 	await page.goto(app.baseUrl + route(box, failureId));
 	const original = page.locator(`[data-conversation-message-id="${failureId}"]`);
 	await original.waitFor();

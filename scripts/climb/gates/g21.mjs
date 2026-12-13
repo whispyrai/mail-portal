@@ -58,11 +58,18 @@ async function calibrate(brand, lib, models) {
 	const latest = data.find((x) => x.thread.at(-1)?.body.trim())?.thread.at(-1);
 	const arabic = data.flatMap((x) => x.thread).find((m) => lib.arabicText(m.body)) ?? latest;
 	const ambiguous = datasets.flatMap((d) => d.cases).map((c) => c.thread.at(-1))
-		.find((m) => m?.body.trim() && lib.rulePeopleLabel(m, false) === undefined);
+		.find((m) => m?.body.trim() && m.classification?.needsModelLabel);
 	const query = "find PDF attachments from last month";
 	const args = { mailboxId, actorUserId };
 	const company = await lib.readCompanyNotes(brand.env);
-	if (ambiguous) await repeat("people_label", () => lib.classifyPeopleConversation(brand.env, { mailboxId, newest: ambiguous, category: "people", outgoing: false }), (x) => x?.citation === ambiguous.id);
+	if (ambiguous) await repeat("people_label", () => lib.refineMessageClassification(brand.env, mailboxId, ambiguous), (x) => x?.citation === ambiguous.id);
+	const ledgerMail = ambiguous ?? datasets.flatMap((d) => d.cases).map((case_) => case_.thread.at(-1))
+		.find((m) => m?.body.trim() && m.classification?.kind === "person");
+	if (ledgerMail) {
+		const evidence = { ...lib.emptyLedger(mailboxId), latest: { id: ledgerMail.id, at: ledgerMail.date }, eventSeq: 0, owed: "us" };
+		await repeat("conversation_ledger", () => lib.reviewLedgerArrival(brand.env, mailboxId, evidence, ledgerMail.id,
+			ledgerMail.body, "them", true), (value) => Array.isArray(value?.resolved));
+	}
 	if (brandBrief) await repeat("conversation_brief", () => lib.conversationBrief(brand.env, brandBrief.mailboxId, brandBrief.id, brandBrief.thread, defer), (x) => !!x?.about?.citations.length);
 	if (arabic) await repeat("message_translation", () => lib.translateMessage(brand.env, mailboxId, arabic), (x) => !!x?.text);
 	const call = (feature, ...text) => lib.createSemanticEmbeddingRunner(brand.env, { ...args, feature })(text);
@@ -109,7 +116,7 @@ const assumptions = {
 	window: "Busiest rolling 30-day window per brand by human sends plus People arrivals. Active human-owned mailboxes and shared mailboxes with an active member; real mail only. Windows are aligned for a conservative shared daily credit.",
 	headroom: 3,
 	drafts: "One background draft per inbound survivor of the header and People rules (including every ambiguous arrival), one Waiting draft and one on-demand draft per human sent message, plus one refinement per sent message, before headroom.",
-	labels: "Paid only for messages the runtime rules cannot classify.",
+	labels: "Paid only for messages the runtime rules cannot classify. Ledger projection budgets one evidence review per People arrival.",
 	briefs: "One first open for every qualifying incoming People message, even if nobody opens it.",
 	translations: "One translation per predominantly Arabic People message.",
 	search: "One natural-language search per human send or five People arrivals, whichever is greater. One interpretation per mailbox searched. Assumes every search also embeds the query.",
@@ -139,7 +146,7 @@ function replay(brands, model, lib) {
 			const searchCount = Math.max(sent, people / 5);
 			searches += searchCount * boxes * assumptions.headroom;
 			return {
-				people_label: ambiguous, semantic_message_index: inbound + sent,
+				people_label: ambiguous, conversation_ledger: people, semantic_message_index: inbound + sent,
 				semantic_attachment_index: files, semantic_document_markdown: files,
 				writing_draft: draftArrivals + 2 * sent, draft_refinement: sent, conversation_brief: briefs, message_translation: translations,
 				search_interpreter: searchCount * boxes, semantic_query_embedding: searchCount,

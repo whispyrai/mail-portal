@@ -2,7 +2,6 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import type { ConversationListRow } from "../shared/conversation";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
@@ -13,12 +12,11 @@ import { handleDiscardDraft } from "./routes/email-lifecycle";
 import { handleSaveDraft } from "./routes/drafts";
 import { sharedMailboxAdminApp } from "./routes/shared-mailbox-admin";
 import { savedViewsApp } from "./routes/saved-views";
-import { laterRoutes } from "./routes/later";
 import { adminAlertRoutes } from "./routes/admin-alerts";
-import { mailListRoutes, withHandlerNames } from "./routes/mail-lists";
-import { inboxRoutes } from "./routes/inbox";
+import { listRoutes } from "./routes/lists";
 import { teamRoutes } from "./routes/team";
 import { feedRoutes } from "./routes/feed";
+import { handleCancelOperation, handleRetryOperation, operationRoutes } from "./routes/operations";
 import { mailAiRoutes } from "./lib/ai/routes";
 import { accountRoutes } from "./routes/account";
 import { searchRoutes } from "./routes/search";
@@ -36,12 +34,6 @@ import { messageViewerDiagnosticsRoutes } from "./routes/message-viewer-diagnost
 import { pushSubscriptionRoutes } from "./routes/push-subscriptions";
 import { mailboxMessageLocationRoutes } from "./routes/mailbox-message-location";
 import { automationRuleRoutes } from "./routes/automation-rules";
-import {
-	handleCancelOutboundDelivery,
-	handleGetOutboundDelivery,
-	handleListOutboundDeliveries,
-	handleRetryOutboundDelivery,
-} from "./routes/outbound-deliveries";
 import { handleCommand, handleGetThread } from "./routes/conversation-actions";
 import {
 	handleCancelBulkReservation,
@@ -108,11 +100,6 @@ function intQuery(c: AppContext, key: string): number | undefined {
 	return Number.isNaN(n) ? undefined : n;
 }
 
-function boolQuery(c: AppContext, key: string): boolean | undefined {
-	const v = c.req.query(key);
-	if (v === undefined || v === "") return undefined;
-	return v === "true" || v === "1";
-}
 
 /** The sign-in behind a Personal Mailbox; a Shared Mailbox has none. */
 async function personalMailboxOwner(
@@ -212,6 +199,7 @@ app.get("/api/v1/me", async (c: AppContext) => {
 	const session = c.get("session");
 	if (!session) return c.json({ error: "Unauthorized" }, 401);
 	return c.json({
+		id: session.sub,
 		email: session.email,
 		role: session.role,
 		mailbox: session.mailbox,
@@ -223,12 +211,11 @@ app.get("/api/v1/me", async (c: AppContext) => {
 
 app.route("/api/v1/admin", sharedMailboxAdminApp);
 app.route("/", savedViewsApp);
-app.route("/", laterRoutes);
 app.route("/", adminAlertRoutes);
-app.route("/", mailListRoutes);
-app.route("/", inboxRoutes);
+app.route("/", listRoutes);
 app.route("/", teamRoutes);
 app.route("/", feedRoutes);
+app.route("/", operationRoutes);
 app.route("/", accountRoutes);
 app.route("/", mailAiRoutes);
 app.route("/", searchRoutes);
@@ -421,7 +408,6 @@ app.post("/api/v1/mailboxes/:mailboxId/password", async (c: AppContext) => {
 app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 	const folder = c.req.query("folder");
 	const thread_id = c.req.query("thread_id");
-	const threaded = boolQuery(c, "threaded");
 	const page = intQuery(c, "page");
 	const limit = intQuery(c, "limit");
 	const sortColumn = c.req.query("sortColumn") as any;
@@ -431,14 +417,6 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 		| undefined;
 	const stub = c.var.mailboxStub;
 
-	if (threaded && folder) {
-		const viewer = c.get("session")?.sub;
-		const [emails, totalCount] = await Promise.all([
-			stub.getThreadedEmails({ folder, page, limit, viewer }),
-			stub.countThreadedEmails(folder, viewer),
-		]);
-		return c.json({ emails: await withHandlerNames(c.env, emails as ConversationListRow[], c.var.authorizedMailboxId), totalCount });
-	}
 	const emails = await stub.getEmails({
 		folder,
 		thread_id,
@@ -488,24 +466,10 @@ app.delete(
 app.post("/api/v1/mailboxes/:mailboxId/emails/:id/reply", handleReplyEmail);
 app.post("/api/v1/mailboxes/:mailboxId/emails/:id/forward", handleForwardEmail);
 
-// -- Truthful Outbox ------------------------------------------------
+// -- Operations: every long piece of work, cancelled or retried by its id --
 
-app.get(
-	"/api/v1/mailboxes/:mailboxId/outbound-deliveries",
-	handleListOutboundDeliveries,
-);
-app.get(
-	"/api/v1/mailboxes/:mailboxId/outbound-deliveries/:deliveryId",
-	handleGetOutboundDelivery,
-);
-app.post(
-	"/api/v1/mailboxes/:mailboxId/outbound-deliveries/:deliveryId/cancel",
-	handleCancelOutboundDelivery,
-);
-app.post(
-	"/api/v1/mailboxes/:mailboxId/outbound-deliveries/:deliveryId/retry",
-	handleRetryOutboundDelivery,
-);
+app.post("/api/v1/mailboxes/:mailboxId/operations/:operationId/cancel", handleCancelOperation);
+app.post("/api/v1/mailboxes/:mailboxId/operations/:operationId/retry", handleRetryOperation);
 
 // -- Bulk send (mail merge, F-06) -----------------------------------
 

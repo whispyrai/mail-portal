@@ -1,3 +1,4 @@
+import { readMessageClassification } from "../../../shared/message-classification.ts";
 import { Folders } from "../../../shared/folders.ts";
 import type { Env } from "../../types.ts";
 import type { MailboxDO } from "../../durableObject/index.ts";
@@ -13,7 +14,7 @@ export function attachmentNames(attachments: AttachmentName[] = []) {
 
 export type MailEvidenceRow = {
 	id: string; sender?: string | null; sender_name?: string | null; subject?: string | null;
-	recipient?: string | null; folder_id?: string | null; sent_by?: string | null; raw_headers?: string | null;
+	recipient?: string | null; folder_id?: string | null; sent_by?: string | null; raw_headers?: string | null; classification?: string | null;
 	body?: string | null; body_external?: boolean; date?: string | null;
 	attachments?: AttachmentName[];
 };
@@ -41,7 +42,7 @@ export async function threadEvidence(stub: BodyReader, rows: MailEvidenceRow[], 
 			id: m.id, sender: m.sender ?? "", senderName: m.sender_name ?? undefined, subject: m.subject ?? "",
 			recipient: m.recipient ?? "", folderId: m.folder_id ?? undefined, authored: Boolean(m.sent_by),
 			attachmentNames: attachmentNames(m.attachments),
-			date: m.date ?? undefined, rawHeaders: m.raw_headers, body: env
+			date: m.date ?? undefined, rawHeaders: m.raw_headers, classification: readMessageClassification(m.classification), body: env
 				? await writingBody(env, stub, m, ordered.length > 12 && i + j < ordered.length - 8 ? 1800 : 14_000)
 				: mailWritingText(m.body ?? ""),
 		}))));

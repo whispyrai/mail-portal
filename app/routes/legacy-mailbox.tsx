@@ -7,7 +7,9 @@ export function loader({ params, request }: LoaderFunctionArgs) {
 	const email = url.searchParams.get("email");
 	if (email) return redirect(mailboxPath(mailboxId!, "open", email));
 	if (folder === "snoozed") return redirect("/later");
-	return redirect(mailboxPath(mailboxId!, folder) + url.search);
+	const to = new URL(mailboxPath(mailboxId!, folder), url);
+	for (const [key, value] of url.searchParams) to.searchParams.set(key, value);
+	return redirect(to.pathname + to.search);
 }
 
 export default function LegacyMailbox() {

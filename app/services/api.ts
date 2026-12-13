@@ -5,7 +5,6 @@
 import type {
 	Email,
 	Mailbox,
-	OutboundDelivery,
 } from "~/types";
 import type { MessageViewerReport } from "../../shared/message-viewer-diagnostics.ts";
 import { del, get, post, put } from "./api-request.ts";
@@ -37,7 +36,7 @@ const api = {
 			"/api/v1/config",
 		),
 	getCurrentActor: (opts?: { signal?: AbortSignal }) =>
-		get<{ email: string; role: string; mailbox: string; name: string | null }>("/api/v1/me", opts),
+		get<{ id: string; email: string; role: string; mailbox: string; name: string | null }>("/api/v1/me", opts),
 
 	// Push subscriptions (WISER-240)
 	registerPushSubscription: (
@@ -80,38 +79,6 @@ const api = {
 		del<void>(`/api/v1/mailboxes/${mailboxId}`),
 	listEmails: (mailboxId: string, params: Record<string, string>, opts?: { signal?: AbortSignal }) =>
 		get<EmailListResponse | Email[]>(`/api/v1/mailboxes/${mailboxId}/emails`, { params, signal: opts?.signal }),
-	listOutboundDeliveries: (
-		mailboxId: string,
-		emailIds: string[] = [],
-		threadIds: string[] = [],
-	) =>
-		get<{ deliveries: OutboundDelivery[] }>(
-			`/api/v1/mailboxes/${mailboxId}/outbound-deliveries`,
-			{
-				params: emailIds.length || threadIds.length
-					? {
-						...(emailIds.length ? { emailIds: emailIds.join(",") } : {}),
-						...(threadIds.length ? { threadIds: threadIds.join(",") } : {}),
-					}
-					: undefined,
-			},
-		),
-	cancelOutboundDelivery: (mailboxId: string, deliveryId: string) =>
-		post<{
-			delivery: OutboundDelivery;
-			retryCancellationRestored?: boolean;
-		}>(
-			`/api/v1/mailboxes/${mailboxId}/outbound-deliveries/${deliveryId}/cancel`,
-		),
-	retryOutboundDelivery: (
-		mailboxId: string,
-		deliveryId: string,
-		acknowledgeDuplicateRisk = false,
-	) =>
-		post<{ delivery: OutboundDelivery }>(
-			`/api/v1/mailboxes/${mailboxId}/outbound-deliveries/${deliveryId}/retry`,
-			{ acknowledgeDuplicateRisk },
-		),
 	getEmail: (mailboxId: string, id: string, opts?: { signal?: AbortSignal }) =>
 		get<Email>(`/api/v1/mailboxes/${mailboxId}/emails/${id}`, { signal: opts?.signal }).then(readable),
 	getEmailBody: (mailboxId: string, id: string, opts?: { signal?: AbortSignal }) =>

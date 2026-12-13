@@ -13,8 +13,7 @@ export function useWaitingRow(reading: boolean) {
 	const requestThreadAction = useUIStore((state) => state.requestThreadAction);
 	return (row: CrossMailboxRow, open: () => void) => {
 		const recipient = recipientOf(row.recipient ?? "");
-		// A row the server named carries its company only when the name is a person's; otherwise the name is the company.
-		const company = row.follow_up_name ? row.follow_up_company : recipient.company;
+		const company = row.follow_up_company ?? null;
 		return {
 			correspondent: { address: recipient.address, name: row.follow_up_name || recipient.name, company },
 			action: <Button variant="ghost" size="xs" className="shrink-0 text-ai" aria-label="Draft follow-up" icon={<SparkleIcon size={14} />} onClick={() => {

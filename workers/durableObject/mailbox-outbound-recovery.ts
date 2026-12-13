@@ -16,6 +16,7 @@ export abstract class MailboxOutboundRecovery extends MailboxOutbound {
     delivery: {
 	  emailId: string;
 	  draftId?: string;
+	  kind?: StoredOutboundDelivery["kind"];
 	  cancellationRecoveryAttemptCount?: number;
 	},
     actor: OutboundDeliveryActor,
@@ -54,7 +55,8 @@ export abstract class MailboxOutboundRecovery extends MailboxOutbound {
             .all(),
         }
       : null;
-    const sourceDraftEquivalent = sourceDraftMatchesSnapshot(
+    // A campaign's copy has its campaign as its source: a stopped copy leaves no draft behind.
+    const sourceDraftEquivalent = delivery.kind === "bulk" || sourceDraftMatchesSnapshot(
       sourceDraftWithAttachments,
       immutableSnapshot,
     );

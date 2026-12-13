@@ -38,6 +38,7 @@ export const emails = sqliteTable("emails", {
 	thread_id: text("thread_id"),
 	message_id: text("message_id"),
 	raw_headers: text("raw_headers"),
+	classification: text("classification"),
 	sender_name: text("sender_name"),
 	recipient_memory_origin: text("recipient_memory_origin", {
 		enum: ["live_inbound", "accepted_outbound", "admin_import"],

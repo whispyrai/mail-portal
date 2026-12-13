@@ -1,15 +1,8 @@
 import { parseRecipientText, recipientSeparatorPositions } from "../../../shared/recipient-addresses.ts";
+import { knownCompany } from "../sender-identity.ts";
 import { mailWritingText } from "./writing.ts";
 
 export const FOLLOW_UP_MIN_AGE_MS = 2 * 24 * 60 * 60 * 1000;
-
-export const companyFromDomain = (domain: string) => {
-	const host = domain.split(".")[0] ?? "";
-	if (/^(?:gmail|hotmail|outlook|yahoo|icloud|protonmail|live)$/i.test(host)) return null;
-	return host.replace(/(realestate|properties|brokerage|holdings|group)$/i, (_, word: string) =>
-		`-${word.replace(/^realestate$/i, "real-estate")}`)
-		.split(/[-_]+/).filter(Boolean).map((part) => part[0]!.toUpperCase() + part.slice(1)).join(" ") || null;
-};
 
 export function describeFollowUp(recipient: string, preview: string, observedName?: string | null) {
 	const entries = parseRecipientText(recipient);
@@ -21,7 +14,7 @@ export function describeFollowUp(recipient: string, preview: string, observedNam
 	const body = mailWritingText(preview);
 	const greeted = /^(?:hi|dear|hello|hey)\s+([^\n,!.]{1,60})[,!]?\s*(?:\n|$)/i.exec(body)?.[1]?.trim();
 	const team = /^(.*?)(?:\s+team)$/i.exec(greeted ?? "");
-	const company = team?.[1] || companyFromDomain(domain);
+	const company = team?.[1] || knownCompany(domain);
 	const local = address.split("@")[0] ?? "";
 	const spacedName = /^\p{L}{2,}(?:[._-]\p{L}{2,})+$/u.test(local) && !/^(?:info|contact|sales|support|hello|admin|team|office)(?:[._-]|$)/i.test(local)
 		? local.split(/[._-]/).map((part) => part[0]!.toUpperCase() + part.slice(1)).join(" ") : null;
@@ -66,7 +59,7 @@ const referencesMessage = (mail: string, messageId: string) => `(
 	)
 )`;
 /** Mail no person wrote: a bounce or no-reply sender, an out-of-office subject, or the headers of an autoresponder or a list. */
-export const automaticMailSql = (mail: string) => `(
+export const historicalAutomaticMailSql = (mail: string) => `(
 	instr(COALESCE(${mail}.sender, ''), '@') = 0
 	OR ${globsAny(`lower(${mail}.sender)`, ["mailer-daemon@*", "postmaster@*", "no-reply@*", "noreply@*"])}
 	OR ${globsAny(`lower(ltrim(COALESCE(${mail}.subject, '')))`, [
@@ -84,12 +77,15 @@ export const automaticMailSql = (mail: string) => `(
 		END
 	)
 )`;
-const humanReply = (mail: string) => `
+export const storedAutomaticMailSql = (mail: string) =>
+	`COALESCE(json_extract(${mail}.classification, '$.kind'), 'person') <> 'person'`;
+
+const humanReply = (mail: string, automatic: (mail: string) => string) => `
 	AND ${mail}.folder_id = 'inbox'
 	AND NOT EXISTS (SELECT 1 FROM conversation_state junk WHERE junk.conversation_id = COALESCE(${mail}.thread_id, ${mail}.id) AND junk.place = 'junk')
-	AND NOT ${automaticMailSql(mail)}`;
+	AND NOT ${automatic(mail)}`;
 
-export const followUpHasReplySql = (sent: string, conversation: string) => `EXISTS (
+export const followUpHasReplySql = (sent: string, conversation: string, automatic = storedAutomaticMailSql) => `EXISTS (
 	SELECT 1 FROM emails newer
 	WHERE newer.date >= ${sent}.date AND newer.id <> ${sent}.id
 		AND lower(newer.sender) <> lower(${sent}.sender)
@@ -98,7 +94,7 @@ export const followUpHasReplySql = (sent: string, conversation: string) => `EXIS
 			OR ${referencesMessage("newer", `${sent}.message_id`)}
 			OR ${followUpContactMatchesSql("newer.sender", `${sent}.recipient`)}
 		)
-		${humanReply("newer")}
+		${humanReply("newer", automatic)}
 )`;
 
 const finalRecipientLines = (body: string) => `
@@ -114,7 +110,12 @@ const finalRecipientLines = (body: string) => `
 const sentRecipients = (sent: string) => `json_each('[' || replace(json_quote(${addressTokens(`${sent}.recipient`)}), ',', '","') || ']')`;
 
 /** The provider bounced it, or every recipient has a failure notice of its own (counted, not nested, to stay shallow). */
-export const followUpHasBounceSql = (sent: string) => `(
+const historicalBounceNotice = `(lower(notice.sender) GLOB 'mailer-daemon@*' OR lower(notice.sender) GLOB 'postmaster@*')
+	AND (lower(notice.subject) GLOB 'delivery status notification*failure*'
+		OR lower(notice.subject) GLOB 'undeliver*' OR lower(notice.subject) GLOB 'mail delivery fail*'
+		OR lower(notice.subject) GLOB 'delivery incomplete*' AND lower(notice.body) LIKE '%permanent%')`;
+
+export const followUpHasBounceSql = (sent: string, historical = false) => `(
 	EXISTS (
 		SELECT 1 FROM outbound_deliveries d
 		JOIN outbound_delivery_attempts a ON a.delivery_id = d.id
@@ -129,11 +130,7 @@ export const followUpHasBounceSql = (sent: string) => `(
 			AND count(DISTINCT recipient.value) = (SELECT count(DISTINCT value) FROM ${sentRecipients(sent)} WHERE instr(value, '@') > 1)
 		FROM ${sentRecipients(sent)} AS recipient
 		JOIN emails notice ON notice.date >= ${sent}.date
-			AND (lower(notice.sender) GLOB 'mailer-daemon@*' OR lower(notice.sender) GLOB 'postmaster@*')
-			AND (lower(notice.subject) GLOB 'delivery status notification*failure*'
-				OR lower(notice.subject) GLOB 'undeliver*'
-				OR lower(notice.subject) GLOB 'mail delivery fail*'
-				OR lower(notice.subject) GLOB 'delivery incomplete*' AND lower(notice.body) LIKE '%permanent%')
+			AND ${historical ? historicalBounceNotice : "json_extract(notice.classification, '$.permanentBounce') = 1"}
 		WHERE instr(recipient.value, '@') > 1 AND (
 			EXISTS (SELECT 1 FROM (${finalRecipientLines("notice.body")}) failed
 				WHERE ${mentionsAddress("failed.value", "recipient.value")})
@@ -145,15 +142,15 @@ export const followUpHasBounceSql = (sent: string) => `(
 	)
 )`;
 
-export const followUpResolvedSql = (sent: string, conversation: string) =>
-	`(${followUpHasReplySql(sent, conversation)} OR ${followUpHasBounceSql(sent)})`;
+export const followUpResolvedSql = (sent: string, conversation: string, automatic = storedAutomaticMailSql) =>
+	`(${followUpHasReplySql(sent, conversation, automatic)} OR ${followUpHasBounceSql(sent, automatic !== storedAutomaticMailSql)})`;
 
 /**
  * Our message `sent` waits on an answer: it went to a person (not ourselves, a no-reply address or a report), it is
  * not a campaign copy or a duplicate we sent again in another conversation, and nobody answered or bounced it.
  * Where the conversation is (Done, Later, Junk) is its state, not this rule's.
  */
-export const followUpWaitingSql = (sent: string, conversation: string) => `(
+export const followUpWaitingSql = (sent: string, conversation: string, automatic = storedAutomaticMailSql) => `(
 		1
 		AND ${sent}.category = 'people' AND instr(COALESCE(${sent}.recipient, ''), '@') > 0
 		AND trim(${sent}.recipient) <> trim(${sent}.sender) COLLATE NOCASE
@@ -180,5 +177,5 @@ export const followUpWaitingSql = (sent: string, conversation: string) => `(
 				AND duplicate.body = ${sent}.body
 		)
 		AND NOT EXISTS (SELECT 1 FROM outbound_deliveries campaign WHERE campaign.email_id = ${sent}.id AND campaign.kind = 'bulk')
-		AND NOT ${followUpResolvedSql(sent, conversation)}
+		AND NOT ${followUpResolvedSql(sent, conversation, automatic)}
 	)`;

@@ -63,7 +63,7 @@ export function PageTabs({ tabs, active, onTab, className = "" }: { tabs: Tab[];
 	}))} />;
 }
 
-export function MailListPage(props: Parameters<typeof MailPage>[0]) {
+export function MailListPage({ panel, ...props }: Parameters<typeof MailPage>[0] & { panel?: ReactNode }) {
 	const { conversationId } = useParams();
 	const { close } = useListConversation();
 	useEffect(() => {
@@ -72,7 +72,7 @@ export function MailListPage(props: Parameters<typeof MailPage>[0]) {
 	useEffect(() => useUIStore.subscribe((next, previous) => {
 		if (conversationId && next.panelCloses !== previous.panelCloses) close();
 	}), [close, conversationId]);
-	return <MailboxSplitView selectedEmailId={conversationId ?? null}><MailPage {...props} /></MailboxSplitView>;
+	return <MailboxSplitView selectedEmailId={conversationId ?? null} panel={panel}><MailPage {...props} /></MailboxSplitView>;
 }
 
 export function MoreRows({ enabled, load }: { enabled: boolean; load(): void }) {

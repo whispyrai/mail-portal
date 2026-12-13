@@ -6,10 +6,13 @@ const WIDTHS = [390, 768, 1024, 1440];
 function layoutFaults() {
 	const faults = [];
 	const label = (element) => `${element.tagName.toLowerCase()} "${(element.getAttribute("aria-label") ?? element.textContent ?? "").trim().slice(0, 24)}"`;
+	// checkVisibility() defaults to layout boxes and still includes visibility:hidden.
+	// At tablet widths the underlying list keeps its box to preserve scroll when a conversation opens.
+	const visibility = { visibilityProperty: true };
 	const root = document.scrollingElement;
 	if (root.scrollWidth > root.clientWidth + 1) faults.push(`page overflows by ${root.scrollWidth - root.clientWidth}px`);
 	for (const element of document.querySelectorAll("body *")) {
-		if (!element.checkVisibility()) continue;
+		if (!element.checkVisibility(visibility)) continue;
 		const style = getComputedStyle(element);
 		const hasText = [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent.trim());
 		const visuallyHidden = element.clientWidth <= 1 || style.clip !== "auto" || style.clipPath !== "none";
@@ -19,7 +22,7 @@ function layoutFaults() {
 	}
 	for (const control of document.querySelectorAll("button, a[href], input, select, textarea, [role=button]")) {
 		const box = control.getBoundingClientRect();
-		if (!control.checkVisibility() || box.width === 0 || box.bottom < 0 || box.top > innerHeight || box.right < 0 || box.left > innerWidth) continue;
+		if (!control.checkVisibility(visibility) || box.width === 0 || box.bottom < 0 || box.top > innerHeight || box.right < 0 || box.left > innerWidth) continue;
 		const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
 		// A control scrolled out of any clipping ancestor is hidden, not covered.
 		const clippedAway = (element) => {

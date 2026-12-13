@@ -9,9 +9,11 @@ import { replaceEditorBody } from "~/components/RichTextEditor";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import { type AiDraft, type AiDraftRequest, type AiRefineAction, useAiDraft, usePreparedReply } from "~/queries/ai";
 import { useMailboxSignatureSettings } from "~/queries/mailbox-signature-settings";
+import { useConversationOperation } from "~/queries/operations";
 import { useCurrentActor } from "~/queries/shell";
 import { ComposeOwnerBlank } from "./ComposeOwnerBlank";
 import { ApiError } from "../../../shared/api-request.ts";
+import { inFlight } from "../../../shared/operation.ts";
 import { OWNER_BLANK_ATTRIBUTE } from "../../../shared/owner-blanks.ts";
 
 const REWRITES: { action: AiRefineAction; label: string }[] = [
@@ -36,6 +38,10 @@ function draftWithIsolatedNumbers(result: AiDraft) {
 const purple = "text-ai hover:bg-ai/10 focus-visible:ring-2 focus-visible:ring-ai/40";
 
 type Selection = { from: number; to: number; text: string };
+
+/** Where this composer's own AI request is: nothing asked, words streaming in, or come back without a draft and why. */
+type Status = { state: "idle" } | { state: "streaming" } | { state: "held"; message: string; paused: boolean } | { state: "failed"; message: string };
+const IDLE: Status = { state: "idle" };
 
 export default function ComposeAi({
 	mailboxId,
@@ -72,10 +78,13 @@ export default function ComposeAi({
 	const [asking, setAsking] = useState(false);
 	const [notes, setNotes] = useState<AiDraft["notes"]>([]);
 	const [notesOpen, setNotesOpen] = useState(false);
-	const admin = useCurrentActor().data?.role === "ADMIN";
+	const actor = useCurrentActor().data;
+	const admin = actor?.role === "ADMIN";
 	const [prompt, setPrompt] = useState("");
-	const [held, setHeld] = useState<string | null>(null);
-	const [paused, setPaused] = useState(false);
+	const [status, setStatus] = useState<Status>(IDLE);
+	const busy = status.state === "streaming";
+	const held = status.state === "held" || status.state === "failed" ? status.message : null;
+	const paused = status.state === "held" && status.paused;
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [undo, setUndo] = useState<{ before: string; beforeSubject?: string } | null>(null);
 	const pending = useRef<AbortController | null>(null);
@@ -83,12 +92,16 @@ export default function ComposeAi({
 	const started = useRef(false);
 	const userEdited = useRef(false);
 	const applying = useRef(false);
-	const [busy, setBusy] = useState(false);
 	const previousDraft = useRef<string>(undefined);
 	const [hasDrafted, setHasDrafted] = useState(false);
 	const fullRequest = request?.("");
 	const asksPrompt = fullRequest?.kind === "new";
 	const readPrepared = fullRequest?.kind === "reply" && !autoStart && !resumeSaved && (fullRequest.threadMailboxId ?? mailboxId) === mailboxId;
+	// A draft of this conversation this person asked for before the composer opened (another tab, or before a reload) is
+	// still being written: its operation says so until it settles. The composer's own request streams its words here.
+	const [openedAt] = useState(() => new Date().toISOString());
+	const earlier = useConversationOperation(mailboxId, "draft", fullRequest && "conversationId" in fullRequest ? fullRequest.conversationId : undefined);
+	const writingEarlier = Boolean(earlier && inFlight(earlier) && earlier.actor.id === actor?.id && earlier.createdAt < openedAt);
 	const prepared = usePreparedReply(mailboxId, readPrepared ? fullRequest.conversationId : undefined, readPrepared ? fullRequest.messageId : undefined);
 
 	const insertDraft = (result: AiDraft) => {
@@ -139,7 +152,7 @@ export default function ComposeAi({
 		if (!controller) return;
 		pending.current = null;
 		controller.abort();
-		setBusy(false);
+		setStatus(IDLE);
 		setDraftPreview(null);
 	};
 
@@ -173,9 +186,8 @@ export default function ComposeAi({
 		const subjectField = controls.current?.closest("form")?.elements.namedItem("subject");
 		const beforeSubject = subjectField instanceof HTMLInputElement ? subjectField.value : subject;
 		const live = () => pending.current === controller && !editor.isDestroyed;
-		setBusy(true);
+		setStatus({ state: "streaming" });
 		if (input.kind !== "refine") setDraftPreview("");
-		setHeld(null);
 		try {
 			const result = await draft.mutateAsync({
 				mailboxId, request: input, signal: controller.signal,
@@ -185,8 +197,7 @@ export default function ComposeAi({
 			});
 			if (!live()) return;
 			if (result.state !== "ready") {
-				setPaused(result.state === "budget_paused");
-				setHeld(result.message);
+				setStatus({ state: "held", message: result.message, paused: result.state === "budget_paused" });
 				return;
 			}
 			const before = editor.getHTML();
@@ -202,11 +213,11 @@ export default function ComposeAi({
 			}
 		} catch (error) {
 			if (!live()) return;
-			setHeld(error instanceof ApiError ? error.message : "Lost the connection. Try again.");
+			setStatus({ state: "failed", message: error instanceof ApiError ? error.message : "Lost the connection. Try again." });
 		} finally {
 			if (pending.current === controller) {
 				pending.current = null;
-				setBusy(false);
+				setStatus((current) => (current.state === "streaming" ? IDLE : current));
 				setDraftPreview(null);
 			}
 		}
@@ -246,17 +257,18 @@ export default function ComposeAi({
 
 	// Nothing to draft (a forward) and nothing selected: the control waits until there is text to rewrite.
 	if (!request && !selection && !undo && !held && !busy) return null;
+	const writing = busy || writingEarlier;
 
 	// One name for the one AI door: it drafts, drafts again, or (with text selected) offers rewrites of it.
-	const label = busy ? "Writing…" : "Draft with AI";
+	const label = writing ? "Writing…" : "Draft with AI";
 	const trigger = (
 		<Button
 			type="button"
 			variant="ghost"
 			size="sm"
 			className={`${purple} justify-start sm:min-w-32`}
-			aria-busy={busy}
-			disabled={busy || paused}
+			aria-busy={writing}
+			disabled={writing || paused}
 			icon={<SparkleIcon size={16} weight="fill" />}
 			onClick={() => {
 				if (selection) setMenuOpen(true);
@@ -283,7 +295,7 @@ export default function ComposeAi({
 	return (
 		// Its pieces flow into the composer's foot; the notice and the prompt take their own row under it.
 		<div ref={controls} className="contents">
-			<span role="status" className="sr-only">{busy ? "Writing the draft." : ""}</span>
+			<span role="status" className="sr-only">{writing ? "Writing the draft." : ""}</span>
 			{selection && !phone ? (
 				<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 					<DropdownMenu.Trigger render={trigger} />

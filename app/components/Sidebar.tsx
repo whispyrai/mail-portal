@@ -3,15 +3,17 @@ import {
 	CaretDownIcon, CheckIcon, ClockIcon, DotsThreeIcon, FileTextIcon, GearSixIcon, MoonIcon, PaperPlaneTiltIcon, PencilSimpleIcon,
 	MailboxIcon, ShieldWarningIcon, SignOutIcon, SunIcon, TrashIcon, TrayIcon, UsersIcon, XIcon,
 } from "@phosphor-icons/react";
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { NavLink, useLocation, useParams, useSearchParams } from "react-router";
 import { Folders, getFolderDisplayName } from "shared/folders";
 import { teamApi } from "shared/team-api";
 import { useCurrentActor, useSavePreferences } from "~/queries/shell";
+import { useOperations } from "~/queries/operations";
+import { needsAttention } from "../../shared/operation.ts";
 import { useMailbox, useMailboxes } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
-import { mailboxInView, mailboxPath } from "~/lib/mail-path";
+import { folderOfPath, listPath, mailboxInView, mailboxPath } from "~/lib/mail-path";
 import BrandLogo from "./BrandLogo";
 import { Initials } from "./ui/PersonChip";
 import { useIsPhone } from "./ui/Sheet";
@@ -92,12 +94,13 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 	const sharedElsewhere = team.filter((box) => box.type === "SHARED");
 	const filter = search.get("mailbox");
 	const inInbox = pathname === "/inbox" || pathname.startsWith("/inbox/");
-	// Sent and the folders under More belong to one mailbox: the one in view, else the person's own.
+	// Every list spans the person's mailboxes; one narrowed to a mailbox keeps the lists it links to narrowed. Compose and
+	// the failed-send count go with the mailbox in view, else the person's own.
 	const current = mailboxInView(pathname, search, params.mailboxId);
 	const folderBox = current ?? actor?.mailbox;
-	const folderOpen = pathname.startsWith("/mailbox/") ? params.folder : undefined;
-	// The change feed fills this; a send that failed shows on Sent, where it waits for a retry.
-	const { data: outbox } = useQuery<{ pending: number; failed: number }>({ queryKey: ["sidebar-outbox", folderBox], queryFn: skipToken, enabled: Boolean(folderBox) });
+	const folderOpen = folderOfPath(pathname);
+	// A send that failed shows on Sent, where it waits for a fix; one a resend answered no longer counts.
+	const { data: failedSends } = useOperations((operations) => operations.filter((operation) => operation.mailboxId === folderBox && operation.kind !== "draft" && operation.kind !== "brief" && needsAttention(operation)).length);
 	const [more, setMore] = useState(false);
 	const moreOpen = more || MORE.some(([id]) => id === folderOpen) || pathname.startsWith("/junk");
 	const [shared, setShared] = useState(false);
@@ -121,11 +124,11 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 			{!ready ? <div aria-hidden="true" className="grid gap-3 px-2.5 pt-2">{[0, 1, 2, 3].map((row) => <span key={row} className="h-4 w-3/4 animate-pulse rounded bg-kumo-fill motion-reduce:animate-none" />)}</div> : <>
 				<div className="grid gap-0.5">
 					<NavRow to="/inbox" name="Inbox" icon={<TrayIcon size={17} />} active={inInbox && !filter} />
-					<NavRow to="/later" name="Later" icon={<ClockIcon size={17} />} active={pathname.startsWith("/later")} />
-					{folderBox && <NavRow to={mailboxPath(folderBox, Folders.SENT)} name="Sent" icon={<PaperPlaneTiltIcon size={17} />} attentionCount={outbox?.failed} active={folderOpen === Folders.SENT || folderOpen === Folders.OUTBOX} />}
+					<NavRow to={listPath(Folders.SNOOZED, current)} name="Later" icon={<ClockIcon size={17} />} active={pathname.startsWith("/later")} />
+					{folderBox && <NavRow to={listPath(Folders.SENT, current)} name="Sent" icon={<PaperPlaneTiltIcon size={17} />} attentionCount={failedSends} active={folderOpen === Folders.SENT || folderOpen === Folders.OUTBOX} />}
 					<Expander label="More" icon={<DotsThreeIcon size={17} />} open={moreOpen} onToggle={() => setMore(!moreOpen)}>
-						{folderBox && MORE.map(([id, Icon]) => <NavRow key={id} to={mailboxPath(folderBox, id)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} active={folderOpen === id} />)}
-						<NavRow to="/junk" name="Junk" icon={<ShieldWarningIcon size={15} />} active={pathname.startsWith("/junk")} />
+						{folderBox && MORE.map(([id, Icon]) => <NavRow key={id} to={listPath(id, current)} name={getFolderDisplayName(id)} icon={<Icon size={15} />} active={folderOpen === id} />)}
+						<NavRow to={listPath(Folders.JUNK, current)} name="Junk" icon={<ShieldWarningIcon size={15} />} active={pathname.startsWith("/junk")} />
 					</Expander>
 				</div>
 				{/* A mailbox is a filter on the one Inbox, not a tree of folders. */}

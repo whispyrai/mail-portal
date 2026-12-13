@@ -225,7 +225,7 @@ export abstract class MailboxR2Deletion extends MailboxBulkJobs {
     return this.ctx.storage.transactionSync(() => {
       const completedAt = Date.now();
       if (job) {
-        this.ctx.storage.kv.put(`bulk:job:${jobId}`, job);
+        this._putBulkJobSync(job);
         this._createBulkCleanupIntentSync({
           ownerId: `${jobId}:terminal`,
           keys: [

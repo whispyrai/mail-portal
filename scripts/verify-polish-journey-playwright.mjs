@@ -357,17 +357,18 @@ async function installFixture(page, counters) {
 		await route.fulfill({ status: 204 });
 	});
 
+	// The Inbox's first pages as the list engine answers them: the fixture rows under Needs You.
+	const needsYou = conversations.map((row) => ({ ...row, mailboxId, latest_at: row.date, rank: 1 }));
 	await page.route("**/api/v1/inbox*", (route) => route.fulfill({
-		json: { needsYou: conversations.map((row) => ({ ...row, mailboxId, latest_at: row.date })), waiting: [], newSenders: [], bundles: [] },
+		json: { "needs-you": { items: needsYou, total: needsYou.length, nextCursor: null }, waiting: { items: [], total: 0, nextCursor: null }, "new-senders": { items: [], total: 0, nextCursor: null }, senders: { items: [], nextCursor: null } },
+	}));
+	await page.route("**/api/v1/search*", (route) => route.fulfill({
+		json: { items: conversations.map((email) => ({ mailboxId, email, rank: 0 })), total: conversations.length, filters: null, nextCursor: null },
 	}));
 
 	await page.route("**/api/v1/mailboxes/**", async (route) => {
 		const request = route.request();
 		const path = decodeURIComponent(new URL(request.url()).pathname);
-		if (request.method() === "POST" && path === `${prefix}/ai/search`) {
-			await route.fulfill({ json: { results: conversations.map((lexical) => ({ lexical })), totalCount: conversations.length, filters: null } });
-			return;
-		}
 		if (request.method() === "GET" && path === `${prefix}/images`) {
 			const url = new URL(request.url()).searchParams.get("url") ?? "";
 			const picture = {
@@ -1211,23 +1212,28 @@ async function verifySendFeedback(page, baseUrl, name) {
 	let undoUntil = new Date(Date.now() + 10_000).toISOString();
 	let status = "queued";
 	let submitted = false;
+	// The send is an operation: the enqueue answer carries it, GET /operations lists it, and the feed carries each move.
+	const operation = () => ({
+		id: deliveryId, mailboxId, kind: "send", subject: { kind: "conversation", id: emailId }, emailId,
+		state: status === "failed" ? "failed" : "queued", title: "journey-recipient@example.com",
+		progress: null, error: status === "failed" ? { code: "ses_rejected", retryable: true } : null,
+		deadlineAt: status === "failed" ? null : undoUntil, scheduled: false, resentAs: null,
+		actor: { kind: "user", id: actorId }, createdAt: date, updatedAt: status === "failed" ? new Date().toISOString() : date,
+	});
+	const actorId = (await (await page.request.get(`${baseUrl}/api/v1/me`)).json()).id;
 	await page.route("**/api/v1/mailboxes/*/emails", async (route) => {
 		if (route.request().method() !== "POST") return route.fallback();
 		submitted = true;
 		undoUntil = new Date(Date.now() + 10_000).toISOString();
-		await route.fulfill({ status: 202, json: { deliveryId, id: emailId, status, undoUntil, scheduledFor: null, replayed: false, outcome: "enqueued" } });
+		await route.fulfill({ status: 202, json: { deliveryId, id: emailId, status, undoUntil, scheduledFor: null, replayed: false, outcome: "enqueued", operation: operation() } });
 	});
-	await page.route("**/api/v1/mailboxes/*/outbound-deliveries*", (route) => route.fulfill({ json: { deliveries: [{
-		id: deliveryId, emailId, mailboxId, status, kind: "compose", createdAt: date,
-		updatedAt: date, availableAt: date, undoUntil, attemptCount: 1, maxAttempts: 4,
-		lastErrorCode: "ses_rejected", lastErrorMessage: "The address does not exist.",
-	}] } }));
-	await page.route(`**/emails/${emailId}/delivery-failure`, (route) => route.fulfill({ json: {
-		failure: {
-			deliveryId, emailId, status: "failed", recipients: ["journey-recipient@example.com"],
-			reason: "The address does not exist.", action: "Check the address and send again.", fix: "edit", failedAt: date,
-		},
-	} }));
+	await page.route("**/api/v1/operations", (route) => route.fulfill({ json: { mailboxes: { [mailboxId]: submitted ? [operation()] : [] } } }));
+	await page.route("**/api/v1/changes", async (route) => {
+		const response = await route.fetch();
+		const body = await response.json();
+		if (submitted && body.mailboxes?.[mailboxId]) body.mailboxes[mailboxId].operations = [operation()];
+		await route.fulfill({ response, json: body });
+	});
 	await page.route("**/api/v1/mailboxes/*/emails?*", (route) => {
 		if (new URL(route.request().url()).searchParams.get("folder") !== "outbox") return route.fallback();
 		return route.fulfill({ json: { emails: [{
@@ -1265,15 +1271,14 @@ async function verifySendFeedback(page, baseUrl, name) {
 
 		status = "failed";
 		await notices.getByText("Couldn’t send", { exact: true }).waitFor();
-		await notices.getByText(/The address does not exist/).waitFor();
+		await notices.getByText(/The message could not be sent/).waitFor();
 		const outlived = (await readToasts(page)).filter((toast) => toast.text.startsWith("Sending"));
 		if (outlived.length) throw new Error(`The sending notice outlived its countdown: ${JSON.stringify(outlived)}`);
 		await save("resolved");
-		await notices.getByRole("button", { name: "Open Outbox" }).click();
-		await page.waitForURL((url) => url.pathname.endsWith("/sent"));
-		await page.locator("[data-row-open]", { hasText: subject }).waitFor();
-		await save("sent");
-		record(item, name, "PASS", "Sending and Undo survive in-app navigation. The failure shows its reason and opens Sent with the failed send at the top.", shots);
+		await notices.getByRole("button", { name: "Open Message" }).click();
+		await page.waitForURL((url) => url.pathname.endsWith(`/open/${emailId}`));
+		await save("opened");
+		record(item, name, "PASS", "Sending and Undo survive in-app navigation. The failure shows its reason and opens the message that failed.", shots);
 	} catch (error) {
 		const path = shot(name, item, "error");
 		await page.screenshot({ path }).catch(() => {});
@@ -1307,7 +1312,7 @@ async function verifyUndo(page, baseUrl, name) {
 		const cancelCalls = [];
 		const onCancel = async (response) => {
 			const path = new URL(response.url()).pathname;
-			if (/outbound-deliveries\/[^/]+\/cancel/.test(path)) {
+			if (/operations\/[^/]+\/cancel/.test(path)) {
 				cancelCalls.push({ path, status: response.status(), body: (await response.text().catch(() => "")).slice(0, 200) });
 			}
 		};

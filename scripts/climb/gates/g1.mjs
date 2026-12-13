@@ -25,15 +25,24 @@ function reference(messages) {
 	return { conversations, folders };
 }
 
+/** The lists a place reads in: the Inbox is its four sections, Done is one list. */
+const LISTS = { inbox: ["needs-you", "waiting", "new-senders", "everything-else"], archive: ["done"] };
+
+/** Every row of a place, through every keyset page of each of its lists, and the totals the lists report. */
 async function listAll(app, folder) {
 	const rows = [];
-	let total = null;
-	for (let page = 1; ; page++) {
-		const response = await api(app.baseUrl, app.cookie, `${app.mailboxPath}/emails?folder=${folder}&threaded=true&limit=25&page=${page}`);
-		total ??= response.totalCount;
-		rows.push(...response.emails);
-		if (response.emails.length < 25) return { rows, total };
+	let total = 0;
+	for (const list of LISTS[folder]) {
+		let cursor = null;
+		do {
+			const query = new URLSearchParams({ mailbox: app.mailbox, limit: "25", ...(cursor ? { cursor } : {}) });
+			const page = await api(app.baseUrl, app.cookie, `/api/v1/lists/${list}?${query}`);
+			if (!cursor) total += page.total;
+			rows.push(...page.items);
+			cursor = page.nextCursor;
+		} while (cursor);
 	}
+	return { rows, total };
 }
 
 export default {

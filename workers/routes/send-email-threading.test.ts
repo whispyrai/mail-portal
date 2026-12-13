@@ -15,6 +15,7 @@ const stored = [
 function sendWith(headers: Record<string, unknown>) {
 	const enqueued: Array<{ snapshot: { threadId: string } }> = [];
 	const stub = {
+		async getOperation() { return null; },
 		async resolveOutboundReplay() { return { status: "none" as const }; },
 		async recordOutboundPromotionIntent() { return true; },
 		async queueAttachmentCleanup() {},

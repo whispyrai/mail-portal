@@ -6,7 +6,8 @@ import type { MailEvidence } from "./drafts.ts";
 import { arabicText } from "./draft-language.ts";
 import { readCompanyNotes } from "./writing.ts";
 import { mailboxDisplayName } from "../mailbox.ts";
-import { EXPLICIT_OWED, isMachineMail, qualifiesForBrief, REQUEST, rulePeopleLabel } from "./mail-signals.ts";
+import { EXPLICIT_OWED, REQUEST } from "../conversation-evidence.ts";
+import type { LedgerView } from "../../../shared/conversation-ledger.ts";
 import { z } from "zod";
 import { firstUsable } from "./hedge.ts";
 import { QWEN } from "./model-rates.ts";
@@ -17,7 +18,6 @@ const citationSchema = z.object({ text: z.string().trim().min(1).max(260), citat
 const briefSchema = z.object({
 	about: citationSchema, owedByUs: z.unknown(), owedByThem: z.unknown(), next: z.unknown(),
 });
-const labelSchema = z.object({ label: z.enum(["needs_reply", "waiting", "fyi"]), reason: z.string().trim().min(1).max(240) });
 
 const DECISION_APPROVED = /\b(?:approved|confirmed|go ahead|cleared to proceed)\b/i;
 const DECISION_PAUSED = /\b(?:on hold|on pause|paused|hold off|still waiting)\b/i;
@@ -101,10 +101,17 @@ function briefExcerpt(body: string, limit: number) {
 	return selected.sort((a, b) => a.i - b.i).map(({ excerpt }) => excerpt).join("\n");
 }
 
-export async function conversationBrief(env: Env, mailboxId: string, conversationId: string, messages: MailEvidence[], defer?: (work: Promise<unknown>) => void, cachedOnly = false, fresh = false) {
-	if (messages.some((mail) => mail.folderId === Folders.JUNK)) return null;
+export function qualifiesForBrief(messages: MailEvidence[]) {
+	const people = messages.filter((mail) => !mail.classification || mail.classification.kind === "person");
+	return !messages.some((mail) => mail.classification?.authenticity === "lookalike") &&
+		(people.length >= 4 || people.some(({ body }) => EXPLICIT_OWED.test(body)) ||
+			people.reduce((length, mail) => length + mail.body.trim().length, 0) >= 600);
+}
+
+export async function conversationBrief(env: Env, mailboxId: string, conversationId: string, messages: MailEvidence[], defer?: (work: Promise<unknown>) => void, cachedOnly = false, fresh = false, ledger?: LedgerView | null) {
+	if (messages.some((mail) => mail.folderId === Folders.JUNK || mail.classification?.authenticity === "lookalike")) return null;
 	const address = (value: string) => (value.match(/<([^<>]+)>\s*$/)?.[1] ?? value).trim().toLowerCase();
-	messages = messages.filter((mail) => !isMachineMail(mail) && (mail.body.match(SUBSTANTIVE)?.length ?? 0) > 2
+	messages = messages.filter((mail) => (!mail.classification || mail.classification.kind === "person") && (mail.body.match(SUBSTANTIVE)?.length ?? 0) > 2
 		&& !(address(mail.sender) === mailboxId.toLowerCase() && address(mail.recipient ?? "") === mailboxId.toLowerCase()));
 	if (!qualifiesForBrief(messages)) return null;
 	const company = await readCompanyNotes(env);
@@ -112,8 +119,10 @@ export async function conversationBrief(env: Env, mailboxId: string, conversatio
 	const split = recentSplitDecision(messages);
 	const quote = findSentQuote(messages, mailboxId);
 	const latestSide = briefSide(latest, mailboxId);
-	const latestQuestion = latest.body.split(/(?<=[.!?؟])\s+|\n+/u)
-		.map((part) => part.trim()).find((part) => part.length >= 10 && part.length <= 240 && /[?؟]$/u.test(part));
+	const latestQuestion = ledger ? ledger.asks
+		.find(({ source }) => source.messageId === latest.id && source.text.length >= 10 && source.text.length <= 240)?.source.text
+		: latest.body.split(/(?<=[.!?؟])\s+|\n+/u)
+			.map((part) => part.trim()).find((part) => part.length >= 10 && part.length <= 240 && /[?؟]$/u.test(part));
 	const shallow = messages.length > 12;
 	const arabic = arabicText(latest.body) && (messages.length <= 3 || messages.slice(-5).filter((mail) => arabicText(mail.body)).length >= 2);
 	const recent = new Set(messages.slice(-5));
@@ -122,8 +131,8 @@ export async function conversationBrief(env: Env, mailboxId: string, conversatio
 		.map(async (from) => [from, await mailboxDisplayName(env, from)] as const)));
 	const senderName = (m: MailEvidence) => {
 		const name = briefSide(m, mailboxId) === "us"
-			? ourNames.get(address(m.sender)) || messages.find((mail) => address(mail.sender) === address(m.sender) && mail.senderName)?.senderName
-			: m.senderName;
+			? ourNames.get(address(m.sender)) || ledger?.ours.find((party) => party.address === address(m.sender))?.name || messages.find((mail) => address(mail.sender) === address(m.sender) && mail.senderName)?.senderName
+			: ledger?.theirs.find((party) => party.address === address(m.sender))?.name || m.senderName;
 		const named = name?.trim() || address(m.sender);
 		return named === named.toLowerCase() && !named.includes("@") ? named.replace(/^\p{L}/u, (first) => first.toUpperCase()) : named;
 	};
@@ -137,12 +146,16 @@ export async function conversationBrief(env: Env, mailboxId: string, conversatio
 		id: m.id,
 	}));
 	const policy = { firstReplies: (company.rulesForFirstReplies ?? "").slice(0, 850) };
-	const cacheKey = [30, conversationId, evidence, policy];
+	const commitmentsFromLedger = ledger?.commitments.filter((item) => item.status === "open");
+	const cacheKey = [31, conversationId, evidence, policy, commitmentsFromLedger ?? null];
 	const identity = { feature: "selected_brief", mailboxId };
 	if (cachedOnly) return readSelectedResponse<BriefResult>(env, identity, cacheKey);
 	const prior = fresh ? await readSelectedResponse<BriefResult>(env, identity, cacheKey) : null;
 	const closed = CLOSED.test(latest.body);
-	const commitments = shallow && !closed ? codeCommitments(messages, (mail) => briefSide(mail, mailboxId)) : undefined;
+	const commitments = shallow && !closed ? commitmentsFromLedger ? {
+		us: commitmentsFromLedger.filter((item) => item.by === "us").map((item) => ({ text: item.source.text, citations: [item.source.messageId] })),
+		them: commitmentsFromLedger.filter((item) => item.by === "them").map((item) => ({ text: item.source.text, citations: [item.source.messageId] })),
+	} : codeCommitments(messages, (mail) => briefSide(mail, mailboxId)) : undefined;
 	const committed = commitments ? [...commitments.us, ...commitments.them] : [];
 	const remainingLine = (line: BriefLine | null, side: "us" | "them") => {
 		const stable = prior ? side === "us" ? prior.owedByUs : prior.owedByThem : line;
@@ -235,7 +248,13 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 			const theirLine = cite(brief.owedByThem, "them");
 			const nextLine = cite(brief.next);
 			const owedByUs = closed || unprovenPayment(ourLine) ? null : ourLine;
-			const missedOwed = arabic || commitments ? [] : explicitOpenCommitments(messages, mailboxId).filter(({ id, topic }) =>
+			const explicit = ledger ? ledger.commitments
+				.filter((item) => item.by === "them" && item.status === "open")
+				.flatMap(({ source }) => {
+					const owed = EXPLICIT_OWED.exec(source.text)?.[1]?.trim();
+					return owed ? [{ owed, topic: owed.toLowerCase().match(/\b[a-z]{4,}\b/g) ?? [], id: source.messageId }] : [];
+				}) : explicitOpenCommitments(messages, mailboxId);
+			const missedOwed = arabic || commitments ? [] : explicit.filter(({ id, topic }) =>
 				!theirLine?.citations.includes(id) || !topic.every((word) => theirLine.text.toLowerCase().includes(word)));
 			const addendum = missedOwed.map(({ owed }) => `They owe us ${owed}.`).join(" ");
 			const explicitOwed = addendum ? {
@@ -299,25 +318,6 @@ Use company policy to inform a suggested next step. Use mail as source evidence 
 		return terms.filter((word) => summary.has(word)).length >= 0.8 * terms.length ? null : line;
 	};
 	return { ...result, owedByUs: prior?.owedByUs ?? adds(result.owedByUs), owedByThem: prior?.owedByThem ?? adds(result.owedByThem), next: adds(result.next) };
-}
-
-export function classifyPeopleConversation(env: Env, input: { mailboxId: string; category: "people" | "updates"; newest: MailEvidence; outgoing: boolean }) {
-	if (input.category !== "people") return Promise.resolve(null);
-	const { newest, mailboxId, outgoing } = input;
-	const known = rulePeopleLabel(newest, outgoing);
-	if (known !== undefined) return Promise.resolve(known ? { label: known, citation: newest.id } : null);
-	return runTextModel(env, { feature: "people_label", mailboxId }, {
-		cacheVersion: [2, newest.id, outgoing],
-		maxTokens: 55,
-		messages: [
-			{ role: "system", content: "Triage the newest message for the mailbox owner. Use needs_reply when a person is awaiting an answer, a decision, information or a concrete next step from the owner. Use waiting when that next step belongs to the correspondent. Use fyi for delivery tests, status notices, registrations, links or invitations handled outside email, promotional pitches, and completed exchanges. A direct personal request in a real conversation can still need a reply when it includes an invitation or a routine update. Output exactly two lines. On line 1 write one stable code: needs_reply, waiting, or fyi. On line 2 write one short sentence giving the reason." },
-			aiContextAsUntrustedData(JSON.stringify({ outgoing, subject: newest.subject.slice(0, 200), body: newest.body.length <= 1_800 ? newest.body : newest.body.slice(0, 1_200) + "\n…\n" + newest.body.slice(-600) }), { label: "MAIL", maxChars: 2400 }),
-		],
-		decode(raw) {
-			const [label, ...lines] = modelText(raw).split(/\r?\n/);
-			return { ...labelSchema.parse({ label: label.trim(), reason: lines.join(" ").trim() }), citation: newest.id };
-		},
-	});
 }
 
 const EGYPTIAN_SEND_FUTURE = /(?:^|[^\p{L}])(?:هبعت|هنبعت|هترسل|هنرسل|هيبعت|سأرسل|سنرسل)(?=[^\p{L}]|$)/u;

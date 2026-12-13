@@ -1,4 +1,5 @@
 import type { ConversationEvent } from "./conversation-state.ts";
+import type { Operation } from "./operation.ts";
 import { decodeBase64Url } from "./base64url.ts";
 
 export const MAILBOX_CHANGE_LIMITS = {
@@ -18,6 +19,7 @@ export const MAILBOX_CHANGE_RESOURCES = [
 	"delivery_attempt",
 	"automation_rule",
 	"automation_run",
+	"operation",
 ] as const;
 
 export const MAILBOX_CHANGE_OPERATIONS = ["created", "updated", "deleted"] as const;
@@ -229,15 +231,14 @@ export interface PresenceHeartbeat {
 	state: "viewing" | "replying";
 }
 
-/** One mailbox's slice of the unified feed. Counts and outbox come only with changes or on the first call. */
+/** One mailbox's slice of the unified feed. */
 export interface MailboxFeed {
 	changes: MailboxChange[];
 	/** The conversation events the changes name, so the app's copy of each conversation follows the mailbox's. */
 	events?: ConversationEvent[];
+	/** The operations the changes name (every live one on the first answer), so the app's copy follows the mailbox's. */
+	operations?: Operation[];
 	nextCursor: string;
-	counts?: {
-		outbox: { pending: number; failed: number };
-	};
 	presence: PresenceEntry[];
 	/** Teammate activity on a shared mailbox, sent when it differs from the version the client holds. */
 	activity?: { version: string; entries: TeammateActivity[] };

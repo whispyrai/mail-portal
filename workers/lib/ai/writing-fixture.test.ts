@@ -1,3 +1,4 @@
+import { classifyMessage } from "../classify-message.ts";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { Env } from "../../types.ts";
@@ -31,4 +32,7 @@ export const actorUserId = "writer";
 export const draftInput = { mailboxId, actorUserId, examples: [], shared: false,
 	signature: "", company: COMPANY_NOTES.whispyr,
 	request: { kind: "reply" as const, conversationId: "one" } };
-export const thread = [{ id: "one", sender: "prospect@example.com", subject: "Demo", body: "Can we discuss the CRM?" }];
+export function storedMail<T extends Parameters<typeof classifyMessage>[0]>(mail: T) {
+	return { ...mail, classification: classifyMessage(mail) };
+}
+export const thread = [storedMail({ id: "one", sender: "prospect@example.com", subject: "Demo", body: "Can we discuss the CRM?" })];

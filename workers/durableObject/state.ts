@@ -1,7 +1,7 @@
 import type { AiLabel } from "../../shared/conversation.ts";
 import type { ConversationState, OwedFacts, Owed, Place } from "../../shared/conversation-state.ts";
 import { Folders, InternalFolders } from "../../shared/folders.ts";
-import { automaticMailSql, followUpWaitingSql } from "../lib/ai/follow-up.ts";
+import { storedAutomaticMailSql, followUpWaitingSql } from "../lib/ai/follow-up.ts";
 
 /**
  * Reading a conversation's state and the facts it is decided from. Only commands.ts writes conversation_state;
@@ -31,21 +31,23 @@ export const latestLiveSql = (conversation: string) => `SELECT latest.id FROM em
  * The newest message that decides who moves next: ours, or theirs that a person wrote. An out-of-office answer, a
  * bounce or a list mailing after ours leaves our message waiting.
  */
-export const latestCountingSql = (conversation: string) => `SELECT latest.id FROM emails latest
+export const latestCountingSql = (conversation: string, automatic = storedAutomaticMailSql) => `SELECT latest.id FROM emails latest
 	WHERE COALESCE(latest.thread_id, latest.id) = +${conversation} AND ${liveMessageSql("latest")}
-		AND (latest.folder_id <> 'inbox' OR NOT ${automaticMailSql("latest")})
+		AND (latest.folder_id <> 'inbox' OR NOT ${automatic("latest")})
 	ORDER BY latest.date DESC, latest.id DESC LIMIT 1`;
 
 type FactsRow = { ours: number; machine: number; label: AiLabel | null; allowed: number; waiting: number };
 
 /** The one read owed is decided from: the newest message a person wrote, ours or theirs, and what is known about it. */
-export function owedFactsOf(sql: SqlStorage, conversationId: string): OwedFacts {
+export function owedFactsOf(sql: SqlStorage, conversationId: string, automatic = storedAutomaticMailSql): OwedFacts {
+	const historical = automatic !== storedAutomaticMailSql;
+	const label = historical ? "c.ai_label" : "CASE WHEN e.classification IS NULL THEN c.ai_label ELSE json_extract(e.classification, '$.label') END";
 	const row = sql.exec<FactsRow>(
-		`SELECT e.folder_id <> 'inbox' AS ours, COALESCE(c.category, e.category) = 'updates' AS machine, c.ai_label AS label,
+		`SELECT e.folder_id <> 'inbox' AS ours, COALESCE(${historical ? "c.category" : "e.category"}, e.category) = 'updates' AS machine, ${label} AS label,
 			EXISTS (SELECT 1 FROM sender_decisions d WHERE d.address = e.sender AND d.decision = 'allowed') AS allowed,
-			CASE WHEN e.folder_id <> 'inbox' THEN ${followUpWaitingSql("e", "?1")} ELSE 0 END AS waiting
+			CASE WHEN e.folder_id <> 'inbox' THEN ${followUpWaitingSql("e", "?1", automatic)} ELSE 0 END AS waiting
 		FROM emails e LEFT JOIN conversations c ON c.id = ?1
-		WHERE e.id = (${latestCountingSql("?1")})`,
+		WHERE e.id = (${latestCountingSql("?1", automatic)})`,
 		conversationId,
 	).toArray()[0];
 	if (!row) return null;
@@ -76,7 +78,7 @@ export function waitingTouchedBy(sql: SqlStorage, emailId: string): string[] {
 			ORDER BY ours.date DESC, ours.id DESC LIMIT 1)
 		WHERE m.id = ?1 AND s.owed = 'them' AND s.conversation_id <> COALESCE(m.thread_id, m.id)
 			AND (CASE WHEN m.folder_id = 'inbox'
-				THEN lower(COALESCE(m.sender, '')) GLOB 'mailer-daemon@*' OR lower(COALESCE(m.sender, '')) GLOB 'postmaster@*'
+				THEN json_extract(m.classification, '$.kind') = 'bounce'
 					OR (instr(COALESCE(m.sender, ''), '@') > 1 AND instr(lower(COALESCE(o.recipient, '')), lower(trim(m.sender))) > 0)
 				ELSE o.recipient = m.recipient COLLATE NOCASE END)`,
 		emailId,

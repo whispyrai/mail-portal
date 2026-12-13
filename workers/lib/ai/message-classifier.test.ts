@@ -1,6 +1,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { arrivesAsJunk, isMachineMail, listSenderTrust, qualifiesForBrief, rulePeopleLabel, senderTrust } from "./mail-signals.ts";
+import { classifyMessage, type ClassificationInput } from "../classify-message.ts";
+import { messageTrust } from "../../../shared/message-classification.ts";
+import { qualifiesForBrief as briefEligibility } from "./conversation.ts";
+
+const perimeter = { key: "received", value: "from mail.example by cloudflare-email.net with ESMTP" };
+const isMachineMail = (mail: ClassificationInput) => classifyMessage(mail).kind !== "person";
+const arrivesAsJunk = (mail: ClassificationInput) => classifyMessage(mail).authenticity === "lookalike";
+const senderTrust = (mail: ClassificationInput) => {
+	const { authenticity } = classifyMessage(mail);
+	return authenticity === "authenticated" ? "verified_meta" : authenticity === "lookalike" ? "suspected_phishing" : null;
+};
+const listSenderTrust = (mail: ClassificationInput & { folder_id?: string; place?: string }, rawHeaders?: string | null) =>
+	messageTrust({ ...mail, classification: JSON.stringify(classifyMessage({ ...mail, rawHeaders })) });
+const rulePeopleLabel = (mail: ClassificationInput, outgoing: boolean) => classifyMessage(mail, outgoing).label;
+const qualifiesForBrief = (messages: (ClassificationInput & { body: string })[]) =>
+	briefEligibility(messages.map((mail) => ({ ...mail, id: "fixture", classification: classifyMessage(mail) })));
 
 test("Meta is verified only with Cloudflare perimeter authentication and a Meta domain", () => {
 	const start = { key: "received", value: "from mail.example by cloudflare-email.net with ESMTP" };
@@ -26,7 +41,7 @@ test("Meta is verified only with Cloudflare perimeter authentication and a Meta 
 });
 
 test("any sender's account, billing and security mail is verified when signed for its own domain; its marketing is not", () => {
-	const signed = (domain: string) => JSON.stringify([
+	const signed = (domain: string) => JSON.stringify([perimeter,
 		{ key: "authentication-results", value: `mx.cloudflare.net; dkim=pass header.d=mail.${domain}; dmarc=pass header.from=${domain}` },
 		{ key: "list-unsubscribe", value: `<https://${domain}/unsubscribe>` },
 	]);
@@ -37,7 +52,7 @@ test("any sender's account, billing and security mail is verified when signed fo
 	assert.equal(listSenderTrust(row("news@upstash.com", "New in Upstash: Insights, Blob, Box and a hosted MCP server"), signed("upstash.com")), null);
 	assert.equal(listSenderTrust(row("support@mail.anthropic.com", "Re: Charged the Wrong Payment method"), signed("mail.anthropic.com")), null);
 	assert.equal(listSenderTrust(row("billing@upstash.com", "Action Required - Upstash Payment Failure"),
-		JSON.stringify([{ key: "authentication-results", value: "mx.cloudflare.net; dkim=pass header.d=mailer.example; dmarc=fail header.from=upstash.com" }])), "suspected_phishing");
+		JSON.stringify([perimeter, { key: "authentication-results", value: "mx.cloudflare.net; dkim=pass header.d=mailer.example; dmarc=fail header.from=upstash.com" }])), "suspected_phishing");
 	assert.equal(listSenderTrust(row("billing@upstash.com", "Action Required - Upstash Payment Failure"), null), null);
 });
 
@@ -133,11 +148,20 @@ test("an incoming lookalike goes straight to Junk and an ordinary reply stays in
 });
 
 test("mail whose From domain fails DMARC at the perimeter goes to Junk; a pass or another domain's failure does not", () => {
-	const auth = (value: string) => JSON.stringify([{ key: "authentication-results", value: `mx.cloudflare.net; ${value}` }]);
+	const auth = (value: string) => JSON.stringify([perimeter, { key: "authentication-results", value: `mx.cloudflare.net; ${value}` }]);
 	const mail = { sender: "Schneider Williams <schneider.williams@gmail.com>", subject: "Private Investment Proposition" };
 	assert.equal(arrivesAsJunk({ ...mail, rawHeaders: auth("spf=softfail smtp.mailfrom=nash-yug.ru; dmarc=fail header.from=gmail.com") }), true);
 	assert.equal(senderTrust({ ...mail, rawHeaders: auth("dmarc=fail header.from=gmail.com") }), "suspected_phishing");
 	assert.equal(arrivesAsJunk({ ...mail, rawHeaders: auth("dmarc=pass header.from=gmail.com") }), false);
 	assert.equal(arrivesAsJunk({ ...mail, rawHeaders: auth("dmarc=fail header.from=other.example") }), false);
 	assert.equal(arrivesAsJunk({ ...mail, rawHeaders: JSON.stringify([{ key: "authentication-results", value: "relay.example; dmarc=fail header.from=gmail.com" }]) }), false);
+});
+
+test("the sender identity uses a stated affiliation or a known company and avoids URLs or domain fragments", () => {
+	assert.equal(classifyMessage({ sender: "silvia@ottomans-uae.com", subject: "Re: Demo" }).company, "Ottomans");
+	assert.equal(classifyMessage({
+		sender: "julia@unmapped.example", senderName: "Julia | www.linkedin.com/company/solomeg",
+		subject: "Customer support partnership", body: "Hi there, I am reaching out from Solomeg. We help support teams.",
+	}).company, "Solomeg");
+	assert.equal(classifyMessage({ sender: "person@unmapped-properties.example", subject: "Question" }).company, null);
 });

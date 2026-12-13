@@ -33,10 +33,10 @@ test("a definitive failed replay renews safely but an unknown replay remains blo
 	);
 });
 
-test("active replays are truthful success while sent or bounced terminal replays stay open", () => {
+test("active replays finish (the send's operation tells how it goes) while sent or bounced terminal replays stay open", () => {
 	assert.deepEqual(
 		planComposeEnqueueResult({ outcome: "active_replay", status: "retrying" }),
-		{ action: "finish", title: "This email is already retrying", canUndo: true },
+		{ action: "finish" },
 	);
 	assert.deepEqual(
 		planComposeEnqueueResult({ outcome: "terminal_replay", status: "sent" }),
@@ -55,15 +55,9 @@ test("active replays are truthful success while sent or bounced terminal replays
 	);
 });
 
-test("only queued or retrying deliveries can offer Undo", () => {
-	assert.deepEqual(
-		planComposeEnqueueResult({ outcome: "enqueued", status: "queued" }),
-		{ action: "finish", canUndo: true },
-	);
-	assert.deepEqual(
-		planComposeEnqueueResult({ outcome: "active_replay", status: "sending" }),
-		{ action: "finish", title: "This email is already sending", canUndo: false },
-	);
+test("an accepted send closes the composer; Undo is the operation's to offer, not the plan's", () => {
+	assert.deepEqual(planComposeEnqueueResult({ outcome: "enqueued", status: "queued" }), { action: "finish" });
+	assert.deepEqual(planComposeEnqueueResult({ outcome: "active_replay", status: "sending" }), { action: "finish" });
 });
 
 test("replay copy never describes a queue the user cannot see", () => {

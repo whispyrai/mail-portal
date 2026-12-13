@@ -15,10 +15,14 @@ async function bundle() {
 }
 
 // The hot reads a mail client makes on every screen: the folder list, its count, opening a thread, resolving a reply's thread, and search.
+const inboxPage = (after = null, limit = 25) => [
+	"probe@example.com", [{ kind: "rows", list: "needs-you", after, limit }],
+];
+
 const QUERIES = [
-	{ name: "list inbox (threaded)", method: "getThreadedEmails", args: [{ folder: "inbox", page: 1, limit: 25 }] },
-	{ name: "list inbox page 40", method: "getThreadedEmails", args: [{ folder: "inbox", page: 40, limit: 25 }] },
-	{ name: "count inbox (threaded)", method: "countThreadedEmails", args: ["inbox"] },
+	{ name: "Needs You page and count", method: "readLists", args: inboxPage() },
+	{ name: "Needs You after 975 rows", method: "readLists", args: inboxPage({ rank: 1, at: "2026-09-25T12:00:00.000Z", ties: "after", conversationId: "t7000" }) },
+	{ name: "first Needs You row and count", method: "readLists", args: inboxPage(null, 1) },
 	{ name: "folder badges", method: "getFolders", args: [] },
 	{ name: "open thread", method: "getThreadEmails", args: ["t4000"] },
 	{ name: "resolve thread from References", method: "resolveCanonicalThreadId", args: [["<m24001@probe.example>", "<m24000@probe.example>"]] },

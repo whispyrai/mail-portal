@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import type { Context } from "hono";
+import { withOperation } from "./operations.ts";
 import {
 	classifyAttachmentPreparationFailure,
 	completeAttachmentPromotion,
@@ -157,7 +158,7 @@ export async function handleReplyEmail(c: AppContext) {
 		...(sourceDraft ? { sourceDraft } : {}),
 	});
 	if (replay.status === "exact") {
-		return c.json(deliveryResponse(replay.delivery, true), 202);
+		return c.json(await withOperation(c.var.mailboxStub, deliveryResponse(replay.delivery, true)), 202);
 	}
 	const rawOriginal = (await stub.getEmail(id)) as EmailFull | null;
 	if (!rawOriginal) {
@@ -193,7 +194,7 @@ export async function handleReplyEmail(c: AppContext) {
 			...(sourceDraft ? { sourceDraft } : {}),
 		});
 		if (legacyReplay.status === "exact") {
-			return c.json(deliveryResponse(legacyReplay.delivery, true), 202);
+			return c.json(await withOperation(c.var.mailboxStub, deliveryResponse(legacyReplay.delivery, true)), 202);
 		}
 		return c.json(
 			{
@@ -337,8 +338,7 @@ export async function handleReplyEmail(c: AppContext) {
 		console.error("Committed reply thread read-state update deferred", error);
 	}
 
-	return c.json(
-		deliveryResponse(result.delivery, result.replayed, result.outcome),
+	return c.json(await withOperation(c.var.mailboxStub, deliveryResponse(result.delivery, result.replayed, result.outcome)),
 		202,
 	);
 }
@@ -422,7 +422,7 @@ export async function handleForwardEmail(c: AppContext) {
 		...(sourceDraft ? { sourceDraft } : {}),
 	});
 	if (replay.status === "exact") {
-		return c.json(deliveryResponse(replay.delivery, true), 202);
+		return c.json(await withOperation(c.var.mailboxStub, deliveryResponse(replay.delivery, true)), 202);
 	}
 	if (replay.status === "conflict") {
 		return c.json(
@@ -563,8 +563,7 @@ export async function handleForwardEmail(c: AppContext) {
 		}
 	}
 
-	return c.json(
-		deliveryResponse(result.delivery, result.replayed, result.outcome),
+	return c.json(await withOperation(c.var.mailboxStub, deliveryResponse(result.delivery, result.replayed, result.outcome)),
 		202,
 	);
 }

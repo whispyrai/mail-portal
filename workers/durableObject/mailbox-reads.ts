@@ -1,22 +1,28 @@
+import { mailboxDisplayName } from "../lib/mailbox.ts";
+import { readConversationLedger } from "./conversation-ledger.ts";
 import { DurableObject } from "cloudflare:workers";
 import { warmArrivalDraft } from "../lib/ai/prepare-draft.ts";
 import { draftOfAnotherSql } from "./draft-ownership.ts";
 import { apply, settleQueued } from "./commands.ts";
 import { appendEvent, readAdminActivity, sentBy } from "./events.ts";
-import { conversationRows, CONVERSATION_ROW_COLUMNS, draftPageSql, messagesOfListSql, ownMailPageSql, ownMailRows, PLACE_COUNT_SQL, PLACE_PAGE_SQL, ROW_JOINS, WAITING_PAGE_SQL } from "./lists.ts";
+import { messagesOfListSql } from "./lists.ts";
+import { readLists, type ListAnswer, type ListRequest } from "./list-engine.ts";
+import { queueExpired } from "./membership.ts";
 import { locationOf, messageNamedBy, stateOf } from "./state.ts";
 import { type Owed, type Place } from "../../shared/conversation-state.ts";
 import { readSentAnswers, type SentAnswerQuery } from "../lib/ai/sent-answers.ts";
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
 import { signatureSamplesSql } from "../lib/mailbox-signature-settings.ts";
-import { listSenderTrust } from "../lib/ai/mail-signals.ts";
-import { MACHINE_ROWS_SQL, markUrgent, PEOPLE_FACTS_SQL, type MachineRow, type PeopleFact } from "../lib/inbox-sections.ts";
+import { messageTrust } from "../../shared/message-classification.ts";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { eq, and, or, asc, desc, sql, type SQL } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { Folders, InternalFolders, placeOfList } from "../../shared/folders";
 import { type Env } from "../types";
 import { applyMigrations, mailboxMigrations } from "./migrations";
+import { linkResend, syncCampaign } from "./operations.ts";
+
+const OPERATIONS_CARRIED_KEY = "operations:carried";
 import { htmlToSnippet } from "../lib/push/payload";
 import { type ConversationListRow } from "../../shared/conversation";
 import { hasAttachmentsSql, SNIPPET_LENGTH, snippetSourceSql } from "../lib/list-projection";
@@ -27,7 +33,6 @@ import { type SemanticIndexReadiness } from "../lib/semantic-index.ts";
 import { MAILBOX_ID_KEY, PREPARED_REPLY_GAP_MS, ALLOWED_SORT_COLUMNS, type SortColumn, SORT_COLUMN_MAP, type GetEmailsOptions, type BulkJob } from "./mailbox-support.ts";
 import type { MailboxAlarms } from "./mailbox-alarms.ts";
 import type { MailboxConversations } from "./mailbox-conversations.ts";
-import type { MailboxBulkJobs } from "./mailbox-bulk-jobs.ts";
 import type { MailboxInbound } from "./mailbox-inbound.ts";
 import type { MailboxArrivals } from "./mailbox-arrivals.ts";
 import type { MailboxFeedImports } from "./mailbox-feed-imports.ts";
@@ -40,7 +45,6 @@ export abstract class MailboxReads extends DurableObject<Env> {
   protected abstract _scheduleAlarmAt(...args: Parameters<MailboxAlarms["_scheduleAlarmAt"]>): ReturnType<MailboxAlarms["_scheduleAlarmAt"]>;
   protected abstract _scheduleLaterAlarm(...args: Parameters<MailboxConversations["_scheduleLaterAlarm"]>): ReturnType<MailboxConversations["_scheduleLaterAlarm"]>;
   protected abstract _selfHealCleanupAlarm(...args: Parameters<MailboxAlarms["_selfHealCleanupAlarm"]>): ReturnType<MailboxAlarms["_selfHealCleanupAlarm"]>;
-  protected abstract _bulkTally(...args: Parameters<MailboxBulkJobs["_bulkTally"]>): ReturnType<MailboxBulkJobs["_bulkTally"]>;
   protected abstract _isDuplicateDelivery(...args: Parameters<MailboxInbound["_isDuplicateDelivery"]>): ReturnType<MailboxInbound["_isDuplicateDelivery"]>;
   abstract resolveCanonicalThreadId(...args: Parameters<MailboxArrivals["resolveCanonicalThreadId"]>): ReturnType<MailboxArrivals["resolveCanonicalThreadId"]>;
   protected abstract _recordActivity(...args: Parameters<MailboxFeedImports["_recordActivity"]>): ReturnType<MailboxFeedImports["_recordActivity"]>;
@@ -64,13 +68,36 @@ export abstract class MailboxReads extends DurableObject<Env> {
     super(state, env);
     this.db = drizzle(this.ctx.storage, { schema });
     applyMigrations(this.ctx.storage.sql, mailboxMigrations, this.ctx.storage);
+    this._carryIntoOperations();
     if (this.ctx.id.name) this._rememberAddress(this.ctx.id.name);
     // A reply left to prepare (queued on upgrade, or cut short when this object last stopped) resumes on wake.
     if (this.ctx.storage.sql.exec("SELECT 1 FROM prepared_reply_queue LIMIT 1").toArray().length) {
       void this.ctx.blockConcurrencyWhile(() => this._scheduleAlarmAt(Date.now() + PREPARED_REPLY_GAP_MS));
     }
+    if (this.ctx.storage.sql.exec("SELECT 1 FROM message_classification_queue LIMIT 1").toArray().length) {
+      void this.ctx.blockConcurrencyWhile(() => this._scheduleAlarmAt(Date.now() + 1_000));
+    }
     // Later comes back on time even when nothing else wakes the mailbox (one upgraded with conversations in Later).
     void this.ctx.blockConcurrencyWhile(() => this._scheduleLaterAlarm());
+  }
+
+  /**
+   * Once, after 60_operations: what the mailbox kept outside SQL becomes operation rows. A Fix-and-resend link held in
+   * KV becomes the failed send's link, and a campaign still in KV gets its operation.
+   */
+  protected _carryIntoOperations() {
+    const kv = this.ctx.storage.kv;
+    if (kv.get(OPERATIONS_CARRIED_KEY)) return;
+    this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      for (const [key, resendId] of kv.list<string>({ prefix: "outbound:correction:" })) {
+        const failed = sql.exec<{ id: string }>("SELECT id FROM outbound_deliveries WHERE email_id = ?", key.slice("outbound:correction:".length)).toArray()[0];
+        if (failed) linkResend(sql, failed.id, resendId);
+        kv.delete(key);
+      }
+      for (const [, job] of kv.list<BulkJob>({ prefix: "bulk:job:" })) syncCampaign(sql, job);
+      kv.put(OPERATIONS_CARRIED_KEY, true);
+    });
   }
 
   /**
@@ -228,70 +255,35 @@ export abstract class MailboxReads extends DurableObject<Env> {
     return row?.total ?? 0;
   }
 
-  // ── Lists (lists.ts): a place's conversations, Waiting on Them, the mail we wrote ──
-  /** Settle what triggers queued (a send's status, a bounce, a label) before anything reads conversations. */
+  // ── Lists (list-engine.ts): every list a person reads, by its spec ──
+  /** Settle what triggers queued (a send's status, a bounce, a label, a notice that ran out) before anything reads conversations. */
   protected _settle() {
     const sql = this.ctx.storage.sql;
+    queueExpired(sql, new Date().toISOString());
     if (sql.exec("SELECT 1 FROM conversation_settle_queue LIMIT 1").toArray().length) {
       this.ctx.storage.transactionSync(() => settleQueued(sql));
     }
   }
 
-  async getThreadedEmails(
-    options: GetEmailsOptions = {},
-  ): Promise<ConversationListRow[] | Awaited<ReturnType<MailboxReads["getEmails"]>>> {
-    const { folder, page = 1, limit: rawLimit = 25 } = options;
-    const limit = Math.min(Math.max(rawLimit, 1), 100);
-    if (!folder) return this.getEmails(options);
+  /**
+   * Pages of this mailbox's lists, in one read: rows after a position, Everything Else's sender lines, or their totals.
+   * `mailboxId` also tells the mailbox its own address, for the work its alarms do.
+   */
+  async readLists(mailboxId: string, requests: ListRequest[]): Promise<ListAnswer[]> {
+    this._rememberAddress(mailboxId);
     await this._selfHealCleanupAlarm();
     this._settle();
-    const sql = this.ctx.storage.sql;
-    const offset = (page - 1) * limit;
-    const place = placeOfList(folder);
-    if (place) return conversationRows(sql.exec(PLACE_PAGE_SQL, place, limit, offset).toArray());
-    if (folder === Folders.DRAFT) {
-      return conversationRows(sql.exec(draftPageSql(draftOfAnotherSql("e", "?3")), limit, offset, options.viewer ?? null).toArray());
-    }
-    if (folder !== Folders.SENT && folder !== Folders.OUTBOX) return [];
-    return conversationRows(sql.exec(ownMailPageSql(folder), limit, offset).toArray()).map((row) => {
-      if (!row.bulk_job_id) return row;
-      const id = String(row.bulk_job_id);
-      const job = this.ctx.storage.kv.get<BulkJob>(`bulk:job:${id}`);
-      const subject = this.ctx.storage.kv.get<string>(`bulk:sent-subject:${id}`) ?? job?.displaySubject ?? job?.subject;
-      const { sent, queued, failed } = this._bulkTally(id, job);
-      return { ...row, ...(subject ? { subject } : {}), ...(job ? { bulk_total: job.total } : {}), bulk_sent: sent, bulk_queued: queued, bulk_failed: failed };
+    return readLists(this.ctx.storage.sql, requests).map((answer) => answer.kind !== "rows" ? answer : {
+      ...answer,
+      rows: answer.rows.map((row) => {
+        if (!row.bulk_job_id) return row;
+        // A campaign reads as one row under its subject; how far it has gone is its operation's.
+        const id = String(row.bulk_job_id);
+        const job = this.ctx.storage.kv.get<BulkJob>(`bulk:job:${id}`);
+        const subject = this.ctx.storage.kv.get<string>(`bulk:sent-subject:${id}`) ?? job?.displaySubject ?? job?.subject;
+        return subject ? { ...row, subject } : row;
+      }),
     });
-  }
-
-  /**
-   * What the one Inbox list is built from in this mailbox (`mailboxId`, which also tells it its own address): light
-   * facts for every conversation from a person in the Inbox, and every machine one, so the list can rank, gate new
-   * senders and bundle the rest. Unscreened first contacts get their outreach answer on the next alarm.
-   */
-  async getInboxFacts(mailboxId: string): Promise<{ people: PeopleFact[]; machine: MachineRow[] }> {
-    this._rememberAddress(mailboxId);
-    this._settle();
-    const sql = this.ctx.storage.sql;
-    const people = sql.exec<PeopleFact>(PEOPLE_FACTS_SQL).toArray();
-    if (people.some((row) => row.outreach === null && !row.we_wrote && !row.decision)) await this._scheduleAlarmAt(Date.now() + 100);
-    return { people, machine: markUrgent(sql, sql.exec<Omit<MachineRow, "urgent">>(MACHINE_ROWS_SQL).toArray()) };
-  }
-
-  /** Full list rows for these Inbox conversations, in the order asked, dated by their newest activity. */
-  async getInboxRows(conversationIds: string[]): Promise<ConversationListRow[]> {
-    if (!conversationIds.length) return [];
-    this._settle();
-    const ids = conversationIds.slice(0, 100);
-    const rows = conversationRows(this.ctx.storage.sql.exec(
-      `WITH page AS MATERIALIZED (
-				SELECT conversation_id, latest_at, latest_email_id FROM conversation_folders
-				WHERE folder_id = '${Folders.INBOX}' AND conversation_id IN (SELECT value FROM json_each(?1))
-			)
-			SELECT ${CONVERSATION_ROW_COLUMNS}, page.latest_at FROM page ${ROW_JOINS}`,
-      JSON.stringify(ids),
-    ).toArray(), true);
-    const order = new Map(ids.map((id, index) => [id, index]));
-    return rows.sort((a, b) => order.get(a.conversation_id)! - order.get(b.conversation_id)!);
   }
 
   /**
@@ -326,36 +318,6 @@ export abstract class MailboxReads extends DurableObject<Env> {
   /** The Brief's one line, kept on the conversation for its row; it stands until a newer message arrives. */
   async setBriefLine(conversationId: string, text: string) {
     this.ctx.storage.sql.exec("UPDATE conversations SET brief_line = ?, brief_line_email_id = latest_email_id WHERE id = ?", text.slice(0, 300), conversationId);
-  }
-
-  /** One keyset page of Waiting on Them, newest first; `ties` admits rows at `at` after `after`. */
-  async listWaiting(page: { at: string | null; ties: boolean; after: string; limit: number }): Promise<ConversationListRow[]> {
-    this._settle();
-    return conversationRows(this.ctx.storage.sql.exec(
-      WAITING_PAGE_SQL, page.at, page.ties ? 1 : 0, page.after, Math.min(Math.max(page.limit, 1), 100),
-    ).toArray());
-  }
-
-  /** How many conversations Waiting on Them holds: the section's count, never only the rows it shows. */
-  async countWaiting() {
-    this._settle();
-    return Number(this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM conversation_state WHERE place = 'inbox' AND owed = 'them'").one().n);
-  }
-
-  /** How many conversations a list holds (for pagination): a place's, or the conversations of the mail we wrote. */
-  async countThreadedEmails(folder: string, viewer?: string) {
-    this._settle();
-    const sql = this.ctx.storage.sql;
-    const total = (query: string, ...bindings: SqlStorageValue[]) => Number(sql.exec<{ total: number }>(query, ...bindings).one().total);
-    const place = placeOfList(folder);
-    if (place) return total(PLACE_COUNT_SQL, place);
-    if (folder === Folders.DRAFT) {
-      return total(`SELECT COUNT(DISTINCT COALESCE(thread_id, id)) AS total FROM emails e
-        WHERE folder_id = '${Folders.DRAFT}' AND NOT ${draftOfAnotherSql("e", "?1")}`, viewer ?? null);
-    }
-    if (folder !== Folders.SENT && folder !== Folders.OUTBOX) return 0;
-    return total(`WITH rows AS (${ownMailRows(folder)})
-      SELECT COUNT(CASE WHEN bulk_job_id IS NULL THEN 1 END) + COUNT(DISTINCT bulk_job_id) AS total FROM rows`);
   }
 
   // ── Single email operations (Drizzle) ──────────────────────────
@@ -492,7 +454,7 @@ export abstract class MailboxReads extends DurableObject<Env> {
       owed: state?.owed ?? null,
       later_until: state?.later_until ?? null,
       state_seq: state?.seq ?? null,
-      sender_trust: listSenderTrust({ ...email, place: state?.place }, email.raw_headers),
+      sender_trust: messageTrust({ ...email, place: state?.place }),
       read: !!email.read,
       attachments: emailAttachments,
       external_body_parts: externalBodyParts,
@@ -523,17 +485,29 @@ export abstract class MailboxReads extends DurableObject<Env> {
     }));
   }
 
+  async getConversationLedger(id: string) {
+    this._settle();
+    const ledger = readConversationLedger(this.ctx.storage.sql, id, this._address);
+    if (!ledger) return null;
+    const latestAuthor = [...ledger.ours].reverse().find((party) => party.actorId);
+    const user = latestAuthor?.actorId ? await this.env.DB.prepare("SELECT email, mailbox_address FROM users WHERE id = ?")
+      .bind(latestAuthor.actorId).first<{ email: string; mailbox_address: string }>() : null;
+    const rosterAddress = user?.mailbox_address ?? latestAuthor?.address ?? ledger.mailbox;
+    const rosterName = rosterAddress ? await mailboxDisplayName(this.env, rosterAddress) : null;
+    return { ...ledger, rosterName: rosterName ?? latestAuthor?.name ?? ledger.rosterName };
+  }
+
   async getThreadWritingRows(id: string) {
     return this.ctx.storage.sql.exec<{
       id: string; sender: string | null; sender_name: string | null; recipient: string | null;
       subject: string | null; body: string | null; date: string; folder_id: string;
-      raw_headers: string | null; sent_by: string | null; body_external: number;
+      raw_headers: string | null; classification: string | null; sent_by: string | null; body_external: number;
     }>(`
       WITH conversation(id) AS (
         SELECT COALESCE((SELECT COALESCE(thread_id, id) FROM emails WHERE id = ?1), ?1)
       )
       SELECT e.id, e.sender, e.sender_name, e.recipient, e.subject, substr(e.body, 1, 14000) AS body,
-             e.date, e.folder_id, e.raw_headers,
+             e.date, e.folder_id, e.raw_headers, e.classification,
              (SELECT d.actor_id FROM outbound_deliveries d WHERE d.email_id = e.id AND d.actor_kind = 'user') AS sent_by,
              EXISTS(SELECT 1 FROM email_body_objects p WHERE p.email_id = e.id) AS body_external
       FROM emails e, conversation c
@@ -619,7 +593,7 @@ export abstract class MailboxReads extends DurableObject<Env> {
     return emailRows.map(({ place, ...email }) => ({
       ...email,
       sent_by: senders.get(email.id) ?? null,
-      sender_trust: listSenderTrust({ ...email, place }, email.raw_headers),
+      sender_trust: messageTrust({ ...email, place }),
       read: !!email.read,
       attachments: attachmentsByEmail.get(email.id) || [],
       external_body_parts: (bodyPartsByEmail.get(email.id) ?? []).map(

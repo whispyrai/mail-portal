@@ -3,15 +3,17 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 /**
- * Sending from the composer: the missing-attachment check, the last draft save, the enqueue (reply, forward, new, or
- * from another mailbox), and the hand-off to the mailbox-level watcher that follows the delivery after the composer closes.
+ * Sending from the composer: the missing-attachment check, the last draft save, and the enqueue (reply, forward, new, or
+ * from another mailbox). The send's operation row comes back with it; its toast and rows are views of that row.
  */
 import { useKumoToastManager } from "@cloudflare/kumo";
 import { type FormEvent, type RefObject, useEffect, useState } from "react";
 import { toEmailListValue } from "~/lib/utils";
-import { parseRecipientText, sendableRecipients } from "../../shared/recipient-addresses";
+import { sendableRecipients } from "../../shared/recipient-addresses";
 import { useForwardEmail, useReplyToEmail, useSendEmail } from "~/queries/compose";
-import { useUIStore, type ComposeOptions } from "~/hooks/useUIStore";
+import type { ComposeOptions } from "~/hooks/useUIStore";
+import { useQueryClient } from "@tanstack/react-query";
+import { learnOperations } from "~/queries/operations";
 import type { AttachmentRef, Mailbox, OutboundEnqueueResponse } from "~/types";
 import type { LogicalSendIdentity } from "~/lib/compose-send-identity";
 import { planComposeEnqueueResult } from "~/lib/outbound-enqueue-outcome";
@@ -46,7 +48,7 @@ export function useComposeSend({ currentMailbox, composeMailboxId, threadMailbox
   setError(message: string | null): void;
 }) {
   const toastManager = useKumoToastManager();
-  const { trackSend } = useUIStore();
+  const queryClient = useQueryClient();
   const sendEmailMutation = useSendEmail();
   const replyMutation = useReplyToEmail();
   const forwardMutation = useForwardEmail();
@@ -165,25 +167,8 @@ export function useComposeSend({ currentMailbox, composeMailboxId, threadMailbox
         toastManager.add({ title: message, variant: "error" });
         return;
       }
-      const { to, cc, bcc } = snapshotRef.current;
-      // Handed to the mailbox-level watcher: this composer unmounts on the very
-      // next line, so it can never see the delivery reach its outcome.
-      trackSend({
-        deliveryId: result.deliveryId,
-        emailId: result.id,
-        mailboxId: composeMailboxId,
-        ...(leftOriginMailbox && threadMailboxId ? { threadMailboxId } : {}),
-        undoUntil: result.undoUntil,
-        scheduledFor: result.scheduledFor ?? undefined,
-        title: enqueuePlan.title,
-        canUndo: enqueuePlan.canUndo,
-        mode: composeOptions.mode,
-        originalEmailId: composeOptions.originalEmail?.id,
-        correctsEmailId: leftOriginMailbox ? undefined : composeOptions.correctsEmailId,
-        conversationId: composeOptions.mode === "new" || !composeOptions.originalEmail ? undefined
-          : composeOptions.originalEmail.conversation_id ?? composeOptions.originalEmail.thread_id ?? composeOptions.originalEmail.id,
-        to: sendingTo(composeOptions.mode !== "forward" ? composeOptions.originalEmail : undefined, to, cc, bcc),
-      });
+      // The composer unmounts on the next line; the send lives on as its operation row.
+      if (result.operation) learnOperations(queryClient, composeMailboxId, [result.operation]);
       finishClose();
     } catch (sendError) {
       const message =
@@ -252,14 +237,4 @@ function replyHeaders(original: { message_id?: string | null; email_references?:
     // Unreadable references leave just the message being answered.
   }
   return { in_reply_to: original.message_id, references: [...earlier, original.message_id] };
-}
-
-/** Who a send goes to, as the countdown names it: the person answered by name when it goes to them, and how many more. */
-function sendingTo(answered: { sender: string; sender_name?: string | null } | null | undefined, ...fields: string[]): string | undefined {
-  const recipients = fields.flatMap((field) => parseRecipientText(field));
-  if (!recipients.length) return undefined;
-  const answeredName = answered?.sender_name?.trim().split(/\s+/)[0];
-  const first = answeredName && recipients.some((address) => address.toLowerCase() === answered!.sender.trim().toLowerCase()) ? answeredName : recipients[0]!;
-  const others = recipients.length - 1;
-  return others > 0 ? `${first} and ${others} ${others === 1 ? "other" : "others"}` : first;
 }

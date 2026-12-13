@@ -17,6 +17,10 @@ export class BulkTestMailboxDO extends MailboxDO {
 	listStorageForTest(prefix: string): Promise<Array<[string, unknown]>> {
 		return this.ctx.storage.list({ prefix }).then((entries) => [...entries]);
 	}
+
+	countForTest(query: string): number {
+		return Number(this.ctx.storage.sql.exec<{ n: number }>(query).one().n);
+	}
 }
 
 type BulkTestStub = DurableObjectStub<BulkTestMailboxDO> & {
@@ -24,6 +28,7 @@ type BulkTestStub = DurableObjectStub<BulkTestMailboxDO> & {
 	readStorageForTest(key: string): Promise<unknown>;
 	writeStorageForTest(key: string, value: unknown): Promise<void>;
 	listStorageForTest(prefix: string): Promise<Array<[string, unknown]>>;
+	countForTest(query: string): Promise<number>;
 };
 
 function json(value: unknown, status = 200): Response {
@@ -78,6 +83,14 @@ export default {
 				await stub.writeStorageForTest(input.key, input.value);
 				return json({ ok: true });
 			}
+			case "/operation":
+				return json(await stub.getOperation((body as { id: string }).id));
+			case "/stop": {
+				const input = body as { jobId: string; actorUserId: string };
+				return json(await stub.cancelCampaign(input.jobId, { kind: "user", id: input.actorUserId }));
+			}
+			case "/count":
+				return json(await stub.countForTest((body as { query: string }).query));
 			case "/storage/list":
 				return json(
 					await stub.listStorageForTest((body as { prefix: string }).prefix),

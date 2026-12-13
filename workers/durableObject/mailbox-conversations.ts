@@ -1,12 +1,10 @@
 import { apply, settleQueued } from "./commands.ts";
-import { LATER_PAGE_SQL, laterItem } from "./lists.ts";
 import { MAX_COMMAND_CONVERSATIONS, type ConversationCommand } from "../../shared/conversation-state.ts";
 import { eq, and, or, inArray, sql } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { Folders, isInternalFolderId } from "../../shared/folders";
 import { storedAttachmentKey } from "../lib/attachments";
 import { projectionAttemptIdFromDerivedContentKey } from "../lib/inbound-derived-content-cleanup.ts";
-import { type LaterItem } from "../../shared/conversation";
 import { type ActivityActor } from "../lib/activity";
 import { RecipientMemoryOrigins } from "../../shared/recipient-suggestions.ts";
 import { classifyDraftCreateReplay } from "../lib/draft-create-replay.ts";
@@ -34,13 +32,6 @@ export abstract class MailboxConversations extends MailboxDerivedContent {
   /** The conversation a message belongs to: the one id every link, search result, notification and draft uses. */
   async conversationOf(emailId: string): Promise<string | null> {
     return this.ctx.storage.sql.exec<{ id: string }>("SELECT COALESCE(thread_id, id) AS id FROM emails WHERE id = ?", emailId).toArray()[0]?.id ?? null;
-  }
-
-  /** One keyset page of this mailbox's Later, soonest first; `ties` admits rows at `until` after `after`. */
-  async listLater(mailboxId: string, page: { until: string; ties: boolean; after: string; limit: number }): Promise<LaterItem[]> {
-    this._settle();
-    return this.ctx.storage.sql.exec(LATER_PAGE_SQL, page.until, page.ties ? 1 : 0, page.after, Math.min(Math.max(page.limit, 1), 100))
-      .toArray().map((row) => laterItem(mailboxId, row));
   }
 
   /** The alarm wakes for the soonest conversation in Later. */

@@ -8,6 +8,7 @@ import { activityVersions, currentHeartbeat, publishPresence, PRESENCE_CHANGE } 
 import { invalidateMailboxChangeQueries } from "./mailbox-change-feed.ts";
 import { learnEvents, refreshLists } from "./conversations.ts";
 import { queryKeys } from "./keys.ts";
+import { learnOperations } from "./operations.ts";
 
 /** How often the one feed asks while someone is looking, and while every tab is hidden. */
 export const FEED_VISIBLE_MS = 5_000;
@@ -32,6 +33,7 @@ export type FeedEvents = {
  */
 export function applyFeedResult(queryClient: QueryClient, result: FeedResult, previous: FeedResult | null, selfEmail: string | null) {
 	for (const [mailboxId, feed] of Object.entries(result.mailboxes)) {
+		if (feed.operations) learnOperations(queryClient, mailboxId, feed.operations);
 		if (feed.changes.length > 0) {
 			if (feed.events) learnEvents(mailboxId, feed.events);
 			void invalidateMailboxChangeQueries(queryClient, mailboxId, feed.changes);
@@ -39,13 +41,6 @@ export function applyFeedResult(queryClient: QueryClient, result: FeedResult, pr
 			if (feed.changes.some((change) => change.resource === "attachment" || change.resource === "message")) {
 				void queryClient.invalidateQueries({ queryKey: ["search-files"] });
 			}
-		}
-		if (feed.counts) {
-			queryClient.setQueryData(["sidebar-outbox", mailboxId], feed.counts.outbox);
-		}
-		const before = previous?.mailboxes[mailboxId]?.counts;
-		if (feed.counts && before && JSON.stringify(feed.counts.outbox) !== JSON.stringify(before.outbox)) {
-			void queryClient.invalidateQueries({ queryKey: ["outbound", mailboxId] });
 		}
 		publishPresence(mailboxId, feed.presence, selfEmail, feed.activity);
 	}

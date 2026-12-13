@@ -1,5 +1,6 @@
 import { apply } from "./commands.ts";
-import { arrivesAsJunk, isMachineMail } from "../lib/ai/mail-signals.ts";
+import { classifyMessage } from "../lib/classify-message.ts";
+import { mailWritingText } from "../lib/ai/writing.ts";
 import { eq, and, or, sql } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { Folders, placeOfList } from "../../shared/folders";
@@ -56,14 +57,10 @@ export abstract class MailboxCreate extends MailboxArrivals {
     const ownAddress = mailboxAddress && normalizeMailAddress(mailboxAddress);
     const ours = folder === Folders.SENT || (filed !== undefined && Boolean(ownAddress) && normalizeMailAddress(signal.sender) === ownAddress);
     const folderId = ours ? Folders.SENT : [Folders.DRAFT, Folders.OUTBOX].includes(folder as never) ? folder : Folders.INBOX;
-    // A sender the person blocked, and mail that impersonates its sender, arrive in Junk.
-    const suspicious = folderId === Folders.INBOX && (arrivesAsJunk(signal) || this.ctx.storage.sql.exec(
-      "SELECT 1 FROM sender_decisions WHERE address = ? AND decision = 'blocked'", signal.sender.trim()).toArray().length > 0);
-    const machineMail = suspicious || (folderId === Folders.INBOX && isMachineMail(signal));
     const isSent = folderId === Folders.SENT;
     let pushTargetCount: number | null = null;
     let automationCaptureError: unknown = null;
-    if (!suspicious && email.automation_trigger !== undefined) {
+    if (email.automation_trigger !== undefined) {
       if (
         email.automation_trigger !== "live_inbound" ||
         folderId !== Folders.INBOX ||
@@ -625,6 +622,11 @@ export abstract class MailboxCreate extends MailboxArrivals {
             return { status: "cleanup_conflict" };
           }
         }
+        const classification = classifyMessage({ ...signal, body: mailWritingText(email.body ?? "") }, folderId !== Folders.INBOX);
+        const suspicious = folderId === Folders.INBOX && (classification.authenticity === "lookalike" ||
+          this.ctx.storage.sql.exec("SELECT 1 FROM sender_decisions WHERE address = ? AND decision = 'blocked'",
+            signal.sender.trim()).toArray().length > 0);
+        const machineMail = classification.kind !== "person";
         sealInboundAuthority();
         this.db
           .insert(schema.emails)
@@ -632,6 +634,7 @@ export abstract class MailboxCreate extends MailboxArrivals {
             id: email.id,
             folder_id: folderId,
             category: machineMail ? "updates" : "people",
+            classification: JSON.stringify(classification),
             subject: email.subject,
             sender: email.sender,
             sender_name: email.sender_name ?? null,
@@ -701,7 +704,7 @@ export abstract class MailboxCreate extends MailboxArrivals {
           apply(this.ctx.storage.sql, {
             actor: { kind: "system" },
             command: { kind: "arrive", emailId: email.id, arrival: isSent ? "sent" : suspicious ? "junk" : "received", ...(filed ? { place: filed } : {}) },
-            conversationIds: [email.thread_id || email.id],
+            conversationIds: [email.thread_id || email.id], mailboxAddress,
           });
         }
         if (!suspicious && email.push_notification !== undefined) {

@@ -60,41 +60,11 @@ function deliveryError(c: AppContext, error: unknown) {
 	throw error;
 }
 
-export async function handleListOutboundDeliveries(c: AppContext) {
-	const emailIds = (c.req.query("emailIds") ?? "")
-		.split(",")
-		.map((id) => id.trim())
-		.filter(Boolean)
-		.slice(0, 100);
-	const threadIds = (c.req.query("threadIds") ?? "")
-		.split(",")
-		.map((id) => id.trim())
-		.filter(Boolean)
-		.slice(0, 100);
-	const deliveries = threadIds.length
-		? await c.var.mailboxStub.listOutboundDeliveryHighlights(
-				emailIds,
-				threadIds,
-			)
-		: emailIds.length
-			? await c.var.mailboxStub.listOutboundDeliveriesForEmailIds(emailIds)
-		: await c.var.mailboxStub.listOutboundDeliveries();
-	return c.json({ deliveries });
-}
-
-export async function handleGetOutboundDelivery(c: AppContext) {
-	const delivery = await c.var.mailboxStub.getOutboundDelivery(
-		c.req.param("deliveryId")!,
-	);
-	return delivery
-		? c.json({ delivery })
-		: c.json({ error: "Outbound delivery not found" }, 404);
-}
-
-export async function handleCancelOutboundDelivery(c: AppContext) {
+/** Undo of one send, by its delivery (which is its operation's id). */
+export async function cancelDelivery(c: AppContext, deliveryId: string) {
 	try {
 		const result = await c.var.mailboxStub.cancelOutboundDelivery(
-			c.req.param("deliveryId")!,
+			deliveryId,
 			actorFromSession(c.get("session")),
 		);
 		// A reply sent from a teammate's conversation leaves it with the send.
@@ -102,6 +72,7 @@ export async function handleCancelOutboundDelivery(c: AppContext) {
 		if (copiedTo) await getMailboxStub(c.env, copiedTo).removeTeammateReply(result.delivery.emailId);
 		return c.json({
 			delivery: result.delivery,
+			operation: await c.var.mailboxStub.getOperation(deliveryId),
 			...(result.retryCancellationRestored
 				? { retryCancellationRestored: true as const }
 				: {}),
@@ -115,16 +86,17 @@ export async function handleCancelOutboundDelivery(c: AppContext) {
 	}
 }
 
-export async function handleRetryOutboundDelivery(c: AppContext) {
-	const { acknowledgeDuplicateRisk } = RetryBody.parse(await c.req.json());
+export async function retryDelivery(c: AppContext, deliveryId: string) {
+	const { acknowledgeDuplicateRisk } = RetryBody.parse(await c.req.json().catch(() => ({})));
 	try {
 		const result = await c.var.mailboxStub.retryOutboundDelivery(
-			c.req.param("deliveryId")!,
+			deliveryId,
 			actorFromSession(c.get("session")),
 			acknowledgeDuplicateRisk,
 		);
 		return c.json({
 			delivery: result.delivery,
+			operation: await c.var.mailboxStub.getOperation(deliveryId),
 			...(result.alarmRecoveryPending
 				? { recoveryPending: true as const }
 				: {}),

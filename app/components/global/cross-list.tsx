@@ -10,7 +10,8 @@ import type { MailCommand } from "~/lib/mail-keyboard";
 import { similarKey, type SimilarScope } from "~/lib/similar-mail";
 import { ruleSelection } from "~/lib/rule-selection";
 import { laterDone, takePickedLater } from "~/lib/later-time";
-import { conversationIdOf, useRun } from "~/queries/conversations";
+import { useRun } from "~/queries/conversations";
+import { hitKey, type Hit } from "~/queries/lists";
 import type { Email } from "~/types";
 import { listKey } from "./list-conversation";
 
@@ -82,9 +83,6 @@ export function useListSelection(list: string) {
 	}] as const;
 }
 
-export type Hit = { mailboxId: string; email: Email };
-/** A row by its conversation: the same id the link to it carries. */
-export const hitKey = (hit: Hit) => `${hit.mailboxId}/${conversationIdOf(hit.email)}`;
 /** The list a row reads in: its conversation's place, or in the Inbox its own kind (our message waits in Sent). */
 const folderOf = (hit: Hit) => (hit.email.place && hit.email.place !== "inbox" ? listOfPlace(hit.email.place) : hit.email.folder_id ?? Folders.INBOX);
 const canArchive = (folder: string) => ![Folders.ARCHIVE, Folders.SENT, Folders.SNOOZED, Folders.TRASH, Folders.DRAFT, Folders.OUTBOX].includes(folder as never);
@@ -111,7 +109,7 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sent
 	const [selection, setSelection, restoreSelection] = useListSelection(list);
 	const [cursor, setCursor] = useState<string | null>(null);
 	const anchor = useRef<string | null>(null);
-	const [laterFor, setLaterFor] = useState<Hit | null>(null);
+	const [laterFor, setLaterFor] = useState<Hit[] | null>(null);
 	const [similar, setSimilar] = useState<Hit | null>(null);
 	const run = useRun();
 	const requestThreadAction = useUIStore((state) => state.requestThreadAction);
@@ -171,6 +169,7 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sent
 	const runBulk = (action: BulkAction) => {
 		if (action === "archive" || action === "trash") remove(picked, action);
 		else if (action === "read" || action === "unread") markRead(picked, action === "read");
+		else if (action === "later" && picked.length) setLaterFor(picked);
 	};
 
 	// A rule acts in one mailbox: offered when the selection is all from one, matching every sender in it.
@@ -243,7 +242,7 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sent
 				case "later": {
 					if (!bulk.has("later")) return;
 					const at = takePickedLater();
-					if (!at) return setLaterFor(hit);
+					if (!at) return setLaterFor([hit]);
 					run({ command: { kind: "later", until: at.toISOString() }, rows: [{ mailboxId: hit.mailboxId, row: hit.email }], done: laterDone(at), undone: "Later canceled" });
 					// Later takes the conversation off the list the way Done does; sent mail stays in its place.
 					if (folderOf(hit) !== Folders.SENT) calls.current.leave(new Set([hitKey(hit)]));
@@ -280,8 +279,13 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sent
 		similarAction: (hit: Hit): RowAction => ({ key: "similar", label: "Select similar…", icon: <UsersIcon size={16} />, run: () => setSimilar(hit) }),
 		dialogs: <>
 			{similar && <Suspense><SelectSimilarSheet email={similar.email} onPick={(scope) => selectSimilar(similar, scope)} onClose={() => setSimilar(null)} /></Suspense>}
-			{laterFor && <Suspense><LaterDialog rows={[{ mailboxId: laterFor.mailboxId, row: laterFor.email }]} open onOpenChange={(next) => !next && setLaterFor(null)}
-				onDone={folderOf(laterFor) === Folders.SENT ? undefined : () => leave(new Set([hitKey(laterFor)]))} /></Suspense>}
+			{laterFor && <Suspense><LaterDialog rows={laterFor.map((hit) => ({ mailboxId: hit.mailboxId, row: hit.email }))} open onOpenChange={(next) => !next && setLaterFor(null)}
+				onDone={() => {
+					// Later takes conversations off the list the way Done does; sent mail stays in its place.
+					const gone = new Set(laterFor.filter((hit) => folderOf(hit) !== Folders.SENT).map(hitKey));
+					leave(gone);
+					setSelection(new Set([...selection].filter((key) => !gone.has(key))));
+				}} /></Suspense>}
 		</>,
 	};
 }

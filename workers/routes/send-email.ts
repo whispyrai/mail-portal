@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { withOperation } from "./operations.ts";
 import {
 	classifyAttachmentPreparationFailure,
 	completeAttachmentPromotion,
@@ -131,7 +132,7 @@ export async function handleSendEmail(c: AppContext) {
 	});
 	if (replay.status === "exact") {
 		return c.json(
-			{
+			await withOperation(stub, {
 				deliveryId: replay.delivery.id,
 				id: replay.delivery.emailId,
 				emailId: replay.delivery.emailId,
@@ -140,7 +141,7 @@ export async function handleSendEmail(c: AppContext) {
 				scheduledFor: replay.delivery.scheduledFor ?? null,
 				replayed: true,
 				outcome: outboundEnqueueOutcome(replay.delivery, true),
-			},
+			}),
 			202,
 		);
 	}
@@ -299,7 +300,7 @@ export async function handleSendEmail(c: AppContext) {
 	if (!result.replayed && !scheduled_for) await recordInThreadMailbox(c, parsed.data, { id: result.delivery.emailId, deliveryId: result.delivery.id, sender: fromEmail, threadMailboxId: thread_mailbox_id });
 
 	return c.json(
-		{
+		await withOperation(stub, {
 			deliveryId: result.delivery.id,
 			id: result.delivery.emailId,
 			emailId: result.delivery.emailId,
@@ -308,7 +309,7 @@ export async function handleSendEmail(c: AppContext) {
 			scheduledFor: result.delivery.scheduledFor ?? null,
 			replayed: result.replayed,
 			outcome: result.outcome,
-		},
+		}),
 		202,
 	);
 }

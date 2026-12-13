@@ -1,7 +1,6 @@
 import { conversationBrief } from "../lib/ai/conversation.ts";
 import { threadEvidence } from "../lib/ai/thread.ts";
-import { processAiLabelQueue } from "../lib/ai/labels.ts";
-import { screenFirstContacts } from "../lib/inbox-sections.ts";
+import { processMessageClassificationQueue } from "./mailbox-classification.ts";
 import { and, or, sql } from "drizzle-orm";
 import { generateMessageId, escapeHtml } from "../lib/email-helpers";
 import { attachmentSha256, outboundAttachmentByteIdentities } from "../lib/attachments";
@@ -20,6 +19,7 @@ import { BulkRecipientAttachmentUnavailableError, planBulkRecipientEnqueueDispos
 import { runOutboundAlarmLane } from "../lib/outbound-liveness.ts";
 import { earliestMailboxAlarm, ALARM_LANE_RETRY_MS, BULK_QUEUE_KEY, BULK_ROW_CHUNK, type BulkRecipient, type BulkJob, type BulkRecipientPreparation, OUTBOUND_PASS_BUDGET_MS } from "./mailbox-support.ts";
 import { MailboxR2Deletion } from "./mailbox-r2-deletion.ts";
+import { syncCampaign } from "./operations.ts";
 
 export abstract class MailboxAlarmLanes extends MailboxR2Deletion {
   /**
@@ -49,14 +49,6 @@ export abstract class MailboxAlarmLanes extends MailboxR2Deletion {
       ],
       ["later", () => this._bringBackLater(alarmNow)],
       [
-        "screen",
-        async () => {
-          if (await screenFirstContacts(this.env, this.ctx.storage.sql, this._mailboxId)) {
-            await this._scheduleAlarmAt(Date.now() + 1_000);
-          }
-        },
-      ],
-      [
         "ai_label",
         async () => {
           const mailboxId = this._mailboxId;
@@ -64,11 +56,11 @@ export abstract class MailboxAlarmLanes extends MailboxR2Deletion {
             this.ctx.waitUntil((async () => {
               const rows = await this.getThreadWritingRows(id);
               const brief = await conversationBrief(this.env, mailboxId, id, await threadEvidence(this, rows, this.env),
-                (work) => this.ctx.waitUntil(work.catch(() => undefined)));
+                (work) => this.ctx.waitUntil(work.catch(() => undefined)), false, false, await this.getConversationLedger(id));
               if (brief) await this.setBriefLine(id, brief.about.text);
             })().catch(() => undefined));
           };
-          if (await processAiLabelQueue(this.env, this.ctx.storage.sql, mailboxId, warmBrief)) {
+          if (await processMessageClassificationQueue(this.env, this.ctx.storage, mailboxId, warmBrief)) {
             await this._scheduleAlarmAt(Date.now() + 5_000);
           }
         },
@@ -702,6 +694,12 @@ export abstract class MailboxAlarmLanes extends MailboxR2Deletion {
       }
     }
 
+    // The campaign was stopped while this copy was being queued: the copy stops too, and the stopped job stands.
+    if (this.ctx.storage.kv.get<BulkJob>(`bulk:job:${jobId}`)?.status === "cancelled") {
+      await this._stopCampaignCopies(jobId, { kind: "user", id: job.actorUserId });
+      return false;
+    }
+
     job.cursor += 1;
     job.updatedAt = Date.now();
     job.startedAt ??= job.updatedAt;
@@ -743,6 +741,7 @@ export abstract class MailboxAlarmLanes extends MailboxR2Deletion {
     }
     try {
       await this.ctx.storage.put(`bulk:job:${jobId}`, job);
+      syncCampaign(this.ctx.storage.sql, job, (remaining) => this._bulkEtaSync(jobId, remaining));
     } catch (error) {
       console.error("[bulk-send] alarm pass failed", {
         operation: "bulk_alarm_pass",

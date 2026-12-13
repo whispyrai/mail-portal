@@ -2,19 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Hono } from "hono";
 import type { MailboxContext } from "../lib/mailbox.ts";
-import {
-	handleCancelOutboundDelivery,
-	handleGetOutboundDelivery,
-	handleListOutboundDeliveries,
-	handleRetryOutboundDelivery,
-} from "./outbound-deliveries.ts";
+import { handleCancelOperation, handleRetryOperation } from "./operations.ts";
 
-const base = "/api/v1/mailboxes/team@example.com/outbound-deliveries";
+const base = "/api/v1/mailboxes/team@example.com/operations";
+/** A send's operation: its id is its delivery's. */
+const operation = { id: "delivery-1", kind: "send" };
 
 function appWithStub(stub: Record<string, unknown>) {
 	const app = new Hono<MailboxContext>();
 	app.use("*", async (c, next) => {
-		c.set("mailboxStub", stub as never);
+		c.set("mailboxStub", { getOperation: async () => operation, ...stub } as never);
 		c.set("session", {
 			sub: "user-1",
 			email: "user@example.com",
@@ -23,82 +20,10 @@ function appWithStub(stub: Record<string, unknown>) {
 		});
 		await next();
 	});
-	app.get(`${base}`, handleListOutboundDeliveries);
-	app.get(`${base}/:deliveryId`, handleGetOutboundDelivery);
-	app.post(`${base}/:deliveryId/cancel`, handleCancelOutboundDelivery);
-	app.post(`${base}/:deliveryId/retry`, handleRetryOutboundDelivery);
+	app.post(`${base}/:operationId/cancel`, handleCancelOperation);
+	app.post(`${base}/:operationId/retry`, handleRetryOperation);
 	return app;
 }
-
-test("lists and fetches truthful delivery state", async () => {
-	const delivery = { id: "delivery-1", status: "unknown" };
-	const app = appWithStub({
-		async listOutboundDeliveries() {
-			return [delivery];
-		},
-		async getOutboundDelivery(id: string) {
-			assert.equal(id, "delivery-1");
-			return delivery;
-		},
-	});
-
-	const list = await app.request(`http://local${base}`);
-	assert.equal(list.status, 200);
-	assert.deepEqual(await list.json(), { deliveries: [delivery] });
-	const get = await app.request(`http://local${base}/delivery-1`);
-	assert.equal(get.status, 200);
-	assert.deepEqual(await get.json(), { delivery });
-});
-
-test("lists delivery state for the visible email page without relying on a global history cap", async () => {
-	const app = appWithStub({
-		async listOutboundDeliveriesForEmailIds(emailIds: string[]) {
-			assert.deepEqual(emailIds, ["sent-1", "sent-2"]);
-			return [{ id: "delivery-2", emailId: "sent-2", status: "bounced" }];
-		},
-	});
-	const response = await app.request(
-		`http://local${base}?emailIds=sent-1%2Csent-2`,
-	);
-	assert.equal(response.status, 200);
-	assert.deepEqual(await response.json(), {
-		deliveries: [{ id: "delivery-2", emailId: "sent-2", status: "bounced" }],
-	});
-});
-
-test("lists one delivery highlight for every represented thread so older bounces remain visible", async () => {
-	const app = appWithStub({
-		async listOutboundDeliveryHighlights(
-			emailIds: string[],
-			threadIds: string[],
-		) {
-			assert.deepEqual(emailIds, ["latest-sent"]);
-			assert.deepEqual(threadIds, ["thread-1"]);
-			return [
-				{
-					id: "delivery-old",
-					emailId: "older-sent",
-					threadId: "thread-1",
-					status: "bounced",
-				},
-			];
-		},
-	});
-	const response = await app.request(
-		`http://local${base}?emailIds=latest-sent&threadIds=thread-1`,
-	);
-	assert.equal(response.status, 200);
-	assert.deepEqual(await response.json(), {
-		deliveries: [
-			{
-				id: "delivery-old",
-				emailId: "older-sent",
-				threadId: "thread-1",
-				status: "bounced",
-			},
-		],
-	});
-});
 
 test("cancel attributes the user and returns the resulting state", async () => {
 	const app = appWithStub({
@@ -121,6 +46,7 @@ test("cancel attributes the user and returns the resulting state", async () => {
 	assert.deepEqual(await response.json(), {
 		delivery: { id: "delivery-1", status: "cancelled" },
 		recoveredDraftId: "draft_recovered_snapshot-1",
+		operation,
 	});
 });
 
@@ -168,5 +94,6 @@ test("acknowledged unknown retry is attributed and queued", async () => {
 	assert.equal(response.status, 200);
 	assert.deepEqual(await response.json(), {
 		delivery: { id: "delivery-1", status: "queued" },
+		operation,
 	});
 });

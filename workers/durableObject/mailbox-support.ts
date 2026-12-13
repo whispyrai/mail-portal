@@ -3,7 +3,7 @@ import * as schema from "../db/schema";
 import { type StoredEmailBodyObject } from "../lib/inbound-projection-contract.ts";
 import { ATTACHMENT_LIMITS } from "../../shared/attachments";
 import { type PushPayload } from "../lib/push/types";
-import { type OutboundDeliveryStatus } from "../lib/outbound-delivery-contract";
+import type { CampaignRecipientPage } from "../../shared/campaign.ts";
 import { type PendingOutboundAttachment } from "./outbound-storage";
 import { type RecipientMemoryOrigin } from "../../shared/recipient-suggestions.ts";
 
@@ -294,9 +294,8 @@ export type BulkJobProgress = Pick<
   queued: number;
   unconfirmed: number;
   retryable: { id: string; email: string }[];
-  /** Sent copies whose conversation has mail back from them since; counted in `sent` too. */
-  replied: number;
-  recipients: { emailId: string; email: string; status: "replied" | OutboundDeliveryStatus }[];
+  replied: CampaignRecipientPage["replied"];
+  recipients: CampaignRecipientPage["recipients"];
   ratePerSecond: number;
   /** When every queued recipient will have gone to SES at the configured rate; null once nothing is queued. */
   etaAt: string | null;

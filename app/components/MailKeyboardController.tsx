@@ -1,14 +1,14 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate } from "react-router";
+import { Folders } from "shared/folders";
+import { listPath } from "~/lib/mail-path";
 import {
 	activatesFocusedControl,
 	isMailShortcutProtectedTarget,
 	resolveMailShortcut,
 	type MailCommand,
 } from "~/lib/mail-keyboard";
-import { mailboxPath } from "~/lib/mail-path";
 import { useUIStore } from "~/hooks/useUIStore";
-import { useCurrentActor } from "~/queries/push";
 
 export const MAIL_COMMAND_EVENT = "mail-portal:command";
 export const MAIL_FOCUS_SEARCH_EVENT = "mail-portal:focus-search";
@@ -23,8 +23,6 @@ export function publish(command: MailCommand) {
 }
 
 export default function MailKeyboardController() {
-	const { mailboxId } = useParams<{ mailboxId: string }>();
-	const { data: actor } = useCurrentActor();
 	const navigate = useNavigate();
 	// null until first asked for: the guide loads then and stays mounted so it can animate closed.
 	const [showShortcuts, setShowShortcuts] = useState<boolean | null>(null);
@@ -51,10 +49,9 @@ export default function MailKeyboardController() {
 				case "go-sent":
 				case "go-drafts":
 				case "go-done": {
-					const folder = { "go-inbox": "inbox", "go-sent": "sent", "go-drafts": "draft", "go-done": "archive" }[command];
-					// Outside a mailbox, the Inbox is everyone's Inbox and the other folders are the person's own.
-					const box = mailboxId ?? (folder === "inbox" ? undefined : actor?.mailbox);
-					navigate(box ? mailboxPath(box, folder) : "/inbox");
+					const folder = { "go-inbox": Folders.INBOX, "go-sent": Folders.SENT, "go-drafts": Folders.DRAFT, "go-done": Folders.ARCHIVE }[command];
+					// Every list spans the person's mailboxes; one narrowed to a mailbox stays narrowed.
+					navigate(listPath(folder, new URLSearchParams(window.location.search).get("mailbox")));
 					return;
 				}
 				default:
@@ -64,7 +61,7 @@ export default function MailKeyboardController() {
 
 		window.addEventListener(MAIL_COMMAND_EVENT, onMailCommand);
 		return () => window.removeEventListener(MAIL_COMMAND_EVENT, onMailCommand);
-	}, [startCompose, mailboxId, actor?.mailbox, navigate]);
+	}, [startCompose, navigate]);
 
 	useEffect(() => {
 		const resetPrefix = () => {
@@ -136,10 +133,8 @@ export default function MailKeyboardController() {
 			resetPrefix();
 		};
 	}, [
-		actor?.mailbox,
 		closePanel,
 		isComposing,
-		mailboxId,
 		navigate,
 		selectedEmailId,
 		showShortcuts,

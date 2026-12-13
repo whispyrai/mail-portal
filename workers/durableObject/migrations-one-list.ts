@@ -1,4 +1,4 @@
-import { senderTrust } from "../lib/ai/mail-signals.ts";
+import { classifyMessage } from "../lib/classify-message.ts";
 import type { Migration } from "./migrations.ts";
 
 /** The folders that stay; any other row in `folders` was a custom folder. */
@@ -74,7 +74,7 @@ export const oneListMigrations: Migration[] = [{
 			"SELECT id, sender, sender_name, subject, raw_headers FROM emails WHERE folder_id = 'inbox'")];
 		for (const row of inbox) {
 			const mail = { sender: row.sender ?? "", senderName: row.sender_name ?? undefined, subject: row.subject ?? "", rawHeaders: row.raw_headers };
-			if (senderTrust(mail) === "suspected_phishing") sql.exec("UPDATE emails SET folder_id = 'spam' WHERE id = ?", row.id);
+			if (classifyMessage(mail).authenticity === "lookalike") sql.exec("UPDATE emails SET folder_id = 'spam' WHERE id = ?", row.id);
 		}
 	},
 }];

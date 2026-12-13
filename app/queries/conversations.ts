@@ -8,7 +8,6 @@ import {
 	type ConversationEvent,
 	type ConversationState,
 } from "../../shared/conversation-state.ts";
-import { Folders, placeOfList } from "../../shared/folders.ts";
 import { mailApi, type CommandResult } from "../../shared/mail-api.ts";
 import { failureReason } from "~/components/ui/notice";
 import type { Email } from "~/types";
@@ -37,7 +36,12 @@ const keyOf = (mailboxId: string, conversationId: string) => `${mailboxId}\n${co
 export const conversationIdOf = (row: Pick<Email, "id" | "conversation_id" | "thread_id">) => row.conversation_id ?? row.thread_id ?? row.id;
 
 /** What drawing or acting on a row needs: its conversation, and the state it was listed with when it has one. */
-export type Target = Pick<Email, "id"> & Partial<Pick<Email, "conversation_id" | "thread_id" | "place" | "owed" | "read" | "thread_unread_count" | "later_until" | "state_seq">>;
+export type Target = Pick<Email, "id"> & Partial<Pick<Email, "conversation_id" | "thread_id" | "place" | "owed" | "read" | "thread_unread_count" | "later_until" | "state_seq" | "copies">>;
+
+/** A row and the other copies of its message: acting on a row that reached several mailboxes acts in each of them. */
+const withCopies = ({ mailboxId, row }: { mailboxId: string; row: Target }) => [{ mailboxId, row }, ...(row.copies ?? [])
+	.filter((copy) => copy.mailboxId !== mailboxId || copy.conversationId !== conversationIdOf(row))
+	.map((copy) => ({ mailboxId: copy.mailboxId, row: { ...row, conversation_id: copy.conversationId, copies: undefined } }))];
 
 const unreadOf = (row: Target) => (row.thread_unread_count !== undefined ? row.thread_unread_count : Number(!row.read));
 
@@ -61,22 +65,12 @@ export function withState<T extends Target>(mailboxId: string, row: T): T {
 	return { ...row, place: state.place, owed: state.owed, later_until: state.laterUntil, read: state.read, thread_unread_count: unread };
 }
 
-/** Whether a row belongs to a list, read from its conversation's state: the one rule every list and its count follow. */
-export function inList(list: string, row: Target): boolean {
-	const place = placeOfList(list);
-	if (place) return !row.place || row.place === place;
-	if (list === Folders.SENT) return row.place !== "junk" && row.place !== "trash";
-	return true;
-}
-
 /** Rows drawn with this tab's conversation state; re-renders when that state changes. */
 export function useConversationState(): typeof withState {
 	useSyncExternalStore(subscribe, () => version, () => 0);
 	return withState;
 }
 
-/** The version of this tab's conversation state, for a memoized reader of it (a list's `select`). */
-export const useConversationStateVersion = () => useSyncExternalStore(subscribe, () => version, () => 0);
 
 function learn(mailboxId: string, conversationId: string, state: ConversationState, seq: number): boolean {
 	const key = keyOf(mailboxId, conversationId);
@@ -97,7 +91,7 @@ export function learnEvents(mailboxId: string, events: readonly ConversationEven
 /** Every list that reads conversation state, refreshed once a change lands so rows join the list they moved to. */
 export function refreshLists(qc: QueryClient, mailboxIds: Iterable<string>) {
 	for (const mailboxId of new Set(mailboxIds)) void qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
-	for (const root of ["all-inboxes", "waiting", "later", "junk", "unified-search"]) void qc.invalidateQueries({ queryKey: [root] });
+	for (const root of ["lists", "unified-search"]) void qc.invalidateQueries({ queryKey: [root] });
 }
 
 const HANDLED_KEY = "mail-portal.handled";
@@ -157,7 +151,7 @@ export function useRun() {
 		const byMailbox = new Map<string, string[]>();
 		const before = new Map<string, ConversationState>();
 		const mine = new Map<string, ConversationState>();
-		for (const { mailboxId, row } of run.rows) {
+		for (const { mailboxId, row } of run.rows.flatMap(withCopies)) {
 			const conversationId = conversationIdOf(row);
 			const key = keyOf(mailboxId, conversationId);
 			const current = held(mailboxId, row) ?? rowState(row);

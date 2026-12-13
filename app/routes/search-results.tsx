@@ -8,7 +8,8 @@ import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToo
 import { conversationIdOf, useConversationState } from "~/queries/conversations";
 import { useNavigate, useParams } from "react-router";
 import { CrossMailboxRow, useOpenConversation } from "~/components/global/CrossMailboxRow";
-import { hitKey, useCrossList } from "~/components/global/cross-list";
+import { useCrossList } from "~/components/global/cross-list";
+import { hitKey } from "~/queries/lists";
 import { useListConversation } from "~/components/global/list-conversation";
 import { MailListPage, MoreRows } from "~/components/global/MailPage";
 import { EmptyState } from "~/components/ui/EmptyState";
@@ -16,14 +17,15 @@ import { Select } from "~/components/ui/Select";
 import type { Email } from "~/types";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
-import { defaultMailSearchTab, searchFilterTokens, searchMailbox, searchMailboxFiles } from "~/lib/unified-search";
+import { defaultMailSearchTab, searchFilterTokens, type FileHit, type SearchHit } from "~/lib/unified-search";
+import { mailApi } from "../../shared/mail-api";
+import type { SearchPage } from "../../shared/lists";
 import { useMailboxes } from "~/queries/mailboxes";
 import { formatBytes } from "~/lib/utils";
 
 const AttachmentPreviewDialog = lazy(() => import("~/components/attachments/AttachmentPreviewDialog"));
 
 const tabs = [{ label: "Conversations", value: "conversations" }, { label: "Files", value: "files" }];
-const pageSize = 25;
 const bulkActions = new Set<BulkAction>(["archive", "trash", "read", "unread"]);
 
 // The operators the search parser reads; "Re:" in a pasted subject is text, not a filter.
@@ -40,42 +42,21 @@ export default function Search() {
 	const explicitTab = params.get("tab");
 	const tab = explicitTab === "files" || explicitTab === "conversations" ? explicitTab : defaultMailSearchTab(q);
 	const mailboxes = useMailboxes();
-	// One mailbox when the person scopes the search to it, else every mailbox they can read.
-	const scoped = mailboxes.data?.find((box) => box.id === params.get("mailbox"));
-	const ids = scoped ? [scoped.id] : mailboxes.data?.map((box) => box.id) ?? [];
+	const mailbox = params.get("mailbox");
+	const scoped = mailboxes.data?.find((box) => box.id === mailbox);
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-	const conversations = useInfiniteQuery({
-		queryKey: ["unified-search", q, ids],
-		enabled: q.length > 0 && mailboxes.isSuccess,
-		initialPageParam: 1,
+	// One mailbox when the person scopes the search to it, else every mailbox they can read, merged on the server.
+	const search = <Hit,>(files: boolean) => ({
+		queryKey: [files ? "search-files" : "unified-search", q, mailbox],
+		enabled: q.length > 0,
+		initialPageParam: null as string | null,
 		retry: false,
-		queryFn: async ({ pageParam, signal }) => {
-			const readSignal = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
-			const results = await Promise.all(ids.map((id) => searchMailbox(id, q, zone, pageParam, pageSize, readSignal)));
-			return {
-				items: results.flatMap((result) => result.items).sort((a, b) => a.rank - b.rank || b.email.date.localeCompare(a.email.date)),
-				total: results.reduce((sum, result) => sum + result.totalCount, 0),
-				filters: results.find((result) => result.filters)?.filters,
-				hasMore: results.some((result) => result.totalCount > pageParam * pageSize),
-			};
-		},
-		getNextPageParam: (last, pages) => last.hasMore ? pages.length + 1 : undefined,
+		queryFn: ({ pageParam, signal }: { pageParam: string | null; signal: AbortSignal }) =>
+			mailApi.search<Hit>({ query: q, timezone: zone, files, cursor: pageParam }, mailbox, AbortSignal.any([signal, AbortSignal.timeout(8_000)])),
+		getNextPageParam: (last: SearchPage<Hit>) => last.nextCursor ?? undefined,
 	});
-	const files = useInfiniteQuery({
-		queryKey: ["search-files", q, ids],
-		enabled: q.length > 0 && mailboxes.isSuccess,
-		initialPageParam: 1,
-		retry: false,
-		queryFn: async ({ pageParam, signal }) => {
-			const readSignal = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
-			const results = await Promise.all(ids.map(async (id) => ({ id, result: await searchMailboxFiles(id, q, zone, pageParam, pageSize, readSignal) })));
-			return {
-				items: results.flatMap(({ id, result }) => result.files.map((item) => ({ id, item }))),
-				hasMore: results.some(({ result }) => result.totalCount > pageParam * pageSize),
-			};
-		},
-		getNextPageParam: (last, pages) => last.hasMore ? pages.length + 1 : undefined,
-	});
+	const conversations = useInfiniteQuery(search<SearchHit>(false));
+	const files = useInfiniteQuery(search<FileHit>(true));
 	const onePerConversation = new Set<string>();
 	const found = conversations.data?.pages.flatMap((page) => page.items).filter(({ mailboxId, email }) => {
 		const id = `${mailboxId}:${email.conversation_id ?? email.thread_id ?? email.id}`;
@@ -109,7 +90,7 @@ export default function Search() {
 		if (next === "files" || next === "conversations") nextParams.set("tab", next);
 		setParams(nextParams);
 	};
-	const apply = (query: string) => setParams(query ? { q: query, ...(explicitTab ? { tab: explicitTab } : {}), ...(scoped ? { mailbox: scoped.id } : {}) } : {});
+	const apply = (query: string) => setParams(query ? { q: query, ...(explicitTab ? { tab: explicitTab } : {}), ...(mailbox ? { mailbox } : {}) } : {});
 	const scopeTo = (mailboxId: string) => {
 		const next = new URLSearchParams(params);
 		if (mailboxId) next.set("mailbox", mailboxId);
@@ -144,7 +125,7 @@ export default function Search() {
 						checked={rows.selection.has(hitKey(hit))} onCheck={(range) => rows.check(hit, range)} keyboardTarget={rows.cursor === hitKey(hit) && opened.conversationId !== conversationIdOf(hit.email)}
 						menuExtra={[rows.similarAction(hit)]} note={hit.reason && <span dir="auto" className="w-full truncate text-xs text-kumo-subtle">{hit.reason}</span>} />)}
 					</div>
-				</> : <ul>{fileRows.map(({ id, item }) => <li key={`${id}/${item.id}`} className={`flex items-center border-b border-kumo-line ${opened.mailboxId === id && opened.conversationId === item.emailId ? "bg-kumo-tint" : ""}`}>
+				</> : <ul>{fileRows.map(({ mailboxId: id, item }) => <li key={`${id}/${item.id}`} className={`flex items-center border-b border-kumo-line ${opened.mailboxId === id && opened.conversationId === item.emailId ? "bg-kumo-tint" : ""}`}>
 					<button type="button" onClick={() => setPreview({ id, item })} className="flex w-full min-w-0 items-center gap-3 px-4 py-2 text-start hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:px-6">
 						<FileIcon size={19} className="shrink-0 text-kumo-subtle" /><span className="min-w-0 flex-1"><span dir="auto" className="block truncate text-sm font-medium">{item.filename}</span><span dir="auto" className="block truncate text-xs text-kumo-subtle">{item.message.subject}</span></span><span className="shrink-0 text-xs text-kumo-subtle">{formatBytes(item.size)}</span>
 					</button>

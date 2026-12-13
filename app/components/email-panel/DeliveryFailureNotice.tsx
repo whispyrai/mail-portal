@@ -1,40 +1,48 @@
 import { Button } from "@cloudflare/kumo";
-import { ArrowClockwiseIcon, PencilSimpleIcon, WarningCircleIcon } from "@phosphor-icons/react";
-import { useQuery } from "@tanstack/react-query";
-import { mailApi } from "shared/mail-api";
+import { ArrowClockwiseIcon, ArrowBendDownRightIcon, PencilSimpleIcon, WarningCircleIcon } from "@phosphor-icons/react";
+import { parseRecipientText } from "../../../shared/recipient-addresses.ts";
 import { useNotice } from "~/components/ui/notice";
 import { isolateLtrRuns } from "~/lib/bidi";
-import { useRetryOutboundDelivery } from "~/queries/emails";
+import { sendFailure, sendRecipients, sendStateLabel } from "~/lib/operation-copy";
+import { useOperation, useRetryOperation, useSendsByEmail } from "~/queries/operations";
+import type { Email } from "~/types";
 
-/** Why one sent message did not arrive; null when it did, or once a corrected copy went out. */
-export const deliveryFailureQuery = (mailboxId: string, emailId: string) => ({
-	queryKey: ["outbound", mailboxId, "failure", emailId],
-	queryFn: () => mailApi.deliveryFailure(mailboxId, emailId).then(({ failure }) => failure),
-	retry: false,
-});
-
-function useDeliveryFailure(mailboxId: string, emailId: string, enabled: boolean) {
-	return useQuery({ ...deliveryFailureQuery(mailboxId, emailId), enabled });
-}
-
-/** A failed delivery said on the message itself, with its fix (J21). Renders nothing unless the message failed (law 8.7). */
-export default function DeliveryFailureNotice({ mailboxId, emailId, enabled, onFix }: {
+/**
+ * A sent message that did not arrive, said on the message from its send's operation, with its fix (J21). Once it was
+ * fixed and sent again, it says how that resend went instead, and the fix lives on the resend. Renders nothing for a
+ * message that arrived (law 8.7).
+ */
+export default function DeliveryFailureNotice({ mailboxId, email, onFix }: {
 	mailboxId: string;
-	emailId: string;
-	enabled: boolean;
+	email: Pick<Email, "id" | "recipient" | "cc" | "bcc">;
 	/** Opens the composer with this message's content and the bad address selected. */
 	onFix(badAddress: string): void;
 }) {
-	const { data: failure } = useDeliveryFailure(mailboxId, emailId, enabled);
-	const retry = useRetryOutboundDelivery();
+	const operation = useSendsByEmail(mailboxId).get(email.id);
+	const resend = useOperation(mailboxId, operation?.resentAs);
+	const retry = useRetryOperation();
 	const notice = useNotice();
-	if (!failure) return null;
+	if (!operation || operation.state !== "failed") return null;
+	if (operation.resentAs) {
+		// Its own failure stands as history; what the person needs is whether the corrected copy arrived.
+		const state = resend ? sendStateLabel(resend) : "Sending";
+		return (
+			<p role="status" className="mb-3 flex items-center gap-1.5 text-sm text-kumo-subtle">
+				<ArrowBendDownRightIcon size={15} aria-hidden="true" className="shrink-0" />
+				<span dir="auto" className="min-w-0 truncate">
+					{isolateLtrRuns(`Sent again${resend ? ` to ${sendRecipients(resend.title)}` : ""} · ${state}`)}
+				</span>
+			</p>
+		);
+	}
+	const failure = sendFailure(operation);
+	const recipients = [email.recipient, email.cc, email.bcc].flatMap((field) => (field ? parseRecipientText(field) : []));
+	const who = recipients.join(", ");
 	const reason = failure.reason.charAt(0).toLowerCase() + failure.reason.slice(1);
-	const who = failure.recipients.join(", ");
-	const resend = () =>
+	const sendAgain = () =>
 		retry.mutate(
-			{ mailboxId, deliveryId: failure.deliveryId, acknowledgeDuplicateRisk: false },
-			{ onSuccess: () => notice.done("Sending again"), onError: (error) => notice.failed("Couldn't send it again", error, resend) },
+			{ operation },
+			{ onError: (error) => notice.failed("Couldn't send it again", error, sendAgain) },
 		);
 	return (
 		<div role="alert" className="mb-3 flex flex-col gap-2 rounded-lg bg-kumo-danger-tint px-3 py-2.5 sm:flex-row sm:items-center">
@@ -46,11 +54,11 @@ export default function DeliveryFailureNotice({ mailboxId, emailId, enabled, onF
 				<p className="text-kumo-subtle">{failure.action}</p>
 			</div>
 			{failure.fix === "resend" ? (
-				<Button size="sm" variant="secondary" icon={<ArrowClockwiseIcon size={16} />} loading={retry.isPending} disabled={retry.isPending} onClick={resend} className="shrink-0 max-sm:w-full">
+				<Button size="sm" variant="secondary" icon={<ArrowClockwiseIcon size={16} />} loading={retry.isPending} disabled={retry.isPending} onClick={sendAgain} className="shrink-0 max-sm:w-full">
 					Send again
 				</Button>
 			) : failure.fix === "edit" ? (
-				<Button size="sm" variant="secondary" icon={<PencilSimpleIcon size={16} />} onClick={() => onFix(failure.recipients[0] ?? "")} className="shrink-0 max-sm:w-full">
+				<Button size="sm" variant="secondary" icon={<PencilSimpleIcon size={16} />} onClick={() => onFix(recipients[0] ?? "")} className="shrink-0 max-sm:w-full">
 					Fix and resend
 				</Button>
 			) : null}

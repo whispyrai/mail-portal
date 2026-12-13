@@ -1,3 +1,6 @@
+import { ledgerArrival, ledgerDraft, repairConversationLedger } from "./conversation-ledger.ts";
+import { classifyMessage } from "../lib/classify-message.ts";
+import { mailWritingText } from "../lib/ai/writing.ts";
 import {
 	decideOwed,
 	inverseOf,
@@ -11,11 +14,12 @@ import {
 } from "../../shared/conversation-state.ts";
 import type { ActivityActor } from "../lib/activity.ts";
 import { appendEvent, eventsOfBatch } from "./events.ts";
+import { placeInLists } from "./membership.ts";
 import { latestLiveSql, owedFactsOf, readOf, stateOf, waitingTouchedBy } from "./state.ts";
 
 export type Applied = { conversationId: string; seq: number; before: ConversationState | null; after: ConversationState | null };
 export type ApplyResult = { batch: string; applied: Applied[] };
-export type ApplyInput = { actor: ActivityActor; command: EventCommand; conversationIds: string[]; batch?: string; at?: string };
+export type ApplyInput = { actor: ActivityActor; command: EventCommand; conversationIds: string[]; batch?: string; at?: string; mailboxAddress?: string };
 
 /** A teammate's open of a conversation is recorded once per this long. */
 export const REOPEN_MS = 10 * 60_000;
@@ -33,7 +37,7 @@ const same = (a: ConversationState, b: ConversationState) =>
  * before and after, the command that undoes it) and its state row, in the caller's transaction. A bulk action is one
  * command over many conversations in one batch, so one Undo puts all of them back.
  */
-export function apply(sql: SqlStorage, input: ApplyInput): ApplyResult {
+export function apply(sql: SqlStorage, input: ApplyInput, historicalAutomatic?: (mail: string) => string): ApplyResult {
 	const { actor, command, batch = crypto.randomUUID(), at = new Date().toISOString() } = input;
 	const applied: Applied[] = [];
 	const commit = (entry: Entry) => {
@@ -42,15 +46,18 @@ export function apply(sql: SqlStorage, input: ApplyInput): ApplyResult {
 			before: entry.before, after: entry.after, inverse: entry.inverse ?? null, undoes: entry.undoes ?? null, at,
 		});
 		if (entry.after && (!entry.before || !same(entry.before, entry.after))) write(sql, entry.conversationId, entry.after, seq);
+		if (entry.kind === "arrive" && entry.emailId) ledgerArrival(sql, entry.conversationId, entry.emailId, seq, input.mailboxAddress);
+		if (entry.kind === "draft") ledgerDraft(sql, entry.conversationId, seq, input.mailboxAddress);
 		applied.push({ conversationId: entry.conversationId, seq, before: entry.before, after: entry.after });
 	};
 	// Deciding owed answers whatever queued the conversation for settling.
 	const decided = (conversationId: string) => sql.exec("DELETE FROM conversation_settle_queue WHERE conversation_id = ?", conversationId);
 	const settle = (conversationId: string, reason: string) => {
 		decided(conversationId);
+		if (!historicalAutomatic) repairConversationLedger(sql, conversationId);
 		const before = stateOf(sql, conversationId);
 		if (!before) return;
-		const after = { ...before, owed: decideOwed(owedFactsOf(sql, conversationId)), read: readOf(sql, conversationId) };
+		const after = { ...before, owed: decideOwed(owedFactsOf(sql, conversationId, historicalAutomatic)), read: readOf(sql, conversationId) };
 		if (!same(before, after)) commit({ conversationId, kind: "settle", command: { kind: "settle", reason }, before, after });
 	};
 	const person = (conversationId: string, change: ConversationCommand, undoes: number | null = null) => {
@@ -81,6 +88,7 @@ export function apply(sql: SqlStorage, input: ApplyInput): ApplyResult {
 			}
 			break;
 		case "arrive":
+			if (command.arrival === "sent") classifyOutbound(sql, command.emailId);
 			for (const id of ids) {
 				decided(id);
 				const before = stateOf(sql, id);
@@ -117,6 +125,10 @@ export function apply(sql: SqlStorage, input: ApplyInput): ApplyResult {
 		case "draft":
 			for (const id of ids) commit({ conversationId: id, kind: "draft", command, emailId: command.emailId, before: stateOf(sql, id), after: null });
 			break;
+	}
+	// Where each touched conversation is listed follows from the change, in the same transaction.
+	if (command.kind !== "read" && command.kind !== "open" && command.kind !== "draft") {
+		placeInLists(sql, [...ids, ...applied.map((entry) => entry.conversationId)], at);
 	}
 	return { batch, applied };
 }
@@ -159,4 +171,15 @@ function flipRead(sql: SqlStorage, conversationId: string, read: boolean, emailI
 			AND COALESCE(read, 0) <> ?2 RETURNING id`,
 		conversationId, read ? 1 : 0, JSON.stringify(ids.filter(Boolean)),
 	).toArray().map((row) => row.id);
+}
+
+function classifyOutbound(sql: SqlStorage, emailId: string) {
+	const row = sql.exec<{ sender: string | null; sender_name: string | null; subject: string | null; body: string | null }>(
+		"SELECT sender, sender_name, subject, substr(body, 1, 24000) AS body FROM emails WHERE id = ? AND classification IS NULL", emailId,
+	).toArray()[0];
+	if (!row) return;
+	const classification = classifyMessage({
+		sender: row.sender ?? "", senderName: row.sender_name ?? undefined, body: mailWritingText(row.body ?? ""), subject: row.subject ?? "",
+	}, true);
+	sql.exec("UPDATE emails SET classification = ? WHERE id = ?", JSON.stringify(classification), emailId);
 }

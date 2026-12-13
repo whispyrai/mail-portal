@@ -2,7 +2,9 @@ import { redirect, type LoaderFunctionArgs } from "react-router";
 import { mailboxPath } from "~/lib/mail-path";
 
 export function loader({ params, request }: LoaderFunctionArgs) {
-	return redirect(mailboxPath(params.mailboxId!) + new URL(request.url).search);
+	const to = new URL(mailboxPath(params.mailboxId!), request.url);
+	for (const [key, value] of new URL(request.url).searchParams) to.searchParams.set(key, value);
+	return redirect(to.pathname + to.search);
 }
 
 export default function MailboxIndex() {

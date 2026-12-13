@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { draftContext, makeDraft, NothingToAnswer, writerExamples } from "./drafts.ts";
 import { arabicSentSignOff } from "./draft-format.ts";
 import { GPT_OSS, QWEN } from "./model-rates.ts";
-import { draftInput, fixture, mailboxId, thread } from "./writing-fixture.test.ts";
+import { draftInput, fixture, mailboxId, storedMail, thread } from "./writing-fixture.test.ts";
 
 const sent = { id: "sent", sender: "teammate@our-company.example", authored: true, folderId: "sent", body: "I sent my proposal.", recipient: thread[0]!.sender, subject: "Demo", date: "2026-01-03T00:00:00Z" };
 const writes = (body: string) => "PLAN:\n- Answer the concrete request.\nREPLY:\n" + body;
@@ -83,7 +83,7 @@ test("a configured mailbox's Arabic name can be a standalone sign-off", async ()
 
 test("FYI skips background drafts and gets a draft on click", async () => {
 	const f = fixture([writes("Got it, thank you.")]);
-	const fyi = { ...input, thread: [{ ...thread[0]!, body: "FYI the venue changed." }] };
+	const fyi = { ...input, thread: [storedMail({ ...thread[0]!, body: "FYI the venue changed." })] };
 	await assert.rejects(makeDraft(f.env, { ...fyi, request: { ...fyi.request, automatic: true } }), NothingToAnswer);
 	assert.equal(f.calls(), 0);
 	assert.equal((await makeDraft(f.env, fyi)).text, "Hello,\n\nGot it, thank you.");
@@ -91,7 +91,7 @@ test("FYI skips background drafts and gets a draft on click", async () => {
 
 test("an explicit reply instruction guides the draft", async () => {
 	const f = fixture([writes("Got it, thank you.")]);
-	const fyi = { ...input, thread: [{ ...thread[0]!, body: "FYI the venue changed." }] };
+	const fyi = { ...input, thread: [storedMail({ ...thread[0]!, body: "FYI the venue changed." })] };
 	assert.equal((await makeDraft(f.env, { ...fyi, request: { ...fyi.request, note: "Acknowledge the venue change." } })).text, "Hello,\n\nGot it, thank you.");
 });
 
@@ -160,7 +160,7 @@ test("a broken partial stream is cleared and retried on a second model", async (
 
 test("a support survey keeps the preceding substantive reply as the draft target", () => {
 	const answer = { ...thread[0]!, body: "Your upcoming renewal will use your current card." };
-	const feedback = { ...answer, id: "survey", body: "Rate your conversation" };
+	const feedback = storedMail({ ...answer, id: "survey", body: "Rate your conversation" });
 	const context = draftContext({ ...input, thread: [answer, feedback], request: { ...input.request, messageId: feedback.id } });
 	assert.equal(context.target?.id, answer.id);
 	assert.match(context.authoritative, /Your upcoming renewal will use your current card/);
@@ -179,7 +179,7 @@ test("a customer reply to support speaks about the customer's own account", asyn
 test("a survey after the answer keeps the acknowledgment from reopening the question", async () => {
 	const question = { ...sent, body: "Which card will be charged at my renewal?" };
 	const answer = { ...thread[0]!, sender: "support@billing.example", body: "The next renewal uses your current card." };
-	const survey = { ...answer, id: "survey", body: "Rate your conversation" };
+	const survey = storedMail({ ...answer, id: "survey", body: "Rate your conversation" });
 	const f = fixture([writes("Please confirm which card will be charged at my renewal."), writes("Thanks for confirming my renewal will use the current card.")]);
 	const result = await makeDraft(f.env, { ...input, thread: [question, answer, survey] });
 	assert.match(result.text, /confirming my renewal/);
@@ -292,7 +292,18 @@ test("routing tests and informational launch notices are withheld before the wri
 		["Inbound test mailbox 1790000000", "Inbound routing test to mailbox@example.org."],
 		["Your service.example access is ready", "You're off the waitlist. Get your API key. Unsubscribe."],
 	]) {
-		await assert.rejects(makeDraft(f.env, { ...input, thread: [{ ...thread[0]!, subject, body }], request: { ...input.request, automatic: true }, alreadyNeedsReply: true }), NothingToAnswer);
+		await assert.rejects(makeDraft(f.env, { ...input, thread: [storedMail({ ...thread[0]!, subject, body })], request: { ...input.request, automatic: true }, alreadyNeedsReply: true }), NothingToAnswer);
 	}
 	assert.equal(f.calls(), 0);
+});
+
+test("admin price facts take precedence when they retain the published price book", () => {
+	const message = storedMail({ ...thread[0]!, subject: "Pricing for 15 seats", body: "Can you quote 15 seats?" });
+	const context = draftContext({ ...input, thread: [message], company: {
+		...input.company, facts: input.company.facts + " The approved Intelligence rate for this quote is 300 EGP.",
+	} });
+	assert.match(context.authoritative, /approved Intelligence rate for this quote is 300 EGP/);
+	assert.doesNotMatch(context.authoritative, /CURRENT QUARTERLY QUOTE/);
+	const defaults = draftContext({ ...input, thread: [message] });
+	assert.match(defaults.authoritative, /CURRENT QUARTERLY QUOTE/);
 });

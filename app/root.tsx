@@ -28,8 +28,7 @@ import { ToastHost } from "~/components/ui/ToastSlot";
 import { Toast } from "@cloudflare/kumo/primitives/toast";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
-import SendOutcomeWatcher from "~/components/SendOutcomeWatcher";
-import BulkSendWatcher from "~/components/BulkSendWatcher";
+import OperationToasts from "~/components/OperationToasts";
 import { createMailQueryClient } from "~/lib/mail-query-client";
 import { themeBootScript, watchTheme } from "~/lib/theme";
 import { resolveBrand } from "../workers/routes/brand";
@@ -51,7 +50,7 @@ export async function loader({ context }: Route.LoaderArgs) {
 	const session = context.session;
 	return {
 		// Who is signed in arrives with the page, so their name and initials are drawn in the first frame.
-		actor: session ? { email: session.email, role: session.role, mailbox: session.mailbox, name: await mailboxDisplayName(env, session.mailbox) } : null,
+		actor: session ? { id: session.sub, email: session.email, role: session.role, mailbox: session.mailbox, name: await mailboxDisplayName(env, session.mailbox) } : null,
 		brand: b.id,
 		name: b.name,
 		appName: b.appName,
@@ -174,11 +173,9 @@ export default function App() {
 					<Toast.Provider>
 						<ConfirmProvider>
 							<ServiceWorkerRegistrar />
-							{/* Above the Outlet so no in-app navigation can unmount a send
-							    watch: it needs only the toast manager, the query client and
-							    the store, all of which live here. */}
-							<SendOutcomeWatcher />
-							<BulkSendWatcher />
+							{/* Above the Outlet: the toasts of sends and campaigns are views of
+							    their operation rows and need only the providers here. */}
+							<OperationToasts />
 							<PasskeySetupOffer />
 							<Outlet />
 						</ConfirmProvider>

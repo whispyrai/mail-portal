@@ -1,8 +1,9 @@
+import { classifyMessage } from "../classify-message.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { conversationBrief, classifyPeopleConversation, translateMessage } from "./conversation.ts";
+import { conversationBrief, translateMessage } from "./conversation.ts";
 import { pricedNeurons } from "./projection.ts";
-import { fixture, mailboxId, thread } from "./writing-fixture.test.ts";
+import { fixture, mailboxId, storedMail, thread } from "./writing-fixture.test.ts";
 
 const briefContext = `The launch has several workstreams, and the details are currently scattered between the planning and operations teams. The latest review covered the staging environment, the event checklist, the equipment handoff and staffing for rehearsals. Operations has the old checklist and would like a clean copy before the people on site start their walkthrough. The contacts for the rehearsal are different from the contacts for the public launch. Please keep track of the open decisions here so that the person taking over this conversation doesn't have to look up all of the earlier planning notes. The final instructions should be clear to the people running the rehearsal.`;
 const withBriefContext = (mail: typeof thread[number]) => ({ ...mail, body: `${mail.body}\n\n${briefContext}` });
@@ -14,7 +15,7 @@ test("briefs invalidate on new mail, citations are validated, Updates skip infer
 	const f = fixture([cited("1"), cited("4"), "English translation"]);
 	const old = [withBriefContext(thread[0]), { ...thread[0], id: "two", body: "The demo was last week." }, { ...thread[0], id: "three", body: "The engineers joined us." }];
 	assert.equal(await conversationBrief(f.env, mailboxId, "one", thread), null);
-	assert.equal(await classifyPeopleConversation(f.env, { mailboxId, category: "updates", newest: thread[0], outgoing: false }), null);
+	assert.equal(await conversationBrief(f.env, mailboxId, "updates", [{ ...withBriefContext(thread[0]), classification: classifyMessage({ sender: "no-reply@example.com", subject: "Update" }) }]), null);
 	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", old), cited("one"));
 	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", old), cited("one"));
 	assert.deepEqual(await conversationBrief(f.env, mailboxId, "one", [...old, { ...thread[0], id: "four" }]), cited("four"));
@@ -93,7 +94,7 @@ test("a Brief drops any earlier tasks when the newest substantive response close
 	const current = await conversationBrief(f.env, mailboxId, "closed", [
 		withBriefContext({ ...thread[0]!, id: "asked", body: "Can you send us the final form?" }),
 		{ ...thread[0]!, id: "closed", body: "We corrected the address. No further action is required." },
-		{ ...thread[0]!, id: "survey", subject: "Re: Rate your conversation", body: "Please rate your conversation." },
+		storedMail({ ...thread[0]!, id: "survey", subject: "Re: Rate your conversation", body: "Please rate your conversation." }),
 	]);
 	assert.deepEqual(current?.about.citations, ["closed"]);
 	assert.equal(current?.owedByUs, null);

@@ -6,6 +6,7 @@ export default [
 		route("inbox/:mailboxId?/:folder?/:conversationId?", "routes/all-inboxes.tsx"),
 		route("later/:mailboxId?/:folder?/:conversationId?", "routes/later.tsx"),
 		route("junk/:mailboxId?/:folder?/:conversationId?", "routes/junk.tsx"),
+		...(["done", "trash", "sent", "drafts"] as const).map((list) => route(`${list}/:mailboxId?/:folder?/:conversationId?`, "routes/list.tsx", { id: list })),
 		route("search/:mailboxId?/:folder?/:conversationId?", "routes/search-results.tsx"),
 		route("settings/:tab?", "routes/settings.tsx"),
 		route("team/:tab?", "routes/team.tsx"),

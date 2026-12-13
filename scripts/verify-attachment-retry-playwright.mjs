@@ -728,44 +728,39 @@ async function verifyOutboundDeliveryActions({ context, baseUrl, name, viewport 
 		email("outbound-unknown", "Ambiguous provider acceptance"),
 		email("outbound-integrity", "Attachment integrity failure"),
 	];
-	const delivery = (id, emailId, status, extra = {}) => ({
-		id, emailId, mailboxId, status, kind: "compose", createdAt: now, updatedAt: now, availableAt: now, undoUntil: now,
-		attemptCount: status === "queued" ? 1 : 2, maxAttempts: 4, ...extra,
+	// Each send is an operation: GET /operations lists them, cancel and retry answer with the moved row.
+	const actorId = (await (await page.request.get(`${baseUrl}/api/v1/me`)).json()).id;
+	const send = (id, emailId, state, error = null) => ({
+		id, mailboxId, kind: "send", subject: { kind: "conversation", id: `thread-${emailId}` }, emailId, state, title: "recipient@example.com",
+		progress: null, error, deadlineAt: state === "queued" ? "2099-01-01T00:00:00.000Z" : null, scheduled: false, resentAs: null,
+		actor: { kind: "user", id: actorId }, createdAt: now, updatedAt: now,
 	});
-	const deliveries = [
-		delivery("delivery-queued", "outbound-queued", "retrying", { lastErrorCode: "ses_throttled", lastErrorMessage: "The provider asked us to retry later." }),
-		delivery("delivery-failed", "outbound-failed", "failed", { lastErrorCode: "ses_rejected", lastErrorMessage: "The provider rejected this attempt.", failedAt: now }),
-		delivery("delivery-unknown", "outbound-unknown", "unknown", { lastErrorCode: "ses_transport_ambiguous", lastErrorMessage: "The provider may already have accepted this email.", unknownAt: now }),
-		delivery("delivery-integrity", "outbound-integrity", "failed", { lastErrorCode: "attachment_content_mismatch", lastErrorMessage: "Rebuild this message before sending it again.", failedAt: now }),
+	const operations = [
+		send("delivery-queued", "outbound-queued", "queued"),
+		send("delivery-failed", "outbound-failed", "failed", { code: "ses_rejected", retryable: true }),
+		send("delivery-unknown", "outbound-unknown", "failed", { code: "unclear", retryable: false }),
+		send("delivery-integrity", "outbound-integrity", "failed", { code: "attachment_content_mismatch", retryable: false }),
 	];
 	const mutationRequests = [];
-	await page.route("**/api/v1/mailboxes/*/emails?*", async (route) => {
-		if (route.request().method() !== "GET") {
-			await route.continue();
-			return;
-		}
+	await page.route("**/api/v1/lists/*", async (route) => {
+		const list = new URL(route.request().url()).pathname.split("/").at(-1);
 		// Mail still sending heads Sent; Sent itself is empty here.
-		const sending = new URL(route.request().url()).searchParams.get("folder") === "outbox" ? emails : [];
-		await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ emails: sending, totalCount: sending.length }) });
+		const items = list === "sending" ? emails.map((row, rank) => ({ ...row, mailboxId, rank, latest_at: now })) : [];
+		await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items, total: items.length, nextCursor: null }) });
 	});
-	const handleOutboundRoute = async (route) => {
+	await page.route("**/api/v1/operations", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ mailboxes: { [mailboxId]: operations } }) }));
+	await page.route("**/api/v1/mailboxes/*/operations/*/*", async (route) => {
 		const request = route.request();
-		const url = new URL(request.url());
-		if (request.method() === "GET") {
-			await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ deliveries }) });
-			return;
-		}
-		const deliveryId = url.pathname.split("/").at(-2);
-		const action = url.pathname.split("/").at(-1);
-		mutationRequests.push({ deliveryId, action, body: request.postData() ? request.postDataJSON() : undefined });
-		const current = deliveries.find((item) => item.id === deliveryId);
+		const [operationId, action] = new URL(request.url()).pathname.split("/").slice(-2);
+		const body = request.postData() ? request.postDataJSON() : undefined;
+		mutationRequests.push({ operationId, action, body: action === "retry" ? body : undefined });
+		const current = operations.find((item) => item.id === operationId);
 		assert.ok(current);
-		if (action === "cancel") Object.assign(current, { status: "failed", failedAt: now, lastErrorCode: "ses_throttled" });
-		else Object.assign(current, { status: "retrying", nextAttemptAt: "2026-07-16T08:01:00.000Z" });
-		await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ delivery: current, ...(action === "cancel" ? { retryCancellationRestored: true } : {}) }) });
-	};
-	await page.route("**/api/v1/mailboxes/*/outbound-deliveries*", handleOutboundRoute);
-	await page.route("**/api/v1/mailboxes/*/outbound-deliveries/*/*", handleOutboundRoute);
+		// Cancelling a retry gives back the failure it was retrying; a retry queues the send again.
+		Object.assign(current, action === "cancel" ? { state: "failed", error: { code: "ses_throttled", retryable: true }, deadlineAt: null }
+			: { state: "queued", error: null, deadlineAt: "2099-01-01T00:00:00.000Z" }, { updatedAt: new Date().toISOString() });
+		await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ operation: current }) });
+	});
 	try {
 		await page.goto(inboxUrl(baseUrl, "sent"), { waitUntil: "networkidle" });
 		const row = (id) => page.locator(`[data-email-id="${id}"]`);
@@ -782,9 +777,10 @@ async function verifyOutboundDeliveryActions({ context, baseUrl, name, viewport 
 		await page.screenshot({ path: join(logDirectory, `outbound-delivery-${runStamp}-${name}-states.png`), fullPage: true });
 
 		await cancel.click();
-		await page.getByText("Retry cancelled; previous delivery state restored", { exact: true }).waitFor();
+		// The cancelled retry's row shows the failure it restored, with Retry again.
+		await rowButton("outbound-queued", "Retry").waitFor();
 		await retry.click();
-		await page.getByText("Retrying send", { exact: true }).first().waitFor();
+		await rowButton("outbound-failed", "Cancel").waitFor();
 		await retryUnknown.focus();
 		await retryUnknown.press("Enter");
 		const duplicateRisk = page.getByRole("alertdialog").filter({ hasText: "Retry Anyway?" });
@@ -793,9 +789,9 @@ async function verifyOutboundDeliveryActions({ context, baseUrl, name, viewport 
 		await duplicateRisk.waitFor({ state: "hidden" });
 
 		assert.deepEqual(mutationRequests, [
-			{ deliveryId: "delivery-queued", action: "cancel", body: undefined },
-			{ deliveryId: "delivery-failed", action: "retry", body: { acknowledgeDuplicateRisk: false } },
-			{ deliveryId: "delivery-unknown", action: "retry", body: { acknowledgeDuplicateRisk: true } },
+			{ operationId: "delivery-queued", action: "cancel", body: undefined },
+			{ operationId: "delivery-failed", action: "retry", body: { acknowledgeDuplicateRisk: false } },
+			{ operationId: "delivery-unknown", action: "retry", body: { acknowledgeDuplicateRisk: true } },
 		]);
 		assert.deepEqual(browserEvents.pageErrors, []);
 		assert.deepEqual(browserEvents.requestFailures.filter((failure) => failure.errorText !== "net::ERR_ABORTED"), []);

@@ -26,8 +26,8 @@ async function withNames(env: Env, rows: ActivityRow[]): Promise<TeammateActivit
 }
 
 /**
- * The one feed a client polls: for every mailbox in its sidebar, what changed since its cursor, the counts
- * and outbox when anything did, and who else has a conversation open. The body carries this client's heartbeat.
+ * The one feed a client polls: for every mailbox in its sidebar, what changed since its cursor (with the
+ * operations that moved), and who else has a conversation open. The body carries this client's heartbeat.
  */
 feedRoutes.post("/api/v1/changes", async (c) => {
 	const session = c.var.session;

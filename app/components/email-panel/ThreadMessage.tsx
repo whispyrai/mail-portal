@@ -128,7 +128,7 @@ export default function ThreadMessage({
 		onFocusCapture: onActivate,
 	};
 
-	const failure = mailboxId && onFixDelivery && <DeliveryFailureNotice mailboxId={mailboxId} emailId={email.id} enabled onFix={onFixDelivery} />;
+	const failure = mailboxId && onFixDelivery && <DeliveryFailureNotice mailboxId={mailboxId} email={email} onFix={onFixDelivery} />;
 
 	if (!isExpanded && !isSoleMessage) {
 		return (

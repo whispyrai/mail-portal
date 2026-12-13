@@ -10,50 +10,6 @@ import {
 } from "../lib/compose-recovery.ts";
 export type ComposeMode = "new" | "reply" | "reply-all" | "forward";
 
-/** One accepted send being watched through to a truthful outcome. */
-export type PendingSend = {
-	deliveryId: string;
-	/** The message the delivery places in Sent; scopes the outcome poll. */
-	emailId: string;
-	mailboxId: string;
-	/** Where the answered conversation lives, when it was sent from another mailbox. */
-	threadMailboxId?: string;
-	/** When the message leaves: Undo holds until then. */
-	undoUntil?: string;
-	scheduledFor?: string;
-	/** Replay copy from the enqueue policy, when it supersedes "Sending…". */
-	title?: string;
-	canUndo: boolean;
-	/** How it was written, so Undo brings it back the same way. */
-	mode?: ComposeMode;
-	/** The conversation a reply answers: its sending line shows there, at the end of that conversation. */
-	conversationId?: string;
-	/** The message a reply answers, so Undo reopens it answering the same one. */
-	originalEmailId?: string;
-	/** Keep the correction linked if the sender undoes and tries again. */
-	correctsEmailId?: string;
-	/** Who it goes to, named while it can still be undone. */
-	to?: string;
-};
-
-/** A bulk message on its way out, watched to the end from anywhere in the app and across reloads. */
-export type Campaign = { mailboxId: string; jobId: string; total: number; subject: string };
-
-const CAMPAIGNS_KEY = "mail:bulk-campaigns";
-function storedCampaigns(): Campaign[] {
-	try {
-		return typeof localStorage === "undefined" ? [] : JSON.parse(localStorage.getItem(CAMPAIGNS_KEY) ?? "[]");
-	} catch {
-		return [];
-	}
-}
-function storeCampaigns(campaigns: Campaign[]) {
-	try {
-		localStorage.setItem(CAMPAIGNS_KEY, JSON.stringify(campaigns));
-	} catch { /* The watcher still holds them for this tab. */ }
-	return { campaigns };
-}
-
 /** A reply or forward asked for from the list, answered once its thread loads. */
 export type ThreadAction = {
 	emailId: string;
@@ -144,16 +100,6 @@ interface UIState {
 	requestThreadAction: (action: ThreadAction) => void;
 	clearThreadAction: () => void;
 
-	// Accepted sends still waiting on a provider outcome. Held here, outside the
-	// composer, because the composer unmounts the moment a send is accepted.
-	pendingSends: PendingSend[];
-	trackSend: (send: PendingSend) => void;
-	resolveSend: (deliveryId: string) => void;
-
-	campaigns: Campaign[];
-	trackCampaign: (campaign: Campaign) => void;
-	finishCampaign: (jobId: string) => void;
-
 	// Mobile sidebar
 	isSidebarOpen: boolean;
 	openSidebar: () => void;
@@ -170,8 +116,6 @@ export const useUIStore = create<UIState>((set, get) => ({
 	composeOptions: { mode: "new", originalEmail: null },
 	queuedCompose: null,
 	pendingThreadAction: null,
-	pendingSends: [],
-	campaigns: storedCampaigns(),
 	isSidebarOpen: false,
 
 	selectEmail: (id) =>
@@ -209,26 +153,6 @@ export const useUIStore = create<UIState>((set, get) => ({
 		set({ selectedEmailId: action.emailId, pendingThreadAction: action }),
 
 	clearThreadAction: () => set({ pendingThreadAction: null }),
-
-	trackSend: (send) =>
-		set((state) =>
-			state.pendingSends.some((held) => held.deliveryId === send.deliveryId)
-				? {}
-				: { pendingSends: [...state.pendingSends, send] },
-		),
-
-	resolveSend: (deliveryId) =>
-		set((state) => ({
-			pendingSends: state.pendingSends.filter(
-				(send) => send.deliveryId !== deliveryId,
-			),
-		})),
-
-	trackCampaign: (campaign) =>
-		set((state) => storeCampaigns([...state.campaigns.filter((held) => held.jobId !== campaign.jobId), campaign])),
-
-	finishCampaign: (jobId) =>
-		set((state) => storeCampaigns(state.campaigns.filter((campaign) => campaign.jobId !== jobId))),
 
 	closePanel: () => set((state) => ({ selectedEmailId: null, pendingThreadAction: null, panelCloses: state.panelCloses + 1 })),
 

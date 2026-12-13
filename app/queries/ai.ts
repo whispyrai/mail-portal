@@ -83,17 +83,10 @@ const aiKeys = {
 export function useConversationBrief(mailboxId: string | undefined, conversationId: string | undefined, latestMessageId: string | undefined) {
 	return useQuery({
 		queryKey: [...aiKeys.brief(mailboxId ?? "", conversationId ?? ""), latestMessageId ?? ""],
-		queryFn: async ({ signal }) => {
-			const deadline = AbortSignal.timeout(14_000);
-			try {
-				return await aiApi.brief(mailboxId!, conversationId!, AbortSignal.any([signal, deadline]));
-			} catch (error) {
-				if (deadline.aborted && !signal.aborted) return { state: "timed_out" } as const;
-				throw error;
-			}
-		},
+		// A Brief that takes too long is an error like any other: Retry Brief. Its operation row tells every other tab.
+		queryFn: ({ signal }) => aiApi.brief(mailboxId!, conversationId!, AbortSignal.any([signal, AbortSignal.timeout(14_000)])),
 		enabled: Boolean(mailboxId && conversationId),
-		staleTime: (query) => query.state.data?.state === "timed_out" ? 0 : Number.POSITIVE_INFINITY,
+		staleTime: Number.POSITIVE_INFINITY,
 		// New mail in the same conversation keeps the Brief on screen while it is rewritten, so nothing blinks out and back.
 		placeholderData: (previous, previousQuery) => previousQuery?.queryKey[3] === conversationId ? previous : undefined,
 		retry: false,

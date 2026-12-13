@@ -2,15 +2,13 @@ import { apply } from "./commands.ts";
 import { eq, and, or, inArray, sql } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { attachmentKey } from "../lib/attachments";
-import { explainDeliveryFailure } from "../lib/delivery-failure";
-import { type DeliveryFailure } from "../../shared/delivery-failure";
-import { parseRecipientText } from "../../shared/recipient-addresses";
 import { recoveredDraftId } from "../lib/cancelled-outbound-recovery";
 import { type EnqueueOutboundCommand, type OutboundDeliveryActor } from "../lib/outbound-delivery-contract";
 import { assertOutboundCommandFingerprint, classifyOutboundReplay, TruthfulOutboxService, type EnqueuedDelivery } from "../lib/outbound-delivery-service";
 import { DurableObjectOutboundDeliveryStorage, type PendingOutboundAttachment } from "./outbound-storage";
 import { InlineImageMappingError, validateResolvedInlineImages } from "../lib/inline-image-authority.ts";
 import { MailboxCreate } from "./mailbox-create.ts";
+import { linkResend } from "./operations.ts";
 
 export abstract class MailboxOutbound extends MailboxCreate {
   // ── Truthful outbound delivery ─────────────────────────────────
@@ -88,13 +86,10 @@ export abstract class MailboxOutbound extends MailboxCreate {
 			});
 		}
 		onCommittedSync?.(committed);
+		// Fix and resend: the failed send now reads as this one's outcome, in the same conversation.
 		if (!committed.replayed && command.correctsEmailId && command.actor.kind === "user") {
-			const source = command.correctsEmailId;
-			const original = this._deliveryForEmail(source);
-			if (original && (original.status === "bounced" || original.status === "failed")
-				&& explainDeliveryFailure(original).fix === "edit" && !this._deliveryWasCorrected(source)) {
-				this.ctx.storage.kv.put(`outbound:correction:${source}`, committed.delivery.id);
-			}
+			const original = this._deliveryForEmail(command.correctsEmailId);
+			if (original) linkResend(this.ctx.storage.sql, original.id, committed.delivery.id);
 		}
 		// The send arrives in its conversation at once, as the person's; the conversation settles who owes the next move.
 		if (!committed.replayed) {
@@ -161,50 +156,7 @@ export abstract class MailboxOutbound extends MailboxCreate {
 	);
   }
 
-  async listOutboundDeliveries() {
-    const deliveries = this._outboxService().list();
-    await this._ensureOutboundAlarm();
-    return deliveries;
-  }
-
-  async listOutboundDeliveriesForEmailIds(emailIds: string[]) {
-    const uniqueIds = [...new Set(emailIds.filter(Boolean))].slice(0, 100);
-    if (uniqueIds.length === 0) return [];
-    const rows = this.db
-      .select({ id: schema.outboundDeliveries.id })
-      .from(schema.outboundDeliveries)
-      .where(inArray(schema.outboundDeliveries.email_id, uniqueIds))
-      .all();
-    const service = this._outboxService();
-    // The provider's word that the mail reached the recipient's server: a send watcher says "Sent" only after it.
-    const deliveredAt = new Map(
-      rows.length === 0
-        ? []
-        : this.db
-            .select({ deliveryId: schema.outboundDeliveryAttempts.delivery_id, at: schema.outboundDeliveryAttempts.provider_event_at })
-            .from(schema.outboundDeliveryAttempts)
-            .where(and(
-              inArray(schema.outboundDeliveryAttempts.delivery_id, rows.map(({ id }) => id)),
-              inArray(schema.outboundDeliveryAttempts.provider_state, ["delivered", "complained"]),
-            ))
-            .all()
-            .map(({ deliveryId, at }) => [deliveryId, at] as const),
-    );
-    const deliveries = rows.flatMap(({ id }) => {
-      const delivery = service.get(id);
-      const at = deliveredAt.get(id);
-      return delivery ? [at ? { ...delivery, deliveredAt: at } : delivery] : [];
-    });
-    await this._ensureOutboundAlarm();
-    return deliveries;
-  }
-
-  /**
-   * Return at most one bounded, server-ranked delivery highlight for each
-   * represented thread. Failure states rank ahead of routine sent history so
-   * an older bounce cannot disappear behind the thread's latest row.
-   */
-  /** What went wrong with a sent message, for Fix and resend; null when it was delivered or is still on its way. */
+  /** The delivery that sent this message, if one did. */
   protected _deliveryForEmail(emailId: string) {
     const row = this.db
       .select({ id: schema.outboundDeliveries.id })
@@ -212,104 +164,6 @@ export abstract class MailboxOutbound extends MailboxCreate {
       .where(eq(schema.outboundDeliveries.email_id, emailId))
       .get();
     return row ? this._outboxService().get(row.id) : null;
-  }
-
-  protected _deliveryWasCorrected(emailId: string): boolean {
-    const replacement = this.ctx.storage.kv.get<string>(`outbound:correction:${emailId}`);
-    return !!replacement && this._outboxService().get(replacement)?.status === "sent";
-  }
-
-  async getDeliveryFailure(emailId: string): Promise<DeliveryFailure | null> {
-    if (this._deliveryWasCorrected(emailId)) return null;
-    const delivery = this._deliveryForEmail(emailId);
-    if (!delivery || !(delivery.status === "bounced" || delivery.status === "failed" || delivery.status === "unknown")) return null;
-    const email = [
-      ...this.ctx.storage.sql.exec<{ recipient: string | null; cc: string | null; bcc: string | null }>(
-        "SELECT recipient, cc, bcc FROM emails WHERE id = ?",
-        emailId,
-      ),
-    ][0];
-    return {
-      deliveryId: delivery.id,
-      emailId,
-      status: delivery.status,
-      recipients: [email?.recipient, email?.cc, email?.bcc].flatMap((field) => (field ? parseRecipientText(field) : [])),
-      ...explainDeliveryFailure(delivery),
-      failedAt: delivery.failedAt ?? delivery.unknownAt ?? null,
-    };
-  }
-
-  async listOutboundDeliveryHighlights(
-    emailIds: string[],
-    threadIds: string[],
-  ) {
-    const uniqueEmailIds = [...new Set(emailIds.filter(Boolean))].slice(0, 100);
-    const uniqueThreadIds = [...new Set(threadIds.filter(Boolean))].slice(
-      0,
-      100,
-    );
-    if (uniqueEmailIds.length === 0 && uniqueThreadIds.length === 0) return [];
-
-    const params = [...uniqueEmailIds, ...uniqueThreadIds];
-    const emailPlaceholders = uniqueEmailIds.map((_, index) => `?${index + 1}`);
-    const threadPlaceholders = uniqueThreadIds.map(
-      (_, index) => `?${uniqueEmailIds.length + index + 1}`,
-    );
-    const scope = [
-      emailPlaceholders.length
-        ? `e.id IN (${emailPlaceholders.join(",")})`
-        : "",
-      threadPlaceholders.length
-        ? `e.thread_id IN (${threadPlaceholders.join(",")})`
-        : "",
-    ]
-      .filter(Boolean)
-      .join(" OR ");
-    const rows = this.ctx.storage.sql.exec<{ id: string; email_id: string; thread_id: string | null }>(
-        `WITH ranked AS (
-				SELECT od.id, od.email_id, e.thread_id,
-					ROW_NUMBER() OVER (
-						PARTITION BY COALESCE(e.thread_id, e.id)
-						ORDER BY CASE od.status
-							WHEN 'bounced' THEN 0
-							WHEN 'failed' THEN 1
-							WHEN 'unknown' THEN 2
-							WHEN 'retrying' THEN 3
-							WHEN 'sending' THEN 4
-							WHEN 'queued' THEN 5
-							WHEN 'sent' THEN 6
-							WHEN 'cancelled' THEN 7
-							ELSE 8
-						END,
-						od.updated_at DESC
-					) AS rank
-				FROM outbound_deliveries od
-				JOIN emails e ON e.id = od.email_id
-				WHERE ${scope}
-			)
-			SELECT id, email_id, thread_id FROM ranked ORDER BY rank`,
-        ...params,
-      );
-    const service = this._outboxService();
-    const deliveries: Array<NonNullable<ReturnType<typeof service.get>> & { threadId?: string }> = [];
-    const represented = new Set<string>();
-    for (const row of rows) {
-      const thread = row.thread_id ?? row.email_id;
-      if (represented.has(thread) || this._deliveryWasCorrected(row.email_id)) continue;
-      const delivery = service.get(row.id);
-      if (!delivery) continue;
-      represented.add(thread);
-      deliveries.push({ ...delivery, ...(row.thread_id ? { threadId: row.thread_id } : {}) });
-      if (deliveries.length === 100) break;
-    }
-    await this._ensureOutboundAlarm();
-    return deliveries;
-  }
-
-  async getOutboundDelivery(deliveryId: string) {
-    const delivery = this._outboxService().get(deliveryId);
-    await this._ensureOutboundAlarm();
-    return delivery;
   }
 
   async getOutboundDeliveryByIdempotencyKey(idempotencyKey: string) {

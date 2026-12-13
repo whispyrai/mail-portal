@@ -1,3 +1,4 @@
+import { classifyMessage } from "../lib/classify-message.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
@@ -11,8 +12,12 @@ function mailbox() {
 }
 
 function insert(db: DatabaseSync, row: Record<string, string | number | null>) {
-	const columns = Object.keys(row);
-	db.prepare(`INSERT INTO emails (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...Object.values(row));
+	const classification = classifyMessage({ sender: String(row.sender ?? "person@example.com"), subject: String(row.subject ?? ""),
+		body: String(row.body ?? ""), rawHeaders: typeof row.raw_headers === "string" ? row.raw_headers : null }, row.folder_id !== "inbox");
+	const stored = { ...row, classification: JSON.stringify(classification),
+		category: classification.kind === "person" ? "people" : "updates" };
+	const columns = Object.keys(stored);
+	db.prepare(`INSERT INTO emails (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...Object.values(stored));
 }
 
 const summary = (db: DatabaseSync, folder: string) =>

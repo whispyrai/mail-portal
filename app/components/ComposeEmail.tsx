@@ -37,7 +37,8 @@ import {
 } from "~/lib/recipient-input";
 import type { AiDraftRequest } from "~/queries/ai";
 import { useMailboxes } from "~/queries/mailboxes";
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { operationsKey } from "~/queries/operations";
 import api from "~/services/api";
 import { queryKeys } from "~/queries/keys";
 import type { Mailbox } from "~/types";
@@ -254,7 +255,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     hasAttachmentIssue,
   } = useComposeForm(mailboxId, folder, { bulk: bulkMode });
   const bulk = useBulkCompose({ mailboxId: originMailboxId ?? "", subject, body, attachments });
-  const trackCampaign = useUIStore((state) => state.trackCampaign);
+  const queryClient = useQueryClient();
   const canSendToMany = composeOptions.mode === "new" && !isInline;
   const recipientValues = useMemo(() => ({ to, cc, bcc }), [to, cc, bcc]);
   const original = composeOptions.originalEmail ?? null;
@@ -807,8 +808,9 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
           open={reviewingBulk}
           onOpenChange={setReviewingBulk}
           fromLabel={originMailboxId ?? ""}
-          onQueued={({ jobId, total }) => {
-            trackCampaign({ mailboxId: originMailboxId ?? "", jobId, total, subject: subject.trim() });
+          onQueued={() => {
+            // The campaign's operation row is written with its job; reading it now brings its toast and count.
+            void queryClient.invalidateQueries({ queryKey: operationsKey });
             setReviewingBulk(false);
             void discardAndClose(true);
           }}

@@ -38,7 +38,13 @@ export default {
 	threshold: "snooze, send-later and follow-up each fire within 60 s of their time while another alarm lane throws",
 	async run(ctx) {
 		const app = await ctx.privateApp(poisonBulkLane);
-		const list = (folder) => api(app.baseUrl, app.cookie, `${app.mailboxPath}/emails?folder=${folder}&threaded=true&limit=1&page=1`).then((page) => page.emails[0]);
+		// The newest row of the first of these lists that has one.
+		const list = async (...names) => {
+			for (const name of names) {
+				const page = await api(app.baseUrl, app.cookie, `/api/v1/lists/${name}?${new URLSearchParams({ mailbox: app.mailbox, limit: "1" })}`);
+				if (page.items[0]) return page.items[0];
+			}
+		};
 		await api(app.baseUrl, app.cookie, `${app.mailboxPath}/emails`, { method: "POST", body: { to: "waiting@partner.example", from: app.mailbox, subject: "G7 follow up", text: "Any news?", idempotency_key: `g7-${randomUUID()}` } });
 		const anchorDeadline = Date.now() + ALLOWED_MS;
 		let anchor = await list("sent");
@@ -47,7 +53,7 @@ export default {
 			anchor = await list("sent");
 		}
 		if (!anchor) throw new Error("G7 setup send never reached Sent");
-		const snoozed = await list("inbox");
+		const snoozed = await list("needs-you", "everything-else", "new-senders");
 		const due = new Date(Date.now() + LEAD_MS).toISOString();
 		const later = (row) => api(app.baseUrl, app.cookie, `${app.mailboxPath}/commands`, { method: "POST", body: { command: { kind: "later", until: due }, conversationIds: [row.conversation_id] } });
 		await later(snoozed);

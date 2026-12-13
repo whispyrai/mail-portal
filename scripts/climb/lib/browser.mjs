@@ -1,6 +1,9 @@
 /** Shared browser steps for the gates. */
 
-export const inboxPath = (app, folder = "inbox") => `/mailbox/${encodeURIComponent(app.mailbox)}/${folder}`;
+const LIST_OF_FOLDER = { inbox: "inbox", snoozed: "later", archive: "done", trash: "trash", spam: "junk", sent: "sent", outbox: "sent", draft: "drafts" };
+
+/** A folder's list narrowed to the fixture mailbox, by the URL the app links it with. */
+export const inboxPath = (app, folder = "inbox") => `/${LIST_OF_FOLDER[folder]}?${new URLSearchParams({ mailbox: app.mailbox })}`;
 
 export async function openInbox(page, app, folder = "inbox") {
 	await page.goto(`${app.baseUrl}${inboxPath(app, folder)}`);

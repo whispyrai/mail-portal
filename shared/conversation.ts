@@ -11,6 +11,7 @@ export type SenderTrust = "verified" | "verified_meta" | "verified_meta_policy" 
 
 /** One row of a threaded list: the conversation's latest message in the listed folder plus conversation-wide facts. */
 export interface ConversationListRow {
+	classification?: string | null;
 	bulk_job_id?: string | null;
 	id: string;
 	conversation_id: string;
@@ -52,52 +53,14 @@ export interface ConversationListRow {
 	urgent?: boolean;
 }
 
-/** A row of a list that spans mailboxes (All Inboxes, Waiting on them). */
+/** A row of a list as the list engine reads it: its mailbox and its position in the list's order (shared/lists.ts). */
 export interface CrossMailboxRow extends ConversationListRow {
 	mailboxId: string;
+	rank: number;
 	latest_at: string;
+	/** One message that reached several of the list's mailboxes is one row: each conversation it is in, this one first. */
+	copies?: MessageCopy[];
 }
 
-/** One sender's line in Everything else: their conversations fold under it until opened. */
-export interface InboxBundle {
-	key: string;
-	name: string;
-	address: string;
-	subject: string | null;
-	latest_at: string;
-	unread: number;
-	/** Each conversation folded under the line, by its newest Inbox message, with its state when listed (it was in the Inbox). */
-	items: { mailboxId: string; conversationId: string; emailId: string; owed: Owed; read: boolean; seq: number }[];
-}
-
-/** The one Inbox list: what you owe whom first, then who owes you, new senders, and one line per everyone else. */
-export interface InboxSections {
-	needsYou: CrossMailboxRow[];
-	/** Waiting on them's first rows, how many it holds in all, and where its next rows start. */
-	waiting: CrossMailboxRow[];
-	waitingTotal: number;
-	waitingNext: string | null;
-	newSenders: CrossMailboxRow[];
-	bundles: InboxBundle[];
-}
-
-/** A conversation put away in Later until a time; when the time comes it is back in the Inbox. */
-export interface LaterItem {
-	mailboxId: string;
-	conversationId: string;
-	latestEmailId: string;
-	subject: string | null;
-	sender: string | null;
-	senderName: string | null;
-	snippet: string;
-	date: string | null;
-	/** The kind of the message shown: received (inbox) or sent. */
-	kind: string;
-	until: string;
-	/** The conversation's state when read (it is in Later until `until`), and its sequence. */
-	owed: Owed;
-	read: boolean;
-	stateSeq: number;
-	setBy: string | null;
-	setAt: string | null;
-}
+/** A conversation holding a copy of a message that reached several mailboxes. */
+export type MessageCopy = { mailboxId: string; conversationId: string };

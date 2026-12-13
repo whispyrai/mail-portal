@@ -16,7 +16,6 @@ type InvalidatedQueryRoot =
 	| "attachments"
 	| "automations"
 	| "emails"
-	| "outbound"
 	| "people"
 	| "recipient-suggestions"
 	| "saved-view-results"
@@ -40,10 +39,12 @@ const INVALIDATED_ROOTS_BY_RESOURCE: Record<MailboxChange["resource"], readonly 
 	],
 	folder: ["attachments", "emails", "saved-view-results", "search"],
 	conversation: ["emails", "saved-view-results", "search"],
-	delivery: ["emails", "outbound"],
-	delivery_attempt: ["emails", "outbound"],
+	delivery: ["emails"],
+	delivery_attempt: ["emails"],
 	automation_rule: ["automations"],
 	automation_run: ["automations"],
+	// The feed carries the changed rows themselves; applyFeedResult writes them into the operations query.
+	operation: [],
 };
 
 export function invalidateMailboxChangeQueries(

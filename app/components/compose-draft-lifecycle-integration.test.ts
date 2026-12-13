@@ -63,7 +63,7 @@ test("terminal delivery replay never closes as a fresh queue and safe resend ren
 	);
 	assert.match(
 		form,
-		/trackSend\(\{[\s\S]*?deliveryId: result\.deliveryId[\s\S]*?emailId: result\.id[\s\S]*?mailboxId: composeMailboxId/,
+		/learnOperations\(queryClient, composeMailboxId, \[result\.operation\]\)[\s\S]*?finishClose\(\)/,
 		"an accepted send must outlive this composer, which finishClose unmounts on the next line",
 	);
 	assert.doesNotMatch(form, /Submitting email/);

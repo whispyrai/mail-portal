@@ -150,9 +150,9 @@ const gate = {
 					let offered = outgoing;
 					let gateError = null;
 					try {
-						if (eligible) offered = (await lib.classifyPeopleConversation(brand.env, {
-							mailboxId: box.address, category: "people", newest: latest, outgoing: false,
-						}))?.label === "needs_reply";
+						if (eligible) offered = (latest.classification.needsModelLabel
+							? (await lib.refineMessageClassification(brand.env, box.address, latest)).label
+							: latest.classification.label) === "needs_reply";
 					} catch (e) {
 						gateError = `PeopleLabel:${e.constructor?.name ?? "Error"}`;
 					}
