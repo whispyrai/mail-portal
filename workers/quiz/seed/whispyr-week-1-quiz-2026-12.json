@@ -1,0 +1,1042 @@
+{
+  "key": "whispyr-week-1-2026-12",
+  "title": {
+    "en": "Week 1 Assessment — The Whispyr Product",
+    "ar": "تقييم الأسبوع الأول — منتج Whispyr"
+  },
+  "description": {
+    "en": "A check on what you learned about Whispyr in your first week. 25 multiple-choice questions (1 point each) and 5 short answers (3 points each), 40 points in total. On questions with more than one right answer, you get part of the point for each right option you pick and lose the same for each wrong one. A question never goes below zero.",
+    "ar": "اختبار على اللي اتعلمته عن Whispyr في أول أسبوع. 25 سؤال اختيار من متعدد (نقطة لكل سؤال) و5 أسئلة إجابة قصيرة (3 نقط لكل سؤال)، والمجموع 40 نقطة. في الأسئلة اللي ليها أكتر من إجابة صح، بتاخد جزء من النقطة على كل اختيار صح، وبيتخصم نفس الجزء على كل اختيار غلط. والسؤال عمره ما ينزل تحت الصفر."
+  },
+  "scoring": {
+    "total": 40,
+    "mcq": 25,
+    "short": 15
+  },
+  "questions": [
+    {
+      "position": 1,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "The To Do List",
+        "ar": "قايمة المطلوب"
+      },
+      "prompt": {
+        "en": "What does the To Do list show?",
+        "ar": "قايمة المطلوب (To Do) بتعرض إيه؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Every lead you have",
+          "ar": "كل الليدز اللي معاك"
+        },
+        {
+          "id": "b",
+          "en": "The leads that need you now",
+          "ar": "الليدز اللي محتاجاك دلوقتي"
+        },
+        {
+          "id": "c",
+          "en": "Tasks your team leader gave you",
+          "ar": "مهام التيم ليدر اداهالك"
+        }
+      ],
+      "correct": [
+        "b"
+      ],
+      "explanation": {
+        "en": "To Do shows the leads that need you now: new leads, clients waiting for a reply, follow-ups due, and leads that went quiet.",
+        "ar": "المطلوب بيعرض الليدز اللي محتاجاك دلوقتي: ليدز جديدة، وعملاء مستنيين رد، ومتابعات ميعادها جه، وليدز سكتت."
+      }
+    },
+    {
+      "position": 2,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Opening A Lead",
+        "ar": "فتح الليد"
+      },
+      "prompt": {
+        "en": "You open a lead from your To Do and close it without doing anything. Does it leave To Do?",
+        "ar": "فتحت ليد من المطلوب وقفلته من غير ما تعمل حاجة. هيطلع من المطلوب؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "No. Only real work takes it off, like a call or a stage change",
+          "ar": "لأ. الشغل الحقيقي بس اللي بيشيله، زي مكالمة أو تغيير مرحلة"
+        },
+        {
+          "id": "b",
+          "en": "Yes",
+          "ar": "أيوه"
+        }
+      ],
+      "correct": [
+        "a"
+      ],
+      "explanation": {
+        "en": "Opening a lead is not work. A logged call, a stage change, a note, a meeting, a reminder or a WhatsApp you send takes it off.",
+        "ar": "فتح الليد مش شغل. المكالمة المتسجلة، أو تغيير المرحلة، أو النوت، أو الميتنج، أو الريمايندر، أو واتساب إنت باعته هو اللي بيشيله."
+      }
+    },
+    {
+      "position": 3,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Stages And Tags",
+        "ar": "المراحل والتاجز"
+      },
+      "prompt": {
+        "en": "How many stages and tags can one lead have?",
+        "ar": "الليد الواحد ممكن يبقى عليه كام مرحلة وكام تاج؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Many stages, one tag",
+          "ar": "مراحل كتير، وتاج واحد"
+        },
+        {
+          "id": "b",
+          "en": "One stage, one tag",
+          "ar": "مرحلة واحدة، وتاج واحد"
+        },
+        {
+          "id": "c",
+          "en": "One stage, many tags",
+          "ar": "مرحلة واحدة، وتاجز كتير"
+        }
+      ],
+      "correct": [
+        "c"
+      ],
+      "explanation": {
+        "en": "A lead is always in one stage. It can have as many tags as you want.",
+        "ar": "الليد دايمًا في مرحلة واحدة. وممكن يبقى عليه تاجز قد ما إنت عايز."
+      }
+    },
+    {
+      "position": 4,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "When An Agent Leaves",
+        "ar": "لما إيجنت يمشي"
+      },
+      "prompt": {
+        "en": "An agent leaves the company. What happens to the history of his leads?",
+        "ar": "إيجنت ساب الشركة. إيه اللي بيحصل لتاريخ الليدز بتاعته؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "It is deleted",
+          "ar": "بيتمسح"
+        },
+        {
+          "id": "b",
+          "en": "It stays on each lead's timeline",
+          "ar": "بيفضل على سجل نشاط كل ليد"
+        },
+        {
+          "id": "c",
+          "en": "It leaves with the agent",
+          "ar": "بيمشي مع الإيجنت"
+        }
+      ],
+      "correct": [
+        "b"
+      ],
+      "explanation": {
+        "en": "Every call, note, stage change and meeting stays on the lead. The company keeps it all.",
+        "ar": "كل مكالمة ونوت وتغيير مرحلة وميتنج بيفضلوا على الليد. والشركة بتحتفظ بكل ده."
+      }
+    },
+    {
+      "position": 5,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Duplicates",
+        "ar": "الليدز المتكررة"
+      },
+      "prompt": {
+        "en": "How does Whispyr know a lead is a duplicate?",
+        "ar": "Whispyr بيعرف إن الليد متكرر إزاي؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "By name",
+          "ar": "من الاسم"
+        },
+        {
+          "id": "b",
+          "en": "By the ad it came from",
+          "ar": "من الإعلان اللي جه منه"
+        },
+        {
+          "id": "c",
+          "en": "By phone number",
+          "ar": "من رقم الموبايل"
+        }
+      ],
+      "correct": [
+        "c"
+      ],
+      "explanation": {
+        "en": "Duplicates are matched by phone number. By default, a repeat updates the existing lead and alerts its agent.",
+        "ar": "التكرار بيتعرف من رقم الموبايل. وافتراضيًا الليد المتكرر بيحدّث الليد الموجود وبينبّه الإيجنت بتاعه."
+      }
+    },
+    {
+      "position": 6,
+      "type": "multi",
+      "points": 1,
+      "title": {
+        "en": "Lead Sources On Growth",
+        "ar": "مصادر الليدز على Growth"
+      },
+      "prompt": {
+        "en": "Which of these can bring leads into Whispyr automatically on the Growth plan?",
+        "ar": "أنهي دول يقدر يدخّل ليدز Whispyr أوتوماتيك على باقة Growth؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Property Finder",
+          "ar": "Property Finder"
+        },
+        {
+          "id": "b",
+          "en": "Google Sheets",
+          "ar": "جوجل شيتس"
+        },
+        {
+          "id": "c",
+          "en": "Website forms, through the API",
+          "ar": "فورمز الموقع، عن طريق الـ API"
+        },
+        {
+          "id": "d",
+          "en": "None of them. You need Intelligence",
+          "ar": "ولا واحد. محتاج Intelligence"
+        },
+        {
+          "id": "e",
+          "en": "Meta (Facebook and Instagram ads)",
+          "ar": "Meta (إعلانات فيسبوك وإنستجرام)"
+        }
+      ],
+      "correct": [
+        "a",
+        "b",
+        "c",
+        "e"
+      ],
+      "explanation": {
+        "en": "All four come with Growth. The Free plan has none of them.",
+        "ar": "الأربعة موجودين في Growth. والباقة المجانية مفيهاش ولا واحد منهم."
+      }
+    },
+    {
+      "position": 7,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Assignment And Rotation",
+        "ar": "التوزيع والتدوير"
+      },
+      "prompt": {
+        "en": "What is the difference between automatic assignment and rotation?",
+        "ar": "إيه الفرق بين التوزيع التلقائي والتدوير؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Assignment gives a new lead to an agent. Rotation moves a lead nobody worked.",
+          "ar": "التوزيع بيدّي الليد الجديد لإيجنت. والتدوير بينقل الليد اللي محدش اشتغل عليه."
+        },
+        {
+          "id": "b",
+          "en": "They are the same thing",
+          "ar": "هما نفس الحاجة"
+        },
+        {
+          "id": "c",
+          "en": "Assignment is for Meta leads. Rotation is for Property Finder leads.",
+          "ar": "التوزيع لليدز Meta. والتدوير لليدز Property Finder."
+        }
+      ],
+      "correct": [
+        "a"
+      ],
+      "explanation": {
+        "en": "Assignment decides who gets a lead when it arrives. Rotation moves a lead that sat untouched, so it never dies with one agent.",
+        "ar": "التوزيع بيحدد مين ياخد الليد أول ما يوصل. والتدوير بينقل الليد اللي محدش لمسه، عشان ما يموتش عند إيجنت واحد."
+      }
+    },
+    {
+      "position": 8,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "More Leads",
+        "ar": "ليدز أكتر"
+      },
+      "prompt": {
+        "en": "An agent wants more leads from the lead pool. Which button does he press?",
+        "ar": "إيجنت عايز ليدز أكتر من الليدز المتاحة. يدوس على أنهي زرار؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Import",
+          "ar": "استيراد"
+        },
+        {
+          "id": "b",
+          "en": "Add Lead",
+          "ar": "إضافة ليد"
+        },
+        {
+          "id": "c",
+          "en": "Get Leads",
+          "ar": "هات ليدز"
+        }
+      ],
+      "correct": [
+        "c"
+      ],
+      "explanation": {
+        "en": "Get Leads gives the agent leads from the company's lead pool, oldest first.",
+        "ar": "«هات ليدز» بيدّي الإيجنت ليدز من الليدز المتاحة في الشركة، الأقدم الأول."
+      }
+    },
+    {
+      "position": 9,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Google Sheets",
+        "ar": "جوجل شيتس"
+      },
+      "prompt": {
+        "en": "When a company connects its Google Sheet, does Whispyr change anything in the sheet?",
+        "ar": "لما شركة تربط الجوجل شيت بتاعها، Whispyr بيغيّر أي حاجة في الشيت؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Yes. It writes the agent and stage in the sheet.",
+          "ar": "أيوه. بيكتب الإيجنت والمرحلة في الشيت."
+        },
+        {
+          "id": "b",
+          "en": "No. It only reads new rows and turns them into leads.",
+          "ar": "لأ. بيقرا الصفوف الجديدة بس ويحوّلها ليدز."
+        }
+      ],
+      "correct": [
+        "b"
+      ],
+      "explanation": {
+        "en": "Whispyr only reads the sheet. It never writes in it.",
+        "ar": "Whispyr بيقرا الشيت بس. عمره ما بيكتب فيه."
+      }
+    },
+    {
+      "position": 10,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Property Finder",
+        "ar": "Property Finder"
+      },
+      "prompt": {
+        "en": "Once Property Finder is connected, how do its enquiries get into Whispyr?",
+        "ar": "بعد ما Property Finder يتربط، الاستفسارات بتاعته بتدخل Whispyr إزاي؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "By themselves",
+          "ar": "لوحدها"
+        },
+        {
+          "id": "b",
+          "en": "Someone copies them in by hand",
+          "ar": "حد بينقلها بإيده"
+        }
+      ],
+      "correct": [
+        "a"
+      ],
+      "explanation": {
+        "en": "Every enquiry, by WhatsApp, email or call, comes in as a lead by itself. It can go straight to the agent on that listing.",
+        "ar": "كل استفسار، واتساب أو إيميل أو مكالمة، بيدخل كليد لوحده. وممكن يروح على طول للإيجنت صاحب الإعلان."
+      }
+    },
+    {
+      "position": 11,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "The Agent's Own WhatsApp",
+        "ar": "واتساب الإيجنت"
+      },
+      "prompt": {
+        "en": "How does an agent link his own WhatsApp number to Whispyr?",
+        "ar": "الإيجنت بيربط رقم الواتساب بتاعه بـ Whispyr إزاي؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "He waits for Meta to approve it",
+          "ar": "بيستنى Meta توافق"
+        },
+        {
+          "id": "b",
+          "en": "He scans a QR code, like WhatsApp Web",
+          "ar": "بيعمل سكان لكود QR، زي واتساب ويب"
+        },
+        {
+          "id": "c",
+          "en": "He buys a new number from Whispyr",
+          "ar": "بيشتري رقم جديد من Whispyr"
+        }
+      ],
+      "correct": [
+        "b"
+      ],
+      "explanation": {
+        "en": "He scans a QR code (or uses a pairing code) and keeps his own number. On Growth it is an add-on, 200 EGP a month per agent. On Intelligence it is included.",
+        "ar": "بيعمل سكان لكود QR (أو بيستخدم كود ربط) وبيفضل برقمه. على Growth دي إضافة بـ 200 جنيه في الشهر لكل إيجنت. وعلى Intelligence موجودة ضمن الباقة."
+      }
+    },
+    {
+      "position": 12,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Company WhatsApp",
+        "ar": "واتساب الشركة"
+      },
+      "prompt": {
+        "en": "There are two ways to connect a company WhatsApp number. Which one has no risk of a ban?",
+        "ar": "فيه طريقتين لربط رقم واتساب الشركة. أنهي واحدة مفيهاش خطر حظر؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Connect through Meta",
+          "ar": "الربط عن طريق Meta"
+        },
+        {
+          "id": "b",
+          "en": "Scan QR code",
+          "ar": "سكان كود QR"
+        }
+      ],
+      "correct": [
+        "a"
+      ],
+      "explanation": {
+        "en": "Through Meta is the official WhatsApp: no ban risk, but Meta charges for template messages. QR is unofficial: free, but the number can be banned.",
+        "ar": "الربط عن طريق Meta هو الواتساب الرسمي: مفيش خطر حظر، بس Meta بتاخد فلوس على رسايل القوالب. والـ QR مش رسمي: ببلاش، بس الرقم ممكن يتحظر."
+      }
+    },
+    {
+      "position": 13,
+      "type": "multi",
+      "points": 1,
+      "title": {
+        "en": "WhatsApp Campaigns",
+        "ar": "كامبينز الواتساب"
+      },
+      "prompt": {
+        "en": "What does Whispyr do to lower the ban risk when sending a WhatsApp campaign?",
+        "ar": "Whispyr بيعمل إيه عشان يقلل خطر الحظر وهو بيبعت كامبين واتساب؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Sends slowly, in small batches",
+          "ar": "بيبعت بالراحة، على دفعات صغيرة"
+        },
+        {
+          "id": "b",
+          "en": "Uses AI to vary each message",
+          "ar": "بيستخدم الـ AI عشان ينوّع كل رسالة"
+        },
+        {
+          "id": "c",
+          "en": "Guarantees the number will never be banned",
+          "ar": "بيضمن إن الرقم عمره ما هيتحظر"
+        },
+        {
+          "id": "d",
+          "en": "Sends only during set hours of the day",
+          "ar": "بيبعت بس في ساعات محددة في اليوم"
+        }
+      ],
+      "correct": [
+        "a",
+        "b",
+        "d"
+      ],
+      "explanation": {
+        "en": "These lower the risk. Nothing removes it, so never promise a number is safe.",
+        "ar": "دول بيقللوا الخطر. بس مفيش حاجة بتلغيه، فعمرك ما توعد إن الرقم في أمان."
+      }
+    },
+    {
+      "position": 14,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "WhatsApp Assistant",
+        "ar": "مساعد الواتساب"
+      },
+      "prompt": {
+        "en": "What does the WhatsApp Assistant do?",
+        "ar": "مساعد الواتساب بيعمل إيه؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Answers the agent's leads on WhatsApp, then hands them to the agent",
+          "ar": "بيرد على ليدز الإيجنت على واتساب، وبعدين بيسلّمها للإيجنت"
+        },
+        {
+          "id": "b",
+          "en": "Closes deals instead of the agent",
+          "ar": "بيقفل الصفقات بدل الإيجنت"
+        },
+        {
+          "id": "c",
+          "en": "Sends one message to every lead each day",
+          "ar": "بيبعت رسالة واحدة لكل الليدز كل يوم"
+        }
+      ],
+      "correct": [
+        "a"
+      ],
+      "explanation": {
+        "en": "It keeps the chat going so no lead waits, then hands over when the client is ready. It is part of Intelligence.",
+        "ar": "بيكمّل الكلام عشان مفيش ليد يستنى، وبيسلّم لما العميل يبقى جاهز. وهو جزء من Intelligence."
+      }
+    },
+    {
+      "position": 15,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Footprint",
+        "ar": "البصمة"
+      },
+      "prompt": {
+        "en": "What is Footprint?",
+        "ar": "البصمة (Footprint) إيه؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Live GPS tracking all day",
+          "ar": "GPS لايف طول اليوم"
+        },
+        {
+          "id": "b",
+          "en": "Where your team checked in and which meetings they attended",
+          "ar": "فين فريقك عمل تشيك إن وأنهي ميتنجز حضرها"
+        },
+        {
+          "id": "c",
+          "en": "Call recordings",
+          "ar": "تسجيلات المكالمات"
+        }
+      ],
+      "correct": [
+        "b"
+      ],
+      "explanation": {
+        "en": "Footprint shows who did what today, from office check-ins and meetings. It is not GPS and records nothing. It comes with Growth.",
+        "ar": "البصمة بتوري مين عمل إيه النهارده، من التشيك إن في المكاتب والميتنجز. مش GPS ومش بتسجّل حاجة. وموجودة في Growth."
+      }
+    },
+    {
+      "position": 16,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Telesales",
+        "ar": "التليسيلز"
+      },
+      "prompt": {
+        "en": "What does a Telesales user work on?",
+        "ar": "يوزر التليسيلز بيشتغل على إيه؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "The Leads page, like agents",
+          "ar": "صفحة إدارة الليدز، زي الإيجنتس"
+        },
+        {
+          "id": "b",
+          "en": "Marketing ads",
+          "ar": "إعلانات الماركتنج"
+        },
+        {
+          "id": "c",
+          "en": "Cold-call sheets",
+          "ar": "شيتس الكولد كول"
+        }
+      ],
+      "correct": [
+        "c"
+      ],
+      "explanation": {
+        "en": "Telesales call numbers from cold-call sheets. An interested number becomes a lead. They have no Leads page.",
+        "ar": "التليسيلز بيكلموا أرقام من شيتس الكولد كول. والرقم المهتم بيتحول لليد. وملهمش صفحة إدارة الليدز."
+      }
+    },
+    {
+      "position": 17,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "What An Agent Sees",
+        "ar": "الإيجنت بيشوف إيه"
+      },
+      "prompt": {
+        "en": "Which leads can an agent see?",
+        "ar": "الإيجنت يقدر يشوف أنهي ليدز؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Only the leads assigned to him",
+          "ar": "الليدز الموزّعة عليه بس"
+        },
+        {
+          "id": "b",
+          "en": "All the company's leads",
+          "ar": "كل ليدز الشركة"
+        },
+        {
+          "id": "c",
+          "en": "All his team's leads",
+          "ar": "كل ليدز التيم بتاعه"
+        }
+      ],
+      "correct": [
+        "a"
+      ],
+      "explanation": {
+        "en": "An agent sees his own leads. A team leader sees his team's. The admin sees all.",
+        "ar": "الإيجنت بيشوف ليدزه. والتيم ليدر بيشوف ليدز التيم. والأدمن بيشوف الكل."
+      }
+    },
+    {
+      "position": 18,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Deal Stages",
+        "ar": "مراحل الصفقة"
+      },
+      "prompt": {
+        "en": "What are the deal stages, in order?",
+        "ar": "مراحل الصفقة إيه، بالترتيب؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "New Lead, Potential, Meeting Scheduled",
+          "ar": "ليد جديد، محتمل، ميتنج متحدد"
+        },
+        {
+          "id": "b",
+          "en": "EOI, Reserved, Done Deal",
+          "ar": "EOI، محجوز، دون ديل"
+        },
+        {
+          "id": "c",
+          "en": "Reserved, EOI, Done Deal",
+          "ar": "محجوز، EOI، دون ديل"
+        }
+      ],
+      "correct": [
+        "b"
+      ],
+      "explanation": {
+        "en": "A deal goes from EOI (expression of interest) to Reserved to Done Deal. On Growth, admins can add commission and cheques to it.",
+        "ar": "الصفقة بتمشي من EOI (إبداء اهتمام) لمحجوز لدون ديل. وعلى Growth، الأدمنز يقدروا يضيفوا عليها العمولة والشيكات."
+      }
+    },
+    {
+      "position": 19,
+      "type": "multi",
+      "points": 1,
+      "title": {
+        "en": "The Phone App",
+        "ar": "تطبيق الموبايل"
+      },
+      "prompt": {
+        "en": "Which of these are true about the Whispyr AI app on the phone?",
+        "ar": "أنهي دول صح عن تطبيق Whispyr AI على الموبايل؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "It records calls",
+          "ar": "بيسجّل صوت المكالمات"
+        },
+        {
+          "id": "b",
+          "en": "It is the full CRM",
+          "ar": "هو السيستم كامل"
+        },
+        {
+          "id": "c",
+          "en": "On Android, Phone Link logs calls on the lead",
+          "ar": "على الأندرويد، Phone Link بيسجّل المكالمات على الليد"
+        },
+        {
+          "id": "d",
+          "en": "It works in Arabic and English",
+          "ar": "بيشتغل بالعربي والإنجليزي"
+        }
+      ],
+      "correct": [
+        "b",
+        "c",
+        "d"
+      ],
+      "explanation": {
+        "en": "The app is the same Whispyr on iPhone and Android. Phone Link logs calls and how long they lasted, but calls are never recorded.",
+        "ar": "التطبيق هو نفس Whispyr على الآيفون والأندرويد. وPhone Link بيسجّل المكالمات ومدتها، بس صوت المكالمات عمره ما بيتسجّل."
+      }
+    },
+    {
+      "position": 20,
+      "type": "multi",
+      "points": 1,
+      "title": {
+        "en": "Seeing The Team",
+        "ar": "متابعة الفريق"
+      },
+      "prompt": {
+        "en": "Where can an owner see how his team is doing?",
+        "ar": "صاحب الشركة يقدر يشوف فريقه عامل إيه فين؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Reports",
+          "ar": "التقارير"
+        },
+        {
+          "id": "b",
+          "en": "Leaderboard",
+          "ar": "لوحة الصدارة"
+        },
+        {
+          "id": "c",
+          "en": "Targets",
+          "ar": "التارجت"
+        },
+        {
+          "id": "d",
+          "en": "His agents' private WhatsApp chats",
+          "ar": "شاتات الواتساب الخاصة بتاعة الإيجنتس"
+        }
+      ],
+      "correct": [
+        "a",
+        "b",
+        "c"
+      ],
+      "explanation": {
+        "en": "Reports, the leaderboard and targets show how the team is doing. Whispyr never sees chats that are not linked to it.",
+        "ar": "التقارير ولوحة الصدارة والتارجت بيوروا الفريق عامل إيه. وWhispyr عمره ما بيشوف شاتات مش مربوطة بيه."
+      }
+    },
+    {
+      "position": 21,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Whispyr AI",
+        "ar": "Whispyr AI"
+      },
+      "prompt": {
+        "en": "Does Whispyr AI change things on a lead by itself?",
+        "ar": "Whispyr AI بيغيّر حاجات على الليد لوحده؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "No. You confirm every change it suggests.",
+          "ar": "لأ. إنت بتأكّد أي تغيير بيقترحه."
+        },
+        {
+          "id": "b",
+          "en": "Yes. It changes stages and sends messages alone.",
+          "ar": "أيوه. بيغيّر المراحل وبيبعت رسايل لوحده."
+        }
+      ],
+      "correct": [
+        "a"
+      ],
+      "explanation": {
+        "en": "You ask Whispyr AI in plain words. It only sees what you can see, and it waits for you to confirm any change.",
+        "ar": "بتسأل Whispyr AI بكلام عادي. بيشوف بس اللي إنت تقدر تشوفه، وبيستنى تأكّد أي تغيير."
+      }
+    },
+    {
+      "position": 22,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Property Matching",
+        "ar": "ترشيح الوحدات"
+      },
+      "prompt": {
+        "en": "What does Property Matching do?",
+        "ar": "ترشيح الوحدات (Property Matching) بيعمل إيه؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Suggests projects that fit the client's budget",
+          "ar": "بيرشّح مشاريع تناسب ميزانية العميل"
+        },
+        {
+          "id": "b",
+          "en": "Books a viewing for the client",
+          "ar": "بيحجز معاينة للعميل"
+        },
+        {
+          "id": "c",
+          "en": "Sends the client a contract",
+          "ar": "بيبعت للعميل عقد"
+        }
+      ],
+      "correct": [
+        "a"
+      ],
+      "explanation": {
+        "en": "AI reads what the client wants and suggests projects within his budget.",
+        "ar": "الـ AI بيفهم العميل عايز إيه وبيرشّح مشاريع في حدود ميزانيته."
+      }
+    },
+    {
+      "position": 23,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Inventory And Market",
+        "ar": "الوحدات والسوق العقاري"
+      },
+      "prompt": {
+        "en": "What is the difference between Inventory and Market?",
+        "ar": "إيه الفرق بين الوحدات (Inventory) والسوق العقاري (Market)؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "They are the same thing",
+          "ar": "هما نفس الحاجة"
+        },
+        {
+          "id": "b",
+          "en": "Inventory is the company's own units. Market is developers and their projects.",
+          "ar": "الوحدات هي وحدات الشركة نفسها. والسوق العقاري هو المطوّرين ومشاريعهم."
+        },
+        {
+          "id": "c",
+          "en": "Inventory is developers. Market is the company's own units.",
+          "ar": "الوحدات هي المطوّرين. والسوق العقاري هو وحدات الشركة نفسها."
+        }
+      ],
+      "correct": [
+        "b"
+      ],
+      "explanation": {
+        "en": "Inventory holds the units the company markets. Market is a catalog of developers and projects; the Market Insights add-on opens the full details.",
+        "ar": "الوحدات فيها الوحدات اللي الشركة بتسوّقها. والسوق العقاري كتالوج للمطوّرين والمشاريع، وإضافة Market Insights بتفتح التفاصيل كاملة."
+      }
+    },
+    {
+      "position": 24,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Which Plan",
+        "ar": "أنهي باقة"
+      },
+      "prompt": {
+        "en": "Which plan has company WhatsApp numbers and WhatsApp automations?",
+        "ar": "أنهي باقة فيها أرقام واتساب للشركة وأوتوماشن واتساب؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "Growth",
+          "ar": "Growth"
+        },
+        {
+          "id": "b",
+          "en": "Free",
+          "ar": "Free"
+        },
+        {
+          "id": "c",
+          "en": "Intelligence",
+          "ar": "Intelligence"
+        }
+      ],
+      "correct": [
+        "c"
+      ],
+      "explanation": {
+        "en": "Both are Intelligence. On Growth, an agent can only add WhatsApp on his own number, for 200 EGP a month.",
+        "ar": "الاتنين في Intelligence. على Growth، الإيجنت يقدر يضيف واتساب على رقمه بس، بـ 200 جنيه في الشهر."
+      }
+    },
+    {
+      "position": 25,
+      "type": "single",
+      "points": 1,
+      "title": {
+        "en": "Intelligence Price",
+        "ar": "سعر Intelligence"
+      },
+      "prompt": {
+        "en": "A company has 12 users and wants Intelligence, paid every quarter. What is the price per user per month?",
+        "ar": "شركة فيها 12 يوزر وعايزة Intelligence، والدفع كل ربع سنة. السعر كام لليوزر في الشهر؟"
+      },
+      "options": [
+        {
+          "id": "a",
+          "en": "250 EGP",
+          "ar": "250 جنيه"
+        },
+        {
+          "id": "b",
+          "en": "235 EGP",
+          "ar": "235 جنيه"
+        },
+        {
+          "id": "c",
+          "en": "220 EGP",
+          "ar": "220 جنيه"
+        },
+        {
+          "id": "d",
+          "en": "80 EGP",
+          "ar": "80 جنيه"
+        }
+      ],
+      "correct": [
+        "b"
+      ],
+      "explanation": {
+        "en": "Intelligence is 250 for 1 to 9 users, 235 from 10, 220 from 20, and 200 from 60. Growth is 80 for any size.",
+        "ar": "Intelligence بـ 250 من 1 لـ 9 يوزرز، و235 من 10، و220 من 20، و200 من 60. وGrowth بـ 80 لأي عدد."
+      }
+    },
+    {
+      "position": 26,
+      "type": "short",
+      "points": 3,
+      "title": {
+        "en": "From Ad To Agent",
+        "ar": "من الإعلان للإيجنت"
+      },
+      "prompt": {
+        "en": "Explain how a lead from a Facebook ad reaches an agent in Whispyr.",
+        "ar": "اشرح الليد اللي جاي من إعلان فيسبوك بيوصل للإيجنت في Whispyr إزاي."
+      },
+      "rubric": {
+        "en": "- 3 points: The company connects Meta (Growth or Intelligence). The lead comes into Whispyr by itself. It is checked for duplicates by phone number. Automatic assignment gives it to an agent. It shows on the agent's To Do as a new lead, and he calls.\n- 2 points: Most of the steps, one or two missing.\n- 1 point: Very general, like \"it comes in and the agent calls\".\n- 0 points: Wrong, like \"the agent types it in\" or \"it works on Free\".",
+        "ar": "- 3 نقاط: الشركة بتربط Meta (على Growth أو Intelligence). الليد بيدخل Whispyr لوحده. بيتراجع لو متكرر برقم الموبايل. التوزيع التلقائي بيدّيه لإيجنت. بيظهر في المطلوب عند الإيجنت كليد جديد، والإيجنت بيكلمه.\n- نقطتين: أغلب الخطوات، وناقص خطوة أو اتنين.\n- نقطة: كلام عام أوي، زي «بيدخل والإيجنت بيكلمه».\n- صفر: غلط، زي «الإيجنت بيكتبه بإيده» أو «بيشتغل على Free»."
+      }
+    },
+    {
+      "position": 27,
+      "type": "short",
+      "points": 3,
+      "title": {
+        "en": "\"I Already Use WhatsApp\"",
+        "ar": "«أنا أصلًا شغال على الواتساب»"
+      },
+      "prompt": {
+        "en": "An agent says: \"I already use WhatsApp. Why do I need Whispyr?\" Give him three things Whispyr does for him.",
+        "ar": "إيجنت بيقول: «أنا أصلًا شغال على الواتساب. محتاج Whispyr ليه؟» قوله تلات حاجات Whispyr بيعملهاله."
+      },
+      "rubric": {
+        "en": "- 3 points: Three real features that help the agent himself. For example: To Do tells him who to call now; his WhatsApp chats show on each lead; reminders bring back leads he would forget; Phone Link logs his calls; Whispyr AI tells him who to call first; Property Matching suggests projects; the app has it all on his phone.\n- 2 points: Two real features.\n- 1 point: One real feature.\n- 0 points: Nothing real, or something false like \"it records your calls\".",
+        "ar": "- 3 نقاط: تلات مميزات حقيقية بتساعد الإيجنت نفسه. مثلًا: المطلوب بيقوله يكلم مين دلوقتي؛ وشاتات الواتساب بتاعته بتظهر على كل ليد؛ والريمايندرز بترجّعله الليدز اللي ممكن ينساها؛ وPhone Link بيسجّل مكالماته؛ وWhispyr AI بيقوله يكلم مين الأول؛ وترشيح الوحدات بيرشّحله مشاريع؛ والتطبيق فيه كل ده على موبايله.\n- نقطتين: ميزتين حقيقيتين.\n- نقطة: ميزة واحدة حقيقية.\n- صفر: مفيش حاجة حقيقية، أو حاجة غلط زي «بيسجّل صوت مكالماتك»."
+      }
+    },
+    {
+      "position": 28,
+      "type": "short",
+      "points": 3,
+      "title": {
+        "en": "\"Are My Agents Working?\"",
+        "ar": "«الإيجنتس بتوعي بيشتغلوا؟»"
+      },
+      "prompt": {
+        "en": "An owner asks: \"How do I know my agents are really working?\" Name three features that answer him, and what each one shows.",
+        "ar": "صاحب شركة بيسأل: «أعرف إزاي إن الإيجنتس بتوعي بيشتغلوا بجد؟» قول تلات مميزات بتجاوبه، وكل واحدة بتوري إيه."
+      },
+      "rubric": {
+        "en": "- 3 points: Three real features, each with what it shows. For example: the lead timeline (every call, note and stage change); To Do (which leads are waiting on each agent); Footprint (check-ins and meetings); reports, leaderboard and targets (results compared); rotation (moves leads nobody works).\n- 2 points: Two features, or three without saying what they show.\n- 1 point: One feature.\n- 0 points: Something false, like call recording or GPS tracking.",
+        "ar": "- 3 نقاط: تلات مميزات حقيقية، وكل واحدة بتوري إيه. مثلًا: سجل نشاط الليد (كل مكالمة ونوت وتغيير مرحلة)؛ والمطلوب (أنهي ليدز مستنية كل إيجنت)؛ والبصمة (التشيك إن والميتنجز)؛ والتقارير ولوحة الصدارة والتارجت (مقارنة النتايج)؛ والتدوير (بينقل الليدز اللي محدش بيشتغل عليها).\n- نقطتين: ميزتين، أو تلاتة من غير ما يقول بيوروا إيه.\n- نقطة: ميزة واحدة.\n- صفر: حاجة غلط، زي تسجيل المكالمات أو تتبّع GPS."
+      }
+    },
+    {
+      "position": 29,
+      "type": "short",
+      "points": 3,
+      "title": {
+        "en": "Growth And Intelligence",
+        "ar": "Growth وIntelligence"
+      },
+      "prompt": {
+        "en": "What is the difference between Growth and Intelligence? Include the price of each.",
+        "ar": "إيه الفرق بين Growth وIntelligence؟ وقول سعر كل واحدة."
+      },
+      "rubric": {
+        "en": "- 3 points: Growth is the full CRM (lead sources, assignment and rotation, teams, cold calls, Footprint, reports, deals), 80 EGP per user per month. Intelligence is Growth plus WhatsApp and AI in every seat (company numbers, automations, the WhatsApp Assistant, Market Insights included), 250 per user per month, less for bigger teams.\n- 2 points: The difference is right but a price is wrong or missing.\n- 1 point: Only the prices, or only \"Intelligence has more\".\n- 0 points: Wrong, or says Growth is a weak version.",
+        "ar": "- 3 نقاط: Growth هو السيستم كامل (مصادر الليدز، والتوزيع والتدوير، والتيمز، والكولد كول، والبصمة، والتقارير، والصفقات)، بـ 80 جنيه لليوزر في الشهر. وIntelligence هو Growth ومعاه الواتساب والـ AI في كل مقعد (أرقام الشركة، والأوتوماشن، ومساعد الواتساب، وMarket Insights ضمن الباقة)، بـ 250 لليوزر في الشهر، وأقل للتيمز الأكبر.\n- نقطتين: الفرق صح بس سعر غلط أو ناقص.\n- نقطة: الأسعار بس، أو «Intelligence فيه أكتر» وخلاص.\n- صفر: غلط، أو بيقول إن Growth نسخة ضعيفة."
+      }
+    },
+    {
+      "position": 30,
+      "type": "short",
+      "points": 3,
+      "title": {
+        "en": "A New Lead That Doesn't Answer",
+        "ar": "ليد جديد ما بيردّش"
+      },
+      "prompt": {
+        "en": "A new lead comes in and does not answer. Write the steps you follow, from the first call until day 14.",
+        "ar": "ليد جديد وصل وما بيردّش. اكتب الخطوات اللي بتمشي عليها، من أول مكالمة لحد اليوم 14."
+      },
+      "rubric": {
+        "en": "- 3 points: Call within 5 minutes; again 15 minutes later; again 3 hours later; then a WhatsApp saying you tried to call; day 2, two calls; one call on days 3, 5 and 10; a last call on day 14, then move to Unreachable. Stops as soon as he answers.\n- 2 points: Mostly right, one or two steps missing.\n- 1 point: Only \"I keep calling\" with no steps.\n- 0 points: Waits until the next day, or gives up after one call.",
+        "ar": "- 3 نقاط: يكلمه في خلال 5 دقايق؛ وتاني بعد 15 دقيقة؛ وتاني بعد 3 ساعات؛ وبعدين واتساب يقول فيه إنه حاول يكلمه؛ واليوم التاني مكالمتين؛ ومكالمة في اليوم 3 و5 و10؛ ومكالمة أخيرة في اليوم 14، وبعدين ينقله لـ Unreachable. وبيقف أول ما يرد.\n- نقطتين: صح في أغلبه، وناقص خطوة أو اتنين.\n- نقطة: «هفضل أكلمه» وخلاص من غير خطوات.\n- صفر: بيستنى لتاني يوم، أو بيستسلم بعد مكالمة واحدة."
+      }
+    }
+  ]
+}
