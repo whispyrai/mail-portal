@@ -56,16 +56,16 @@ test("cancelling while the writer is running returns immediately", async () => {
 
 test("an Arabic reply uses the person's name in Arabic and a company uses the generic greeting", () => {
 	const body = "ممكن ترسل التفاصيل؟";
-	const person = { ...thread[0]!, sender: "ismail@example.com", senderName: "Ismail Ahmed", body };
-	assert.equal(draftContext({ ...input, thread: [person] }).salutation, "أهلاً إسماعيل،");
+	const person = { ...thread[0]!, sender: "omar@example.com", senderName: "Omar Hassan", body };
+	assert.equal(draftContext({ ...input, thread: [person] }).salutation, "أهلاً عمر،");
 	const company = { ...person, sender: "support@example.com", senderName: "Support team" };
 	assert.equal(draftContext({ ...input, thread: [company] }).salutation, "مرحباً،");
-	assert.equal(arabicSentSignOff([{ ...sent, recipients: "", body: "تمام\n\nمع التحية،\nزياد" }]), "مع التحية،\nزياد");
+	assert.equal(arabicSentSignOff([{ ...sent, recipients: "", body: "تمام\n\nمع التحية،\nمنى" }]), "مع التحية،\nمنى");
 });
 
 test("a request for per-seat pricing uses the price book and one owner time blank", async () => {
 	const f = fixture([]);
-	const price = { ...thread[0]!, body: "We have 15 people on the sales side. What's the price per seat and can we start monthly?" };
+	const price = { ...thread[0]!, body: "Our team is 15 people who would use it. What would pricing look like, and is a monthly plan possible?" };
 	const result = await makeDraft(f.env, { ...input, thread: [price] });
 	assert.match(result.text, /80 EGP per user per month, 3600 EGP total per quarter/u);
 	assert.match(result.text, /235 EGP per user per month, 10575 EGP total per quarter/u);

@@ -31,7 +31,7 @@ const viewerLayoutBody = `<div style="height: 100vh; overflow-y: auto">${Array.f
 export const wideMailId = "viewer-layout-wide";
 const wideMailThreadId = "viewer-layout-wide-thread";
 export const wideMailSubject = "Verify your login";
-export const wideMailCode = "516170";
+export const wideMailCode = "246810";
 export const wideMailTail = "WIDE MAIL TAIL LINE";
 // Shaped like most transactional mail: a fixed 600px table centred in a fluid
 // one, wider than any phone. The frame clips its own overflow, so unless the

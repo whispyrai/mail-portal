@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
-import { digestOf, idTokens } from "./real-snapshot-guard.mjs";
+import { digestOf, idTokens, isPersonAddress } from "./real-snapshot-guard.mjs";
 
 /** Generated and installed trees the repo ignores; every other file is read, committed or not, in a checkout or a copy. */
-const SKIP = new Set(["node_modules", ".git", "build", "dist", ".wrangler", ".react-router", ".vite", ".agents", "script-logs"]);
+const SKIP = new Set(["node_modules", ".git", "build", "dist", ".wrangler", ".react-router", ".vite", ".agents", "script-logs", "graft"]);
 function* filesUnder(dir) {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		if (SKIP.has(entry.name)) continue;
@@ -35,4 +35,12 @@ test("no file in the repo holds an identifier from the real mail snapshots", () 
 test("the guard sees an id shaped like the real ones", () => {
 	assert.deepEqual(idTokens("x 0123456789abcdef0123456789abcdef <a1b2c3@mail.example> 5cbda523-8196-45d8-a378-46bea1170b9e"),
 		["0123456789abcdef0123456789abcdef", "a1b2c3@mail.example", "5cbda523-8196-45d8-a378-46bea1170b9e"]);
+});
+
+test("a correspondent's address is guarded; our own mailboxes and role senders are not", () => {
+	assert.deepEqual(idTokens("ask joe@client.example"), ["joe@client.example"]);
+	assert.equal(isPersonAddress("Joe@Client.example"), true);
+	assert.equal(isPersonAddress("someone@wiserchat.ai"), false);
+	assert.equal(isPersonAddress("firebase-noreply@google.com"), false);
+	assert.equal(isPersonAddress("owner@gmail.com", new Set(["owner@gmail.com"])), false);
 });
