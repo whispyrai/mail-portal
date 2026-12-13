@@ -2,12 +2,14 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import type { Place } from "./conversation-state.ts";
+
 /**
- * Canonical folder IDs. Every part of the stack (API routes, Durable Object, MCP, lists) references them; this module is
- * the single source of truth. The set is fixed: there are no custom folders.
+ * The lists a person opens, by the ids their links use. Inbox, Later, Done, Junk and Trash are where a conversation is
+ * (its place in conversation_state); Sent, Drafts and Outbox are kinds of message we wrote. A message's own folder_id is
+ * its kind only: inbox (received), sent, draft, outbox (on its way) or the internal retired copy.
  *
- * Junk is one folder for spam and impersonation alike (each row says which); it keeps the storage id "spam".
- * Outbox holds a message only while it is on its way out: its state shows on the message, never as a list to open.
+ * Junk is one list for spam and impersonation alike (each row says which); its link keeps the id "spam".
  */
 export const Folders = {
 	INBOX: "inbox",
@@ -47,6 +49,21 @@ const FOLDER_DISPLAY_NAMES: Record<string, string> = {
 
 /** Formatted string for tool parameter descriptions (MCP). */
 export const FOLDER_TOOL_DESCRIPTION = "Folder to list: inbox, sent, draft, archive, trash, spam (Junk)";
+
+const PLACE_OF_LIST: Partial<Record<string, Place>> = {
+	[Folders.INBOX]: "inbox",
+	[Folders.SNOOZED]: "later",
+	[Folders.ARCHIVE]: "done",
+	[Folders.JUNK]: "junk",
+	[Folders.TRASH]: "trash",
+};
+
+/** The place a list shows, or null for the lists of mail we wrote (Sent, Drafts, Outbox). */
+export const placeOfList = (folderId: string | null | undefined): Place | null => (folderId && PLACE_OF_LIST[folderId]) || null;
+
+/** The list that shows a place, by its link id. */
+export const listOfPlace = (place: Place): FolderId =>
+	(Object.entries(PLACE_OF_LIST).find(([, each]) => each === place)?.[0] ?? Folders.INBOX) as FolderId;
 
 export function getFolderDisplayName(folderId: string): string {
 	return FOLDER_DISPLAY_NAMES[folderId.toLowerCase()] ?? folderId;

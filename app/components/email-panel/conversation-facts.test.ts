@@ -28,7 +28,7 @@ test("a handler's first name comes from the attributed sender name or the addres
 	assert.equal(firstName("salma.nabil@wiserchat.ai"), "Salma");
 });
 
-test("teammates read one line each: writing a reply first, then reading now, a draft, and when they opened it", () => {
+test("teammates read one line each: writing a reply first, then reading now, a draft, a reply, and when they opened it", () => {
 	const lines = teammateLines(
 		[
 			{ userId: "1", email: "youssef.tarek@wiserchat.ai", conversationId: "c", state: "viewing" },
@@ -39,9 +39,12 @@ test("teammates read one line each: writing a reply first, then reading now, a d
 			{ conversationId: "c", email: "salma.nabil@wiserchat.ai", name: "Salma Nabil", kind: "opened", at: "2026-12-12T09:00:00.000Z" },
 			{ conversationId: "c", email: "ibrahem@wiserchat.ai", name: "Ibrahem", kind: "opened", at: "2026-12-12T08:50:00.000Z" },
 			{ conversationId: "c", email: "hesham@wiserchat.ai", name: "Hesham", kind: "draft", at: "2026-12-12T08:00:00.000Z" },
+			{ conversationId: "c", email: "mona@wiserchat.ai", name: "Mona", kind: "opened", at: "2026-12-12T09:10:00.000Z" },
+			{ conversationId: "c", email: "mona@wiserchat.ai", name: "Mona", kind: "replied", at: "2026-12-12T09:05:00.000Z" },
 		],
 		firstName,
 	);
-	assert.deepEqual(lines.map((line) => line.text), ["Salma is writing a reply", "Youssef is reading this", "Hesham has a draft", "Ibrahem opened this"]);
-	assert.equal(lines[3]?.at?.toISOString(), "2026-12-12T08:50:00.000Z");
+	assert.deepEqual(lines.map((line) => line.text), ["Salma is writing a reply", "Youssef is reading this", "Hesham has a draft", "Mona replied", "Ibrahem opened this"]);
+	assert.equal(lines[3]?.at?.toISOString(), "2026-12-12T09:05:00.000Z");
+	assert.equal(lines[4]?.at?.toISOString(), "2026-12-12T08:50:00.000Z");
 });

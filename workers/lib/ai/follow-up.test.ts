@@ -2,8 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { mailboxMigrations } from "../../durableObject/migrations.ts";
-import { applySqliteMigrations } from "../../testing/sqlite-migrations.test.ts";
-import { describeFollowUp, followUpPageSql, followUpResolvedSql, followUpWaitingSql } from "./follow-up.ts";
+import { WAITING_PAGE_SQL } from "../../durableObject/lists.ts";
+import { applySqliteMigrations, fileConversations } from "../../testing/sqlite-migrations.test.ts";
+import { describeFollowUp, followUpResolvedSql, followUpWaitingSql } from "./follow-up.ts";
+
+/** Conversations whose next move is theirs, as Waiting on Them lists them. */
+const waiting = (db: DatabaseSync) => {
+	fileConversations(db);
+	return db.prepare("SELECT conversation_id FROM conversation_state WHERE place = 'inbox' AND owed = 'them' ORDER BY conversation_id").all().map((row) => row.conversation_id);
+};
 
 test("Follow Up uses the latest sent message and leaves out replies, bounces and machine reports", () => {
 	const db = new DatabaseSync(":memory:");
@@ -51,12 +58,11 @@ test("Follow Up uses the latest sent message and leaves out replies, bounces and
 	db.prepare("UPDATE emails SET raw_headers = ? WHERE id = 'auto-header'").run(JSON.stringify([{ key: "X-AutoResponse", value: "yes" }]));
 	insert.run("partial-dsn", "multi", "inbox", later, "mailer-daemon@example.com", "rep@example.com", "Undeliverable", "Final-Recipient: rfc822; bad@example.org\r\n\r\nOriginal To: ana@example.org, bad@example.org");
 
-	insert.run("reply", "responded", "archive", later, "prospect@example.org", "rep@example.com", "Re: Sales outreach", "Yes.");
+	insert.run("reply", "responded", "inbox", later, "prospect@example.org", "rep@example.com", "Re: Sales outreach", "Yes.");
 	insert.run("dsn", "delivery-failures", "inbox", later, "mailer-daemon@example.com", "rep@example.com",
 		"Delivery Status Notification (Failure)", "An error occurred while trying to deliver the mail to the following recipients:\r\nFinal-Recipient: rfc822; <INVALID@example.org>\r\n");
 	sent("unrelated-bounce", "invalid@example.org", "A different email");
-	const queue = db.prepare(followUpPageSql).all(later, null, 0, "", 10).map((row) => row.conversation_id);
-	assert.deepEqual(queue, ["auto-thread", "waiting"]);
+	assert.deepEqual(waiting(db), ["auto-thread", "waiting"]);
 	const resolved = db.prepare(`SELECT e.id FROM emails e WHERE folder_id='sent' AND
 		${followUpResolvedSql("e", "e.thread_id")} ORDER BY id`).all().map(({ id }) => id);
 	assert.deepEqual(resolved, ["bounced", "legacy", "multi", "referenced", "replied-elsewhere", "responded", "same-correspondent", "support", "unrelated-bounce"]);
@@ -68,8 +74,8 @@ test("Follow Up SQL fits the Durable Object expression depth of 100", () => {
 	applySqliteMigrations(db, mailboxMigrations);
 	// node:sqlite allows depth 1000; 900 levels of NOT leave the Durable Object's 100.
 	const prepareInDurableObject = (sql: string) => db.prepare(`SELECT ${"NOT ".repeat(900)}(${sql})`);
-	prepareInDurableObject(`SELECT count(*) FROM (${followUpPageSql})`);
-	prepareInDurableObject(`SELECT ${followUpWaitingSql("e", "e.thread_id", "NULL")} FROM emails e`);
+	prepareInDurableObject(`SELECT count(*) FROM (${WAITING_PAGE_SQL.replace(/\?\d/g, "NULL")})`);
+	prepareInDurableObject(`SELECT ${followUpWaitingSql("e", "e.thread_id")} FROM emails e`);
 	db.close();
 });
 
@@ -93,7 +99,6 @@ test("a campaign copy is never waiting on a reply", () => {
 	const values: Record<string, unknown> = { id: "d1", email_id: "campaign", idempotency_key: "k1", kind: "bulk" };
 	for (const column of columns) if (column.notnull && column.dflt_value === null && !(column.name in values)) values[column.name] = /_at$|_until$/.test(column.name) ? at : column.name === "status" ? "sent" : column.name === "actor_kind" ? "user" : column.name === "source" ? "compose" : "x";
 	db.prepare(`INSERT INTO outbound_deliveries (${Object.keys(values).join(", ")}) VALUES (${Object.keys(values).map(() => "?").join(", ")})`).run(...(Object.values(values) as string[]));
-	const queue = db.prepare(followUpPageSql).all("2026-01-03T10:00:00Z", null, 0, "", 10).map((row) => row.conversation_id);
-	assert.deepEqual(queue, ["personal"]);
+	assert.deepEqual(waiting(db), ["personal"]);
 	db.close();
 });

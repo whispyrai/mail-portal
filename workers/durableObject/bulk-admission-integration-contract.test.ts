@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
-const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+const source = mailboxDOSource();
 const start = source.indexOf("async enqueueBulkJob(");
 const end = source.indexOf("async getBulkJob(", start);
 const admission = source.slice(start, end);
-const preparationStart = source.indexOf("async #processBulkAdmissionPreparation");
+const preparationStart = source.indexOf("async _processBulkAdmissionPreparation");
 const preparationEnd = source.indexOf("async enqueueBulkJob(", preparationStart);
 const preparation = source.slice(preparationStart, preparationEnd);
 const alarmStart = source.indexOf("async alarm()", end);
@@ -28,8 +29,8 @@ test("bulk admission durably claims the immutable job before the alarm owns R2",
 	assert.ok(start >= 0 && end > start);
 	assert.ok(claim >= 0 && admissionWrite > claim && jobWrite > admissionWrite && rowsWrite > jobWrite);
 	assert.doesNotMatch(admission, /this\.env\.BUCKET\.(?:get|put|delete)/);
-	assert.doesNotMatch(admission, /#expireBulkPreparationsSync/);
-	assert.match(admission, /#scheduleAlarmAt\(Date\.now\(\) \+ 100\)/);
+	assert.doesNotMatch(admission, /_expireBulkPreparationsSync/);
+	assert.match(admission, /_scheduleAlarmAt\(Date\.now\(\) \+ 100\)/);
 });
 
 test("fresh admission atomically consumes one matching live reservation", () => {
@@ -72,7 +73,7 @@ test("the bounded alarm creates a cleanup-backed generation copy before ownershi
 	assert.match(admission, /protectGeneration: planned\.record\.generation/);
 	assert.match(preparation, /ownerId: `\$\{job\.id\}:staging`/);
 	assert.match(preparation, /completeBulkAdmission/);
-	assert.match(alarm, /#processBulkAdmissionPreparation\(\)/);
+	assert.match(alarm, /_processBulkAdmissionPreparation\(\)/);
 	assert.match(preparation, /15-minute hard wall-time limit/);
 	assert.match(
 		alarm,
@@ -84,29 +85,29 @@ test("bulk alarm never overwrites a concurrent queue append", () => {
 	assert.doesNotMatch(alarm, /storage\.put\(BULK_QUEUE_KEY, queue\)/);
 	assert.match(
 		source,
-		/#commitBulkTerminalSync[\s\S]*removeBulkQueueMembership/,
+		/_commitBulkTerminalSync[\s\S]*removeBulkQueueMembership/,
 	);
-	assert.match(admission, /#repairBulkQueueMembership\(claim\.record\.jobId\)/);
+	assert.match(admission, /_repairBulkQueueMembership\(claim\.record\.jobId\)/);
 });
 
 test("exact HTTP retry only re-arms the one alarm-owned preparation", () => {
-	assert.match(admission, /claim\.status === "preparing"[\s\S]*#scheduleAlarmAt\(Date\.now\(\) \+ 100\)/);
+	assert.match(admission, /claim\.status === "preparing"[\s\S]*_scheduleAlarmAt\(Date\.now\(\) \+ 100\)/);
 	assert.doesNotMatch(admission, /generation:\s*existing\.generation \+ 1/);
-	assert.match(preparation, /#markBulkCleanupDueSync/);
+	assert.match(preparation, /_markBulkCleanupDueSync/);
 });
 
 test("recipient attachment bytes have a durable cleanup intent before R2 and transfer with outbox commit", () => {
-	const preparation = source.indexOf("#createBulkRecipientPreparationSync");
-	const intent = source.indexOf("#createBulkCleanupIntentSync", preparation);
+	const preparation = source.indexOf("_createBulkRecipientPreparationSync");
+	const intent = source.indexOf("_createBulkCleanupIntentSync", preparation);
 	const recipientPut = alarm.indexOf("this.env.BUCKET.put");
 	assert.ok(preparation >= 0 && intent > preparation && recipientPut >= 0);
 	assert.match(
 		alarm,
-		/#ensureBulkMaintenanceAlarm\(\)[\s\S]*this\.env\.BUCKET\.put/,
+		/_ensureBulkMaintenanceAlarm\(\)[\s\S]*this\.env\.BUCKET\.put/,
 	);
 	assert.match(
 		alarm,
-		/#enqueueOutboundInternal[\s\S]*#finishBulkRecipientPreparationSync/,
+		/_enqueueOutboundInternal[\s\S]*_finishBulkRecipientPreparationSync/,
 	);
 	assert.match(source, /completeBulkCleanupClaim/);
 	assert.match(source, /retryBulkCleanupClaim/);
@@ -115,7 +116,7 @@ test("recipient attachment bytes have a durable cleanup intent before R2 and tra
 test("bulk progress and cleanup have independent alarm repair", () => {
 	assert.match(
 		source,
-		/#bulkMaintenanceAtSync[\s\S]*head\.nextEnqueueAt \?\? head\.createdAt/,
+		/_bulkMaintenanceAtSync[\s\S]*head\.nextEnqueueAt \?\? head\.createdAt/,
 	);
 	assert.doesNotMatch(alarm, /await Promise\.all\(/);
 	assert.match(
@@ -125,15 +126,15 @@ test("bulk progress and cleanup have independent alarm repair", () => {
 });
 
 test("terminal replay truth is scheduled for a full retention window without a count cap", () => {
-	const terminalStart = source.indexOf("#recordBulkTerminalSync");
-	const pruneStart = source.indexOf("#pruneBulkTerminalSync", terminalStart);
+	const terminalStart = source.indexOf("_recordBulkTerminalSync");
+	const pruneStart = source.indexOf("_pruneBulkTerminalSync", terminalStart);
 	const retention = source.slice(
 		terminalStart,
-		source.indexOf("#expireBulkPreparationsSync", pruneStart),
+		source.indexOf("_expireBulkPreparationsSync", pruneStart),
 	);
 	assert.doesNotMatch(retention, /\.slice\(-/);
 	assert.match(retention, /completedAt \+ BULK_LIMITS\.terminalRetentionMs/);
-	assert.match(alarm, /#pruneBulkTerminalSync\(alarmNow\)/);
+	assert.match(alarm, /_pruneBulkTerminalSync\(alarmNow\)/);
 });
 
 test("bulk progress returns a strict public projection rather than the stored job", () => {
@@ -141,9 +142,9 @@ test("bulk progress returns a strict public projection rather than the stored jo
 	const getEnd = source.indexOf("async getBulkJobByOperation", getStart);
 	const getter = source.slice(getStart, getEnd);
 	// Progress is counted from the outbox, in the tally Sent's campaign row reads too.
-	const tally = source.slice(source.indexOf("#bulkTally(jobId: string"), getStart);
+	const tally = source.slice(source.indexOf("_bulkTally(jobId: string"), getStart);
 	assert.match(getter, /BULK_JOB_ID_PATTERN/);
-	assert.match(getter, /this\.#bulkTally\(jobId, job\)/);
+	assert.match(getter, /this\._bulkTally\(jobId, job\)/);
 	assert.match(tally, /count\("sent"\)/);
 	assert.doesNotMatch(getter, /slice\(0, 10\)/);
 	assert.doesNotMatch(getter, /return job/);
@@ -152,12 +153,12 @@ test("bulk progress returns a strict public projection rather than the stored jo
 
 test("opaque operation recovery is actor-private and content-free", () => {
 	const recoveryStart = source.indexOf("async getBulkJobByOperation");
-	const recoveryEnd = source.indexOf("#bulkRecipientPreparationKey", recoveryStart);
+	const recoveryEnd = source.indexOf("_bulkRecipientPreparationKey", recoveryStart);
 	const recovery = source.slice(recoveryStart, recoveryEnd);
 	assert.match(recovery, /job\.actorUserId !== actorUserId/);
 	assert.match(recovery, /jobId: admission\.jobId/);
 	assert.match(recovery, /state: "reserved"/);
-	assert.match(recovery, /#scheduleAlarmAt\(Date\.now\(\) \+ 100\)/);
+	assert.match(recovery, /_scheduleAlarmAt\(Date\.now\(\) \+ 100\)/);
 	assert.doesNotMatch(recovery, /subject:|html:|text:|recipients:|attachments:/);
 });
 

@@ -42,10 +42,6 @@ export const emails = sqliteTable("emails", {
 	recipient_memory_origin: text("recipient_memory_origin", {
 		enum: ["live_inbound", "accepted_outbound", "admin_import"],
 	}),
-	previous_folder_id: text("previous_folder_id"),
-	trashed_at: text("trashed_at"),
-	snooze_source_folder_id: text("snooze_source_folder_id"),
-	snoozed_until: text("snoozed_until"),
 	draft_version: integer("draft_version").notNull().default(1),
 	draft_create_key: text("draft_create_key"),
 	draft_create_fingerprint: text("draft_create_fingerprint"),
@@ -150,11 +146,6 @@ export const draftSaveCleanupIntents = sqliteTable(
 		),
 	],
 );
-
-export const snoozeReplyWakeQueue = sqliteTable("snooze_reply_wake_queue", {
-	thread_id: text("thread_id").primaryKey(),
-	requested_at: text("requested_at").notNull(),
-});
 
 export const recipientInteractions = sqliteTable(
 	"recipient_interactions",

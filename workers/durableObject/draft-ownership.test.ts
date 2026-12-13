@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { applySqliteMigrations } from "../testing/sqlite-migrations.test.ts";
+import { applySqliteMigrations, sqlStorage } from "../testing/sqlite-migrations.test.ts";
+import { apply } from "./commands.ts";
 import { draftOfAnotherSql } from "./draft-ownership.ts";
 import { mailboxMigrations } from "./migrations.ts";
 
@@ -11,10 +12,8 @@ function sharedMailbox() {
 	const email = (id: string, folder: string, sender: string, date: string) => db.prepare(
 		"INSERT INTO emails (id, folder_id, thread_id, sender, subject, body, date) VALUES (?, ?, 't1', ?, 'Budget', 'Body', ?)",
 	).run(id, folder, sender, date);
-	const author = (id: string, kind: string, actor: string | null) => db.prepare(
-		`INSERT INTO activity_events (id, actor_kind, actor_id, action, entity_type, entity_id, occurred_at)
-		 VALUES (?, ?, ?, 'draft_created', 'email', ?, '2026-12-01')`,
-	).run(`a-${id}`, kind, actor, id);
+	const author = (id: string, kind: "user" | "agent", actor: string | null) =>
+		apply(sqlStorage(db), { actor: { kind, ...(actor ? { id: actor } : {}) }, command: { kind: "draft", emailId: id }, conversationIds: ["t1"] });
 	email("in", "inbox", "mahmoud@example.com", "2026-12-01T09:00:00Z");
 	email("hesham-draft", "draft", "team@example.com", "2026-12-01T10:00:00Z");
 	author("hesham-draft", "user", "hesham");

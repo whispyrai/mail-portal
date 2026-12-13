@@ -147,7 +147,7 @@ test(
 			await request("/seed", {
 				deliveryId: "delivery-user-moved",
 				emailId: "email-user-moved",
-				folderId: "archive",
+				folderId: "sent",
 			});
 			await request("/seed", {
 				deliveryId: "delivery-invalid",
@@ -481,7 +481,8 @@ test(
 				acceptedActivities: number;
 				recipientInteractions: number;
 			}>("/state?delivery=delivery-user-moved");
-			assert.equal(userMoved.folderId, "archive");
+			// Recovery changes only a message's kind; where its conversation is belongs to apply() alone.
+			assert.equal(userMoved.folderId, "sent");
 			assert.equal(userMoved.acceptedActivities, 1);
 			assert.equal(userMoved.recipientInteractions, 1);
 			assert.deepEqual(

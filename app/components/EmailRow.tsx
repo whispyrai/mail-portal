@@ -15,7 +15,7 @@ import {
 	WarningOctagonIcon,
 } from "@phosphor-icons/react";
 import { lazy, memo, Suspense, Fragment, type PointerEvent, type ReactNode, useRef, useState } from "react";
-import { Folders } from "shared/folders";
+import { Folders, getFolderDisplayName, placeOfList } from "shared/folders";
 import { senderDomain, useReportPhishing } from "~/components/email-panel/MessageTrust";
 import { Moment } from "~/components/ui/Moment";
 import { Initials, PersonChip } from "~/components/ui/PersonChip";
@@ -25,7 +25,7 @@ import { companyOf, formatSenderLabel, recipientOf } from "~/lib/mail-participan
 import { formatListDate, getSnippetText } from "~/lib/utils";
 import { formatRelative } from "~/lib/zoned-time";
 import { splitArabicRuns, splitSubjectPrefix, subjectDir } from "~/lib/bidi";
-import { triageTarget, useRestoreEmail, useSetConversationRead, useTriage, useUpdateEmail } from "~/queries/emails";
+import { useRun } from "~/queries/conversations";
 import { useConversationActivity, useConversationPresence } from "~/queries/presence";
 import { teammateLines } from "~/components/email-panel/conversation-facts";
 import type { PresenceEntry, TeammateActivity } from "shared/mailbox-change-feed";
@@ -45,16 +45,19 @@ const OWN_CLICK = "button:not([data-row-open]):not([data-row-passive]), a, input
 export const isUnread = (email: Email) => (email.thread_unread_count !== undefined ? email.thread_unread_count > 0 : !email.read);
 
 /** Which triage actions a row in this folder offers; a folder that cannot take one leaves it out (law 2.9). */
-function rowActions(folderId: string, waiting: boolean) {
+/** A row's actions follow where its conversation is, whichever list shows it; drafts and mail on its way out have their own. */
+function rowActions(email: Email, folderId: string, waiting: boolean) {
 	const plain = folderId !== Folders.OUTBOX && folderId !== Folders.DRAFT;
+	const ours = folderId === Folders.SENT;
+	const place = email.place ?? placeOfList(folderId) ?? "inbox";
 	return {
-		archive: waiting || (plain && ![Folders.SENT, Folders.TRASH, Folders.ARCHIVE, Folders.SNOOZED].includes(folderId as never)),
-		toInbox: folderId === Folders.ARCHIVE || folderId === Folders.JUNK,
-		later: plain && ![Folders.TRASH, Folders.SNOOZED].includes(folderId as never),
-		read: plain && folderId !== Folders.SENT,
-		trash: plain && folderId !== Folders.TRASH,
-		restore: folderId === Folders.TRASH,
-		phishing: plain && ![Folders.SENT, Folders.TRASH, Folders.JUNK].includes(folderId as never),
+		archive: waiting || (plain && !ours && place === "inbox"),
+		toInbox: place === "done" || place === "junk",
+		later: plain && place !== "trash" && place !== "later",
+		read: plain && !ours,
+		trash: plain && place !== "trash",
+		restore: place === "trash",
+		phishing: plain && !ours && place !== "trash" && place !== "junk",
 	};
 }
 
@@ -116,15 +119,12 @@ export default function EmailRow({
 	onLeave,
 }: RowProps) {
 	const phone = useIsPhone();
-	const triage = useTriage();
-	const updateEmail = useUpdateEmail();
-	const setConversationRead = useSetConversationRead();
-	const restore = useRestoreEmail();
+	const run = useRun();
 	const [laterOpen, setLaterOpen] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const presence = useConversationPresence(shared ? mailboxId : undefined, email.conversation_id ?? email.thread_id ?? email.id);
 	const activity = useConversationActivity(shared ? mailboxId : undefined, email.conversation_id ?? email.thread_id ?? email.id);
-	const actions = rowActions(folderId, waiting);
+	const actions = rowActions(email, folderId, waiting);
 	const unread = isUnread(email);
 	const sentTo = correspondent ?? (folderId === Folders.OUTBOX || folderId === Folders.SENT || email.folder_id === Folders.SENT ? recipientOf(email.recipient) : undefined);
 	const sender = sentTo ? { text: sentTo.name } : formatSenderLabel(email);
@@ -140,26 +140,28 @@ export default function EmailRow({
 	// stands in until a Brief is ready.
 	const excerpt = (count > 1 && email.brief_line) || getSnippetText(email.snippet, 160);
 	const snippet = excerpt.trim() === email.subject.trim() ? "" : excerpt;
-	const target = triageTarget(email, folderId);
-	const reportPhishing = useReportPhishing(mailboxId, email.id, onLeave);
+	const rows = [{ mailboxId, row: email }];
+	const reportPhishing = useReportPhishing(mailboxId, email, onLeave);
+	const back = folderId === Folders.SENT ? "Back in Waiting on Them" : `Moved back to ${getFolderDisplayName(folderId)}`;
 
 	const archive = () => {
-		void triage({ mailboxId, targets: [target], kind: "archive", done: "Done" });
+		run({ command: { kind: "place", place: "done" }, rows, done: "Done", undone: back });
 		onLeave?.();
 	};
 	const laterTomorrow = () => {
 		const at = (laterPresets().find((preset) => preset.label === "Tomorrow") ?? laterPresets()[0])!.at;
-		void triage({ mailboxId, targets: [target], kind: "later", until: at.toISOString(), done: laterDone(at) });
+		run({ command: { kind: "later", until: at.toISOString() }, rows, done: laterDone(at), undone: "Later canceled" });
 		onLeave?.();
 	};
 	const trash = () => {
-		void triage({ mailboxId, targets: [target], kind: "trash", done: "Moved to Trash" });
+		run({ command: { kind: "place", place: "trash" }, rows, done: "Moved to Trash", undone: back });
 		onLeave?.();
 	};
-	const toggleRead = () => {
-		if (target.conversationId) setConversationRead.mutate({ mailboxId, emailId: email.id, conversationId: target.conversationId, folderId, read: unread });
-		else updateEmail.mutate({ mailboxId, id: email.id, data: { read: unread } });
+	const toInbox = (done: string) => {
+		run({ command: { kind: "place", place: "inbox" }, rows, done, undone: back });
+		onLeave?.();
 	};
+	const toggleRead = () => run({ command: { kind: "read", read: unread }, rows });
 
 	const swipe = useSwipe({ enabled: phone && (actions.archive || actions.later), onStartToEnd: actions.archive ? archive : undefined, onEndToStart: actions.later ? laterTomorrow : undefined });
 
@@ -169,8 +171,8 @@ export default function EmailRow({
 		actions.later && { key: "later", label: "Later", hint: "H", icon: <ClockIcon size={16} />, run: () => setLaterOpen(true) },
 		actions.read && { key: "read", label: unread ? "Mark read" : "Mark unread", hint: "U", icon: unread ? <EnvelopeOpenIcon size={16} /> : <EnvelopeSimpleIcon size={16} />, run: toggleRead },
 		actions.trash && { key: "trash", label: "Move to Trash", hint: "#", icon: <TrashIcon size={16} />, run: trash },
-		actions.toInbox && { key: "inbox", label: "Move to Inbox", icon: <TrayIcon size={16} />, run: () => { void triage({ mailboxId, targets: [target], kind: "inbox", done: "Moved to Inbox" }); onLeave?.(); } },
-		actions.restore && { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => restore.mutate({ mailboxId, id: email.id }) },
+		actions.toInbox && { key: "inbox", label: "Move to Inbox", icon: <TrayIcon size={16} />, run: () => toInbox("Moved to Inbox") },
+		actions.restore && { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => toInbox("Restored to the Inbox") },
 	].filter(Boolean) as RowAction[];
 	const menu = [
 		...quick,
@@ -319,7 +321,7 @@ export default function EmailRow({
 						</DropdownMenu>
 					))}
 			</div>
-			{laterOpen && <Suspense><LaterDialog mailboxId={mailboxId} target={target} open onOpenChange={setLaterOpen} onDone={folderId === Folders.SENT ? undefined : onLeave} /></Suspense>}
+			{laterOpen && <Suspense><LaterDialog rows={rows} open onOpenChange={setLaterOpen} onDone={folderId === Folders.SENT ? undefined : onLeave} /></Suspense>}
 		</div>
 	);
 }

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, useParams } from "react-router";
-import { ApiError, apiRequest, mailboxPath as mailboxApiPath } from "../../shared/api-request";
+import { ApiError } from "../../shared/api-request";
 import { Folders } from "shared/folders";
 import { mailboxPath } from "~/lib/mail-path";
 import { fetchMailboxMessageLocation, MailboxMessageLocationApiError } from "~/services/mailbox-message-location";
@@ -8,19 +8,17 @@ import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import NotFound from "./not-found";
 
-/** The Inbox, drafts and the Outbox open a message; a mailbox's other folders open its conversation. */
-const BY_MESSAGE = new Set<string>([Folders.INBOX, Folders.DRAFT, Folders.OUTBOX]);
+/** A draft and a send on its way open as themselves; any other message opens its conversation, by the conversation's id. */
+const BY_MESSAGE = new Set<string>([Folders.DRAFT, Folders.OUTBOX]);
 
+/** A link to one message (a notification, Team Health, a campaign copy) lands on its conversation where it is now. */
 export default function OpenMessageRoute() {
 	const { mailboxId = "", emailId = "" } = useParams();
 	const query = useQuery({
 		queryKey: ["message-link", mailboxId, emailId],
 		queryFn: async ({ signal }) => {
-			const [{ folderId }, email] = await Promise.all([
-				fetchMailboxMessageLocation(mailboxId, emailId, { signal }),
-				apiRequest<{ thread_id: string | null; conversation_id?: string | null }>("GET", `${mailboxApiPath(mailboxId)}/emails/${encodeURIComponent(emailId)}`),
-			]);
-			return mailboxPath(mailboxId, folderId, BY_MESSAGE.has(folderId) ? emailId : email.conversation_id ?? email.thread_id ?? emailId);
+			const { folderId, conversationId } = await fetchMailboxMessageLocation(mailboxId, emailId, { signal });
+			return mailboxPath(mailboxId, folderId, BY_MESSAGE.has(folderId) ? emailId : conversationId);
 		},
 		retry: false,
 	});

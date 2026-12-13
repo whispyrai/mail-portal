@@ -47,7 +47,6 @@ export type InboundStoredEmail = {
 	message_id: string | null;
 	raw_headers: string;
 	recipient_memory_origin: RecipientMemoryOrigin;
-	snooze_wake_thread_id: string | null;
 	automation_trigger: "live_inbound";
 	push_notification: PushPayload;
 };

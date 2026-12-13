@@ -113,7 +113,8 @@ export type AutomationActionPlan = {
 
 export type AutomationPlanningContext = {
 	snapshot: AutomationMessageSnapshot;
-	currentInboxScope: null | { conversationMessageIds: string[] };
+	/** Whether the message's conversation is in the Inbox, the only place a rule moves mail from. */
+	inInbox: boolean;
 };
 
 export type AutomationRunClaim = {
@@ -418,7 +419,7 @@ export function planAutomationRun(
 		}
 
 		matchedCount += 1;
-		if (!context.currentInboxScope) {
+		if (!context.inInbox) {
 			hasSkip = true;
 			results.push({
 				ordinal: rule.ordinal,

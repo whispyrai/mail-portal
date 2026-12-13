@@ -2519,7 +2519,8 @@ function classMethodNode(source: ts.SourceFile, name: string): ts.MethodDeclarat
   function visit(node: ts.Node): void {
     if (
       ts.isMethodDeclaration(node) &&
-      node.name.getText(source).replace(/^#/, "") === name
+      node.body &&
+      node.name.getText(source).replace(/^[#_]/, "") === name
     ) {
       method = node;
       return;
@@ -2567,7 +2568,7 @@ test("repair and cleanup sweep logs emit only closed privacy-safe telemetry", ()
     "./lib/inbound-derived-content-cleanup-intent.ts",
     "[mail-reconciliation]",
   );
-  const path = "./durableObject/index.ts";
+  const path = "./durableObject/mailbox-r2-deletion.ts";
   const source = projectSource(fileURLToPath(new URL(path, import.meta.url)));
   assertClosedPrivacySafeConsoleScope(
     source,

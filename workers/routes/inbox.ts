@@ -9,7 +9,7 @@ import type { Env } from "../types.ts";
 import { onceEach, waitingPage, withHandlerNames } from "./mail-lists.ts";
 
 type InboxContext = { Bindings: Env; Variables: { session?: SessionClaims } };
-type Ref = InboxBundle["items"][number];
+type Ref = Pick<InboxBundle["items"][number], "mailboxId" | "conversationId">;
 
 const MAX_MAILBOXES = 50;
 /** Waiting on them rows sent with the Inbox; the rest come a page at a time from /api/v1/waiting. */
@@ -53,7 +53,6 @@ inboxRoutes.get("/api/v1/inbox", async (c) => {
 		facts.flatMap(({ mailboxId, people }) => people.map((fact) => ({ ...fact, mailboxId }))),
 		facts.flatMap(({ mailboxId, machine }) => machine.map((row) => ({ ...row, mailboxId }))),
 		new Set(shown),
-		new Set(waiting.map((row) => `${row.mailboxId}\n${row.conversation_id}`)),
 	);
 	const [needsRows, newRows] = await Promise.all([rowsFor(c.env, needsYou), rowsFor(c.env, newSenders)]);
 	const urgentKeys = new Set(urgent.map((ref) => `${ref.mailboxId}\n${ref.conversationId}`));
@@ -85,7 +84,7 @@ async function namePeopleBundles(env: Env, bundles: InboxBundle[]) {
 inboxRoutes.post("/api/v1/inbox/rows", async (c) => {
 	const session = c.var.session;
 	if (!session) return c.json({ error: "Unauthorized" }, 401);
-	const parsed = z.object({ items: z.array(z.object({ mailboxId: z.string(), conversationId: z.string(), emailId: z.string() })).max(100) }).safeParse(await c.req.json().catch(() => null));
+	const parsed = z.object({ items: z.array(z.object({ mailboxId: z.string(), conversationId: z.string() })).max(100) }).safeParse(await c.req.json().catch(() => null));
 	if (!parsed.success) return c.json({ error: "items are required" }, 400);
 	const { own } = await inboxMailboxes(c.env, session);
 	const mailboxes = await listStableLiveMailboxes(c.env, session.sub, session.sessionVersion);
@@ -94,8 +93,8 @@ inboxRoutes.post("/api/v1/inbox/rows", async (c) => {
 });
 
 /**
- * Allow or Block a new sender, once and for good, in every mailbox the person owns. Block moves their Inbox mail to
- * Junk; `decision: null` is Undo, and puts back exactly the messages Block moved.
+ * Allow or Block a new sender, once and for good, in every mailbox the person owns. Block puts their Inbox
+ * conversations in Junk under the request's batch; `decision: null` with the same batch is Undo, one command more.
  */
 inboxRoutes.post("/api/v1/senders", async (c) => {
 	const session = c.var.session;
@@ -103,13 +102,11 @@ inboxRoutes.post("/api/v1/senders", async (c) => {
 	const parsed = z.object({
 		address: z.string().trim().toLowerCase().email(),
 		decision: z.enum(["allowed", "blocked"]).nullable(),
-		restore: z.record(z.string(), z.array(z.string()).max(500)).default({}),
+		batch: z.string().uuid(),
 	}).safeParse(await c.req.json().catch(() => null));
-	if (!parsed.success) return c.json({ error: "address and decision are required" }, 400);
-	const { address, decision, restore } = parsed.data;
+	if (!parsed.success) return c.json({ error: "address, decision and batch are required" }, 400);
+	const { address, decision, batch } = parsed.data;
 	const { own } = await inboxMailboxes(c.env, session);
-	const moved = Object.fromEntries(await Promise.all(own.map(async (mailboxId) => [mailboxId,
-		(await getMailboxStub(c.env, mailboxId).decideSender(address, decision, restore[mailboxId] ?? [], { kind: "user", id: session.sub })).moved,
-	] as const)));
-	return c.json({ moved });
+	await Promise.all(own.map((mailboxId) => getMailboxStub(c.env, mailboxId).decideSender(address, decision, batch, { kind: "user", id: session.sub })));
+	return c.json({ batch });
 });

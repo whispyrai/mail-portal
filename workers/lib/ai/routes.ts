@@ -199,21 +199,6 @@ mailboxRoutes.get("/messages/:id/trust", async (c) => {
 	});
 	return c.json({ trust });
 });
-mailboxRoutes.post("/messages/:id/report-phishing", async (c) => {
-	const previousFolderId = await mailbox(c, async ({ stub, actor }) => {
-		const id = c.req.param("id");
-		const message = await stub.getEmail(id);
-		if (!message || !message.folder_id || message.folder_id === Folders.SENT || message.folder_id === Folders.DRAFT) {
-			throw new AiRequestError(404, "Message was not found");
-		}
-		if (message.folder_id !== Folders.JUNK && await stub.moveEmail(id, Folders.JUNK, { kind: "user", id: actor }) !== true) {
-			throw new AiRequestError(400, "Move the message out of Later before reporting it");
-		}
-		return message.folder_id === Folders.JUNK ? null : message.folder_id;
-	});
-	return c.json({ state: "reported", previousFolderId });
-});
-
 mailboxRoutes.post("/search", async (c) => {
 	const input = await jsonInput(c, z.object({
 		query: z.string().trim().min(1).max(500), timezone: z.string().trim().min(1).max(80),

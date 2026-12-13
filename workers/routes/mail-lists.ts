@@ -2,7 +2,6 @@ import { type Context, Hono } from "hono";
 import type { ConversationListRow, CrossMailboxRow } from "../../shared/conversation.ts";
 import { Folders } from "../../shared/folders.ts";
 import { signedByTeammate } from "../lib/imported-mail-handler.ts";
-import { actorFromSession } from "../lib/activity.ts";
 import type { SessionClaims } from "../lib/auth.ts";
 import { getMailboxStub } from "../lib/email-helpers.ts";
 import { listStableLiveMailboxes } from "../lib/live-mailbox-authorization.ts";
@@ -17,8 +16,8 @@ type ListContext = {
 /** All Inboxes reads at most this many mailboxes; past it the list is the newest of the first ones by address. */
 const MAX_MAILBOXES = 50;
 
-/** Where a cross-mailbox page ended: the sort time, the mailbox and conversation of its last row, and for Later whether it was due. */
-export type Cursor = { at: string; m: string; c: string; d?: boolean };
+/** Where a cross-mailbox page ended: the sort time, the mailbox and conversation of its last row. */
+export type Cursor = { at: string; m: string; c: string };
 
 export const encodeCursor = (cursor: Cursor) => btoa(JSON.stringify(cursor)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -26,7 +25,7 @@ export function decodeCursor(value: string | undefined): Cursor | null {
 	if (!value) return null;
 	try {
 		const parsed = JSON.parse(atob(value.replace(/-/g, "+").replace(/_/g, "/")));
-		return typeof parsed.at === "string" && typeof parsed.m === "string" && typeof parsed.c === "string" && (parsed.d === undefined || typeof parsed.d === "boolean") ? parsed : null;
+		return typeof parsed.at === "string" && typeof parsed.m === "string" && typeof parsed.c === "string" ? parsed : null;
 	} catch {
 		return null;
 	}
@@ -123,14 +122,13 @@ export async function waitingPage(env: Env, mailboxes: { id: string }[], query: 
 	const limit = pageLimit(query("limit"));
 	const cursor = decodeCursor(query("cursor"));
 	if (query("cursor") && !cursor) return null;
-	const now = Date.now();
 	const lists = await Promise.all(mailboxes.map(async ({ id: mailboxId }) => {
 		const rows = await getMailboxStub(env, mailboxId).listWaiting({
 			at: cursor?.at ?? null,
 			ties: !cursor || mailboxId >= cursor.m,
 			after: cursor && mailboxId === cursor.m ? cursor.c : "",
 			limit: limit + 1,
-		}, now);
+		});
 		return rows.map((row) => ({ ...(row as CrossMailboxRow), mailboxId }));
 	}));
 	const merged = lists.flat().sort(newestFirst);
@@ -182,15 +180,6 @@ mailListRoutes.get("/api/v1/junk", async (c) => {
 	const next = Object.fromEntries(mailboxes.map(({ id }) => [id, (read[id] ?? 0) + items.filter((row) => row.mailboxId === id).length]));
 	const more = merged.length > JUNK_PAGE || lists.some((list) => list.length === JUNK_PAGE);
 	return c.json({ items: await withHandlerNames(c.env, items), nextCursor: more ? btoa(JSON.stringify(next)) : null });
-});
-
-/** Done with a conversation everywhere (`done: true`), or back to the Inbox from Done or Junk (`done: false`). */
-mailListRoutes.post("/api/v1/mailboxes/:mailboxId/done", async (c) => {
-	const body = (await c.req.json().catch(() => null)) as { conversationId?: unknown; done?: unknown } | null;
-	if (typeof body?.conversationId !== "string" || !body.conversationId || typeof body.done !== "boolean") return c.json({ error: "conversationId and done are required" }, 400);
-	return (await c.var.mailboxStub!.setDone(body.conversationId, body.done, actorFromSession(c.var.session)))
-		? c.json({ done: body.done })
-		: c.json({ error: "Conversation not found" }, 404);
 });
 
 /** Why a sent message failed and what to do, for Fix and resend; 404 when it did not fail. */

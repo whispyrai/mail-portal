@@ -5,7 +5,7 @@ import type { MailboxAttachmentItem } from "~/types";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
-import { useRowOverrides } from "~/queries/emails";
+import { conversationIdOf, useConversationState } from "~/queries/conversations";
 import { useNavigate, useParams } from "react-router";
 import { CrossMailboxRow, useOpenConversation } from "~/components/global/CrossMailboxRow";
 import { hitKey, useCrossList } from "~/components/global/cross-list";
@@ -32,7 +32,7 @@ const FILTER_TOKEN = /^(?:from|to|subject|filename|in|is|has|after|before):/i;
 export default function Search() {
 	const navigate = useNavigate();
 	const [params, setParams] = useSearchParams();
-	const override = useRowOverrides();
+	const drawn = useConversationState();
 	const conversation = useListConversation();
 	const opened = useParams();
 	const [preview, setPreview] = useState<{ id: string; item: MailboxAttachmentItem } | null>(null);
@@ -83,12 +83,12 @@ export default function Search() {
 		onePerConversation.add(id);
 		return true;
 	}) ?? [];
+	// A hit shows where its conversation is now; one just moved to Junk leaves, as search leaves Junk out unless asked.
 	const hits = found.flatMap((hit) => {
-		const email = override(hit.email);
-		return email ? [{ ...hit, email }] : [];
+		const email = drawn(hit.mailboxId, hit.email);
+		return email.place === "junk" && hit.email.place !== "junk" ? [] : [{ ...hit, email }];
 	});
-	// Every match, not only the loaded page; a row just archived or deleted here leaves the count with it.
-	const total = Math.max((conversations.data?.pages[0]?.total ?? 0) - (found.length - hits.length), hits.length);
+	const total = Math.max(conversations.data?.pages[0]?.total ?? 0, hits.length);
 	const openConversation = useOpenConversation();
 	const rows = useCrossList(hits, {
 		bulk: bulkActions,
@@ -141,7 +141,7 @@ export default function Search() {
 						onMakeRule={rows.makeRule} scope={scope} />
 					<div role="list" aria-label="Matching conversations">
 					{hits.map((hit) => <CrossMailboxRow key={hitKey(hit)} email={hit.email} showMailbox mailboxId={hit.mailboxId} folderId={hit.email.folder_id ?? "inbox"}
-						checked={rows.selection.has(hitKey(hit))} onCheck={(range) => rows.check(hit, range)} keyboardTarget={rows.cursor === hitKey(hit) && opened.conversationId !== hit.email.id}
+						checked={rows.selection.has(hitKey(hit))} onCheck={(range) => rows.check(hit, range)} keyboardTarget={rows.cursor === hitKey(hit) && opened.conversationId !== conversationIdOf(hit.email)}
 						menuExtra={[rows.similarAction(hit)]} note={hit.reason && <span dir="auto" className="w-full truncate text-xs text-kumo-subtle">{hit.reason}</span>} />)}
 					</div>
 				</> : <ul>{fileRows.map(({ id, item }) => <li key={`${id}/${item.id}`} className={`flex items-center border-b border-kumo-line ${opened.mailboxId === id && opened.conversationId === item.emailId ? "bg-kumo-tint" : ""}`}>

@@ -25,7 +25,7 @@ import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
 import type { MailCommand } from "~/lib/mail-keyboard";
 import { useLocation, useParams } from "react-router";
 import { usePreparedReply } from "~/queries/ai";
-import { Folders } from "shared/folders";
+import { Folders, getFolderDisplayName, listOfPlace } from "shared/folders";
 import { normalizedAddress, sendableRecipients } from "shared/recipient-addresses";
 import ConversationBrief from "~/components/email-panel/ConversationBrief";
 import { newestReplyAllMessage, replyAllRecipientCount } from "~/lib/reply-all-message";
@@ -52,17 +52,8 @@ import { planComposeEnqueueResult } from "~/lib/outbound-enqueue-outcome";
 import { recipientProblem } from "~/lib/recipient-input";
 import { toEmailListValue, toIsoDate } from "~/lib/utils";
 import { buildEmailBodyQueryOptions } from "~/queries/email-body";
-import {
-	triageTarget,
-	useDiscardDraft,
-	useEmail,
-	useOutboundDeliveries,
-	useRestoreEmail,
-	useSetConversationRead,
-	useThreadReplies,
-	useTriage,
-	useUpdateEmail,
-} from "~/queries/emails";
+import { useConversationState, useRun } from "~/queries/conversations";
+import { useDiscardDraft, useEmail, useOutboundDeliveries, useThreadReplies } from "~/queries/emails";
 import { useReplyToEmail, useSaveDraft, useSendEmail } from "~/queries/compose";
 import { useMailbox, useMailboxes } from "~/queries/mailboxes";
 import { useConversationActivity, useConversationPresence, useReportPresence } from "~/queries/presence";
@@ -97,26 +88,20 @@ const settledConversations = new Set<string>();
 const BRIEF_WAIT_MS = 700;
 const BODY_WAIT_MS = 600;
 
-/** Folders a conversation can be triaged out of; Drafts and the Outbox have their own toolbars. */
-const NO_ARCHIVE = new Set<string>([Folders.ARCHIVE, Folders.SENT, Folders.TRASH]);
-/** Done and Junk hand a conversation back to the Inbox; everything else can be marked Done. */
-const TO_INBOX = new Set<string>([Folders.ARCHIVE, Folders.JUNK]);
-const NO_LATER = new Set<string>([Folders.TRASH, Folders.JUNK]);
 
 export default function EmailPanel({ emailId, folderId: listFolder }: { emailId: string; folderId?: string }) {
 	const { mailboxId, folder: routeFolder } = useParams<{ mailboxId: string; folder: string }>();
 	const folder = listFolder ?? routeFolder;
 	const location = useLocation();
-	const unreadBeforeOpen: number | undefined = location.state?.unreadBeforeOpen;
+	/** The read that opening this conversation did: Undo of what is done here takes it back too. */
+	const openBatch: string | undefined = location.state?.openBatch;
 	const emailQuery = useEmail(mailboxId, emailId);
 	const email = emailQuery.data;
 	// A message with no thread is read as a thread of one, so it carries who wrote it like every other.
 	const { data: threadRepliesRaw, isFetched: threadRepliesFetched } = useThreadReplies(mailboxId, email && (email.thread_id ?? email.id));
-	const updateEmail = useUpdateEmail();
-	const setConversationRead = useSetConversationRead();
-	const triage = useTriage();
+	const run = useRun();
+	const drawn = useConversationState();
 	const discardDraftMut = useDiscardDraft();
-	const restoreEmailMut = useRestoreEmail();
 	const sendEmailMut = useSendEmail();
 	const replyMut = useReplyToEmail();
 	const saveDraftMut = useSaveDraft();
@@ -171,7 +156,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const replyAllTrust = useMessageTrust(mailboxId ?? "", replyAllTo?.id ?? "", !!replyAllTo && !isSelf(replyAllTo));
 	// Phishing is never answered: the bar and its keys stay off for it.
 	const latestTrust = useMessageTrust(mailboxId ?? "", latestMessage?.id ?? "", !!latestMessage && !isSelf(latestMessage));
-	const reportLatest = useReportPhishing(mailboxId ?? "", latestMessage?.id ?? "", closePanel);
+	const reportLatest = useReportPhishing(mailboxId ?? "", latestMessage ?? { id: "" }, closePanel);
 	// The Brief reads the whole conversation: it follows the newest message, never the one being read.
 	const newestAnswerableId = answerable.at(-1)?.id ?? email?.id ?? "";
 	usePreparedReply(mailboxId ?? "", email?.conversation_id ?? email?.thread_id ?? email?.id, newestAnswerableId);
@@ -402,8 +387,9 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	}
 
 	const latest = latestMessage ?? email;
-	const folderId = folder ?? email.folder_id ?? Folders.INBOX;
-	const isTrash = folderId === Folders.TRASH;
+	// What can be done to the conversation follows where it is now, whichever list opened it.
+	const conversation = drawn(mailboxId, email);
+	const place = conversation.place ?? "inbox";
 	const conversationLoaded = threadRepliesFetched;
 	const canForwardLatest = conversationLoaded && withCompleteBody(latest) !== null;
 	const showsReplyActions = !isDraftFolder && !isOutboxFolder && conversationLoaded && !isInlineComposing;
@@ -428,33 +414,19 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const shownMessages = isInlineComposing && answersThisConversation
 		? allMessages.filter((message) => !draftMessageIds.has(message.id))
 		: allMessages;
-	// Unread mail is the newest in the folder, so the messages opening marked read are the last ones that came in.
-	const openedUnread = unreadBeforeOpen
-		? allMessages.filter((message) => (message.folder_id ?? folderId) === folderId && !isSelf(message) && !draftMessageIds.has(message.id)).slice(-unreadBeforeOpen).map((message) => message.id)
-		: undefined;
-	const target = { ...triageTarget({ ...email, thread_count: allMessages.length }, folderId), unreadBeforeOpen: openedUnread };
-	const leave = (kind: "archive" | "trash" | "inbox", done: string) => {
-		void triage({ mailboxId, targets: [target], kind, done });
+	const rows = [{ mailboxId, row: email }];
+	const back = place === "inbox" && conversation.owed === "them" ? "Back in Waiting on Them" : `Moved back to ${getFolderDisplayName(listOfPlace(place))}`;
+	const leave = (place: "done" | "trash" | "inbox", done: string) => {
+		run({ command: { kind: "place", place }, rows, done, undone: back, alsoUndo: openBatch ? [openBatch] : undefined });
 		// The row leaves the list in the first paint; the pane closes after it.
 		requestAnimationFrame(() => setTimeout(closePanel));
 	};
 	const toggleRead = () => {
-		const read = !email.read;
-		if (target.conversationId) setConversationRead.mutate({ mailboxId, emailId: email.id, conversationId: target.conversationId, folderId, read });
-		else updateEmail.mutate({ mailboxId, id: email.id, data: { read } });
+		const read = !conversation.read;
+		run({ command: { kind: "read", read }, rows });
 		if (!read) closePanel();
 	};
-	const restore = () =>
-		restoreEmailMut.mutate(
-			{ mailboxId, id: email.id },
-			{
-				onSuccess: () => {
-					notice.done("Conversation restored");
-					closePanel();
-				},
-				onError: (error) => notice.failed("Couldn't restore the conversation", error, restore),
-			},
-		);
+	const restore = () => leave("inbox", "Restored to the Inbox");
 	const fixDelivery = (message: Email) => (badAddress: string) => {
 		const complete = withCompleteBody(message) ?? message;
 		startCompose({ mode: "new", draftEmail: { ...complete, id: "", in_reply_to: null }, highlightRecipient: badAddress, correctsEmailId: message.id, draftMailboxId: mailboxId });
@@ -585,20 +557,20 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const reply: ToolbarAction | false = replies && { key: "reply", label: "Reply", keyName: "R", icon: <ArrowBendUpLeftIcon size={18} className="rtl:-scale-x-100" />, onClick: () => answer(latest, "reply") };
 	const bar: (ToolbarAction | false)[] = [
 		phone && reply,
-		triages && (isTrash
+		triages && (place === "trash"
 			? { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={18} />, onClick: restore }
-			: TO_INBOX.has(folderId) ? { key: "inbox", label: "Move to Inbox", icon: <TrayIcon size={18} />, onClick: () => leave("inbox", "Moved to Inbox") }
-			// Our own mail opened from the Inbox is a Waiting on Them conversation: Done takes it off that list too.
-			: (!NO_ARCHIVE.has(folderId) || (folderId === Folders.SENT && location.pathname.startsWith("/inbox"))) && { key: "done", label: "Done", keyName: "E", icon: <CheckIcon size={18} />, onClick: () => leave("archive", "Done") }),
-		triages && !NO_LATER.has(folderId) && { key: "later", label: "Later", keyName: "H", icon: <ClockIcon size={18} />, onClick: () => setIsLaterOpen(true) },
+			: place === "done" || place === "junk" ? { key: "inbox", label: "Move to Inbox", icon: <TrayIcon size={18} />, onClick: () => leave("inbox", "Moved to Inbox") }
+			// Waiting on Them is in the Inbox too: Done takes it off that list.
+			: { key: "done", label: "Done", keyName: "E", icon: <CheckIcon size={18} />, onClick: () => leave("done", "Done") }),
+		triages && place !== "trash" && place !== "junk" && { key: "later", label: "Later", keyName: "H", icon: <ClockIcon size={18} />, onClick: () => setIsLaterOpen(true) },
 		!phone && reply,
 	];
 	const menu: (PanelMenuItem | false)[] = [
 		replies && Boolean(threadHasOthers) && replyAllTrust.checked && !replyAllTrust.unsafe && { key: "reply-all", label: "Reply all", icon: <ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => answer(replyAllTo ?? latest, "reply-all") },
 		replies && { key: "forward", label: "Forward", icon: <ArrowBendUpRightIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => answer(latest, "forward") },
-		triages && { key: "read", label: email.read ? "Mark unread" : "Mark read", icon: email.read ? <EnvelopeSimpleIcon size={16} /> : <EnvelopeOpenIcon size={16} />, onSelect: toggleRead },
-		triages && !isSelf(latest) && folderId !== Folders.JUNK && latestTrust.trust !== "reported" && { key: "phishing", label: "Report phishing", icon: <WarningOctagonIcon size={16} />, onSelect: reportLatest },
-		triages && !isTrash && { key: "trash", label: "Move to Trash", icon: <TrashIcon size={16} />, onSelect: () => leave("trash", "Moved to Trash") },
+		triages && { key: "read", label: conversation.read ? "Mark unread" : "Mark read", icon: conversation.read ? <EnvelopeSimpleIcon size={16} /> : <EnvelopeOpenIcon size={16} />, onSelect: toggleRead },
+		triages && !isSelf(latest) && place !== "junk" && latestTrust.trust !== "reported" && { key: "phishing", label: "Report phishing", icon: <WarningOctagonIcon size={16} />, onSelect: reportLatest },
+		triages && place !== "trash" && { key: "trash", label: "Move to Trash", icon: <TrashIcon size={16} />, onSelect: () => leave("trash", "Moved to Trash") },
 		!phone && { key: "shortcuts", label: "Keyboard shortcuts", icon: <KeyboardIcon size={16} />, onSelect: () => window.dispatchEvent(new CustomEvent<MailCommand>(MAIL_COMMAND_EVENT, { detail: "show-shortcuts" })) },
 	];
 	const header = <EmailPanelHeader
@@ -709,7 +681,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 			/>
 
 			{isLaterOpen && (
-				<LaterDialog mailboxId={mailboxId} target={target} open onOpenChange={setIsLaterOpen} onDone={closePanel} />
+				<LaterDialog rows={rows} open onOpenChange={setIsLaterOpen} onDone={closePanel} />
 			)}
 		</div>
 	);

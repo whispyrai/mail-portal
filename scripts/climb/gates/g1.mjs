@@ -4,8 +4,9 @@ import { corpus } from "../lib/corpus.mjs";
 const FOLDERS = ["inbox", "archive"];
 
 /**
- * What every count should be, computed from the fixture definitions rather than from the database.
- * A folder's badge counts its unread conversations, as its list shows them.
+ * What every count should be, computed from the fixture definitions rather than from the database. A conversation is
+ * in one place: Done ("archive") when every message of it was filed there, else the Inbox. A folder's badge counts its
+ * unread conversations, as its list shows them.
  */
 function reference(messages) {
 	const conversations = new Map();
@@ -16,9 +17,10 @@ function reference(messages) {
 		if (!message.read) entry.unread += 1;
 		conversations.set(key, entry);
 	}
+	const placeOf = (entry) => (entry.messages.every((message) => message.folder === "archive") ? "archive" : "inbox");
 	const folders = Object.fromEntries(FOLDERS.map((folder) => [folder, {
-		conversations: [...conversations].filter(([, entry]) => entry.messages.some((message) => message.folder === folder)).map(([key]) => key),
-		unread: [...conversations].filter(([, entry]) => entry.messages.some((message) => message.folder === folder && !message.read)).map(([key]) => key),
+		conversations: [...conversations].filter(([, entry]) => placeOf(entry) === folder).map(([key]) => key),
+		unread: [...conversations].filter(([, entry]) => placeOf(entry) === folder && entry.unread > 0).map(([key]) => key),
 	}]));
 	return { conversations, folders };
 }

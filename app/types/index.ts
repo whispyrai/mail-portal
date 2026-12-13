@@ -1,4 +1,5 @@
 import type { AiLabel, ConversationListRow, MailCategory } from "../../shared/conversation.ts";
+import type { Owed, Place } from "../../shared/conversation-state.ts";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
@@ -38,9 +39,13 @@ export interface Email {
 	/** Stable grouping key returned by threaded folder lists. */
 	conversation_id?: string | null;
 	thread_id?: string | null;
+	/** The message's kind: inbox (received), sent, draft or outbox. Where its conversation is, is `place`. */
 	folder_id?: string | null;
-	snooze_source_folder_id?: string | null;
-	snoozed_until?: string | null;
+	/** The conversation's state with the sequence it was read at (list rows and the open conversation). */
+	place?: Place | null;
+	owed?: Owed | null;
+	later_until?: string | null;
+	state_seq?: number | null;
 	subject: string;
 	sender: string;
 	sender_name?: string | null;
@@ -64,7 +69,6 @@ export interface Email {
 	thread_unread_count?: number;
 	participants?: string;
 	participant_names?: string;
-	needs_reply?: boolean;
 	has_draft?: boolean;
 	/** People or Updates, decided on ingest. */
 	category?: MailCategory;

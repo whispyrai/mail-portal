@@ -46,10 +46,16 @@ async function buildFixture(dir, log) {
 		}
 		const missing = messages.filter((message) => !ids[message.messageId]).map((message) => message.messageId);
 		if (missing.length) throw new Error(`fixture mail never landed: ${missing.join(", ")}`);
-		for (const message of messages) {
-			const id = enc(ids[message.messageId]);
-			if (message.folder !== "inbox") await api(app.baseUrl, cookie, `/api/v1/mailboxes/${enc(mailbox)}/emails/${id}/move`, { method: "POST", body: { folderId: message.folder } });
-			if (message.read) await api(app.baseUrl, cookie, `/api/v1/mailboxes/${enc(mailbox)}/emails/${id}`, { method: "PUT", body: { read: true } });
+		// A conversation is in one place: Done when every message of it was filed there, else the Inbox. The messages
+		// the corpus marks read are read, by one command per conversation that names them.
+		const commands = (body) => api(app.baseUrl, cookie, `/api/v1/mailboxes/${enc(mailbox)}/commands`, { method: "POST", body });
+		const byConversation = Map.groupBy(messages, (message) => message.thread ?? message.messageId);
+		for (const group of byConversation.values()) {
+			const first = await api(app.baseUrl, cookie, `/api/v1/mailboxes/${enc(mailbox)}/emails/${enc(ids[group[0].messageId])}`);
+			const conversationId = first.conversation_id ?? first.thread_id ?? first.id;
+			const read = group.filter((message) => message.read).map((message) => ids[message.messageId]);
+			if (read.length) await commands({ command: { kind: "read", read: true, emailIds: read }, conversationIds: [conversationId] });
+			if (group.every((message) => message.folder === "archive")) await commands({ command: { kind: "place", place: "done" }, conversationIds: [conversationId] });
 		}
 		writeFileSync(join(dir, "fixture.json"), JSON.stringify({ mailbox, account: admin, ids }, null, "\t"));
 	} finally {

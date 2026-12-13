@@ -1,3 +1,4 @@
+import type { Owed, Place } from "./conversation-state.ts";
 import type { OwnerBlank } from "./owner-blanks.ts";
 
 /** Mail from a person, or from a machine. Decided on ingest from headers and sender; a conversation with one human message is People. */
@@ -20,9 +21,13 @@ export interface ConversationListRow {
 	date: string | null;
 	read: boolean;
 	thread_id: string | null;
+	/** The message's kind (inbox for received mail, sent, draft, outbox). Where the conversation is, is `place`. */
 	folder_id: string;
-	snooze_source_folder_id?: string | null;
-	snoozed_until?: string | null;
+	/** The conversation's state as the mailbox last decided it (shared/conversation-state.ts), and its sequence. */
+	place?: Place | null;
+	owed?: Owed | null;
+	later_until?: string | null;
+	state_seq?: number | null;
 	in_reply_to: string | null;
 	email_references: string | null;
 	snippet: string;
@@ -31,7 +36,6 @@ export interface ConversationListRow {
 	participants: string;
 	participant_names?: string;
 	has_attachments: boolean;
-	needs_reply?: boolean;
 	has_draft?: boolean;
 	category?: MailCategory;
 	sender_trust?: SenderTrust;
@@ -62,8 +66,8 @@ export interface InboxBundle {
 	subject: string | null;
 	latest_at: string;
 	unread: number;
-	/** Each conversation folded under the line, by its newest Inbox message. */
-	items: { mailboxId: string; conversationId: string; emailId: string }[];
+	/** Each conversation folded under the line, by its newest Inbox message, with its state when listed (it was in the Inbox). */
+	items: { mailboxId: string; conversationId: string; emailId: string; owed: Owed; read: boolean; seq: number }[];
 }
 
 /** The one Inbox list: what you owe whom first, then who owes you, new senders, and one line per everyone else. */
@@ -77,28 +81,23 @@ export interface InboxSections {
 	bundles: InboxBundle[];
 }
 
-/** A conversation put away until a time. `due` means its time came and there was nothing to bring back to the Inbox. */
+/** A conversation put away in Later until a time; when the time comes it is back in the Inbox. */
 export interface LaterItem {
 	mailboxId: string;
 	conversationId: string;
 	latestEmailId: string;
-	folderId: string;
 	subject: string | null;
 	sender: string | null;
 	senderName: string | null;
 	snippet: string;
 	date: string | null;
+	/** The kind of the message shown: received (inbox) or sent. */
+	kind: string;
 	until: string;
-	onlyIfNoReply: boolean;
-	state: "waiting" | "due";
+	/** The conversation's state when read (it is in Later until `until`), and its sequence. */
+	owed: Owed;
+	read: boolean;
+	stateSeq: number;
 	setBy: string | null;
-	setAt: string;
+	setAt: string | null;
 }
-
-export type LaterMutationStatus =
-	| "later"
-	| "cleared"
-	| "not_found"
-	| "ineligible"
-	| "too_large"
-	| "outbound_delivery_active";

@@ -1,4 +1,5 @@
 // Gate G12's harness: the production MailboxDO with every SQL statement it runs recorded.
+import { apply } from "../../../workers/durableObject/commands.ts";
 import { MailboxDO } from "../../../workers/durableObject/index.ts";
 import type { Env } from "../../../workers/types.ts";
 
@@ -17,16 +18,21 @@ export class ProbeMailboxDO extends MailboxDO {
 		}) as typeof exec;
 	}
 
-	/** Bulk rows straight into storage: `count` messages in threads of 1-6 over three folders. */
+	/**
+	 * Bulk rows straight into storage: `count` messages in threads of 1-6, received and sent (a send answers whoever
+	 * wrote before it). Each conversation then arrives through apply() the way mail does, three in ten filed in Done.
+	 */
 	seed(count: number) {
 		const sql = this.ctx.storage.sql;
 		this.ctx.storage.transactionSync(() => {
 			sql.exec(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?1)
 				INSERT INTO emails (id, folder_id, subject, sender, sender_name, recipient, date, read, body, thread_id, message_id, in_reply_to)
 				SELECT 'm' || i,
-					CASE WHEN i % 10 < 7 THEN 'inbox' WHEN i % 10 < 9 THEN 'archive' ELSE 'sent' END,
+					CASE WHEN i % 10 < 9 THEN 'inbox' ELSE 'sent' END,
 					CASE WHEN i % 6 = 0 THEN 'Quarterly plan ' || (i / 6) ELSE 'Re: Quarterly plan ' || (i / 6) END,
-					'sender' || (i % 900) || '@partner.example', 'Sender ' || (i % 900), 'probe@example.com',
+					CASE WHEN i % 10 < 9 THEN 'sender' || (i % 900) || '@partner.example' ELSE 'probe@example.com' END,
+					CASE WHEN i % 10 < 9 THEN 'Sender ' || (i % 900) ELSE 'Probe' END,
+					CASE WHEN i % 10 < 9 THEN 'probe@example.com' ELSE 'sender' || ((i - 1) % 900) || '@partner.example' END,
 					strftime('%Y-%m-%dT%H:%M:%fZ', '2026-06-01', '+' || (i * 4) || ' minutes'),
 					CASE WHEN i % 7 = 0 THEN 0 ELSE 1 END,
 					'<p>Message ' || i || ' about the launch plan, budget and the next shoot.</p>',
@@ -34,6 +40,15 @@ export class ProbeMailboxDO extends MailboxDO {
 				FROM n`, count);
 			sql.exec(`INSERT INTO attachments (id, email_id, filename, mimetype, size)
 				SELECT 'a' || id, id, 'brief-' || id || '.pdf', 'application/pdf', 1024 FROM emails WHERE CAST(substr(id, 2) AS INTEGER) % 10 = 0`);
+			const latest = sql.exec<{ conversation: string; id: string; folder_id: string }>(`SELECT thread_id AS conversation, id, folder_id FROM emails e
+				WHERE id = (SELECT l.id FROM emails l WHERE l.thread_id = e.thread_id ORDER BY l.date DESC, l.id DESC LIMIT 1)`).toArray();
+			for (const { conversation, id, folder_id } of latest) {
+				apply(sql, {
+					actor: { kind: "system" },
+					command: { kind: "arrive", emailId: id, arrival: folder_id === "sent" ? "sent" : "received", place: Number(conversation.slice(1)) % 10 < 3 ? "done" : "inbox" },
+					conversationIds: [conversation],
+				});
+			}
 		});
 		return [...sql.exec("SELECT COUNT(*) AS total FROM emails")][0];
 	}

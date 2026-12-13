@@ -11,26 +11,14 @@ const execFileAsync = promisify(execFile);
 const ROOT = process.cwd();
 
 type State = {
-	emails: Array<{
-		id: string;
-		folderId: string;
-		read: number | null;
-	}>;
-	activities: Array<{
-		action: string;
-		entityId: string;
-		metadataJson: string;
-	}>;
-	changes: Array<{
-		sequence: number;
-		resource: string;
-		entityId: string;
-		operation: string;
-	}>;
+	emails: Array<{ id: string; folderId: string; read: number | null }>;
+	states: Array<{ conversationId: string; place: string; owed: string; read: number; laterUntil: string | null }>;
+	events: Array<{ seq: number; conversationId: string; batch: string; kind: string; actorId: string | null; undoes: number | null }>;
+	changes: Array<{ sequence: number; resource: string; entityId: string; operation: string }>;
 };
 
 test(
-	"Mailbox desired-state retries emit only real activity and change-feed rows",
+	"Conversation commands under workerd's SQLite: one event per change, retries change nothing, Undo is exact",
 	{ timeout: 30_000 },
 	async () => {
 		const outputDirectory = await mkdtemp(join(tmpdir(), "mail-mutation-truth-"));
@@ -112,252 +100,61 @@ test(
 			const actor = { kind: "user", id: "user-1" };
 			await request("/seed");
 			const state = () => request<State>("/state");
+			const place = (current: State, id: string) => current.states.find((row) => row.conversationId === id)?.place;
+			const command = (body: Record<string, unknown>) => request<{ batch: string; conversations: Array<{ conversationId: string; seq: number }> }>("/command", { ...body, actor });
 			let before = await state();
 
-			assert.deepEqual(
-				await request("/conversation-archive", {
-					conversationId: "thread-trash",
-					folderId: "Sent",
-					representativeEmailId: "trash-anchor",
-					actor,
-				}),
-				{ status: "invalid_action", affectedCount: 0 },
-			);
-			assert.deepEqual(await state(), before);
+			// Every conversation has its state from its messages' arrivals, each one an event and a change.
+			assert.deepEqual(before.states.map((row) => [row.conversationId, row.place, row.owed]), [
+				["message-3", "inbox", "us"], ["thread-1", "inbox", "us"], ["thread-2", "inbox", "us"],
+			]);
+			assert.deepEqual(before.events.map((event) => event.kind), ["arrive", "arrive", "arrive", "arrive"]);
+			assert.ok(before.emails.every((email) => email.folderId === "inbox"), "a message's folder is only its kind");
 
-			await request("/update-email", {
-				id: "message-4",
-				changes: { read: false },
-				actor,
-			});
-			assert.deepEqual(await state(), before);
-
-			await request("/update-email", {
-				id: "message-3",
-				changes: { read: true },
-				actor,
-			});
+			// Read: one event, and a change for the message and for its conversation; the same command again writes nothing.
+			const read = await command({ command: { kind: "read", read: true }, conversationIds: ["thread-1"] });
 			let after = await state();
-			assert.equal(after.emails.find((email) => email.id === "message-3")?.read, 1);
-			assert.equal(after.activities.at(-1)?.metadataJson, JSON.stringify({ read: true }));
-			assert.equal(after.changes.length - before.changes.length, 1);
-			before = after;
-
-			await request("/update-email", {
-				id: "message-3",
-				changes: { read: true },
-				actor,
-			});
-			assert.deepEqual(await state(), before);
-
-			const nullableConversation = await request<{
-				status: string;
-				affectedCount: number;
-			}>("/conversation-read", {
-				conversationId: "thread-null",
-				folderId: "inbox",
-				read: true,
-				actor,
-			});
-			assert.deepEqual(nullableConversation, { status: "updated", affectedCount: 1 });
-			after = await state();
-			assert.equal(after.emails.find((email) => email.id === "message-4")?.read, 1);
-			assert.equal(after.changes.length - before.changes.length, 1);
-			before = after;
-
-			const nullableBatch = await request<{
-				results: Array<{ status: string; affectedCount: number }>;
-			}>("/batch", {
-				command: {
-					action: "mark_read",
-					targets: [{ emailId: "message-5", folderId: "inbox" }],
-				},
-				actor,
-			});
-			assert.deepEqual(nullableBatch.results, [
-				{ status: "updated", affectedCount: 1, emailId: "message-5" },
+			assert.deepEqual(read.conversations.map((row) => row.conversationId), ["thread-1"]);
+			assert.equal(after.emails.find((email) => email.id === "message-1")?.read, 1);
+			assert.equal(after.events.length - before.events.length, 1);
+			assert.deepEqual(after.changes.slice(before.changes.length).map((change) => [change.resource, change.entityId]), [
+				["message", "message-1"], ["conversation", "thread-1"],
 			]);
-			after = await state();
-			assert.equal(after.emails.find((email) => email.id === "message-5")?.read, 1);
-			assert.equal(after.changes.length - before.changes.length, 1);
 			before = after;
-
-			const conversation = await request<{
-				status: string;
-				affectedCount: number;
-			}>("/conversation-read", {
-				conversationId: "thread-1",
-				folderId: "inbox",
-				read: true,
-				actor,
-			});
-			assert.deepEqual(conversation, { status: "updated", affectedCount: 1 });
-			after = await state();
-			assert.equal(after.changes.length - before.changes.length, 1);
-			assert.deepEqual(JSON.parse(after.activities.at(-1)!.metadataJson), {
-				folderId: "inbox",
-				read: true,
-				affectedCount: 1,
-			});
-			before = after;
-
-			const conversationReplay = await request<{
-				status: string;
-				affectedCount: number;
-			}>("/conversation-read", {
-				conversationId: "thread-1",
-				folderId: "inbox",
-				read: true,
-				actor,
-			});
-			assert.deepEqual(conversationReplay, { status: "updated", affectedCount: 0 });
+			await command({ command: { kind: "read", read: true }, conversationIds: ["thread-1"] });
 			assert.deepEqual(await state(), before);
 
-			const sameFolder = await request<{ result: boolean }>("/move", {
-				id: "message-3",
-				folderId: "inbox",
-				actor,
-			});
-			assert.equal(sameFolder.result, true);
-			assert.deepEqual(await state(), before);
-
-			const batch = await request<{
-				results: Array<{ status: string; affectedCount: number }>;
-			}>("/batch", {
-				command: {
-					action: "mark_read",
-					targets: [{
-						emailId: "message-2",
-						folderId: "inbox",
-						conversationId: "thread-1",
-					}],
-				},
-				actor,
-			});
-			assert.deepEqual(batch.results, [
-				{ status: "updated", affectedCount: 0, emailId: "message-2" },
+			// Done over two conversations is one command: one event each under one batch, and a retry writes nothing.
+			const batch = crypto.randomUUID();
+			await command({ command: { kind: "place", place: "done" }, conversationIds: ["thread-1", "message-3"], batch });
+			after = await state();
+			assert.equal(place(after, "thread-1"), "done");
+			assert.equal(place(after, "message-3"), "done");
+			assert.deepEqual(after.events.slice(before.events.length).map((event) => [event.kind, event.batch, event.actorId]), [
+				["place", batch, "user-1"], ["place", batch, "user-1"],
 			]);
+			before = after;
+			await command({ command: { kind: "place", place: "done" }, conversationIds: ["thread-1", "message-3"], batch });
 			assert.deepEqual(await state(), before);
 
-			const archived = await request<{ status: string; affectedCount: number }>(
-				"/conversation-archive",
-				{
-					conversationId: "thread-archive",
-					folderId: "inbox",
-					representativeEmailId: "archive-anchor",
-					actor,
-				},
-			);
-			assert.deepEqual(archived, { status: "archived", affectedCount: 2 });
+			// Undo is one more command: both conversations back where they were, each its own event, the log kept.
+			await command({ command: { kind: "undo", batch }, conversationIds: [] });
 			after = await state();
-			assert.equal(
-				after.emails.find((email) => email.id === "archive-anchor")?.folderId,
-				"archive",
-			);
-			await request("/seed-archive-reply");
-			await request("/seed-active-outbound", { emailId: "archive-anchor" });
-			before = await state();
+			assert.equal(place(after, "thread-1"), "inbox");
+			assert.equal(place(after, "message-3"), "inbox");
+			assert.deepEqual(after.events.slice(before.events.length).map((event) => event.kind), ["place", "place"]);
+			assert.ok(after.events.slice(before.events.length).every((event) => event.undoes !== null));
+			assert.deepEqual(after.events.slice(0, before.events.length), before.events, "the log is only ever appended to");
+			before = after;
+			await command({ command: { kind: "undo", batch }, conversationIds: [] });
+			assert.deepEqual(await state(), before, "an Undo already undone changes nothing");
 
-			const archiveReplay = await request<{ status: string; affectedCount: number }>(
-				"/conversation-archive",
-				{
-					conversationId: "thread-archive",
-					folderId: "inbox",
-					representativeEmailId: "archive-anchor",
-					actor,
-				},
-			);
-			assert.deepEqual(archiveReplay, { status: "archived", affectedCount: 0 });
+			// Mail from them brings a Done conversation back to the Inbox.
+			await command({ command: { kind: "place", place: "done" }, conversationIds: ["thread-2"] });
+			await request("/reply", { id: "message-5", threadId: "thread-2" });
 			after = await state();
-			assert.equal(
-				after.emails.find((email) => email.id === "archive-new-reply")?.folderId,
-				"inbox",
-			);
-			assert.deepEqual(after, before);
-
-			const trashed = await request<{ status: string; affectedCount: number }>(
-				"/conversation-trash",
-				{
-					conversationId: "thread-trash",
-					folderId: "sent",
-					representativeEmailId: "trash-anchor",
-					actor,
-				},
-			);
-			assert.deepEqual(trashed, { status: "trashed", affectedCount: 2 });
-			before = await state();
-			assert.deepEqual(
-				await request("/conversation-trash", {
-					conversationId: "thread-trash",
-					folderId: "sent",
-					representativeEmailId: "trash-anchor",
-					actor,
-				}),
-				{ status: "trashed", affectedCount: 0 },
-			);
-			assert.deepEqual(await state(), before);
-			assert.deepEqual(
-				await request("/conversation-trash", {
-					conversationId: "thread-trash",
-					folderId: "Trash",
-					representativeEmailId: "trash-anchor",
-					actor,
-				}),
-				{ status: "invalid_action", affectedCount: 0 },
-			);
-			assert.deepEqual(await state(), before);
-
-			const batchArchive = {
-				command: {
-					action: "archive" as const,
-					targets: [{ emailId: "batch-message", folderId: "inbox" }],
-				},
-				actor,
-			};
-			assert.deepEqual(
-				(await request<{ results: Array<{ status: string; affectedCount: number }> }>(
-					"/batch",
-					batchArchive,
-				)).results,
-				[{ emailId: "batch-message", status: "updated", affectedCount: 1 }],
-			);
-			before = await state();
-			assert.deepEqual(
-				(await request<{ results: Array<{ status: string; affectedCount: number }> }>(
-					"/batch",
-					batchArchive,
-				)).results,
-				[{ emailId: "batch-message", status: "updated", affectedCount: 0 }],
-			);
-			assert.deepEqual(await state(), before);
-
-			const batchTrash = {
-				command: {
-					action: "trash" as const,
-					targets: [{
-						emailId: "batch-trash-anchor",
-						folderId: "inbox",
-						conversationId: "thread-batch-trash",
-					}],
-				},
-				actor,
-			};
-			assert.deepEqual(
-				(await request<{ results: Array<{ status: string; affectedCount: number }> }>(
-					"/batch",
-					batchTrash,
-				)).results,
-				[{ emailId: "batch-trash-anchor", status: "updated", affectedCount: 2 }],
-			);
-			before = await state();
-			assert.deepEqual(
-				(await request<{ results: Array<{ status: string; affectedCount: number }> }>(
-					"/batch",
-					batchTrash,
-				)).results,
-				[{ emailId: "batch-trash-anchor", status: "updated", affectedCount: 0 }],
-			);
-			assert.deepEqual(await state(), before);
+			assert.equal(place(after, "thread-2"), "inbox");
+			assert.equal(after.events.at(-1)?.kind, "arrive");
 
 		} finally {
 			await runtime?.dispose();

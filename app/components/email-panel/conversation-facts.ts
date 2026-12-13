@@ -34,7 +34,8 @@ export type TeammateLine = { key: string; text: string; live: boolean; at?: Date
 
 /**
  * What teammates are doing or did in a conversation, one line per person, the most pressing first: writing a reply,
- * reading it now, a draft they have not sent, when they last opened it ("Ibrahem opened this", with its time).
+ * reading it now, a draft they have not sent, that they replied ("Ibrahem replied", with its time), when they last
+ * opened it ("Ibrahem opened this", with its time).
  */
 export function teammateLines(presence: PresenceEntry[], activity: TeammateActivity[], nameOf: (email: string) => string): TeammateLine[] {
 	const lines: TeammateLine[] = [];
@@ -45,6 +46,7 @@ export function teammateLines(presence: PresenceEntry[], activity: TeammateActiv
 	for (const entry of presence) if (entry.state === "replying") add(entry.email, { text: `${nameOf(entry.email)} is writing a reply`, live: true });
 	for (const entry of presence) add(entry.email, { text: `${nameOf(entry.email)} is reading this`, live: true });
 	for (const entry of activity) if (entry.kind === "draft") add(entry.email, { text: `${firstName(entry.name)} has a draft`, live: false });
+	for (const entry of activity) if (entry.kind === "replied") add(entry.email, { text: `${firstName(entry.name)} replied`, live: false, at: new Date(entry.at) });
 	for (const entry of activity) if (entry.kind === "opened") add(entry.email, { text: `${firstName(entry.name)} opened this`, live: false, at: new Date(entry.at) });
 	return lines;
 }

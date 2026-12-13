@@ -106,7 +106,7 @@ export default function ThreadMessage({
 	const translation = useTranslation(mailboxId, email.id, translated, reader);
 	const notice = useNotice();
 	// Suspicious mail says so above its body; any other message can still be reported from its menu.
-	const reportPhishing = useReportPhishing(mailboxId ?? "", email.id, onReported);
+	const reportPhishing = useReportPhishing(mailboxId ?? "", email, onReported);
 	// Phishing can't be answered or followed: no reply actions, no working links.
 	const { unsafe } = useMessageTrust(mailboxId ?? "", email.id, !isDraft && !isSelf);
 	useEffect(() => {
@@ -238,7 +238,7 @@ export default function ThreadMessage({
 
 				<div className="md:ms-10.5">
 					{failure}
-					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} messageId={email.id} sender={email.sender} onReported={onReported} />}
+					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} email={email} sender={email.sender} onReported={onReported} />}
 					<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} onActivate={onActivate} linksOff={unsafe} />
 					{/* The translation sits under the message as written; the original never leaves the screen. */}
 					{shownTranslation !== null && (

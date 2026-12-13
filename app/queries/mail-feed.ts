@@ -6,6 +6,7 @@ import { mailApi } from "../../shared/mail-api.ts";
 import type { MailboxFeed, PresenceHeartbeat } from "../../shared/mailbox-change-feed.ts";
 import { activityVersions, currentHeartbeat, publishPresence, PRESENCE_CHANGE } from "./presence.ts";
 import { invalidateMailboxChangeQueries } from "./mailbox-change-feed.ts";
+import { learnEvents, refreshLists } from "./conversations.ts";
 import { queryKeys } from "./keys.ts";
 
 /** How often the one feed asks while someone is looking, and while every tab is hidden. */
@@ -32,13 +33,9 @@ export type FeedEvents = {
 export function applyFeedResult(queryClient: QueryClient, result: FeedResult, previous: FeedResult | null, selfEmail: string | null) {
 	for (const [mailboxId, feed] of Object.entries(result.mailboxes)) {
 		if (feed.changes.length > 0) {
+			if (feed.events) learnEvents(mailboxId, feed.events);
 			void invalidateMailboxChangeQueries(queryClient, mailboxId, feed.changes);
-			if (feed.changes.some((change) => change.resource === "message")) {
-				void queryClient.invalidateQueries({ queryKey: ["all-inboxes"] });
-				void queryClient.invalidateQueries({ queryKey: ["waiting"] });
-				void queryClient.invalidateQueries({ queryKey: ["later"] });
-				void queryClient.invalidateQueries({ queryKey: ["unified-search"] });
-			}
+			if (feed.changes.some((change) => change.resource === "message" || change.resource === "conversation")) refreshLists(queryClient, [mailboxId]);
 			if (feed.changes.some((change) => change.resource === "attachment" || change.resource === "message")) {
 				void queryClient.invalidateQueries({ queryKey: ["search-files"] });
 			}

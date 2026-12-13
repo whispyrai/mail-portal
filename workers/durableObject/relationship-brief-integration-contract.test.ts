@@ -5,8 +5,9 @@ import test from "node:test";
 import { mailboxMigrations } from "./migrations.ts";
 import { createMailPeopleProjector } from "../lib/people/index.ts";
 import { readRelationshipBriefEvidence } from "../lib/relationship-brief-evidence.ts";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
-const durableObject = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+const durableObject = mailboxDOSource();
 const worker = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
 
 test("Durable Object evidence drives People replay/building before exposing AI evidence", () => {
@@ -16,7 +17,7 @@ test("Durable Object evidence drives People replay/building before exposing AI e
 	);
 	assert.match(
 		durableObject,
-		/claimRelationshipBriefGeneration[\s\S]*?#claimBriefGeneration\([\s\S]*?ownerUserId/,
+		/claimRelationshipBriefGeneration[\s\S]*?_claimBriefGeneration\([\s\S]*?ownerUserId/,
 	);
 	assert.match(worker, /requireMailbox[\s\S]*?app\.route\("\/", relationshipBriefRoutes\)/);
 });

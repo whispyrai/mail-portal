@@ -1,7 +1,7 @@
 import { UsersIcon } from "@phosphor-icons/react";
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { Folders } from "shared/folders";
+import { Folders, getFolderDisplayName, listOfPlace } from "shared/folders";
 import type { BulkAction } from "~/components/BatchTriageToolbar";
 import { isUnread, type RowAction } from "~/components/EmailRow";
 import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
@@ -10,7 +10,7 @@ import type { MailCommand } from "~/lib/mail-keyboard";
 import { similarKey, type SimilarScope } from "~/lib/similar-mail";
 import { ruleSelection } from "~/lib/rule-selection";
 import { laterDone, takePickedLater } from "~/lib/later-time";
-import { triageTarget, useSetConversationRead, useTriage, useUpdateEmail } from "~/queries/emails";
+import { conversationIdOf, useRun } from "~/queries/conversations";
 import type { Email } from "~/types";
 import { listKey } from "./list-conversation";
 
@@ -83,8 +83,10 @@ export function useListSelection(list: string) {
 }
 
 export type Hit = { mailboxId: string; email: Email };
-export const hitKey = (hit: Hit) => `${hit.mailboxId}/${hit.email.id}`;
-const folderOf = (hit: Hit) => hit.email.folder_id ?? Folders.INBOX;
+/** A row by its conversation: the same id the link to it carries. */
+export const hitKey = (hit: Hit) => `${hit.mailboxId}/${conversationIdOf(hit.email)}`;
+/** The list a row reads in: its conversation's place, or in the Inbox its own kind (our message waits in Sent). */
+const folderOf = (hit: Hit) => (hit.email.place && hit.email.place !== "inbox" ? listOfPlace(hit.email.place) : hit.email.folder_id ?? Folders.INBOX);
 const canArchive = (folder: string) => ![Folders.ARCHIVE, Folders.SENT, Folders.SNOOZED, Folders.TRASH, Folders.DRAFT, Folders.OUTBOX].includes(folder as never);
 const canTrash = (folder: string) => ![Folders.TRASH, Folders.DRAFT, Folders.OUTBOX].includes(folder as never);
 
@@ -111,9 +113,7 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sent
 	const anchor = useRef<string | null>(null);
 	const [laterFor, setLaterFor] = useState<Hit | null>(null);
 	const [similar, setSimilar] = useState<Hit | null>(null);
-	const triage = useTriage();
-	const update = useUpdateEmail();
-	const setRead = useSetConversationRead();
+	const run = useRun();
 	const requestThreadAction = useUIStore((state) => state.requestThreadAction);
 	const keys = hits.map(hitKey);
 	const [selecting, setSelecting] = useState(false);
@@ -154,24 +154,19 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sent
 		const before = selection;
 		const gone = new Set(movable.map(hitKey));
 		leave(gone);
-		void triage({
-			mailboxId: movable[0].mailboxId,
-			targets: movable.map((hit) => ({ ...triageTarget(hit.email, folderOf(hit)), mailboxId: hit.mailboxId })),
-			kind,
+		const from = folderOf(movable[0]);
+		run({
+			command: { kind: "place", place: kind === "archive" ? "done" : "trash" },
+			rows: movable.map((hit) => ({ mailboxId: hit.mailboxId, row: hit.email })),
 			done: `${kind === "archive" ? "Done" : "Moved to Trash"}${movable.length > 1 ? `: ${movable.length} conversations` : ""}`,
-			onUndo: () => restoreSelection(before),
+			undone: from === Folders.SENT ? "Back in Waiting on Them" : `Moved back to ${getFolderDisplayName(from)}`,
+			onRestore: () => restoreSelection(before),
 		});
 		setSelection(new Set([...selection].filter((key) => !gone.has(key))));
 	};
 
-	const markRead = (rows: Hit[], read: boolean) => {
-		for (const hit of rows) {
-			if (folderOf(hit) === Folders.SENT) continue;
-			const target = triageTarget(hit.email, folderOf(hit));
-			if (target.conversationId) setRead.mutate({ mailboxId: hit.mailboxId, emailId: hit.email.id, conversationId: target.conversationId, folderId: target.folderId, read });
-			else update.mutate({ mailboxId: hit.mailboxId, id: hit.email.id, data: { read } });
-		}
-	};
+	const markRead = (rows: Hit[], read: boolean) =>
+		run({ command: { kind: "read", read }, rows: rows.filter((hit) => folderOf(hit) !== Folders.SENT).map((hit) => ({ mailboxId: hit.mailboxId, row: hit.email })) });
 
 	const runBulk = (action: BulkAction) => {
 		if (action === "archive" || action === "trash") remove(picked, action);
@@ -249,7 +244,7 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sent
 					if (!bulk.has("later")) return;
 					const at = takePickedLater();
 					if (!at) return setLaterFor(hit);
-					void triage({ mailboxId: hit.mailboxId, targets: [{ ...triageTarget(hit.email, folderOf(hit)), mailboxId: hit.mailboxId }], kind: "later", until: at.toISOString(), done: laterDone(at) });
+					run({ command: { kind: "later", until: at.toISOString() }, rows: [{ mailboxId: hit.mailboxId, row: hit.email }], done: laterDone(at), undone: "Later canceled" });
 					// Later takes the conversation off the list the way Done does; sent mail stays in its place.
 					if (folderOf(hit) !== Folders.SENT) calls.current.leave(new Set([hitKey(hit)]));
 					return;
@@ -285,7 +280,7 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sent
 		similarAction: (hit: Hit): RowAction => ({ key: "similar", label: "Select similar…", icon: <UsersIcon size={16} />, run: () => setSimilar(hit) }),
 		dialogs: <>
 			{similar && <Suspense><SelectSimilarSheet email={similar.email} onPick={(scope) => selectSimilar(similar, scope)} onClose={() => setSimilar(null)} /></Suspense>}
-			{laterFor && <Suspense><LaterDialog mailboxId={laterFor.mailboxId} target={triageTarget(laterFor.email, folderOf(laterFor))} open onOpenChange={(next) => !next && setLaterFor(null)}
+			{laterFor && <Suspense><LaterDialog rows={[{ mailboxId: laterFor.mailboxId, row: laterFor.email }]} open onOpenChange={(next) => !next && setLaterFor(null)}
 				onDone={folderOf(laterFor) === Folders.SENT ? undefined : () => leave(new Set([hitKey(laterFor)]))} /></Suspense>}
 		</>,
 	};

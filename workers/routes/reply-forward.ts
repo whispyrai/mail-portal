@@ -332,7 +332,7 @@ export async function handleReplyEmail(c: AppContext) {
 	}
 
 	try {
-		await stub.markThreadRead(thread_id, actor);
+		await stub.command({ command: { kind: "read", read: true }, conversationIds: [thread_id] }, actor);
 	} catch (error) {
 		console.error("Committed reply thread read-state update deferred", error);
 	}

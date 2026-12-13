@@ -7,14 +7,6 @@ import type {
 	Mailbox,
 	OutboundDelivery,
 } from "~/types";
-import type {
-	BatchTriageCommand,
-	BatchTriageResult,
-} from "../../shared/batch-triage";
-import type {
-	SnoozeMutationResponse,
-	SnoozeScope,
-} from "../../shared/snooze";
 import type { MessageViewerReport } from "../../shared/message-viewer-diagnostics.ts";
 import { del, get, post, put } from "./api-request.ts";
 import { Folders } from "../../shared/folders.ts";
@@ -139,70 +131,10 @@ const api = {
 			},
 		).catch(() => {});
 	},
-	updateEmail: (mailboxId: string, id: string, data: unknown) =>
-		put<Email>(`/api/v1/mailboxes/${mailboxId}/emails/${id}`, data),
-	deleteEmail: (mailboxId: string, id: string) =>
-		del<{ status: "trashed" | "already_trashed" }>(`/api/v1/mailboxes/${mailboxId}/emails/${id}`),
-	restoreEmail: (mailboxId: string, id: string) =>
-		post<{ status: "restored"; folderId: string }>(
-			`/api/v1/mailboxes/${mailboxId}/emails/${id}/restore`,
-		),
-		discardDraft: (mailboxId: string, id: string, version: number) =>
-			del<{ status: "discarded" }>(
-				`/api/v1/mailboxes/${mailboxId}/drafts/${id}`,
-				{ draft_version: version },
-			),
-	moveEmail: (mailboxId: string, id: string, folderId: string) =>
-		post<void>(`/api/v1/mailboxes/${mailboxId}/emails/${id}/move`, { folderId }),
+	discardDraft: (mailboxId: string, id: string, version: number) =>
+		del<{ status: "discarded" }>(`/api/v1/mailboxes/${mailboxId}/drafts/${id}`, { draft_version: version }),
 	getThread: (mailboxId: string, threadId: string, opts?: { signal?: AbortSignal }) =>
 		get<Email[]>(`/api/v1/mailboxes/${mailboxId}/threads/${threadId}`, { signal: opts?.signal }).then((emails) => emails.map(readable)),
-	markThreadRead: (mailboxId: string, threadId: string) =>
-		post<void>(`/api/v1/mailboxes/${mailboxId}/threads/${threadId}/read`),
-	setConversationRead: (
-		mailboxId: string,
-		conversationId: string,
-		folderId: string,
-		read: boolean,
-	) =>
-		post<{ status: "updated"; affectedCount: number }>(
-			`/api/v1/mailboxes/${mailboxId}/conversations/${encodeURIComponent(conversationId)}/read`,
-			{ folderId, read },
-		),
-	archiveConversation: (
-		mailboxId: string,
-		conversationId: string,
-		folderId: string,
-		representativeEmailId: string,
-	) =>
-		post<{ status: "archived"; affectedCount: number }>(
-			`/api/v1/mailboxes/${mailboxId}/conversations/${encodeURIComponent(conversationId)}/archive`,
-			{ folderId, representativeEmailId },
-		),
-	trashConversation: (
-		mailboxId: string,
-		conversationId: string,
-		folderId: string,
-		representativeEmailId: string,
-	) =>
-		post<{ status: "trashed"; affectedCount: number }>(
-			`/api/v1/mailboxes/${mailboxId}/conversations/${encodeURIComponent(conversationId)}/trash`,
-			{ folderId, representativeEmailId },
-		),
-	batchTriage: (mailboxId: string, command: BatchTriageCommand) =>
-		post<BatchTriageResult>(
-			`/api/v1/mailboxes/${mailboxId}/triage-batch`,
-			command,
-		),
-	snooze: (mailboxId: string, scope: SnoozeScope, wakeAt: string) =>
-		post<SnoozeMutationResponse>(
-			`/api/v1/mailboxes/${mailboxId}/snooze`,
-			{ scope, wakeAt },
-		),
-	unsnooze: (mailboxId: string, scope: SnoozeScope) =>
-		post<SnoozeMutationResponse>(
-			`/api/v1/mailboxes/${mailboxId}/snooze/clear`,
-			{ scope },
-		),
 	// Search
 	searchEmails: (
 		mailboxId: string,

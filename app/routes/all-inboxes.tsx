@@ -12,7 +12,8 @@ import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { Moment } from "~/components/ui/Moment";
 import { Initials } from "~/components/ui/PersonChip";
 import { useSteadyOrder } from "~/hooks/useSteadyOrder";
-import { handledToday, prefetchConversation, useRowOverrides, useTriage } from "~/queries/emails";
+import { conversationIdOf, handledToday, useConversationState, useRun, type Target } from "~/queries/conversations";
+import { prefetchConversation } from "~/queries/emails";
 import { useIsPhone } from "~/components/ui/Sheet";
 import { useWarmBriefs } from "~/queries/ai";
 import { get } from "~/services/api-request";
@@ -22,9 +23,12 @@ import { useWaitingRow } from "~/components/global/WaitingActions";
 import { mailApi } from "../../shared/mail-api";
 import type { CrossMailboxRow as Row, InboxBundle, InboxSections } from "../../shared/conversation";
 import { Folders } from "../../shared/folders";
+import type { Email } from "~/types";
 import { InboxZero } from "./inbox-zero";
 
 const bulk = new Set<BulkAction>(["archive", "read", "unread", "trash"]);
+/** Whether a row's conversation is in the Inbox as this tab knows it (a row read before it had a state stays). */
+const inInbox = (row: Target) => !row.place || row.place === "inbox";
 const keys = new Set<BulkAction>([...bulk, "later"]);
 /** Everything else shows this many sender lines before "more senders". */
 const SENDER_LINES = 12;
@@ -70,13 +74,14 @@ export default function Inbox() {
 			signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
 		}),
 	});
-	const override = useRowOverrides();
-	const visible = (rows: Row[] = []) => rows.flatMap((row): Hit[] => {
-		const email = override(asEmail(row));
-		return email ? [{ mailboxId: row.mailboxId, email }] : [];
+	const drawn = useConversationState();
+	/** Rows drawn with their conversation's state as this tab knows it, kept while that state still puts them in the section. */
+	const visible = (rows: Row[] = [], keep: (email: Email) => boolean) => rows.flatMap((row): Hit[] => {
+		const email = drawn(row.mailboxId, asEmail(row));
+		return keep(email) ? [{ mailboxId: row.mailboxId, email }] : [];
 	});
-	// A conversation answered from here reads as waiting from Send on, and leaves Needs You with it.
-	const steady = useSteadyOrder(visible(query.data?.needsYou).filter((hit) => hit.email.ai_label !== "waiting"), hitKey, mailbox ?? "");
+	// A conversation answered from here leaves Needs You once the mailbox says it waits on them.
+	const steady = useSteadyOrder(visible(query.data?.needsYou, (email) => inInbox(email) && email.owed !== "them"), hitKey, mailbox ?? "");
 	const lines = useWarmBriefs(steady.flatMap(({ mailboxId, email }) => email.category === "people" && (email.thread_count ?? 1) > 1 ? [{ mailboxId, conversationId: email.conversation_id ?? email.thread_id ?? email.id, latestMessageId: email.id }] : []));
 	const [allNeeds, setAllNeeds] = useState(false);
 	const needs = (allNeeds ? steady : steady.slice(0, NEEDS_ROWS)).map((hit) => {
@@ -101,20 +106,23 @@ export default function Inbox() {
 	});
 	// A Waiting on them row is ours and unanswered by its place in the list.
 	const waitingItems = [...query.data?.waiting ?? [], ...(allWaiting ? restOfWaiting.data ?? [] : [])];
-	const waitingAll = visible(waitingItems.map((row) => ({ ...row, ai_label: null })));
+	const waitingAll = visible(waitingItems.map((row) => ({ ...row, ai_label: null })), (email) => inInbox(email) && email.owed !== "us");
 	const waiting = allWaiting ? waitingAll : waitingAll.slice(0, WAITING_ROWS);
 	const waitingTotal = Math.max(query.data?.waitingTotal ?? 0, waitingAll.length);
 	// What the person opened in the list (more rows, more senders, New Senders) stays open when they come Back to it.
 	const [allSenders, setAllSenders] = useState(false);
 	const [newSendersOpen, setNewSendersOpen] = useState(false);
 	const waitingRows = new Map(waitingItems.map((row) => [row.id, row]));
-	// An opened sender line shows the rows it still holds: what a triage took away stays gone once the list refreshes.
+	// An opened sender line shows the rows it still holds, each as its conversation's state now has it.
 	const [loadedLines, setOpened] = useState<Record<string, Hit[]>>({});
 	const opened = Object.fromEntries((query.data?.bundles ?? []).flatMap((bundle) => {
 		const hits = loadedLines[bundle.key];
 		if (!hits) return [];
 		const held = new Set(bundle.items.map((item) => `${item.mailboxId}\n${item.conversationId}`));
-		return [[bundle.key, hits.filter((hit) => held.has(`${hit.mailboxId}\n${hit.email.conversation_id ?? hit.email.thread_id ?? hit.email.id}`) && override(hit.email))]];
+		return [[bundle.key, hits.flatMap((hit) => {
+			const email = drawn(hit.mailboxId, hit.email);
+			return held.has(`${hit.mailboxId}\n${conversationIdOf(email)}`) && inInbox(email) ? [{ ...hit, email }] : [];
+		})]];
 	}));
 	const expanded = Object.values(opened).flat();
 	const hits = [...needs, ...waiting, ...expanded];
@@ -161,7 +169,7 @@ export default function Inbox() {
 						</button></div>)}
 				</Section>}
 				{data && (data.newSenders.length > 0 || data.bundles.length > 0) && <Section title="Everything Else">
-					{data.newSenders.length > 0 && <NewSenders rows={visible(data.newSenders)} row={row} open={newSendersOpen} onToggle={() => setNewSendersOpen(!newSendersOpen)} onDecided={() => void cache.invalidateQueries({ queryKey: ["all-inboxes"] })} />}
+					{data.newSenders.length > 0 && <NewSenders rows={visible(data.newSenders, inInbox)} row={row} open={newSendersOpen} onToggle={() => setNewSendersOpen(!newSendersOpen)} onDecided={() => void cache.invalidateQueries({ queryKey: ["all-inboxes"] })} />}
 					<SenderLines bundles={data.bundles} all={allSenders} onAll={() => setAllSenders(true)} opened={opened} onOpen={(key, hits) => setOpened((current) => {
 						const { [key]: open, ...rest } = current;
 						return open ? rest : { ...current, [key]: hits };
@@ -181,7 +189,10 @@ function Section({ title, count, quiet, children }: { title: string; count?: num
 	</section>;
 }
 
-/** One line per sender: who, how many, their newest subject and when; Done puts all of it away under one Undo. */
+/**
+ * One line per sender: who, how many, their newest subject and when; Done puts all of it away under one Undo. A line
+ * holds the conversations its conversation state still puts in the Inbox, and goes when none are left.
+ */
 function SenderLines({ bundles, all, onAll, opened, onOpen, row }: {
 	bundles: InboxBundle[];
 	all: boolean;
@@ -190,19 +201,22 @@ function SenderLines({ bundles, all, onAll, opened, onOpen, row }: {
 	onOpen(key: string, hits: Hit[]): void;
 	row(hit: Hit): ReactNode;
 }) {
-	const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
-	const triage = useTriage();
-	const shown = bundles.filter((bundle) => !gone.has(bundle.key));
-	const done = (bundle: InboxBundle) => {
-		setGone((current) => new Set([...current, bundle.key]));
-		void triage({
-			mailboxId: bundle.items[0]!.mailboxId,
-			targets: bundle.items.map((item) => ({ mailboxId: item.mailboxId, emailId: item.emailId, folderId: Folders.INBOX, conversationId: item.conversationId })),
-			kind: "archive",
-			done: `Done: ${bundle.items.length} from ${bundle.name}`,
-			onUndo: () => setGone((current) => new Set([...current].filter((key) => key !== bundle.key))),
+	const run = useRun();
+	const drawn = useConversationState();
+	const shown = bundles.flatMap((bundle) => {
+		const rows = bundle.items.flatMap((item) => {
+			const listed: Target = { id: item.emailId, conversation_id: item.conversationId, place: "inbox", owed: item.owed, read: item.read, state_seq: item.seq };
+			const now = drawn(item.mailboxId, listed);
+			return inInbox(now) ? [{ mailboxId: item.mailboxId, row: now, item }] : [];
 		});
-	};
+		return rows.length ? [{ ...bundle, items: rows.map(({ item }) => item), unread: rows.filter(({ row }) => !row.read).length, rows }] : [];
+	});
+	const done = (bundle: (typeof shown)[number]) => run({
+		command: { kind: "place", place: "done" },
+		rows: bundle.rows,
+		done: `Done: ${bundle.rows.length} from ${bundle.name}`,
+		undone: "Back in the Inbox",
+	});
 	return <>
 		{(all ? shown : shown.slice(0, SENDER_LINES)).map((bundle) => <SenderLine key={bundle.key} bundle={bundle} open={opened[bundle.key]} onOpen={(hits) => onOpen(bundle.key, hits)} onDone={() => done(bundle)} row={row} />)}
 		{!all && shown.length > SENDER_LINES && <div role="listitem"><button type="button" onClick={onAll} className="w-full px-3 py-2 text-start text-sm text-kumo-link hover:bg-kumo-tint md:px-4">
@@ -215,24 +229,17 @@ function SenderLines({ bundles, all, onAll, opened, onOpen, row }: {
 const ROWS_PER_REQUEST = 100;
 
 /** Every conversation under a sender line, so selecting from it reaches all of them, not the first page. */
-function useBundleRows() {
-	const override = useRowOverrides();
-	return async (items: InboxBundle["items"]) => {
-		const pages = await Promise.all(Array.from({ length: Math.ceil(items.length / ROWS_PER_REQUEST) }, (_, page) => mailApi.inboxRows(items.slice(page * ROWS_PER_REQUEST, (page + 1) * ROWS_PER_REQUEST))));
-		return pages.flatMap((page) => page.items).flatMap((row): Hit[] => {
-			const email = override(asEmail(row));
-			return email ? [{ mailboxId: row.mailboxId, email }] : [];
-		});
-	};
+async function bundleRows(items: InboxBundle["items"]): Promise<Hit[]> {
+	const pages = await Promise.all(Array.from({ length: Math.ceil(items.length / ROWS_PER_REQUEST) }, (_, page) => mailApi.inboxRows(items.slice(page * ROWS_PER_REQUEST, (page + 1) * ROWS_PER_REQUEST))));
+	return pages.flatMap((page) => page.items).map((row) => ({ mailboxId: row.mailboxId, email: asEmail(row) }));
 }
 
 function SenderLine({ bundle, open, onOpen, onDone, row }: { bundle: InboxBundle; open?: Hit[]; onOpen(hits: Hit[]): void; onDone(): void; row(hit: Hit): ReactNode }) {
-	const load = useBundleRows();
 	const [loading, setLoading] = useState(false);
 	const toggle = async () => {
 		if (open) return onOpen([]);
 		setLoading(true);
-		try { onOpen(await load(bundle.items)); } finally { setLoading(false); }
+		try { onOpen(await bundleRows(bundle.items)); } finally { setLoading(false); }
 	};
 	return <div role="listitem" className="border-b border-kumo-line">
 		<div className="group flex min-w-0 items-center gap-2.5 py-1.5 ps-2 pe-1 hover:bg-kumo-tint @xl:ps-3">
@@ -269,9 +276,10 @@ function NewSenders({ rows, row, open, onToggle, onDecided }: { rows: Hit[]; row
 	const decide = async (hit: Hit, decision: "allowed" | "blocked") => {
 		const address = hit.email.sender.toLowerCase();
 		const name = hit.email.sender_name || hit.email.sender;
+		const batch = crypto.randomUUID();
 		setDecided((current) => new Set([...current, address]));
 		try {
-			const { moved } = await mailApi.decideSender({ address, decision });
+			await mailApi.decideSender({ address, decision, batch });
 			onDecided();
 			const id = toast.add({
 				title: decision === "allowed" ? `${name} goes to Needs You` : `${name} goes to Junk`,
@@ -280,7 +288,7 @@ function NewSenders({ rows, row, open, onToggle, onDecided }: { rows: Hit[]; row
 					onClick: () => {
 						toast.close(id);
 						setDecided((current) => new Set([...current].filter((each) => each !== address)));
-						void mailApi.decideSender({ address, decision: null, restore: moved }).then(onDecided);
+						void mailApi.decideSender({ address, decision: null, batch }).then(onDecided);
 					},
 				}],
 			});

@@ -1,0 +1,162 @@
+import {
+	decideOwed,
+	inverseOf,
+	placeOnArrival,
+	stillAfter,
+	transition,
+	type ConversationCommand,
+	type ConversationState,
+	type EventCommand,
+	type EventKind,
+} from "../../shared/conversation-state.ts";
+import type { ActivityActor } from "../lib/activity.ts";
+import { appendEvent, eventsOfBatch } from "./events.ts";
+import { latestLiveSql, owedFactsOf, readOf, stateOf, waitingTouchedBy } from "./state.ts";
+
+export type Applied = { conversationId: string; seq: number; before: ConversationState | null; after: ConversationState | null };
+export type ApplyResult = { batch: string; applied: Applied[] };
+export type ApplyInput = { actor: ActivityActor; command: EventCommand; conversationIds: string[]; batch?: string; at?: string };
+
+/** A teammate's open of a conversation is recorded once per this long. */
+export const REOPEN_MS = 10 * 60_000;
+
+type Entry = {
+	conversationId: string; kind: EventKind; command: Record<string, unknown>; before: ConversationState | null;
+	after: ConversationState | null; inverse?: ConversationCommand | null; emailId?: string | null; undoes?: number | null;
+};
+
+const same = (a: ConversationState, b: ConversationState) =>
+	a.place === b.place && a.owed === b.owed && a.read === b.read && a.laterUntil === b.laterUntil;
+
+/**
+ * The one way conversations change. Each conversation a command touches gets one event (who, what, the state
+ * before and after, the command that undoes it) and its state row, in the caller's transaction. A bulk action is one
+ * command over many conversations in one batch, so one Undo puts all of them back.
+ */
+export function apply(sql: SqlStorage, input: ApplyInput): ApplyResult {
+	const { actor, command, batch = crypto.randomUUID(), at = new Date().toISOString() } = input;
+	const applied: Applied[] = [];
+	const commit = (entry: Entry) => {
+		const seq = appendEvent(sql, {
+			conversationId: entry.conversationId, batch, kind: entry.kind, actor, emailId: entry.emailId ?? null, command: entry.command,
+			before: entry.before, after: entry.after, inverse: entry.inverse ?? null, undoes: entry.undoes ?? null, at,
+		});
+		if (entry.after && (!entry.before || !same(entry.before, entry.after))) write(sql, entry.conversationId, entry.after, seq);
+		applied.push({ conversationId: entry.conversationId, seq, before: entry.before, after: entry.after });
+	};
+	// Deciding owed answers whatever queued the conversation for settling.
+	const decided = (conversationId: string) => sql.exec("DELETE FROM conversation_settle_queue WHERE conversation_id = ?", conversationId);
+	const settle = (conversationId: string, reason: string) => {
+		decided(conversationId);
+		const before = stateOf(sql, conversationId);
+		if (!before) return;
+		const after = { ...before, owed: decideOwed(owedFactsOf(sql, conversationId)), read: readOf(sql, conversationId) };
+		if (!same(before, after)) commit({ conversationId, kind: "settle", command: { kind: "settle", reason }, before, after });
+	};
+	const person = (conversationId: string, change: ConversationCommand, undoes: number | null = null) => {
+		const before = stateOf(sql, conversationId);
+		if (!before) return;
+		if (change.kind === "read") {
+			const flipped = flipRead(sql, conversationId, change.read, change.emailIds);
+			if (!flipped.length) return;
+			commit({ conversationId, kind: "read", command: change, before, after: { ...before, read: readOf(sql, conversationId) }, inverse: inverseOf(before, change, flipped), undoes });
+			return;
+		}
+		const after = transition(before, change);
+		if (after) commit({ conversationId, kind: change.kind, command: change, before, after, inverse: inverseOf(before, change), undoes });
+	};
+
+	const ids = [...new Set(input.conversationIds)];
+	switch (command.kind) {
+		case "place":
+		case "later":
+		case "read":
+			for (const id of ids) person(id, command);
+			break;
+		case "undo":
+			for (const event of eventsOfBatch(sql, command.batch).reverse()) {
+				const current = event.conversationId && stateOf(sql, event.conversationId);
+				if (!current || !event.inverse || !event.after || !stillAfter(current, event.after, event.command as ConversationCommand)) continue;
+				person(event.conversationId!, event.inverse, event.seq);
+			}
+			break;
+		case "arrive":
+			for (const id of ids) {
+				decided(id);
+				const before = stateOf(sql, id);
+				const place = placeOnArrival(before?.place ?? null, command.arrival, command.place);
+				commit({
+					conversationId: id, kind: "arrive", command, emailId: command.emailId, before,
+					after: {
+						place, laterUntil: place === "later" ? before?.laterUntil ?? null : null,
+						owed: decideOwed(owedFactsOf(sql, id)), read: readOf(sql, id),
+					},
+				});
+				for (const other of waitingTouchedBy(sql, command.emailId)) settle(other, "answer");
+			}
+			break;
+		case "settle":
+			for (const id of ids) settle(id, command.reason);
+			break;
+		case "due":
+			for (const id of ids) {
+				const before = stateOf(sql, id);
+				if (before?.place !== "later" || !before.laterUntil || before.laterUntil > at) continue;
+				commit({ conversationId: id, kind: "due", command, before, after: { ...before, place: "inbox", laterUntil: null } });
+			}
+			break;
+		case "open":
+			for (const id of ids) {
+				const recent = sql.exec(
+					"SELECT 1 FROM conversation_events WHERE conversation_id = ? AND kind = 'open' AND actor_id IS ? AND at > ? LIMIT 1",
+					id, actor.id ?? null, new Date(Date.parse(at) - REOPEN_MS).toISOString(),
+				).toArray().length > 0;
+				if (!recent) commit({ conversationId: id, kind: "open", command, before: stateOf(sql, id), after: null });
+			}
+			break;
+		case "draft":
+			for (const id of ids) commit({ conversationId: id, kind: "draft", command, emailId: command.emailId, before: stateOf(sql, id), after: null });
+			break;
+	}
+	return { batch, applied };
+}
+
+/**
+ * Settle every conversation whose facts changed outside apply() (a send's status, a bounce, a message's kind, triage),
+ * as triggers queued them. The mailbox calls this before it reads conversations and after any work that changes those
+ * facts, so no list ever reads a conversation whose owed is out of date.
+ */
+export function settleQueued(sql: SqlStorage, reason: "delivery" | "label" | "message" = "delivery"): ApplyResult | null {
+	const ids = sql.exec<{ conversation_id: string }>("DELETE FROM conversation_settle_queue RETURNING conversation_id").toArray()
+		.map((row) => row.conversation_id);
+	return ids.length ? apply(sql, { actor: { kind: "system" }, command: { kind: "settle", reason }, conversationIds: ids }) : null;
+}
+
+/** The only write to conversation_state. The guard trigger checks it against the event just appended. */
+function write(sql: SqlStorage, conversationId: string, state: ConversationState, seq: number) {
+	sql.exec(
+		`INSERT INTO conversation_state (conversation_id, place, owed, read, later_until, seq) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT(conversation_id) DO UPDATE SET place = excluded.place, owed = excluded.owed, read = excluded.read,
+				later_until = excluded.later_until, seq = excluded.seq`,
+		conversationId, state.place, state.owed, state.read ? 1 : 0, state.laterUntil, seq,
+	);
+}
+
+/**
+ * Mark a conversation's messages read or unread and return the ones that changed. Read covers every message; unread
+ * covers what they sent (our own send when there is nothing from them). Undo passes back the exact messages.
+ */
+function flipRead(sql: SqlStorage, conversationId: string, read: boolean, emailIds?: string[]): string[] {
+	const ids = emailIds ?? sql.exec<{ id: string }>(
+		read
+			? "SELECT id FROM emails WHERE COALESCE(thread_id, id) = ?1 AND folder_id NOT IN ('draft', '_cancelled_outbound')"
+			: `SELECT id FROM emails WHERE COALESCE(thread_id, id) = ?1 AND folder_id = 'inbox'
+				UNION ALL SELECT (${latestLiveSql("?1")}) WHERE NOT EXISTS (SELECT 1 FROM emails WHERE COALESCE(thread_id, id) = ?1 AND folder_id = 'inbox')`,
+		conversationId,
+	).toArray().map((row) => row.id);
+	return sql.exec<{ id: string }>(
+		`UPDATE emails SET read = ?2 WHERE id IN (SELECT value FROM json_each(?3)) AND COALESCE(thread_id, id) = ?1
+			AND COALESCE(read, 0) <> ?2 RETURNING id`,
+		conversationId, read ? 1 : 0, JSON.stringify(ids.filter(Boolean)),
+	).toArray().map((row) => row.id);
+}

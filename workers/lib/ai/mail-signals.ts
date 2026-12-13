@@ -141,14 +141,14 @@ export function senderVerified(sender: string, rawHeaders: string | null) {
 }
 
 export function listSenderTrust(
-	row: { folder_id?: string | null; sender?: string | null; sender_name?: string | null; subject?: string | null },
+	row: { folder_id?: string | null; place?: string | null; sender?: string | null; sender_name?: string | null; subject?: string | null },
 	rawHeaders?: string | null,
 ) {
 	if (row.folder_id === Folders.SENT || row.folder_id === Folders.DRAFT || row.folder_id === Folders.OUTBOX) return null;
 	const subject = row.subject ?? "";
 	const trust = senderTrust({ sender: row.sender ?? "", senderName: row.sender_name ?? undefined, subject, rawHeaders });
 	// In Junk every row says why it is there: impersonation, or reported (spam, by hand or by Block).
-	if (row.folder_id === Folders.JUNK) return trust === "suspected_phishing" ? trust : "reported";
+	if (row.place === "junk") return trust === "suspected_phishing" ? trust : "reported";
 	// Any other sender is verified where who sent it is the question, on its account, billing and security mail, once
 	// signed for its own domain. Its marketing earns no badge.
 	if (trust === null) return accountMail(subject) && senderVerified(row.sender ?? "", rawHeaders ?? null) ? "verified" : null;
@@ -159,8 +159,5 @@ export function listSenderTrust(
 	return POLICY_NOTICE.test(subject) ? "verified_meta_policy" : trust;
 }
 
-export function incomingFolder(folderId: string, mail: SignalMail): string {
-	return folderId === Folders.INBOX && senderTrust(mail) === "suspected_phishing"
-		? Folders.JUNK
-		: folderId;
-}
+/** Mail that impersonates its sender arrives in Junk. */
+export const arrivesAsJunk = (mail: SignalMail) => senderTrust(mail) === "suspected_phishing";

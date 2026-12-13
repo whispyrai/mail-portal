@@ -65,15 +65,15 @@ const referencesMessage = (mail: string, messageId: string) => `(
 		WHERE ref.type = 'text' AND ${matchesMessageId("ref.value", messageId)}
 	)
 )`;
-const humanReply = (mail: string) => `
-	AND ${mail}.folder_id NOT IN ('sent', 'draft', 'outbox', 'spam', 'suspicious', '_cancelled_outbound')
-	AND instr(COALESCE(${mail}.sender, ''), '@') > 0
-	AND NOT ${globsAny(`lower(${mail}.sender)`, ["mailer-daemon@*", "postmaster@*", "no-reply@*", "noreply@*"])}
-	AND NOT ${globsAny(`lower(ltrim(COALESCE(${mail}.subject, '')))`, [
+/** Mail no person wrote: a bounce or no-reply sender, an out-of-office subject, or the headers of an autoresponder or a list. */
+export const automaticMailSql = (mail: string) => `(
+	instr(COALESCE(${mail}.sender, ''), '@') = 0
+	OR ${globsAny(`lower(${mail}.sender)`, ["mailer-daemon@*", "postmaster@*", "no-reply@*", "noreply@*"])}
+	OR ${globsAny(`lower(ltrim(COALESCE(${mail}.subject, '')))`, [
 		"automatic repl*", "automated repl*", "auto[- ]repl*", "auto[- ]response*",
 		"out of office*", "out of the office*", "re: out of office*", "re: automatic repl*",
 	])}
-	AND NOT EXISTS (
+	OR EXISTS (
 		SELECT 1 FROM json_each(${jsonList(`${mail}.raw_headers`)}) AS header
 		WHERE CASE WHEN header.type = 'object' THEN
 			(lower(json_extract(header.value, '$.key')) = 'auto-submitted'
@@ -82,7 +82,12 @@ const humanReply = (mail: string) => `
 			OR (lower(json_extract(header.value, '$.key')) = 'precedence'
 				AND lower(trim(json_extract(header.value, '$.value'))) IN ('auto_reply', 'auto-reply', 'bulk', 'list', 'junk'))
 		END
-	)`;
+	)
+)`;
+const humanReply = (mail: string) => `
+	AND ${mail}.folder_id = 'inbox'
+	AND NOT EXISTS (SELECT 1 FROM conversation_state junk WHERE junk.conversation_id = COALESCE(${mail}.thread_id, ${mail}.id) AND junk.place = 'junk')
+	AND NOT ${automaticMailSql(mail)}`;
 
 export const followUpHasReplySql = (sent: string, conversation: string) => `EXISTS (
 	SELECT 1 FROM emails newer
@@ -143,7 +148,12 @@ export const followUpHasBounceSql = (sent: string) => `(
 export const followUpResolvedSql = (sent: string, conversation: string) =>
 	`(${followUpHasReplySql(sent, conversation)} OR ${followUpHasBounceSql(sent)})`;
 
-export const followUpWaitingSql = (sent: string, conversation: string, dismissed: string) => `(
+/**
+ * Our message `sent` waits on an answer: it went to a person (not ourselves, a no-reply address or a report), it is
+ * not a campaign copy or a duplicate we sent again in another conversation, and nobody answered or bounced it.
+ * Where the conversation is (Done, Later, Junk) is its state, not this rule's.
+ */
+export const followUpWaitingSql = (sent: string, conversation: string) => `(
 		1
 		AND ${sent}.category = 'people' AND instr(COALESCE(${sent}.recipient, ''), '@') > 0
 		AND trim(${sent}.recipient) <> trim(${sent}.sender) COLLATE NOCASE
@@ -169,23 +179,6 @@ export const followUpWaitingSql = (sent: string, conversation: string, dismissed
 				AND duplicate.subject = ${sent}.subject COLLATE NOCASE
 				AND duplicate.body = ${sent}.body
 		)
-		AND (${dismissed} IS NULL OR ${dismissed} < ${sent}.date)
-		AND NOT EXISTS (SELECT 1 FROM conversation_folders hidden WHERE hidden.conversation_id = ${conversation} AND hidden.folder_id IN ('trash', 'spam', 'suspicious'))
-		AND NOT EXISTS (SELECT 1 FROM later l WHERE l.conversation_id = ${conversation})
+		AND NOT EXISTS (SELECT 1 FROM outbound_deliveries campaign WHERE campaign.email_id = ${sent}.id AND campaign.kind = 'bulk')
 		AND NOT ${followUpResolvedSql(sent, conversation)}
 	)`;
-
-export const followUpCandidatesSql = `
-	FROM conversation_folders f JOIN emails outbound ON outbound.id = f.latest_email_id
-	JOIN conversations c ON c.id = f.conversation_id
-	WHERE f.folder_id = 'sent' AND f.latest_at <= ?1
-		AND NOT EXISTS (SELECT 1 FROM outbound_deliveries campaign WHERE campaign.email_id = outbound.id AND campaign.kind = 'bulk')
-		AND ${followUpWaitingSql("outbound", "f.conversation_id", "c.follow_up_dismissed_at")}
-`;
-
-export const followUpPageSql = `
-	SELECT f.conversation_id, f.latest_at, f.latest_email_id
-	${followUpCandidatesSql}
-		AND (?2 IS NULL OR f.latest_at < ?2 OR (?3 = 1 AND f.latest_at = ?2 AND f.conversation_id > ?4))
-	ORDER BY f.latest_at DESC, f.conversation_id ASC LIMIT ?5
-`;

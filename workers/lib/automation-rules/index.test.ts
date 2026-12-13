@@ -97,7 +97,7 @@ function captured(
 function planningContext(overrides: Partial<AutomationPlanningContext> = {}): AutomationPlanningContext {
 	return {
 		snapshot: snapshot(),
-		currentInboxScope: { conversationMessageIds: ["message-1"] },
+		inInbox: true,
 		...overrides,
 	};
 }
@@ -139,7 +139,7 @@ test("planner preserves stable order and stop behavior, and the first archive wi
 	assert.equal(plan.appliedCount, 1);
 	assert.equal(plan.results[0]?.outcome, "applied");
 	assert.equal(plan.results[1]?.outcome, "already_satisfied");
-	assert.equal(planAutomationRun(rules, planningContext({ currentInboxScope: null })).results[0]?.outcome, "skipped_scope_changed");
+	assert.equal(planAutomationRun(rules, planningContext({ inInbox: false })).results[0]?.outcome, "skipped_scope_changed");
 
 	const stopped = planAutomationRun([
 		captured(0, "rule-stop", definition("Stop", { stopProcessing: true })),
@@ -182,7 +182,7 @@ test("dry run uses the exact combined live planner and stores no-op truth", asyn
 		definition: definition("Archived non-match", {
 			conditions: [{ kind: "subject", operator: "equals", value: "Different subject" }],
 		}),
-		contexts: [planningContext({ currentInboxScope: null })],
+		contexts: [planningContext({ inInbox: false })],
 		orderedRules: [],
 		proposedOrdinal: 0,
 		actorId: "user-1",
@@ -886,9 +886,7 @@ test("maximum live rules compile, capture, and plan inside a bounded Worker budg
 			messageId: "message-maximum",
 			subject: "Invoice invoice invoice",
 		}),
-		currentInboxScope: {
-			conversationMessageIds: Array.from({ length: 200 }, (_, index) => `message-${index}`),
-		},
+		inInbox: true,
 	}));
 	const planningMs = performance.now() - planningStarted;
 	assert.equal(plan.evaluatedCount, 50);

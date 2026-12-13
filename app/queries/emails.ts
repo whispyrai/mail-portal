@@ -2,7 +2,6 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { useKumoToastManager } from "@cloudflare/kumo";
 import {
   type InfiniteData,
   replaceEqualDeep,
@@ -13,18 +12,11 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { projectEmailList } from "~/lib/email-list-projection";
-import { Folders, getFolderDisplayName } from "../../shared/folders.ts";
-import { mailApi } from "../../shared/mail-api.ts";
-import { updateEmailFailureTitle } from "~/lib/conversation-actions";
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback } from "react";
 import { countDeliveriesNeedingAttention } from "~/lib/send-outcome";
 import api from "~/services/api";
-import { ApiError } from "~/services/api-request";
 import type { Email, OutboundDelivery } from "~/types";
-import {
-  type BatchTriageCommand,
-  MAX_BATCH_TRIAGE_TARGETS,
-} from "../../shared/batch-triage";
+import { inList, useConversationStateVersion, withState } from "./conversations";
 import { queryKeys } from "./keys";
 
 // ---------- Lists ----------
@@ -41,20 +33,25 @@ export const LIST_PAGE_SIZE = 50;
 const listKey = (mailboxId: string, params: Record<string, string>) =>
   ["emails", mailboxId, "list", params] as const;
 
-/** A folder's conversations, newest first, endlessly scrolled, with this tab's optimistic changes laid over. The one change feed refreshes it; nothing polls. */
+/**
+ * A folder's conversations, newest first, endlessly scrolled, each drawn with its conversation's state as this tab
+ * knows it and kept only while that state still belongs here. The one change feed refreshes it; nothing polls.
+ */
 export function useEmailList(
   mailboxId: string | undefined,
   params: { folder: string },
   enabled = true,
 ) {
   const query = { ...params, threaded: "true", limit: String(LIST_PAGE_SIZE) };
-  const version = useSyncExternalStore(
-    subscribeOverrides,
-    () => overrideVersion,
-    () => 0,
-  );
+  const version = useConversationStateVersion();
   const select = useCallback(
-    (data: EmailListData) => applyOverrides(data, mailboxId, params),
+    (data: EmailListData): EmailListData => ({
+      ...data,
+      pages: projectEmailList(data.pages, (email) => {
+        const row = withState(mailboxId!, email);
+        return inList(params.folder, row) ? row : null;
+      }),
+    }),
     [version, mailboxId, params.folder],
   );
   return useInfiniteQuery({
@@ -123,101 +120,6 @@ export function useEmails(
     },
     enabled: Boolean(mailboxId) && (options?.enabled ?? true),
   });
-}
-
-/**
- * Optimistic rows: a change waiting on the server, applied to every list as it is read, so no refetch can undo it early.
- * `null` hides the row. Each change returns its own undo, which leaves any later change to the same row in place.
- */
-type RowChange = (email: Email) => Email | null;
-const overrides = new Map<string, RowChange>();
-let overrideVersion = 0;
-const overrideListeners = new Set<() => void>();
-const subscribeOverrides = (listener: () => void) => {
-  overrideListeners.add(listener);
-  return () => overrideListeners.delete(listener);
-};
-const bump = () => {
-  overrideVersion++;
-  for (const listener of overrideListeners) listener();
-};
-
-/** Conversations a send of ours is answering right now: they read as Waiting from Send on, as the server says while the reply sits in the Outbox. */
-const answering = new Set<string>();
-const answered = (email: Email): Email =>
-  email.ai_label !== "waiting" && answering.has(email.conversation_id ?? email.thread_id ?? email.id) ? { ...email, ai_label: "waiting" } : email;
-
-/** Mark a conversation answered until the returned call: Undo or a failed send brings its label back as it was. */
-export function markAnswering(conversationId: string): () => void {
-  answering.add(conversationId);
-  bump();
-  return () => {
-    answering.delete(conversationId);
-    bump();
-  };
-}
-
-export function useRowOverrides() {
-  useSyncExternalStore(subscribeOverrides, () => overrideVersion, () => 0);
-  return (email: Email) => {
-    const change = overrides.get(email.id);
-    const row = change ? change(email) : email;
-    return row && answered(row);
-  };
-}
-
-function applyOverrides(data: EmailListData, mailboxId?: string, list?: { folder: string }): EmailListData {
-  if (overrides.size === 0 && answering.size === 0) return data;
-  const loaded = new Set(data.pages.flatMap((page) => page.emails.map((email) => email.id)));
-  let goneElsewhere = 0;
-  for (const [id, row] of leaving) {
-    if (loaded.has(id) || row.mailboxId !== mailboxId || row.folderId !== list?.folder) continue;
-    goneElsewhere++;
-  }
-  return {
-    ...data,
-    pages: projectEmailList(data.pages, (email) => {
-      const change = overrides.get(email.id);
-      const row = change ? change(email) : email;
-      return row && answered(row);
-    }, goneElsewhere),
-  };
-}
-
-/** Rows leaving their list through a pending triage, with where they were: a count drops for rows it never loaded. */
-const leaving = new Map<string, { mailboxId: string; folderId: string; email?: Email }>();
-
-export function overrideRows(
-  ids: Iterable<string>,
-  change: RowChange,
-): () => void {
-  const mine = [...ids];
-  for (const id of mine) {
-    const before = overrides.get(id);
-    overrides.set(
-      id,
-      before
-        ? (email) => {
-            const first = before(email);
-            return first && change(first);
-          }
-        : change,
-    );
-  }
-  const set = mine.map((id) => overrides.get(id));
-  bump();
-  return () => {
-    mine.forEach((id, index) => {
-      if (overrides.get(id) === set[index]) overrides.delete(id);
-    });
-    bump();
-  };
-}
-
-/** Why a write failed, as the server said it, or the house line for no answer at all. */
-export function failureReason(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  return "We could not reach the server. Check your connection and try again.";
 }
 
 export function useEmail(
@@ -392,385 +294,6 @@ function useInvalidateEmailData() {
       qc.invalidateQueries({ queryKey: ["junk"] }),
       qc.invalidateQueries({ queryKey: ["unified-search"] }),
     ]);
-}
-
-/** One-click facts (star, read) change at once, roll back with the reason on failure, and never toast on success. */
-export function useUpdateEmail() {
-  const qc = useQueryClient();
-  const toastManager = useKumoToastManager();
-  const invalidate = useInvalidateEmailData();
-  return useMutation({
-    mutationFn: ({
-      mailboxId,
-      id,
-      data,
-    }: {
-      mailboxId: string;
-      id: string;
-      data: Partial<Pick<Email, "read">>;
-    }) => api.updateEmail(mailboxId, id, data),
-    onMutate: ({ mailboxId, id, data }) => {
-      const rollbackRows = overrideRows([id], (email) => ({
-        ...email,
-        ...data,
-        ...(data.read === undefined
-          ? {}
-          : {
-              thread_unread_count: data.read
-                ? 0
-                : Math.max(1, email.thread_unread_count ?? 1),
-            }),
-      }));
-      const detailKey = queryKeys.emails.detail(mailboxId, id);
-      const prevDetail = qc.getQueryData<Email>(detailKey);
-      if (prevDetail) qc.setQueryData(detailKey, { ...prevDetail, ...data });
-      return { rollbackRows, prevDetail, detailKey };
-    },
-    onError: (error, { data }, context) => {
-      context?.rollbackRows();
-      if (context?.prevDetail)
-        qc.setQueryData(context.detailKey, context.prevDetail);
-      toastManager.add({
-        title: updateEmailFailureTitle(data),
-        description: failureReason(error),
-        variant: "error",
-      });
-    },
-    onSuccess: (_data, { mailboxId }, context) =>
-      void invalidate(mailboxId).finally(context.rollbackRows),
-  });
-}
-
-/** Read or unread for a whole conversation in one folder, shown at once. */
-export function useSetConversationRead() {
-  const qc = useQueryClient();
-  const toastManager = useKumoToastManager();
-  const invalidate = useInvalidateEmailData();
-  return useMutation({
-    mutationFn: ({
-      mailboxId,
-      conversationId,
-      folderId,
-      read,
-    }: {
-      mailboxId: string;
-      emailId: string;
-      conversationId: string;
-      folderId: string;
-      read: boolean;
-    }) => api.setConversationRead(mailboxId, conversationId, folderId, read),
-    onMutate: ({ emailId, read }) => {
-      return {
-        rollbackRows: overrideRows([emailId], (email) => ({
-          ...email,
-          read,
-          thread_unread_count: read ? 0 : Math.max(1, email.thread_count ?? 1),
-        })),
-      };
-    },
-    onError: (error, { read }, context) => {
-      context?.rollbackRows();
-      toastManager.add({
-        title: updateEmailFailureTitle({ read }),
-        description: failureReason(error),
-        variant: "error",
-      });
-    },
-    onSuccess: (_data, { mailboxId }, context) =>
-      void invalidate(mailboxId).finally(context.rollbackRows),
-  });
-}
-
-/** Done (stored as Archive), Trash, Later, and Move to Inbox from Done or Junk. */
-export type TriageKind = "archive" | "trash" | "inbox" | "later";
-
-/** One row a triage action acts on, with what the server needs to act on its whole conversation. */
-export function triageTarget(email: Email, folderId: string) {
-  const conversationId = email.conversation_id ?? email.thread_id ?? null;
-  return {
-    emailId: email.id,
-    /** The row as the list showed it, so a pending Later can be drawn where it is going. */
-    row: email as Email | undefined,
-    folderId,
-    unreadCount: email.thread_unread_count ?? Number(!email.read),
-    conversationId:
-      conversationId && (email.thread_count ?? 1) > 1 ? conversationId : null,
-  };
-}
-export type TriageTarget = Omit<ReturnType<typeof triageTarget>, "unreadCount" | "row"> & {
-  /** In a list across mailboxes, the row's own mailbox; else the request's. */
-  mailboxId?: string;
-  unreadCount?: number;
-  row?: Email;
-  /** Messages that opening the conversation marked read: Undo makes them unread again. */
-  unreadBeforeOpen?: string[];
-};
-
-export type TriageRequest = {
-  mailboxId: string;
-  targets: TriageTarget[];
-  kind: TriageKind;
-  /** When "later" brings them back, and whether only when nobody replied. */
-  until?: string;
-  onlyIfNoReply?: boolean;
-  /** The toast line, e.g. "Done" or "Later: Sun, Dec 13, 9:00 AM". */
-  done: string;
-  /** After Undo puts the rows back: the list picks them again. */
-  onUndo?(): void;
-};
-
-const UNDO_MS = 5_000;
-/** Writes still inside their undo window, flushed at once if the page goes away. */
-const held = new Set<() => void>();
-/** Later requests still inside their Undo window or awaiting the refetch that brings them into the Later list. */
-const pendingLater = new Set<TriageRequest>();
-
-export type PendingLater = { row: Email; until?: string; onlyIfNoReply?: boolean };
-
-/** Later entries the list does not have yet: shown at once, gone on Undo or failure, and merged once fetched. */
-export function usePendingLater(mailboxId: string | undefined): PendingLater[] {
-  useSyncExternalStore(subscribeOverrides, () => overrideVersion, () => 0);
-  return [...pendingLater]
-    .filter((request) => request.mailboxId === mailboxId)
-    .flatMap((request) => request.targets.flatMap((target) =>
-      target.row ? [{ row: target.row, until: request.until, onlyIfNoReply: request.onlyIfNoReply }] : []));
-}
-if (typeof window !== "undefined") {
-  const flushAll = () => {
-    for (const flush of [...held]) flush();
-  };
-  window.addEventListener("pagehide", flushAll);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") flushAll();
-  });
-}
-
-const HANDLED_KEY = "mail-portal.handled";
-const today = () => new Date().toDateString();
-
-/** Conversations this person archived, deleted, moved or put away today, for the Inbox Zero line. */
-export function handledToday(): number {
-  try {
-    const stored = JSON.parse(localStorage.getItem(HANDLED_KEY) ?? "null") as {
-      day: string;
-      count: number;
-    } | null;
-    return stored?.day === today() ? stored.count : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function countHandled(count: number) {
-  try {
-    localStorage.setItem(
-      HANDLED_KEY,
-      JSON.stringify({ day: today(), count: handledToday() + count }),
-    );
-  } catch {
-    // Private browsing keeps no count; the milestone still shows.
-  }
-}
-
-async function writeTriage(request: TriageRequest): Promise<void> {
-  const { mailboxId, kind } = request;
-  if (kind === "later") {
-    await Promise.all(
-      request.targets.map((target) =>
-        mailApi.setLater(mailboxId, {
-          conversationId: target.conversationId ?? target.emailId,
-          emailId: target.emailId,
-          folderId: target.folderId,
-          until: request.until!,
-          onlyIfNoReply: request.onlyIfNoReply,
-        }),
-      ),
-    );
-    return;
-  }
-  // Done with what we sent (a Waiting on Them conversation) and Move to Inbox act on the whole conversation.
-  const whole = request.targets.filter((target) => kind === "inbox" || (kind === "archive" && target.folderId === Folders.SENT));
-  await Promise.all(whole.map((target) => mailApi.setDone(mailboxId, target.conversationId ?? target.row?.conversation_id ?? target.row?.thread_id ?? target.emailId, kind === "archive")));
-  if (whole.length) request = { ...request, targets: request.targets.filter((target) => !whole.includes(target)) };
-  if (kind === "inbox" || !request.targets.length) return;
-  const [one] = request.targets;
-  if (request.targets.length === 1 && !one.conversationId) {
-    if (kind === "archive")
-      await api.moveEmail(mailboxId, one.emailId, Folders.ARCHIVE);
-    else await api.deleteEmail(mailboxId, one.emailId);
-    return;
-  }
-  for (
-    let start = 0;
-    start < request.targets.length;
-    start += MAX_BATCH_TRIAGE_TARGETS
-  ) {
-    const chunk = request.targets.slice(
-      start,
-      start + MAX_BATCH_TRIAGE_TARGETS,
-    );
-    const result = await api.batchTriage(mailboxId, {
-      action: kind,
-      targets: chunk.map((target) => ({
-        emailId: target.emailId,
-        folderId: target.folderId,
-        ...(target.conversationId
-          ? { conversationId: target.conversationId }
-          : {}),
-      })),
-    });
-    if (result.failedCount > 0)
-      throw new Error(
-        `${result.failedCount} of ${result.requestedCount} could not be changed.`,
-      );
-  }
-}
-
-/**
- * Archive, Delete, Move and Later: the rows leave the list at once, a toast offers Undo for five seconds,
- * then the write goes out. Undo puts the rows back without writing; a failed write puts them back and says why.
- */
-export function useTriage() {
-  const qc = useQueryClient();
-  const toastManager = useKumoToastManager();
-  const invalidate = useInvalidateEmailData();
-  const updateEmail = useUpdateEmail();
-  return (request: TriageRequest) => {
-    // A list across mailboxes sends one request: each mailbox writes its own rows, under one toast.
-    const boxes = new Map<string, TriageTarget[]>();
-    for (const target of request.targets) {
-      const box = target.mailboxId ?? request.mailboxId;
-      boxes.set(box, [...(boxes.get(box) ?? []), target]);
-    }
-    const parts: TriageRequest[] = [...boxes].map(([mailboxId, targets]) => ({ ...request, mailboxId, targets }));
-    // Later on sent mail keeps it in Sent; everything else leaves the list it was in.
-    const stays =
-      request.kind === "later" &&
-      request.targets.every((target) => target.folderId === Folders.SENT);
-    if (!stays) for (const part of parts) for (const target of part.targets) leaving.set(target.emailId, { mailboxId: part.mailboxId, folderId: target.folderId, email: target.row });
-    const hideRows = stays
-      ? () => {}
-      : overrideRows(
-          request.targets.map((target) => target.emailId),
-          () => null,
-        );
-    const rollbackRows = () => {
-      for (const target of request.targets) leaving.delete(target.emailId);
-      hideRows();
-    };
-    const isLater = request.kind === "later";
-    if (isLater) { for (const part of parts) pendingLater.add(part); bump(); }
-    const settleLater = () => {
-      let settled = false;
-      for (const part of parts) settled = pendingLater.delete(part) || settled;
-      if (settled) bump();
-    };
-    const rollback = rollbackRows;
-    let toastId = "";
-    // The write goes out when the Undo toast goes away (its own timer, its close, or the page leaving), never
-    // while it is still on screen: a toast held open by a hover still means nothing has been written.
-    const flush = () => {
-      if (!held.delete(flush)) return;
-      if (toastId) toastManager.close(toastId);
-      Promise.all(parts.map(writeTriage)).then(
-        () => {
-          countHandled(request.targets.length);
-          void Promise.all(parts.map((part) => invalidate(part.mailboxId))).finally(rollback);
-          if (isLater) void qc.invalidateQueries({ queryKey: ["later"] }).finally(settleLater);
-        },
-        (error: unknown) => {
-          rollback();
-          settleLater();
-          toastManager.add({
-            title: TRIAGE_FAILED[request.kind],
-            description: failureReason(error),
-            variant: "error",
-          });
-          for (const part of parts) void invalidate(part.mailboxId);
-        },
-      );
-    };
-    held.add(flush);
-    // The toast mounts after the first paint so the row leaves at once.
-    requestAnimationFrame(() =>
-      setTimeout(() => {
-        if (!held.has(flush)) return;
-        toastId = toastManager.add({
-          title: request.done,
-          timeout: UNDO_MS,
-          onClose: flush,
-          actions: [
-            {
-              children: "Undo",
-              variant: "secondary" as const,
-              size: "sm" as const,
-              onClick: () => {
-                if (!held.delete(flush)) return;
-                rollback();
-                settleLater();
-                for (const part of parts)
-                  for (const id of part.targets.flatMap((target) => target.unreadBeforeOpen ?? []))
-                    updateEmail.mutate({ mailboxId: part.mailboxId, id, data: { read: false } });
-                toastManager.close(toastId);
-                request.onUndo?.();
-                const from = request.targets[0]?.folderId;
-                toastManager.add({ title: stays ? "Later canceled" : from === Folders.SENT ? "Back in Waiting on Them" : `Moved back to ${getFolderDisplayName(from ?? Folders.INBOX)}` });
-              },
-            },
-          ],
-        });
-      }),
-    );
-  };
-}
-
-const TRIAGE_FAILED: Record<TriageKind, string> = {
-  archive: "Couldn’t mark the conversation Done",
-  trash: "Couldn’t move the conversation to Trash",
-  inbox: "Couldn’t move the conversation to the Inbox",
-  later: "Couldn’t set Later",
-};
-
-/** Bring a conversation back from Later now. */
-export function useClearLater() {
-  const invalidate = useInvalidateEmailData();
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      mailboxId,
-      conversationId,
-    }: {
-      mailboxId: string;
-      conversationId: string;
-    }) => mailApi.clearLater(mailboxId, conversationId),
-    onSettled: (_data, _error, { mailboxId }) => {
-      invalidate(mailboxId);
-      qc.invalidateQueries({ queryKey: ["later"] });
-    },
-  });
-}
-
-export function useBatchTriage() {
-  const invalidate = useInvalidateEmailData();
-  return useMutation({
-    mutationFn: ({
-      mailboxId,
-      command,
-    }: {
-      mailboxId: string;
-      command: BatchTriageCommand;
-    }) => api.batchTriage(mailboxId, command),
-    onSettled: (_data, _error, { mailboxId }) => invalidate(mailboxId),
-  });
-}
-
-export function useRestoreEmail() {
-  const invalidate = useInvalidateEmailData();
-  return useMutation({
-    mutationFn: ({ mailboxId, id }: { mailboxId: string; id: string }) =>
-      api.restoreEmail(mailboxId, id),
-    onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
-  });
 }
 
 export function useDiscardDraft() {

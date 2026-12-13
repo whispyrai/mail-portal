@@ -4,13 +4,11 @@ import test from "node:test";
 import {
 	classMethodText,
 	parseTypescriptSource,
+	mailboxDOSource,
 } from "../testing/typescript-source.ts";
 
 test("attachment cleanup finalizes against the post-R2 queue snapshot", async () => {
-	const source = await readFile(
-		new URL("./index.ts", import.meta.url),
-		"utf8",
-	);
+	const source = mailboxDOSource();
 	const method = classMethodText(
 		parseTypescriptSource(source, "index.ts"),
 		"processAttachmentCleanup",
@@ -36,10 +34,7 @@ test("attachment cleanup finalizes against the post-R2 queue snapshot", async ()
 });
 
 test("mailbox reads restore a lost legacy attachment-cleanup alarm", async () => {
-	const source = await readFile(
-		new URL("./index.ts", import.meta.url),
-		"utf8",
-	);
+	const source = mailboxDOSource();
 	const parsed = parseTypescriptSource(source, "index.ts");
 	const selfHeal = classMethodText(parsed, "selfHealCleanupAlarm");
 	assert.match(
@@ -48,21 +43,18 @@ test("mailbox reads restore a lost legacy attachment-cleanup alarm", async () =>
 	);
 	assert.match(selfHeal, /attachmentCleanupNextAt/);
 	assert.match(selfHeal, /Math\.max\(now, Math\.min\(\.\.\.candidates\)\)/);
-	assert.match(selfHeal, /await this\.#scheduleAlarmAt/);
+	assert.match(selfHeal, /await this\._scheduleAlarmAt/);
 
 	for (const methodName of ["getEmails", "getEmail", "getThreadedEmails"]) {
 		assert.match(
 			classMethodText(parsed, methodName),
-			/await this\.#selfHealCleanupAlarm\(\)/,
+			/await this\._selfHealCleanupAlarm\(\)/,
 		);
 	}
 });
 
 test("legacy attachment cleanup failure telemetry is content-free", async () => {
-	const source = await readFile(
-		new URL("./index.ts", import.meta.url),
-		"utf8",
-	);
+	const source = mailboxDOSource();
 	const method = classMethodText(
 		parseTypescriptSource(source, "index.ts"),
 		"processAttachmentCleanup",

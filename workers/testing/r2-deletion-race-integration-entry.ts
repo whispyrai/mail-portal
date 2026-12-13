@@ -473,7 +473,6 @@ export class R2DeletionRaceTestMailboxDO extends MailboxDO {
         message_id: `<${input.emailId}@example.com>`,
         raw_headers: "[]",
         recipient_memory_origin: "live_inbound",
-        snooze_wake_thread_id: null,
         automation_trigger: "live_inbound",
         push_notification: {
           title: "New email",
@@ -545,7 +544,6 @@ export class R2DeletionRaceTestMailboxDO extends MailboxDO {
         message_id: `<${input.emailId}@example.com>`,
         raw_headers: "[]",
         recipient_memory_origin: "live_inbound",
-        snooze_wake_thread_id: null,
         automation_trigger: "live_inbound",
         push_notification: {
           title: "New email",

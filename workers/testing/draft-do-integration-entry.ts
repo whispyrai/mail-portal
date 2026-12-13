@@ -53,10 +53,10 @@ export class DraftTestMailboxDO extends MailboxDO {
 			 ORDER BY id`,
 		)];
 		const activities = [...this.ctx.storage.sql.exec(
-			`SELECT action, entity_id AS entityId
-			 FROM activity_events
-			 WHERE action IN ('draft_created', 'draft_updated')
-			 ORDER BY occurred_at, id`,
+			`SELECT action, entityId FROM (
+				SELECT 'draft_created' AS action, email_id AS entityId, at, seq AS id FROM conversation_events WHERE kind = 'draft'
+				UNION ALL SELECT action, entity_id, occurred_at, id FROM activity_events WHERE action = 'draft_updated'
+			 ) ORDER BY at, id`,
 		)];
 		const operations = [...this.ctx.storage.sql.exec(
 			`SELECT create_key AS createKey, draft_id AS draftId,

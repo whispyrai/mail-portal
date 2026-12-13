@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { mailboxMigrations } from "../durableObject/migrations.ts";
-import { applySqliteMigrations } from "../testing/sqlite-migrations.test.ts";
+import { apply } from "../durableObject/commands.ts";
+import { applySqliteMigrations, fileConversations, sqlStorage } from "../testing/sqlite-migrations.test.ts";
 import { createSemanticIndex } from "./semantic-index.ts";
 
 function setup() {
@@ -40,11 +41,19 @@ function setup() {
 	};
 }
 
+/** A message, filed into its conversation as the mailbox does; "trash" and "archive" file a received one in Trash or Done. */
 function insertMessage(database: DatabaseSync, id: string, folder: string, body: string) {
+	const place = folder === "trash" ? "trash" : folder === "archive" ? "done" : undefined;
 	database.prepare(`
 		INSERT INTO emails(id, folder_id, subject, sender, recipient, date, body)
 		VALUES (?, ?, ?, 'sam@example.com', 'team@example.com', ?, ?)
-	`).run(id, folder, `Subject ${id}`, "2026-07-13T08:00:00.000Z", body);
+	`).run(id, place ? "inbox" : folder, `Subject ${id}`, "2026-07-13T08:00:00.000Z", body);
+	fileConversations(database, place ? { [id]: place } : {});
+}
+
+/** A person moves the message's conversation (its own id) somewhere, through the one command path. */
+function move(database: DatabaseSync, id: string, place: "done" | "junk" | "trash") {
+	apply(sqlStorage(database), { actor: { kind: "user", id: "u" }, command: { kind: "place", place }, conversationIds: [id] });
 }
 
 test("semantic projection backfills only active history and creates opaque durable jobs", async () => {
@@ -85,7 +94,7 @@ test("read and eligible-folder changes preserve current evidence without vector 
 	await state.index.prepare();
 	assert.equal(state.database.prepare("SELECT vector_id FROM semantic_chunks").get()?.vector_id, vectorId);
 	assert.equal(state.index.resolveCandidates([{ vectorId, score: 0.8 }]).length, 1);
-	state.database.prepare("UPDATE emails SET folder_id = 'archive' WHERE id = ?").run("message-1");
+	move(state.database, "message-1", "done");
 	await state.index.prepare();
 	assert.equal(state.database.prepare("SELECT vector_id FROM semantic_chunks").get()?.vector_id, vectorId);
 	assert.equal(state.index.resolveCandidates([{ vectorId, score: 0.8 }])[0]?.folderId, "archive");
@@ -242,7 +251,7 @@ test("delete visibility remains pending until the conservative observation windo
 	insertMessage(state.database, "message-1", "inbox", "Evidence");
 	await state.index.prepare();
 	const vectorId = String(state.database.prepare("SELECT vector_id FROM semantic_chunks").get()?.vector_id);
-	state.database.prepare("UPDATE emails SET folder_id = 'trash' WHERE id = ?").run("message-1");
+	move(state.database, "message-1", "trash");
 	const [job] = state.index.leaseJobs("delete-lease", 1_000, 1_000);
 	assert.equal(job?.vectorId, vectorId);
 	state.index.submitJobs([{
@@ -264,7 +273,7 @@ test("semantic candidate hydration drops stale fingerprints and preserves curren
 	const [resolved] = state.index.resolveCandidates([{ vectorId, score: 0.87 }]);
 	assert.equal(resolved?.messageId, "message-1");
 	assert.match(resolved?.excerpt ?? "", /signed contract/);
-	state.database.prepare("UPDATE emails SET folder_id = 'spam' WHERE id = ?").run("message-1");
+	move(state.database, "message-1", "junk");
 	assert.deepEqual(state.index.resolveCandidates([{ vectorId, score: 1 }]), []);
 	state.database.close();
 });
@@ -336,7 +345,7 @@ test("semantic attachment evidence is exact, independently deduplicated, fenced,
 		"SELECT state FROM semantic_attachment_extractions WHERE attachment_id = 'attachment-1'",
 	).get()?.state, "pending");
 	assert.equal(state.index.readiness().state, "building");
-	state.database.prepare("UPDATE emails SET folder_id = 'trash' WHERE id = ?").run("message-1");
+	move(state.database, "message-1", "trash");
 	assert.deepEqual(state.index.resolveCandidates([{ vectorId: attachmentVector, score: 1 }]), []);
 	assert.equal(state.database.prepare(
 		"SELECT COUNT(*) AS total FROM semantic_attachment_extractions",

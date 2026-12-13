@@ -24,7 +24,6 @@ test("each feed resource invalidates only its deterministic non-AI mailbox proje
 		peopleDetail: ["people", mailboxId, "detail", "person-1"],
 		peopleTimeline: ["people", mailboxId, "timeline", "person-1"],
 		relationshipBrief: ["relationship-brief", mailboxId, "person-1"],
-		labels: ["labels", mailboxId],
 		outbound: ["outbound", mailboxId, "message-1"],
 		ai: ["conversation-intelligence", mailboxId, "message-1"],
 		today: ["today-brief", mailboxId, "Africa/Cairo"],
@@ -57,9 +56,9 @@ test("each feed resource invalidates only its deterministic non-AI mailbox proje
 			sequence: 10,
 			schemaVersion: 1,
 			committedAt: "2026-07-12T12:30:02.000Z",
-			resource: "label",
-			entityId: "label-1",
-			parentId: null,
+			resource: "conversation",
+			entityId: "conversation-1",
+			parentId: "41",
 			operation: "updated",
 		},
 		{
@@ -83,7 +82,6 @@ test("each feed resource invalidates only its deterministic non-AI mailbox proje
 		keys.peopleList,
 		keys.peopleDetail,
 		keys.peopleTimeline,
-		keys.labels,
 		keys.outbound,
 	]) {
 		assert.equal(queryClient.getQueryState(key)?.isInvalidated, true, JSON.stringify(key));

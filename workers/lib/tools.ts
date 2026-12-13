@@ -727,47 +727,6 @@ export async function toolUpdateDraft(
 	};
 }
 
-// ── mark_email_read ────────────────────────────────────────────────
-
-export async function toolMarkEmailRead(
-	env: Env,
-	mailboxId: string,
-	emailId: string,
-	read: boolean,
-	actor: ActivityActor = { kind: "system" },
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	await stub.updateEmail(emailId, { read }, actor);
-	return { status: "updated", emailId, read };
-}
-
-// ── move_email ─────────────────────────────────────────────────────
-
-export async function toolMoveEmail(
-	env: Env,
-	mailboxId: string,
-	emailId: string,
-	folderId: string,
-	actor: ActivityActor = { kind: "system" },
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	const success = await stub.moveEmail(emailId, folderId, actor);
-	if (
-		typeof success === "object" &&
-		success?.status === "outbound_delivery_active"
-	) {
-		return {
-			error: "Cancel the queued send before moving its Outbox message.",
-			code: "active_outbound_delivery_requires_cancel",
-			deliveryId: success.deliveryId,
-		};
-	}
-	if (success) {
-		return { status: "moved", emailId, folder: folderId };
-	}
-	return { error: "Failed to move email" };
-}
-
 // ── discard_draft ──────────────────────────────────────────────────
 
 export async function toolDiscardDraft(
@@ -800,30 +759,6 @@ export async function toolDiscardDraft(
 		};
 	}
 	return { status: "discarded", draftId };
-}
-
-// ── delete_email ───────────────────────────────────────────────────
-
-export async function toolDeleteEmail(
-	env: Env,
-	mailboxId: string,
-	emailId: string,
-	actor: ActivityActor = { kind: "system" },
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	const result = await stub.trashEmail(emailId, actor);
-	if (result === null) {
-		return { error: "Email not found", emailId };
-	}
-	if (result.status === "outbound_delivery_active") {
-		return {
-			error: "Cancel the queued send before moving its Outbox message.",
-			code: "active_outbound_delivery_requires_cancel",
-			deliveryId: result.deliveryId,
-			emailId,
-		};
-	}
-	return { status: result.status, emailId };
 }
 
 // ── send_reply ─────────────────────────────────────────────────────

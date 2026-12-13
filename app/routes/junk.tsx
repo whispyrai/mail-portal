@@ -8,7 +8,7 @@ import { MailListPage, MoreRows } from "~/components/global/MailPage";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
-import { useRowOverrides } from "~/queries/emails";
+import { conversationIdOf, inList, useConversationState } from "~/queries/conversations";
 import { get } from "~/services/api-request";
 import type { CrossMailboxRow as Row } from "../../shared/conversation";
 import { Folders } from "../../shared/folders";
@@ -27,10 +27,10 @@ export default function Junk() {
 		initialPageParam: null as string | null,
 		getNextPageParam: (last) => last.nextCursor,
 	});
-	const override = useRowOverrides();
+	const drawn = useConversationState();
 	const hits = (query.data?.pages.flatMap((page) => page.items) ?? []).flatMap((row): Hit[] => {
-		const email = override(asEmail(row));
-		return email ? [{ mailboxId: row.mailboxId, email }] : [];
+		const email = drawn(row.mailboxId, asEmail(row));
+		return inList(Folders.JUNK, email) ? [{ mailboxId: row.mailboxId, email }] : [];
 	});
 	const opened = useParams();
 	const openConversation = useOpenConversation();
@@ -42,7 +42,7 @@ export default function Junk() {
 				{rows.picked.length > 0 && <BatchTriageToolbar loadedCount={hits.length} totalCount={hits.length} selectedCount={rows.picked.length} selecting={rows.selecting} allowed={bulk}
 					onToggleAll={rows.toggleAll} onClear={rows.clear} onAction={rows.runBulk} onMakeRule={rows.makeRule} />}
 				<div role="list" aria-label="Junk">{hits.map((hit) => <CrossMailboxRow key={hitKey(hit)} email={hit.email} mailboxId={hit.mailboxId} folderId={Folders.JUNK} showMailbox listFolder={Folders.JUNK}
-					keyboardTarget={rows.cursor === hitKey(hit) && opened.conversationId !== hit.email.id}
+					keyboardTarget={rows.cursor === hitKey(hit) && opened.conversationId !== conversationIdOf(hit.email)}
 					checked={rows.selection.has(hitKey(hit))} onCheck={(range: boolean) => rows.check(hit, range)} />)}</div>
 			</>}
 		{query.isFetchNextPageError && <ErrorState title="More Junk Could Not Load" onRetry={() => void query.fetchNextPage()} />}

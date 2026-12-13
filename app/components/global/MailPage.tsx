@@ -3,8 +3,7 @@ import { useLocation, useParams } from "react-router";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import { useUIStore } from "~/hooks/useUIStore";
 import { listKey, listScroll, useListConversation } from "./list-conversation";
-import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
-import { holdRowsStill } from "~/lib/still-rows";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 export function MailPage({ title, titleExtra, description, tabs, active, onTab, children }: { title: string; titleExtra?: ReactNode; description?: string; tabs?: Tab[]; active?: string; onTab?(value: string): void; children: ReactNode }) {
 	const { pathname, search } = useLocation();
@@ -34,14 +33,6 @@ export function MailPage({ title, titleExtra, description, tabs, active, onTab, 
 		// A list comes back where it was left; a new tab or a new search starts at its top.
 		list.scrollTop = listScroll.get(key) ?? 0;
 	}, [conversationId, key]);
-	const listRef = useCallback((node: HTMLDivElement) => {
-		content.current = node;
-		const release = holdRowsStill(node);
-		return () => {
-			release();
-			content.current = null;
-		};
-	}, []);
 	// In a split view it shares the list pane with the toast slot under it, so it flexes rather than taking the full height.
 	return <div className="@container flex h-full min-h-0 min-w-0 flex-1 flex-col">
 		{/* The header is the tabs' container too, so they measure the room inside its padding, as in a mailbox's Inbox. */}
@@ -52,7 +43,7 @@ export function MailPage({ title, titleExtra, description, tabs, active, onTab, 
 			</div>
 			{tabs && <PageTabs tabs={tabs} active={active} onTab={onTab} className="@max-2xl:-ms-2" />}
 		</div>
-		<div ref={listRef} data-mail-list-scroll className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+		<div ref={content} data-mail-list-scroll className="min-h-0 flex-1 overflow-y-auto">{children}</div>
 	</div>;
 }
 

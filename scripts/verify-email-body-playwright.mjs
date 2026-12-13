@@ -292,7 +292,7 @@ async function installMailFixture(page, handleBody) {
 			await handleBody({ route, messageId: replyId });
 			return;
 		}
-		if (path === `${mailboxPrefix}/emails/${selectedId}`) {
+		if (path === `${mailboxPrefix}/emails/${selectedId}` || path === `${mailboxPrefix}/emails/${threadId}`) {
 			detail(`fixture fulfill metadata ${path}`);
 			await route.fulfill({
 				status: 200,
@@ -359,7 +359,7 @@ async function installViewerLayoutFixture(page) {
 			return;
 		}
 		for (const fixture of [email, wideEmail]) {
-			if (path === `${mailboxPrefix}/emails/${fixture.id}`) {
+			if (path === `${mailboxPrefix}/emails/${fixture.id}` || path === `${mailboxPrefix}/emails/${fixture.thread_id}`) {
 				await json(route, fixture);
 				return;
 			}
@@ -468,7 +468,7 @@ async function installCidFixture(page, counters) {
 			});
 			return;
 		}
-		if (path === `${mailboxPrefix}/emails/${selectedId}`) {
+		if (path === `${mailboxPrefix}/emails/${selectedId}` || path === `${mailboxPrefix}/emails/${threadId}`) {
 			await route.fulfill({
 				status: 200,
 				contentType: "application/json",
@@ -484,7 +484,7 @@ async function installCidFixture(page, counters) {
 			});
 			return;
 		}
-		if (path === `${mailboxPrefix}/emails/${hostileId}`) {
+		if (path === `${mailboxPrefix}/emails/${hostileId}` || path === `${mailboxPrefix}/emails/${hostileThreadId}`) {
 			await route.fulfill({
 				status: 200,
 				contentType: "application/json",

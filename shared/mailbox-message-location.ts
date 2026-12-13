@@ -1,6 +1,8 @@
+/** Where a link to a message leads: the list it reads in and its conversation, the id every link uses. */
 export interface MailboxMessageLocation {
 	emailId: string;
 	folderId: string;
+	conversationId: string;
 }
 
 export class MailboxMessageLocationContractError extends Error {
@@ -30,10 +32,11 @@ export function validateMailboxMessageLocation(
 	}
 	const row = value as Record<string, unknown>;
 	if (
-		Object.keys(row).sort().join(",") !== "emailId,folderId" ||
+		Object.keys(row).sort().join(",") !== "conversationId,emailId,folderId" ||
 		row.emailId !== expectedEmailId ||
 		!safeIdentifier(row.emailId, 300) ||
-		!safeIdentifier(row.folderId, 128)
+		!safeIdentifier(row.folderId, 128) ||
+		!safeIdentifier(row.conversationId, 300)
 	) throw new MailboxMessageLocationContractError();
-	return { emailId: row.emailId, folderId: row.folderId };
+	return { emailId: row.emailId, folderId: row.folderId, conversationId: row.conversationId };
 }

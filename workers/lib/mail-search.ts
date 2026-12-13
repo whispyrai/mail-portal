@@ -1,4 +1,5 @@
-import { Folders, InternalFolders } from "../../shared/folders.ts";
+import { Folders, getFolderDisplayName, InternalFolders } from "../../shared/folders.ts";
+import { messagesOfListSql } from "../durableObject/lists.ts";
 import { hasAttachmentsSql, snippetSourceSql } from "./list-projection.ts";
 import { htmlToSnippet } from "../../shared/html-text.ts";
 import { foldArabic, foldArabicTerm } from "../../shared/arabic-search.ts";
@@ -189,23 +190,22 @@ function ftsExpression(search: NormalizedSearch): string | null | false {
 	return parts.length ? parts.join(" AND ") : null;
 }
 
+const LIST_IDS = Object.values(Folders) as string[];
+/** The list id a search filter names, by id or by name, case aside. */
+const listNamed = (value: string) => LIST_IDS.find((id) => id === value.toLowerCase() || getFolderDisplayName(id).toLowerCase() === value.toLowerCase()) ?? "";
+
 function fragments(search: NormalizedSearch, params: Parameters) {
 	const fts = ftsExpression(search);
 	// The search index never holds retired outbound copies.
 	const conditions = fts ? [] : [`e.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}'`];
 	if (fts === false) conditions.push("0");
-	if (search.excludeSpam && !search.folder.length) conditions.push(`e.folder_id <> '${Folders.JUNK}'`);
-	if (search.excludeSpam && !search.folder.length) conditions.push(`e.folder_id <> '${Folders.DRAFT}'`);
-	if (search.folder.length) {
-		const folderClauses = search.folder.map((folder) => {
-			const parameter = params.add(folder);
-			return `(lower(search_folder.id) = lower(${parameter}) OR lower(search_folder.name) = lower(${parameter}))`;
-		});
-		conditions.push(`EXISTS (
-			SELECT 1 FROM folders search_folder
-			WHERE search_folder.id = e.folder_id AND (${folderClauses.join(" OR ")})
-		)`);
+	if (search.excludeSpam && !search.folder.length) {
+		conditions.push(`NOT EXISTS (SELECT 1 FROM conversation_state junk
+			WHERE junk.conversation_id = COALESCE(e.thread_id, e.id) AND junk.place = 'junk')`);
+		conditions.push(`e.folder_id <> '${Folders.DRAFT}'`);
 	}
+	// A list is named by its id or its name ("Done", "Junk"); one that names no list holds nothing.
+	if (search.folder.length) conditions.push(`(${search.folder.map((value) => messagesOfListSql("e", listNamed(value))).join(" OR ")})`);
 	if (search.dateStart) conditions.push(`e.date >= ${params.add(search.dateStart)}`);
 	if (search.dateEnd) conditions.push(`e.date < ${params.add(search.dateEnd)}`);
 	if (search.isRead !== undefined) conditions.push(`e.read = ${params.add(search.isRead ? 1 : 0)}`);
@@ -352,16 +352,16 @@ export function buildMailSearchPlan(options: MailSearchOptions): MailSearchPlan 
 		SELECT e.id, ${ranked ? "hits.relevance" : "0"} AS search_relevance, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date,
 			e.read, e.in_reply_to, e.email_references,
 			${hasAttachmentsSql("e")} AS has_attachments,
-			e.thread_id, e.folder_id, e.raw_headers, e.snooze_source_folder_id, e.snoozed_until,
-			c.id AS conversation_id, c.ai_label,
+			e.thread_id, e.folder_id, e.raw_headers,
+			c.id AS conversation_id, c.ai_label, st.place, st.owed, st.later_until, st.seq AS state_seq,
 			c.message_count - COALESCE((SELECT d.message_count FROM conversation_folders d
 				WHERE d.conversation_id = c.id AND d.folder_id = '${Folders.DRAFT}'), 0) AS thread_count,
 			EXISTS(SELECT 1 FROM email_body_objects body_object
 			       WHERE body_object.email_id = e.id) AS body_external,
 			${snippetSourceSql("e")} AS snippet,
-			${matchedAttachment} AS matched_attachment_filename,
-			(SELECT f.name FROM folders f WHERE f.id = e.folder_id) AS folder_name
+			${matchedAttachment} AS matched_attachment_filename
 		FROM hits JOIN emails e ON e.id = hits.id LEFT JOIN conversations c ON c.id = ${group}
+		LEFT JOIN conversation_state st ON st.conversation_id = COALESCE(e.thread_id, e.id)
 		ORDER BY ${ranked ? relevanceOrder : byRelevance ? "hits.doc DESC" : order}`;
 
 	const countParams = new Parameters();

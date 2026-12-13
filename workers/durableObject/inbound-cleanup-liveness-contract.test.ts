@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
-const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+const source = mailboxDOSource();
 const deleteStart = source.indexOf("async deleteEmail(id: string)");
 const deleteEnd = source.indexOf("async discardDraft(", deleteStart);
 const deleteEmail = source.slice(deleteStart, deleteEnd);
-const discardEnd = source.indexOf("#applyDraftUpdate(", deleteEnd);
+const discardEnd = source.indexOf("_applyDraftUpdate(", deleteEnd);
 const discardDraft = source.slice(deleteEnd, discardEnd);
-const cleanupStart = source.indexOf("async #processR2DeletionOutbox(");
+const cleanupStart = source.indexOf("async _processR2DeletionOutbox(");
 const cleanupEnd = source.indexOf("async alarm(): Promise<void>", cleanupStart);
 const cleanup = source.slice(cleanupStart, cleanupEnd);
 const createInboundStart = source.indexOf("async createInboundEmail(");
@@ -36,13 +37,13 @@ const repairReconcilerSource = readFileSync(
 
 test("live-inbound deletion cannot mutate tombstone or outbox when alarm scheduling fails", () => {
   const alarm = deleteEmail.indexOf(
-    "await this.#scheduleAlarmAt(Date.now() + 100)",
+    "await this._scheduleAlarmAt(Date.now() + 100)",
   );
   const transaction = deleteEmail.indexOf("this.ctx.storage.transactionSync");
   const tombstone = deleteEmail.indexOf(
     "insert(schema.emailDeletionTombstones)",
   );
-  const outbox = deleteEmail.indexOf("this.#enqueueR2DeletionSync(");
+  const outbox = deleteEmail.indexOf("this._enqueueR2DeletionSync(");
   assert.notEqual(alarm, -1);
   assert.notEqual(transaction, -1);
   assert.ok(alarm < transaction);
@@ -53,13 +54,13 @@ test("live-inbound deletion cannot mutate tombstone or outbox when alarm schedul
 
 test("draft discard commits authoritative deletion and R2 cleanup ownership atomically", () => {
   const transaction = discardDraft.indexOf("this.ctx.storage.transactionSync");
-  const operation = discardDraft.indexOf("this.#markDraftCreateOperation(");
-  const retention = discardDraft.indexOf("this.#refreshTerminalDraftSaveRetention(");
-  const outbox = discardDraft.indexOf("this.#enqueueR2DeletionSync({");
+  const operation = discardDraft.indexOf("this._markDraftCreateOperation(");
+  const retention = discardDraft.indexOf("this._refreshTerminalDraftSaveRetention(");
+  const outbox = discardDraft.indexOf("this._enqueueR2DeletionSync({");
   const emailDelete = discardDraft.indexOf(".delete(schema.emails)");
   const activity = discardDraft.indexOf('"draft_discarded"');
   const transactionEnd = discardDraft.indexOf("});", activity);
-  const alarm = discardDraft.indexOf("await this.#scheduleAlarmAt", transactionEnd);
+  const alarm = discardDraft.indexOf("await this._scheduleAlarmAt", transactionEnd);
   const alarmCatch = discardDraft.indexOf("catch (error)", alarm);
 
   assert.ok(transaction >= 0);
@@ -91,7 +92,7 @@ test("deletion-outbox failures persist and log only bounded error codes", () => 
 
 test("normal inbound acceptance transaction owns discarded derived-object cleanup", () => {
   const alarm = createEmail.indexOf(
-    "await this.#scheduleAlarmAt(Date.now() + 100)",
+    "await this._scheduleAlarmAt(Date.now() + 100)",
   );
   const transaction = createEmail.indexOf(
     "transactionSync<InboundProjectionResult>",
@@ -99,14 +100,14 @@ test("normal inbound acceptance transaction owns discarded derived-object cleanu
   const classify = createEmail.indexOf(
     "classifyInboundProjectionDerivedContent",
   );
-  const outbox = createEmail.indexOf("this.#enqueueUnownedR2DeletionSync(");
+  const outbox = createEmail.indexOf("this._enqueueUnownedR2DeletionSync(");
   assert.notEqual(alarm, -1);
   assert.notEqual(transaction, -1);
   assert.ok(alarm < transaction);
   assert.ok(transaction < classify);
   assert.ok(classify < outbox);
   assert.doesNotMatch(createEmail.slice(alarm, transaction), /catch/);
-  assert.match(createEmail, /#adoptR2OwnershipSync\(/);
+  assert.match(createEmail, /_adoptR2OwnershipSync\(/);
   assert.match(createEmail, /status: "cleanup_conflict"/);
   assert.match(createEmail, /cleanupKeys/);
 });
@@ -119,7 +120,7 @@ test("live-inbound projection expiry is checked at admission and again before it
     "assertInboundProjectionDeadlineIsActive(command.projectionExpiresAt)",
   );
   const alarm = createEmail.indexOf(
-    "await this.#scheduleAlarmAt(Date.now() + 100)",
+    "await this._scheduleAlarmAt(Date.now() + 100)",
   );
   const transactionCheck = createEmail.indexOf(
     "assertInboundProjectionDeadlineIsActive(",

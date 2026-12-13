@@ -1,39 +1,36 @@
-import { Button, Dialog, Switch } from "@cloudflare/kumo";
+import { Button, Dialog } from "@cloudflare/kumo";
 import { ClockIcon } from "@phosphor-icons/react";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import { laterDone, laterPresets, laterWhen } from "~/lib/later-time";
-import { type TriageTarget, useTriage } from "~/queries/emails";
+import { type Run, useRun } from "~/queries/conversations";
 
 // The calendar is the heavy part and only a custom time needs it, so it loads when the person asks for it.
 const DateTimePicker = lazy(() => import("~/components/ui/DateTimePicker").then((module) => ({ default: module.DateTimePicker })));
 
 /**
- * Later: one place for snoozing and reminders. A preset saves on tap; "Only if nobody replies"
- * turns it into a follow-up that comes back only when the conversation is still waiting.
+ * Later: one place for snoozing and reminders. A preset saves on tap. The conversation comes back at that time, or as
+ * soon as they reply.
  */
 export default function LaterDialog({
-	mailboxId,
-	target,
+	rows,
 	open,
 	onOpenChange,
 	onDone,
 }: {
-	mailboxId: string;
-	target: TriageTarget | TriageTarget[];
+	rows: Run["rows"];
 	open: boolean;
 	onOpenChange(open: boolean): void;
 	onDone?(): void;
 }) {
 	const phone = useIsPhone();
-	const triage = useTriage();
+	const run = useRun();
 	const presets = useMemo(() => (open ? laterPresets() : []), [open]);
-	const [onlyIfNoReply, setOnlyIfNoReply] = useState(false);
 	const [picking, setPicking] = useState(false);
 	const [custom, setCustom] = useState(() => presets[1]?.at ?? new Date(Date.now() + 86_400_000));
 
 	const save = (at: Date) => {
-		void triage({ mailboxId, targets: Array.isArray(target) ? target : [target], kind: "later", until: at.toISOString(), onlyIfNoReply, done: laterDone(at) });
+		run({ command: { kind: "later", until: at.toISOString() }, rows, done: laterDone(at), undone: "Later canceled" });
 		onOpenChange(false);
 		onDone?.();
 	};
@@ -72,12 +69,7 @@ export default function LaterDialog({
 					</Button>
 				</div>
 			)}
-			<div className="grid gap-0.5 border-t border-kumo-line px-2 pt-3">
-				<Switch label="Only if nobody replies" checked={onlyIfNoReply} onCheckedChange={setOnlyIfNoReply} />
-				<p className="text-xs text-kumo-subtle">
-					{onlyIfNoReply ? "It comes back only if nobody has replied by then." : "It comes back at that time either way."}
-				</p>
-			</div>
+			<p className="border-t border-kumo-line px-2 pt-3 text-xs text-kumo-subtle">It comes back at that time, or as soon as they reply.</p>
 		</div>
 	);
 
@@ -90,7 +82,7 @@ export default function LaterDialog({
 	}
 	return (
 		<Dialog.Root open={open} onOpenChange={onOpenChange}>
-			{/* A fixed width: the line under the switch changes with it, and the choices never move under the pointer. */}
+			{/* A fixed width: the choices never move under the pointer when a custom time opens. */}
 			<Dialog size="sm" className="grid w-[min(24rem,calc(100vw-2rem))] gap-3 p-4 sm:w-96">
 				<Dialog.Title className="flex items-center gap-2 text-base font-semibold text-kumo-default">
 					<ClockIcon size={18} aria-hidden="true" />

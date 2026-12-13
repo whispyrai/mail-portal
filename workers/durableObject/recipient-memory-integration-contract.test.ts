@@ -4,9 +4,10 @@ import test from "node:test";
 import {
 	callIsInsideTransaction,
 	parseTypescriptSource,
+	mailboxDOSource,
 } from "../testing/typescript-source.ts";
 
-const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+const source = mailboxDOSource();
 const inboundStore = readFileSync(
 	new URL("../lib/store-email.ts", import.meta.url),
 	"utf8",

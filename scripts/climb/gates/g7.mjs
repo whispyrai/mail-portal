@@ -19,25 +19,13 @@ function poisonBulkLane(stateDir) {
 	}
 }
 
-/** Read the folder straight from storage: any mailbox API read self-heals due snoozes and would hide a dead alarm. */
-function storedFolder(stateDir, emailId) {
+/** Read where a conversation is straight from storage: an API read could bring a due Later back itself and hide a dead alarm. */
+function storedPlace(stateDir, conversationId) {
 	for (const file of mailboxDatabases(stateDir)) {
 		const db = new DatabaseSync(file, { readOnly: true });
-		const row = db.prepare("SELECT folder_id FROM emails WHERE id = ?").get(emailId);
+		const row = db.prepare("SELECT place FROM conversation_state WHERE conversation_id = ?").get(conversationId);
 		db.close();
-		if (row) return row.folder_id;
-	}
-	return null;
-}
-
-/** A follow-up is a Later with "only if nobody replies" on sent mail; it fires when its stored row turns due. */
-function storedLaterState(stateDir, conversationId) {
-	for (const file of mailboxDatabases(stateDir)) {
-		const db = new DatabaseSync(file, { readOnly: true });
-		const migrated = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'later'").get();
-		const row = migrated && db.prepare("SELECT state FROM later WHERE conversation_id = ?").get(conversationId);
-		db.close();
-		if (row) return row.state;
+		if (row) return row.place;
 	}
 	return null;
 }
@@ -61,19 +49,21 @@ export default {
 		if (!anchor) throw new Error("G7 setup send never reached Sent");
 		const snoozed = await list("inbox");
 		const due = new Date(Date.now() + LEAD_MS).toISOString();
-		const later = (row, onlyIfNoReply) => api(app.baseUrl, app.cookie, `${app.mailboxPath}/later`, { method: "POST", body: { conversationId: row.conversation_id, emailId: row.id, folderId: row.folder_id, until: due, onlyIfNoReply } });
-		await later(snoozed, false);
-		await later(anchor, true);
+		const later = (row) => api(app.baseUrl, app.cookie, `${app.mailboxPath}/commands`, { method: "POST", body: { command: { kind: "later", until: due }, conversationIds: [row.conversation_id] } });
+		await later(snoozed);
+		await later(anchor);
+		const setAside = [snoozed, anchor].map((row) => storedPlace(app.dir, row.conversation_id));
+		if (setAside.some((place) => place !== "later")) throw new Error(`G7 setup Later did not take: ${setAside.join(", ")}`);
 		const sent = await api(app.baseUrl, app.cookie, `${app.mailboxPath}/emails`, { method: "POST", body: { to: "later@partner.example", from: app.mailbox, subject: "G7 send later", text: "Scheduled send.", idempotency_key: `g7-${randomUUID()}`, scheduled_for: due } });
 		const dueAt = Date.parse(due);
 		const fired = {};
 		while (Date.now() < dueAt + ALLOWED_MS && Object.keys(fired).length < 3) {
 			await delay(1_000);
 			const now = Date.now();
-			if (!fired.snooze && storedFolder(app.dir, snoozed.id) === "inbox") fired.snooze = now;
+			if (!fired.snooze && storedPlace(app.dir, snoozed.conversation_id) === "inbox") fired.snooze = now;
 			const send = app.outbound.sends.find((entry) => entry.deliveryId === sent.deliveryId);
 			if (!fired.sendLater && send) fired.sendLater = send.at;
-			if (!fired.followUp && storedLaterState(app.dir, anchor.conversation_id) === "due") fired.followUp = now;
+			if (!fired.followUp && storedPlace(app.dir, anchor.conversation_id) === "inbox") fired.followUp = now;
 		}
 		const throwingPasses = (app.log().match(/\[error\][^\n]*failed to deserialize stored value[^\n]*key = bulk:queue/g) ?? []).length;
 		const lines = ["snooze", "sendLater", "followUp"].map((name) => fired[name] ? `${name} fired ${((fired[name] - dueAt) / 1000).toFixed(1)} s after its time` : `${name} did not fire within 60 s`);
@@ -81,7 +71,7 @@ export default {
 		return {
 			status: throwingPasses === 0 ? "not-measured" : late.length === 0 ? "pass" : "fail",
 			value: `${3 - late.length}/3`,
-			detail: `${lines.join("; ")}. Throwing lane: the bulk-send lane's queue was made undeserializable and threw ${throwingPasses} time(s)${throwingPasses ? "" : ", so the fault condition did not take hold"}. Snooze is read from storage, not the API (API reads self-heal due snoozes). Snooze and follow-up are both Later: snooze on an Inbox conversation, follow-up with only-if-nobody-replies on a Sent one, fired when its stored row turns due.`,
+			detail: `${lines.join("; ")}. Throwing lane: the bulk-send lane's queue was made undeserializable and threw ${throwingPasses} time(s)${throwingPasses ? "" : ", so the fault condition did not take hold"}. Where each conversation is is read from storage (conversation_state), not the API. Snooze and follow-up are both Later: snooze on an Inbox conversation, follow-up on a Sent one, fired when its stored place returns to the Inbox.`,
 		};
 	},
 };

@@ -16,7 +16,6 @@ type InvalidatedQueryRoot =
 	| "attachments"
 	| "automations"
 	| "emails"
-	| "labels"
 	| "outbound"
 	| "people"
 	| "recipient-suggestions"
@@ -40,8 +39,7 @@ const INVALIDATED_ROOTS_BY_RESOURCE: Record<MailboxChange["resource"], readonly 
 		"search",
 	],
 	folder: ["attachments", "emails", "saved-view-results", "search"],
-	label: ["emails", "labels", "saved-view-results", "search"],
-	message_label: ["emails", "saved-view-results", "search"],
+	conversation: ["emails", "saved-view-results", "search"],
 	delivery: ["emails", "outbound"],
 	delivery_attempt: ["emails", "outbound"],
 	automation_rule: ["automations"],

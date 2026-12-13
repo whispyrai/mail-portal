@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
-const durableObject = await readFile(new URL("./index.ts", import.meta.url), "utf8");
+const durableObject = mailboxDOSource();
 const inbound = await readFile(new URL("../inbound-email.ts", import.meta.url), "utf8");
 const inboundQueue = await readFile(new URL("../inbound-queue.ts", import.meta.url), "utf8");
 const storeEmail = await readFile(new URL("../lib/store-email.ts", import.meta.url), "utf8");
@@ -30,7 +31,7 @@ test("Message acceptance reserves durable provenance before isolating captured-v
 		/captureLiveInbound\(\s*email\.id,\s*email\.date,?\s*\)/u,
 	);
 	const createEmail = durableObject.indexOf("async createEmail(");
-	const scheduled = durableObject.indexOf("await this.#scheduleAlarmAt(Date.now() + 100)", createEmail);
+	const scheduled = durableObject.indexOf("await this._scheduleAlarmAt(Date.now() + 100)", createEmail);
 	const accepted = durableObject.indexOf("this.ctx.storage.transactionSync", createEmail);
 	assert.ok(createEmail >= 0 && scheduled > createEmail && accepted > scheduled);
 	const reservation = automationModule.indexOf("INSERT INTO automation_runs");
@@ -44,7 +45,7 @@ test("Message acceptance reserves durable provenance before isolating captured-v
 
 test("the shared alarm executes bounded Automation work before push and recovers every due state", () => {
 	const alarmStart = durableObject.indexOf("async alarm(): Promise<void>");
-	const automationPass = durableObject.indexOf("#processAutomationRulesAlarm()", alarmStart);
+	const automationPass = durableObject.indexOf("_processAutomationRulesAlarm()", alarmStart);
 	const pushPass = durableObject.indexOf("processPushOutbox({", alarmStart);
 	assert.ok(alarmStart >= 0 && automationPass > alarmStart && pushPass > automationPass);
 	assert.match(durableObject, /processed < 2/u);
@@ -54,14 +55,13 @@ test("the shared alarm executes bounded Automation work before push and recovers
 	);
 	assert.match(
 		durableObject.slice(alarmStart, pushPass),
-		/"automation_rules",[\s\S]*?#processAutomationRulesAlarm\(\)[\s\S]*?\[alarm\] lane failed[\s\S]*?alarm_lane_failures/u,
+		/"automation_rules",[\s\S]*?_processAutomationRulesAlarm\(\)[\s\S]*?\[alarm\] lane failed[\s\S]*?alarm_lane_failures/u,
 	);
 });
 
 test("winning rule actions finalize inside the lease-owned transaction callback", () => {
 	assert.match(
 		durableObject,
-		/automation\.finalizeClaim\(claim, plan, \(ownedPlan\) => \{[\s\S]*?applyAutomationActionPlan/u,
+		/automation\.finalizeClaim\(claim, plan, \(ownedPlan\) => \{[\s\S]*?apply\(this\.ctx\.storage\.sql, \{\s*actor: \{ kind: "rule", id: ownedPlan\.move\.ruleId \}/u,
 	);
-	assert.match(durableObject, /activity\.actor[\s\S]*?activity\.metadata/u);
 });

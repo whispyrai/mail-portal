@@ -1,28 +1,28 @@
 import { apiRequest, mailboxPath } from "./api-request.ts";
-import type { CrossMailboxRow, InboxBundle, InboxSections, LaterItem, LaterMutationStatus } from "./conversation.ts";
+import type { CrossMailboxRow, InboxBundle, InboxSections, LaterItem } from "./conversation.ts";
+import type { ConversationCommand, ConversationState } from "./conversation-state.ts";
 import type { DeliveryFailure } from "./delivery-failure.ts";
 import type { FeedRequest, MailboxFeed } from "./mailbox-change-feed.ts";
 
-/** The one Inbox, Later, Waiting on them, delivery failures and the one change feed. */
+/** What a mailbox answers to a command: the batch it went under and each conversation it changed, with the event's seq. */
+export type CommandResult = { batch: string; conversations: Array<{ conversationId: string; seq: number; state: ConversationState }> };
+
+/** The one Inbox, Later, Waiting on them, conversation commands, delivery failures and the one change feed. */
 export const mailApi = {
 	inbox: (mailbox?: string | null) =>
 		apiRequest<InboxSections>("GET", `/api/v1/inbox${mailbox ? `?${new URLSearchParams({ mailbox })}` : ""}`),
 	inboxRows: (items: InboxBundle["items"]) =>
 		apiRequest<{ items: CrossMailboxRow[] }>("POST", "/api/v1/inbox/rows", { items }),
-	/** Allow or Block a new sender for good; `decision: null` undoes it, putting back what Block moved. */
-	decideSender: (input: { address: string; decision: "allowed" | "blocked" | null; restore?: Record<string, string[]> }) =>
-		apiRequest<{ moved: Record<string, string[]> }>("POST", "/api/v1/senders", input),
+	/** Allow or Block a new sender for good, under the client's batch; `decision: null` with the same batch is its Undo. */
+	decideSender: (input: { address: string; decision: "allowed" | "blocked" | null; batch: string }) =>
+		apiRequest<{ batch: string }>("POST", "/api/v1/senders", input),
 
-	/** Done with a conversation everywhere, or (`done: false`) back to the Inbox from Done or Junk. */
-	setDone: (mailboxId: string, conversationId: string, done: boolean) =>
-		apiRequest<{ done: boolean }>("POST", `${mailboxPath(mailboxId)}/done`, { conversationId, done }),
+	/** One command over some of a mailbox's conversations (Done, Later, Inbox, Junk, Trash, read), or the Undo of a batch. */
+	command: (mailboxId: string, input: { command: ConversationCommand | { kind: "undo"; batch: string }; conversationIds: string[]; batch?: string }) =>
+		apiRequest<CommandResult>("POST", `${mailboxPath(mailboxId)}/commands`, input),
 
 	later: (cursor: string | null) =>
 		apiRequest<{ items: LaterItem[]; nextCursor: string | null }>("GET", `/api/v1/later${cursor ? `?${new URLSearchParams({ cursor })}` : ""}`),
-	setLater: (mailboxId: string, input: { conversationId: string; emailId: string; folderId: string; until: string; onlyIfNoReply?: boolean }) =>
-		apiRequest<{ status: LaterMutationStatus; affectedCount: number }>("POST", `/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/later`, input),
-	clearLater: (mailboxId: string, conversationId: string) =>
-		apiRequest<{ status: LaterMutationStatus; affectedCount: number }>("POST", `${mailboxPath(mailboxId)}/later/clear`, { conversationId }),
 
 	deliveryFailure: (mailboxId: string, emailId: string) =>
 		apiRequest<{ failure: DeliveryFailure | null }>("GET", `${mailboxPath(mailboxId)}/emails/${encodeURIComponent(emailId)}/delivery-failure`),

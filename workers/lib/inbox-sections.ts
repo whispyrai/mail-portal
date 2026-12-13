@@ -2,6 +2,7 @@ import { accountNotice } from "../../shared/account-notice.ts";
 import { Folders } from "../../shared/folders.ts";
 import { htmlToText } from "../../shared/html-text.ts";
 import type { InboxBundle } from "../../shared/conversation.ts";
+import type { Owed } from "../../shared/conversation-state.ts";
 import type { Env } from "../types.ts";
 import { aiContextAsUntrustedData } from "./ai-input-bounds.ts";
 import { senderVerified } from "./ai/mail-signals.ts";
@@ -25,41 +26,47 @@ export const URGENT_SPAN_MS = 90 * 24 * 60 * 60 * 1000;
 const senderSql = (email: string) => `lower(COALESCE(${email}.sender, ''))`;
 
 /**
- * Per Inbox conversation from a person: whether we ever wrote to its sender, when they first wrote to us,
- * the model's outreach answer and any Allow or Block. Rows read lightly; full rows come from the caller.
+ * Per conversation in the Inbox from a person, by its newest message received: who owes the next move, whether we ever
+ * wrote to its sender, when they first wrote to us (outside Junk and Trash), the model's outreach answer and any Allow
+ * or Block. Rows read lightly; full rows come from the caller.
  */
 export const PEOPLE_FACTS_SQL = `
 	SELECT f.conversation_id, f.latest_at, f.latest_email_id, ${senderSql("e")} AS address,
-		c.ai_label, c.outreach, (f.unread_count > 0) AS unread, NOT EXISTS(SELECT 1 FROM emails s WHERE COALESCE(s.thread_id, s.id) = f.conversation_id
-			AND s.folder_id IN ('${Folders.SENT}', '${Folders.OUTBOX}') AND s.date > e.date) AS they_wrote_last,
+		c.ai_label, c.outreach, (f.unread_count > 0) AS unread, s.owed, s.read, s.seq,
 		EXISTS(SELECT 1 FROM recipient_interactions r WHERE r.address = e.sender AND r.direction = 'sent')
-			OR EXISTS(SELECT 1 FROM emails s WHERE COALESCE(s.thread_id, s.id) = f.conversation_id AND s.folder_id IN ('${Folders.SENT}', '${Folders.OUTBOX}'))
+			OR EXISTS(SELECT 1 FROM emails o WHERE COALESCE(o.thread_id, o.id) = f.conversation_id AND o.folder_id IN ('${Folders.SENT}', '${Folders.OUTBOX}'))
 			AS we_wrote,
-		(SELECT MIN(p.date) FROM emails p WHERE p.sender = e.sender COLLATE NOCASE AND p.folder_id NOT IN ('${Folders.JUNK}', '${Folders.TRASH}')) AS first_at,
+		(SELECT MIN(p.date) FROM emails p LEFT JOIN conversation_state away ON away.conversation_id = COALESCE(p.thread_id, p.id)
+			WHERE p.sender = e.sender COLLATE NOCASE AND COALESCE(away.place, '') NOT IN ('junk', 'trash')) AS first_at,
 		(SELECT d.decision FROM sender_decisions d WHERE d.address = e.sender) AS decision
 	FROM conversation_folders f
+	JOIN conversation_state s ON s.conversation_id = f.conversation_id
 	JOIN conversations c ON c.id = f.conversation_id
 	JOIN emails e ON e.id = f.latest_email_id
-	WHERE f.folder_id = '${Folders.INBOX}' AND f.category = 'people'
+	WHERE f.folder_id = '${Folders.INBOX}' AND f.category = 'people' AND s.place = 'inbox'
 	ORDER BY f.latest_at DESC LIMIT 300`;
 
 /** Every machine conversation in the Inbox, light: enough to bundle by sender and to spot the few that need action. */
 export const MACHINE_ROWS_SQL = `
 	SELECT f.conversation_id, f.latest_at, f.latest_email_id, ${senderSql("e")} AS address,
-		COALESCE(NULLIF(trim(e.sender_name), ''), e.sender) AS name, e.subject, (f.unread_count > 0) AS unread
-	FROM conversation_folders f JOIN emails e ON e.id = f.latest_email_id
-	WHERE f.folder_id = '${Folders.INBOX}' AND f.category = 'updates'
+		COALESCE(NULLIF(trim(e.sender_name), ''), e.sender) AS name, e.subject, (f.unread_count > 0) AS unread, s.owed, s.read, s.seq
+	FROM conversation_folders f
+	JOIN conversation_state s ON s.conversation_id = f.conversation_id
+	JOIN emails e ON e.id = f.latest_email_id
+	WHERE f.folder_id = '${Folders.INBOX}' AND f.category = 'updates' AND s.place = 'inbox'
 	ORDER BY f.latest_at DESC LIMIT 3000`;
 
 export type PeopleFact = {
 	conversation_id: string; latest_at: string; latest_email_id: string; address: string;
-	ai_label: string | null; outreach: number | null; unread: number; they_wrote_last: number; we_wrote: number; first_at: string | null; decision: "allowed" | "blocked" | null;
-};
+	ai_label: string | null; outreach: number | null; unread: number; we_wrote: number; first_at: string | null; decision: "allowed" | "blocked" | null;
+} & StateFacts;
 export type MachineRow = {
 	conversation_id: string; latest_at: string; latest_email_id: string; address: string; name: string; subject: string | null; unread: number;
 	/** An urgent account notice the sender's own domain signed. */
 	urgent?: boolean;
-};
+} & StateFacts;
+/** The conversation's state as the Inbox read it, so the app draws and acts on each line's conversations from one copy. */
+type StateFacts = { owed: Owed; read: number; seq: number };
 
 /** The From domain passed our MX's DMARC check, or carries a DKIM signature of its own domain: the mail is really theirs. */
 /** Machine rows, with the urgent account notices among them marked once their sender is verified. */
@@ -75,10 +82,11 @@ export function markUrgent(sql: SqlStorage, rows: MachineRow[]): MachineRow[] {
 export const UNSCREENED_SQL = `
 	SELECT f.conversation_id, first.id AS email_id, first.subject, substr(COALESCE(first.body, ''), 1, 8000) AS body
 	FROM conversation_folders f
+	JOIN conversation_state s ON s.conversation_id = f.conversation_id
 	JOIN conversations c ON c.id = f.conversation_id
 	JOIN emails e ON e.id = f.latest_email_id
 	JOIN emails first ON first.id = (SELECT p.id FROM emails p WHERE COALESCE(p.thread_id, p.id) = f.conversation_id ORDER BY p.date LIMIT 1)
-	WHERE f.folder_id = '${Folders.INBOX}' AND f.category = 'people' AND c.outreach IS NULL
+	WHERE f.folder_id = '${Folders.INBOX}' AND f.category = 'people' AND s.place = 'inbox' AND c.outreach IS NULL
 		AND NOT EXISTS(SELECT 1 FROM recipient_interactions r WHERE r.address = e.sender AND r.direction = 'sent')
 		AND NOT EXISTS(SELECT 1 FROM emails s WHERE COALESCE(s.thread_id, s.id) = f.conversation_id AND s.folder_id IN ('${Folders.SENT}', '${Folders.OUTBOX}'))
 		AND NOT EXISTS(SELECT 1 FROM sender_decisions d WHERE d.address = e.sender)
@@ -121,7 +129,7 @@ const byNewest = <T extends { latest_at: string }>(a: T, b: T) => b.latest_at.lo
  * the machine notices that need action. Everyone else folds into one line per sender, with the first-time cold senders
  * in their own bundle to allow or block once. "Have we met this sender" is answered across every mailbox they own.
  */
-export function sections(people: Fact[], machine: Machine[], shown: Set<string>, waiting: Set<string>, now = Date.now()) {
+export function sections(people: Fact[], machine: Machine[], shown: Set<string>, now = Date.now()) {
 	const senders = new Map<string, { wrote: boolean; first: number; last: number; outreach: boolean; decision: Fact["decision"] }>();
 	for (const fact of people) {
 		const seen = senders.get(fact.address) ?? { wrote: false, first: Infinity, last: 0, outreach: false, decision: null };
@@ -137,22 +145,24 @@ export function sections(people: Fact[], machine: Machine[], shown: Set<string>,
 		const sender = senders.get(address)!;
 		return !sender.wrote && !sender.decision && sender.outreach && sender.last - sender.first <= FIRST_CONTACT_SPAN_MS;
 	};
-	const ref = (row: { mailboxId: string; conversation_id: string; latest_email_id: string }): Ref => ({ mailboxId: row.mailboxId, conversationId: row.conversation_id, emailId: row.latest_email_id });
-	const visible = people.filter((fact) => shown.has(fact.mailboxId) && !waiting.has(`${fact.mailboxId}\n${fact.conversation_id}`)).sort(byNewest);
-	// With no AI answer yet, a conversation is owed while its newest message is theirs: reading it does not answer it.
-	const owed = (fact: Fact) => fact.decision === "allowed" || fact.ai_label === "needs_reply" || (!fact.ai_label && Boolean(fact.they_wrote_last));
+	const ref = (row: { mailboxId: string; conversation_id: string; latest_email_id: string } & StateFacts): Ref => ({
+		mailboxId: row.mailboxId, conversationId: row.conversation_id, emailId: row.latest_email_id, owed: row.owed, read: row.read === 1, seq: row.seq,
+	});
+	// What waits on them is Waiting on Them, its own section.
+	const here = <T extends { mailboxId: string; owed: Owed }>(row: T) => shown.has(row.mailboxId) && row.owed !== "them";
+	const visible = people.filter(here).sort(byNewest);
 	const newSenders = visible.filter((fact) => isNew(fact.address));
-	const people_owed = visible.filter((fact) => !isNew(fact.address) && owed(fact));
+	const people_owed = visible.filter((fact) => !isNew(fact.address) && fact.owed === "us");
 	// One notice per sender, its newest; urgent ones stay longer and rank above everything a person owes.
 	const notices = new Map<string, Machine>();
-	for (const row of machine.filter((row) => shown.has(row.mailboxId)).sort(byNewest)) {
+	for (const row of machine.filter(here).sort(byNewest)) {
 		const current = now - Date.parse(row.latest_at) <= (row.urgent ? URGENT_SPAN_MS : NOTICE_SPAN_MS);
 		if (current && (row.urgent || accountNotice(row.subject)) && !notices.has(row.address)) notices.set(row.address, row);
 	}
 	const urgent = [...notices.values()].filter((row) => row.urgent);
 	const taken = new Set([...newSenders, ...people_owed, ...notices.values()].map((row) => `${row.mailboxId}\n${row.conversation_id}`));
 	const bundles = new Map<string, InboxBundle>();
-	const fold = (key: string, row: { mailboxId: string; conversation_id: string; latest_email_id: string; latest_at: string; unread: number }, name: string, address: string, subject: string | null) => {
+	const fold = (key: string, row: { mailboxId: string; conversation_id: string; latest_email_id: string; latest_at: string; unread: number } & StateFacts, name: string, address: string, subject: string | null) => {
 		if (taken.has(`${row.mailboxId}\n${row.conversation_id}`)) return;
 		const bundle = bundles.get(key) ?? { key, name, address, subject, latest_at: row.latest_at, unread: 0, items: [] };
 		bundle.items.push(ref(row));
@@ -160,7 +170,7 @@ export function sections(people: Fact[], machine: Machine[], shown: Set<string>,
 		bundles.set(key, bundle);
 	};
 	for (const fact of visible) fold(fact.address, fact, "", fact.address, null);
-	for (const row of machine.filter((row) => shown.has(row.mailboxId)).sort(byNewest)) {
+	for (const row of machine.filter(here).sort(byNewest)) {
 		fold(row.name.trim().toLowerCase() || row.address, row, row.name, row.address, row.subject);
 	}
 	return {

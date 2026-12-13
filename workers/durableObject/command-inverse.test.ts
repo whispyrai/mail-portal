@@ -1,0 +1,255 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import type { ConversationCommand, ConversationState } from "../../shared/conversation-state.ts";
+import { applySqliteMigrations, sqlStorage } from "../testing/sqlite-migrations.test.ts";
+import { apply, settleQueued } from "./commands.ts";
+import { mailboxPath } from "../../app/lib/mail-path.ts";
+import { buildMailSearchPlan } from "../lib/mail-search.ts";
+import { buildPushPayload } from "../lib/push/payload.ts";
+import { readActivity, replayState } from "./events.ts";
+import { PLACE_PAGE_SQL } from "./lists.ts";
+import { mailboxMigrations } from "./migrations.ts";
+import { fromStateRow, locationOf, messageNamedBy } from "./state.ts";
+
+/**
+ * G1's invariant nets. Any command followed by its Undo restores every touched conversation exactly (state and each
+ * message's read flag), over random sequences on random conversations; folding the event log reproduces the state
+ * table; nothing but apply() can write a conversation's state or move a message out of its kind.
+ */
+const ME = "contact@mailbox.example";
+const PERSON = { kind: "user" as const, id: "u-hesham" };
+const SYSTEM = { kind: "system" as const };
+
+function random(seed: number) {
+	return () => {
+		seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+		let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+function mailbox() {
+	const db = new DatabaseSync(":memory:");
+	applySqliteMigrations(db, mailboxMigrations);
+	const sql = sqlStorage(db);
+	let clock = Date.parse("2026-12-01T09:00:00Z");
+	let serial = 0;
+	const insert = db.prepare(`INSERT INTO emails (id, thread_id, folder_id, date, sender, recipient, subject, body, read)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+	const message = (conversation: string, folder: "inbox" | "sent", other: string, body: string) => {
+		const id = `m${++serial}`;
+		clock += 60_000;
+		const [sender, recipient] = folder === "inbox" ? [other, ME] : [ME, other];
+		insert.run(id, conversation, folder, new Date(clock).toISOString(), sender, recipient, `About ${conversation}`, body, folder === "sent" ? 1 : 0);
+		apply(sql, { actor: folder === "sent" ? PERSON : SYSTEM, command: { kind: "arrive", emailId: id, arrival: folder === "inbox" ? "received" : "sent" }, conversationIds: [conversation] });
+		return id;
+	};
+	const states = () => new Map(db.prepare("SELECT conversation_id, place, owed, read, later_until FROM conversation_state ORDER BY conversation_id").all()
+		.map((row) => [String(row.conversation_id), fromStateRow(row as never)]));
+	const snapshot = () => ({
+		states: [...states()],
+		read: db.prepare("SELECT id, read FROM emails ORDER BY id").all().map((row) => `${row.id}:${row.read}`),
+	});
+	return { db, sql, message, states, snapshot, now: () => new Date(clock).toISOString() };
+}
+
+/** Five conversations that cover every kind of state: owed us, owed them, owed nobody, machine mail, and one already answered. */
+function seeded() {
+	const m = mailbox();
+	m.message("buyer", "inbox", "sara@buyers.example", "Is Sunday free for a viewing?");
+	m.message("lead", "sent", "omar@lead.example", "Here is the price list you asked for. Can we talk Tuesday?");
+	m.message("deal", "inbox", "ali@deal.example", "We sign Thursday.");
+	m.message("deal", "sent", "ali@deal.example", "Great, see you then. Please bring the deposit cheque?");
+	m.message("deal", "inbox", "ali@deal.example", "Will do. Should I bring the ID copies too?");
+	m.message("news", "inbox", "newsletter@noreply.example", "This week in property.");
+	m.message("thanks", "sent", "rana@client.example", "Thank you for the meeting.");
+	m.message("thanks", "inbox", "rana@client.example", "Thanks to you!");
+	return m;
+}
+
+const CONVERSATIONS = ["buyer", "lead", "deal", "news", "thanks"];
+
+function randomCommand(next: () => number, now: string): ConversationCommand {
+	const pick = Math.floor(next() * 7);
+	if (pick < 4) return { kind: "place", place: (["inbox", "done", "junk", "trash"] as const)[pick]! };
+	if (pick === 4) return { kind: "later", until: new Date(Date.parse(now) + (1 + Math.floor(next() * 72)) * 3_600_000).toISOString() };
+	return { kind: "read", read: pick === 5 };
+}
+
+const someOf = (next: () => number) => CONVERSATIONS.filter(() => next() < 0.45).concat(CONVERSATIONS[Math.floor(next() * CONVERSATIONS.length)]!);
+
+test("any command followed by its Undo restores every conversation exactly, read flags included", () => {
+	const m = seeded();
+	const next = random(20261213);
+	for (let trial = 0; trial < 400; trial++) {
+		const before = m.snapshot();
+		const done = apply(m.sql, { actor: PERSON, command: randomCommand(next, m.now()), conversationIds: someOf(next) });
+		apply(m.sql, { actor: PERSON, command: { kind: "undo", batch: done.batch }, conversationIds: [] });
+		assert.deepEqual(m.snapshot(), before, `trial ${trial}`);
+		// Leave the mailbox somewhere new for the next trial.
+		apply(m.sql, { actor: PERSON, command: randomCommand(next, m.now()), conversationIds: someOf(next) });
+	}
+});
+
+test("a random sequence undone newest first returns to where it started", () => {
+	for (let run = 0; run < 60; run++) {
+		const m = seeded();
+		const next = random(run + 1);
+		const start = m.snapshot();
+		const batches: string[] = [];
+		for (let step = 0, steps = 1 + Math.floor(next() * 8); step < steps; step++) {
+			batches.push(apply(m.sql, { actor: PERSON, command: randomCommand(next, m.now()), conversationIds: someOf(next) }).batch);
+		}
+		for (const batch of batches.reverse()) apply(m.sql, { actor: PERSON, command: { kind: "undo", batch }, conversationIds: [] });
+		assert.deepEqual(m.snapshot(), start, `run ${run}`);
+	}
+});
+
+test("Undo leaves alone a conversation that changed since, and an Undo is itself in the log", () => {
+	const m = seeded();
+	const done = apply(m.sql, { actor: PERSON, command: { kind: "place", place: "done" }, conversationIds: ["buyer", "deal"] });
+	m.message("buyer", "inbox", "sara@buyers.example", "Actually, Saturday?");
+	apply(m.sql, { actor: PERSON, command: { kind: "undo", batch: done.batch }, conversationIds: [] });
+	assert.equal(m.states().get("buyer")!.place, "inbox", "the new mail brought it back; Undo has nothing to restore");
+	assert.equal(m.states().get("deal")!.place, "inbox", "Undo put the untouched one back");
+	const log = m.db.prepare("SELECT kind, undoes FROM conversation_events WHERE conversation_id = 'deal' ORDER BY seq DESC LIMIT 2").all();
+	assert.deepEqual(log.map((row) => row.kind), ["place", "place"]);
+	assert.ok(log[0]!.undoes, "the Undo names the event it undoes");
+});
+
+test("folding the event log reproduces conversation_state after arrivals, commands, Later coming due and Undo", () => {
+	const m = seeded();
+	const next = random(7);
+	for (let step = 0; step < 300; step++) {
+		const roll = next();
+		const conversation = CONVERSATIONS[Math.floor(next() * CONVERSATIONS.length)]!;
+		if (roll < 0.2) m.message(conversation, next() < 0.5 ? "inbox" : "sent", "sara@buyers.example", "One more thing.");
+		else if (roll < 0.3) {
+			const due = new Date(Date.parse(m.now()) + 365 * 86_400_000).toISOString();
+			apply(m.sql, { actor: SYSTEM, command: { kind: "due" }, conversationIds: CONVERSATIONS, at: due });
+		} else if (roll < 0.4) {
+			const batch = m.db.prepare("SELECT batch FROM conversation_events WHERE inverse IS NOT NULL ORDER BY random() LIMIT 1").get()?.batch;
+			if (batch) apply(m.sql, { actor: PERSON, command: { kind: "undo", batch: String(batch) }, conversationIds: [] });
+		} else apply(m.sql, { actor: PERSON, command: randomCommand(next, m.now()), conversationIds: someOf(next) });
+		assert.deepEqual(replayState(m.sql), m.states(), `step ${step}`);
+	}
+});
+
+test("owed follows who wrote last: Needs You, Waiting on Them, or nobody", () => {
+	const m = seeded();
+	const owed = (id: string) => m.states().get(id)!.owed;
+	assert.equal(owed("buyer"), "us", "their question, not yet triaged");
+	assert.equal(owed("lead"), "them", "our ask to a person, unanswered");
+	assert.equal(owed("deal"), "us", "they wrote last, with a question");
+	assert.equal(owed("thanks"), "nobody", "they wrote last, and it needs nothing");
+	assert.equal(owed("news"), "nobody", "machine mail");
+	m.message("lead", "inbox", "omar@lead.example", "Tuesday works. What time suits you?");
+	assert.equal(owed("lead"), "us", "their answer turns it around");
+	m.db.prepare("UPDATE conversations SET ai_label = 'fyi' WHERE id = 'lead'").run();
+	apply(m.sql, { actor: SYSTEM, command: { kind: "settle", reason: "label" }, conversationIds: ["lead"] });
+	assert.equal(owed("lead"), "nobody", "triage says it needs nothing");
+});
+
+test("facts that change outside apply() (a send accepted, triage) queue their conversation and settle through it", () => {
+	const m = seeded();
+	settleQueued(m.sql);
+	const owed = (id: string) => m.states().get(id)!.owed;
+	// Two of our sends in one conversation leave the Outbox in one statement, as the provider accepts them.
+	m.db.exec(`INSERT INTO emails (id, thread_id, folder_id, date, sender, recipient, subject, body, read) VALUES
+		('q1', 'quote', 'outbox', '2026-12-02T09:00:00Z', '${ME}', 'nour@client.example', 'Quote', 'Can you confirm the quote?', 1),
+		('q2', 'quote', 'outbox', '2026-12-02T09:01:00Z', '${ME}', 'nour@client.example', 'Quote', 'And the delivery date?', 1)`);
+	for (const id of ["q1", "q2"]) apply(m.sql, { actor: PERSON, command: { kind: "arrive", emailId: id, arrival: "sent" }, conversationIds: ["quote"] });
+	m.db.exec("UPDATE emails SET folder_id = 'sent' WHERE thread_id = 'quote'");
+	m.db.prepare("UPDATE conversations SET ai_label = 'fyi' WHERE id = 'buyer'").run();
+	assert.deepEqual(m.db.prepare("SELECT conversation_id FROM conversation_settle_queue ORDER BY 1").all().map((row) => row.conversation_id), ["buyer", "quote"]);
+	settleQueued(m.sql, "message");
+	assert.equal(owed("quote"), "them");
+	assert.equal(owed("buyer"), "nobody", "triage says it needs nothing");
+	assert.equal(m.db.prepare("SELECT COUNT(*) AS n FROM conversation_settle_queue").get()!.n, 0);
+	assert.deepEqual(replayState(m.sql), m.states());
+});
+
+test("a reply in another conversation answers ours there too", () => {
+	const m = seeded();
+	assert.equal(m.states().get("lead")!.owed, "them");
+	m.message("elsewhere", "inbox", "omar@lead.example", "Replying from my phone: Tuesday works.");
+	assert.equal(m.states().get("lead")!.owed, "nobody");
+});
+
+test("mail arriving brings a conversation back from Done, Later and Trash; Junk keeps it; our send leaves Later alone", () => {
+	const m = seeded();
+	const place = (id: string) => m.states().get(id)!.place;
+	for (const away of ["done", "trash"] as const) {
+		apply(m.sql, { actor: PERSON, command: { kind: "place", place: away }, conversationIds: ["buyer"] });
+		m.message("buyer", "inbox", "sara@buyers.example", "Hello?");
+		assert.equal(place("buyer"), "inbox", away);
+	}
+	apply(m.sql, { actor: PERSON, command: { kind: "later", until: "2027-01-01T09:00:00.000Z" }, conversationIds: ["buyer"] });
+	m.message("buyer", "sent", "sara@buyers.example", "Let me check and come back to you?");
+	assert.equal(place("buyer"), "later", "our own reply keeps it put away");
+	m.message("buyer", "inbox", "sara@buyers.example", "Any news?");
+	assert.equal(place("buyer"), "inbox");
+	apply(m.sql, { actor: PERSON, command: { kind: "place", place: "junk" }, conversationIds: ["news"] });
+	m.message("news", "inbox", "newsletter@noreply.example", "Next week in property.");
+	assert.equal(place("news"), "junk");
+});
+
+test("nothing but apply() writes a conversation's state, and a message never leaves its kind", () => {
+	const m = seeded();
+	assert.throws(() => m.db.prepare("UPDATE conversation_state SET place = 'done' WHERE conversation_id = 'buyer'").run(), /only through apply/);
+	assert.throws(() => m.db.prepare("INSERT INTO conversation_state (conversation_id, place, owed, read, seq) VALUES ('x', 'inbox', 'us', 0, 1)").run(), /only through apply/);
+	assert.throws(() => m.db.prepare("DELETE FROM conversation_state WHERE conversation_id = 'buyer'").run(), /keeps its state/);
+	assert.throws(() => m.db.prepare("DELETE FROM conversation_events").run(), /append-only/);
+	for (const place of ["archive", "trash", "spam", "snoozed"]) {
+		assert.throws(() => m.db.prepare("UPDATE emails SET folder_id = ? WHERE id = 'm1'").run(place), /kind/, place);
+		assert.throws(() => m.db.prepare("INSERT INTO emails (id, folder_id) VALUES ('x', ?)").run(place), /kind/, place);
+	}
+	assert.throws(() => m.db.prepare("UPDATE emails SET folder_id = 'sent' WHERE id = 'm1'").run(), /kind/, "received mail stays received");
+
+	// The same holds in the source: only commands.ts (and the migration that builds the first rows) writes the table.
+	const root = fileURLToPath(new URL("../../", import.meta.url));
+	const writes = /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+conversation_state\b/i;
+	const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
+		const path = join(dir, name);
+		return statSync(path).isDirectory() ? (name === "node_modules" ? [] : files(path)) : /\.(?:ts|tsx|mjs)$/.test(name) && !/\.test\./.test(name) ? [path] : [];
+	});
+	const writers = ["app", "workers", "shared"].flatMap((dir) => files(join(root, dir)))
+		.filter((path) => writes.test(readFileSync(path, "utf8"))).map((path) => relative(root, path)).sort();
+	assert.deepEqual(writers, ["workers/durableObject/commands.ts", "workers/durableObject/migrations-conversation-state.ts"]);
+});
+
+test("one conversation id round-trips through its list row, link, search hit, notification and draft", () => {
+	const m = seeded();
+	const first = m.db.prepare("SELECT id FROM emails WHERE thread_id = 'deal' ORDER BY date LIMIT 1").get()!.id as string;
+	const newest = m.db.prepare("SELECT id FROM emails WHERE thread_id = 'deal' ORDER BY date DESC LIMIT 1").get()!.id as string;
+	m.db.prepare(`INSERT INTO emails (id, thread_id, folder_id, date, sender, recipient, subject, body, read)
+		VALUES ('draft-deal', 'deal', 'draft', ?, ?, 'ali@deal.example', 'Re: About deal', 'Yes, bring them.', 1)`).run(m.now(), ME);
+	apply(m.sql, { actor: PERSON, command: { kind: "draft", emailId: "draft-deal" }, conversationIds: ["deal"] });
+	apply(m.sql, { actor: PERSON, command: { kind: "place", place: "done" }, conversationIds: ["deal"] });
+
+	// The list row of Done.
+	const row = m.db.prepare(PLACE_PAGE_SQL).all("done", 50, 0).find((each) => each.conversation_id === "deal");
+	assert.ok(row, "Done lists the conversation");
+	// A notification names a message; its link resolves to the conversation where it is now, as does any message's link.
+	const clickUrl = buildPushPayload({ emailId: newest, mailboxId: ME, fromAddress: "ali@deal.example", icon: "/i.png", badge: "/b.png" }).clickUrl;
+	const notified = decodeURIComponent(clickUrl.split("/").at(-1)!);
+	for (const emailId of [notified, first]) {
+		const location = locationOf(m.sql, emailId)!;
+		assert.deepEqual([location.conversationId, location.folderId], ["deal", "archive"]);
+		assert.equal(mailboxPath(ME, location.folderId, location.conversationId), `/mailbox/${encodeURIComponent(ME)}/archive/deal`);
+	}
+	// A search hit, grouped by conversation.
+	const plan = buildMailSearchPlan({ terms: ["deposit"], groupByConversation: true });
+	assert.deepEqual(m.db.prepare(plan.dataSql).all(...plan.dataParams).map((hit) => hit.conversation_id), ["deal"]);
+	// The draft opens as itself but belongs to the same conversation, and teammates see "has a draft" on that id.
+	assert.deepEqual({ ...locationOf(m.sql, "draft-deal") }, { emailId: "draft-deal", folderId: "draft", conversationId: "deal" });
+	assert.ok(readActivity(m.sql, Date.parse(m.now())).rows.some((each) => each.kind === "draft" && each.conversationId === "deal"));
+	// The link's id opens the conversation even though no message carries it: its newest message.
+	assert.equal(messageNamedBy(m.sql, "deal"), newest);
+	assert.equal(messageNamedBy(m.sql, first), first);
+});

@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
-const durableObject = readFileSync(
-  new URL("./index.ts", import.meta.url),
-  "utf8",
-);
+const durableObject = mailboxDOSource();
 const inboundStore = readFileSync(
   new URL("../lib/store-email.ts", import.meta.url),
   "utf8",
@@ -29,7 +27,8 @@ function methodNamed(name: string): ts.MethodDeclaration {
   function visit(node: ts.Node): void {
     if (
       ts.isMethodDeclaration(node) &&
-      node.name.getText(source).replace(/^#/, "") === name
+      node.body &&
+      node.name.getText(source).replace(/^[#_]/, "") === name
     )
       result = node;
     if (!result) ts.forEachChild(node, visit);

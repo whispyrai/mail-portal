@@ -1,3 +1,4 @@
+import type { ConversationEvent } from "./conversation-state.ts";
 import { decodeBase64Url } from "./base64url.ts";
 
 export const MAILBOX_CHANGE_LIMITS = {
@@ -12,8 +13,7 @@ export const MAILBOX_CHANGE_RESOURCES = [
 	"message",
 	"attachment",
 	"folder",
-	"label",
-	"message_label",
+	"conversation",
 	"delivery",
 	"delivery_attempt",
 	"automation_rule",
@@ -210,12 +210,15 @@ export interface PresenceEntry {
 	state: "viewing" | "replying";
 }
 
-/** What a teammate did in a conversation on a shared mailbox, kept past their session: opened it in the last day, or has an unsent draft in it. */
+/**
+ * What a teammate did in a conversation on a shared mailbox, read from its event log: opened it in the last day, has an
+ * unsent draft in it, or replied in it in the last week.
+ */
 export interface TeammateActivity {
 	conversationId: string;
 	email: string;
 	name: string;
-	kind: "opened" | "draft";
+	kind: "opened" | "draft" | "replied";
 	at: string;
 }
 
@@ -229,6 +232,8 @@ export interface PresenceHeartbeat {
 /** One mailbox's slice of the unified feed. Counts and outbox come only with changes or on the first call. */
 export interface MailboxFeed {
 	changes: MailboxChange[];
+	/** The conversation events the changes name, so the app's copy of each conversation follows the mailbox's. */
+	events?: ConversationEvent[];
 	nextCursor: string;
 	counts?: {
 		outbox: { pending: number; failed: number };

@@ -82,8 +82,9 @@ function testApp(options: {
 				replayed: false,
 			};
 		},
-		async markThreadRead(threadId: string) {
-			markedThreads.push(threadId);
+		async command(input: { command: { kind: string; read?: boolean }; conversationIds: string[] }) {
+			if (input.command.kind === "read" && input.command.read) markedThreads.push(...input.conversationIds);
+			return { batch: "b", conversations: [] };
 		},
 		async queueAttachmentCleanup() {},
 		async recordOutboundPromotionIntent() { return true; },

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { mailboxMigrations } from "../../workers/durableObject/migrations.ts";
-import { followUpPageSql, followUpWaitingSql } from "../../workers/lib/ai/follow-up.ts";
+import { WAITING_PAGE_SQL } from "../../workers/durableObject/lists.ts";
 import { applySqliteMigrations } from "../../workers/testing/sqlite-migrations.test.ts";
 import { parseRecipientText } from "../../shared/recipient-addresses.ts";
 import { sesProviderMessageId } from "../../workers/lib/thread-reference.ts";
@@ -30,14 +30,15 @@ function matchingMailbox(db, byMessageId) {
 	return [...matches].sort((a, b) => b[1] - a[1])[0];
 }
 
-function followUp(db, cutoff) {
-	const select = db.prepare(followUpPageSql);
+/** Every conversation Waiting on Them lists, read through every keyset page. */
+function followUp(db) {
+	const select = db.prepare(WAITING_PAGE_SQL);
 	const ids = new Set();
 	let cursor = null;
 	for (;;) {
-		const rows = select.all(cutoff, cursor?.latest_at ?? null, 1, cursor?.conversation_id ?? "", 11);
+		const rows = select.all(cursor?.latest_at ?? null, cursor ? 1 : 0, cursor?.conversation_id ?? "", 11);
 		for (const row of rows) {
-			assert(!ids.has(row.conversation_id), "Follow Up repeated a conversation");
+			assert(!ids.has(row.conversation_id), "Waiting on Them repeated a conversation");
 			ids.add(row.conversation_id);
 		}
 		if (rows.length < 11) return ids;
@@ -123,16 +124,15 @@ test("real-v3 Sent Waiting recall across mailboxes, through every Follow Up page
 						WHERE f.folder_id = 'sent'`).all();
 					const storedWaiting = waiting.filter(({ ai_label }) => ai_label === 'waiting');
 					const due = storedWaiting.filter((row) => row.latest_at <= cutoff);
-					const actual = followUp(db, cutoff);
+					const actual = followUp(db);
 					const excluded = {};
 					const falsePositives = waiting.filter((row) => actual.has(row.conversation_id))
 						.flatMap((row) => {
 							const reason = exclusion(db, row);
 							return ["answered", "bounced"].includes(reason) ? [{ id: row.id, reason }] : [];
 						});
-					const eligible = db.prepare(`SELECT f.conversation_id FROM conversation_folders f JOIN conversations c ON c.id = f.conversation_id
-						JOIN emails e ON e.id = f.latest_email_id WHERE f.folder_id = 'sent' AND f.latest_at <= ?
-						AND ${followUpWaitingSql("e", "f.conversation_id", "c.follow_up_dismissed_at")}`).all(cutoff);
+					// The pages hold exactly the conversations whose state says their move is next.
+					const eligible = db.prepare("SELECT conversation_id FROM conversation_state WHERE place = 'inbox' AND owed = 'them'").all();
 					assert.deepEqual(actual, new Set(eligible.map(({ conversation_id }) => conversation_id)));
 					let found = 0;
 					let independentlyDue = 0;

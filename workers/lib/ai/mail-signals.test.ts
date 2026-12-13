@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isMachineMail, incomingFolder, listSenderTrust, qualifiesForBrief, rulePeopleLabel, senderTrust } from "./mail-signals.ts";
+import { arrivesAsJunk, isMachineMail, listSenderTrust, qualifiesForBrief, rulePeopleLabel, senderTrust } from "./mail-signals.ts";
 
 test("Meta is verified only with Cloudflare perimeter authentication and a Meta domain", () => {
 	const start = { key: "received", value: "from mail.example by cloudflare-email.net with ESMTP" };
@@ -17,7 +17,7 @@ test("Meta is verified only with Cloudflare perimeter authentication and a Meta 
 	assert.equal(listSenderTrust({ ...mail, subject: "Your Meta ads receipt (Account ID: 28216278174679290)" }, headers), "verified_meta");
 	// Meta's marketing is genuine too, but a badge on it would only be noise.
 	assert.equal(listSenderTrust({ ...mail, subject: "What's new in WhatsApp for Business — September 2026" }, JSON.stringify([start, pass])), null);
-	assert.equal(listSenderTrust({ ...mail, folder_id: "spam" }, headers), "reported");
+	assert.equal(listSenderTrust({ ...mail, place: "junk" }, headers), "reported");
 	assert.equal(listSenderTrust({ ...mail, folder_id: "spam" }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, rawHeaders: JSON.stringify([pass]) }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, rawHeaders: JSON.stringify([start, { key: "received", value: "by attacker.invalid" }, pass]) }), "suspected_phishing");
@@ -128,17 +128,16 @@ test("numbered test mail, onboarding welcomes, prefixed no-reply senders and sus
 
 test("an incoming lookalike goes straight to Junk and an ordinary reply stays in Inbox", () => {
 	const mail = { sender: "support@unrelated.example", senderName: "Meta for Business", subject: "Your WhatsApp Business account is restricted" };
-	assert.equal(incomingFolder("inbox", mail), "spam");
-	assert.equal(incomingFolder("sent", mail), "sent");
-	assert.equal(incomingFolder("inbox", { sender: "sara@example.com", subject: "Re: Project details" }), "inbox");
+	assert.equal(arrivesAsJunk(mail), true);
+	assert.equal(arrivesAsJunk({ sender: "sara@example.com", subject: "Re: Project details" }), false);
 });
 
 test("mail whose From domain fails DMARC at the perimeter goes to Junk; a pass or another domain's failure does not", () => {
 	const auth = (value: string) => JSON.stringify([{ key: "authentication-results", value: `mx.cloudflare.net; ${value}` }]);
 	const mail = { sender: "Schneider Williams <schneider.williams@gmail.com>", subject: "Private Investment Proposition" };
-	assert.equal(incomingFolder("inbox", { ...mail, rawHeaders: auth("spf=softfail smtp.mailfrom=nash-yug.ru; dmarc=fail header.from=gmail.com") }), "spam");
+	assert.equal(arrivesAsJunk({ ...mail, rawHeaders: auth("spf=softfail smtp.mailfrom=nash-yug.ru; dmarc=fail header.from=gmail.com") }), true);
 	assert.equal(senderTrust({ ...mail, rawHeaders: auth("dmarc=fail header.from=gmail.com") }), "suspected_phishing");
-	assert.equal(incomingFolder("inbox", { ...mail, rawHeaders: auth("dmarc=pass header.from=gmail.com") }), "inbox");
-	assert.equal(incomingFolder("inbox", { ...mail, rawHeaders: auth("dmarc=fail header.from=other.example") }), "inbox");
-	assert.equal(incomingFolder("inbox", { ...mail, rawHeaders: JSON.stringify([{ key: "authentication-results", value: "relay.example; dmarc=fail header.from=gmail.com" }]) }), "inbox");
+	assert.equal(arrivesAsJunk({ ...mail, rawHeaders: auth("dmarc=pass header.from=gmail.com") }), false);
+	assert.equal(arrivesAsJunk({ ...mail, rawHeaders: auth("dmarc=fail header.from=other.example") }), false);
+	assert.equal(arrivesAsJunk({ ...mail, rawHeaders: JSON.stringify([{ key: "authentication-results", value: "relay.example; dmarc=fail header.from=gmail.com" }]) }), false);
 });

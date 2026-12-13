@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
-const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+const source = mailboxDOSource();
 const inbound = readFileSync(new URL("../inbound-email.ts", import.meta.url), "utf8");
 const inboundQueue = readFileSync(new URL("../inbound-queue.ts", import.meta.url), "utf8");
 const liveInboundProjection = readFileSync(

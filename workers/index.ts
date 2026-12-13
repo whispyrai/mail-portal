@@ -9,12 +9,7 @@ import { z } from "zod";
 import { vapidConfig } from "./lib/push/transport";
 import { handleReplyEmail, handleForwardEmail } from "./routes/reply-forward";
 import { handleSendEmail } from "./routes/send-email";
-import {
-	handleDeleteEmail,
-	handleDiscardDraft,
-	handleMoveEmail,
-	handleRestoreEmail,
-} from "./routes/email-lifecycle";
+import { handleDiscardDraft } from "./routes/email-lifecycle";
 import { handleSaveDraft } from "./routes/drafts";
 import { sharedMailboxAdminApp } from "./routes/shared-mailbox-admin";
 import { savedViewsApp } from "./routes/saved-views";
@@ -47,12 +42,7 @@ import {
 	handleListOutboundDeliveries,
 	handleRetryOutboundDelivery,
 } from "./routes/outbound-deliveries";
-import {
-	handleArchiveConversation,
-	handleGetThread,
-	handleSetConversationRead,
-	handleTrashConversation,
-} from "./routes/conversation-actions";
+import { handleCommand, handleGetThread } from "./routes/conversation-actions";
 import {
 	handleCancelBulkReservation,
 	handleCreateBulkJob,
@@ -61,7 +51,6 @@ import {
 	handleReserveBulkOperation,
 } from "./routes/bulk-api.ts";
 import { handleBulkFirstLines } from "./routes/bulk-first-lines.ts";
-import { handleBatchTriage } from "./routes/batch-triage";
 import { pwaManifestFor, resolveBrand } from "./routes/brand";
 import { mailboxAccess, unregisterMailbox } from "./lib/mailbox-access";
 import { provisionAccount } from "./lib/account-provisioning";
@@ -465,7 +454,8 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 	return c.json(emails);
 });
 
-app.post("/api/v1/mailboxes/:mailboxId/triage-batch", handleBatchTriage);
+// Every change a person makes to conversations: Done, Later, Inbox, Junk, Trash, read, unread, and Undo.
+app.post("/api/v1/mailboxes/:mailboxId/commands", handleCommand);
 
 app.post("/api/v1/mailboxes/:mailboxId/emails", handleSendEmail);
 
@@ -479,21 +469,7 @@ app.get("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
 	});
 });
 
-app.put("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
-	const { read } = (await c.req.json()) as { read?: boolean };
-	const email = await c.var.mailboxStub.updateEmail(
-		c.req.param("id")!,
-		{ read },
-		actorFromSession(c.get("session")),
-	);
-	return email ? c.json(email) : c.json({ error: "Email not found" }, 404);
-});
-
-app.delete("/api/v1/mailboxes/:mailboxId/emails/:id", handleDeleteEmail);
-app.post("/api/v1/mailboxes/:mailboxId/emails/:id/restore", handleRestoreEmail);
 app.delete("/api/v1/mailboxes/:mailboxId/drafts/:id", handleDiscardDraft);
-
-app.post("/api/v1/mailboxes/:mailboxId/emails/:id/move", handleMoveEmail);
 
 // -- Threads --------------------------------------------------------
 
@@ -502,32 +478,9 @@ app.get(
 	handleGetThread,
 );
 
-app.post(
-	"/api/v1/mailboxes/:mailboxId/threads/:threadId/read",
-	async (c: AppContext) => {
-		await c.var.mailboxStub.markThreadRead(
-			c.req.param("threadId")!,
-			actorFromSession(c.get("session")),
-		);
-		return c.json({ status: "marked_read" });
-	},
-);
 app.delete(
 	"/api/v1/mailboxes/:mailboxId/bulk/operations/:operationId/reservation",
 	handleCancelBulkReservation,
-);
-
-app.post(
-	"/api/v1/mailboxes/:mailboxId/conversations/:conversationId/read",
-	handleSetConversationRead,
-);
-app.post(
-	"/api/v1/mailboxes/:mailboxId/conversations/:conversationId/archive",
-	handleArchiveConversation,
-);
-app.post(
-	"/api/v1/mailboxes/:mailboxId/conversations/:conversationId/trash",
-	handleTrashConversation,
 );
 
 // -- Reply / Forward ------------------------------------------------

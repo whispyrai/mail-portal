@@ -1,210 +1,66 @@
 import type { ActivityActor } from "../lib/activity.ts";
-import type { BatchTriageCommand } from "../../shared/batch-triage.ts";
+import type { ConversationCommand } from "../../shared/conversation-state.ts";
 import type { Env } from "../types.ts";
 import { MailboxDO } from "../durableObject/index.ts";
 
+const customer = (id: string, threadId: string | null, minute: number, read = false) => ({
+	id,
+	subject: "Customer question",
+	sender: "customer@example.com",
+	recipient: "team@example.com",
+	date: new Date(Date.parse("2026-07-14T10:00:00.000Z") + minute * 60_000).toISOString(),
+	body: "<p>Hello, can you help?</p>",
+	read,
+	thread_id: threadId,
+});
+
+/** The mailbox under workerd's own SQLite: the commands the app sends, and every row they leave behind. */
 export class MutationTruthMailboxDO extends MailboxDO {
 	async seedMutationTruthForTest() {
-		const actor = { kind: "user" as const, id: "seed-user" };
 		const messages = [
-			{ id: "message-1", read: false, threadId: "thread-1" },
-			{ id: "message-2", read: true, threadId: "thread-1" },
-			{ id: "message-3", read: false, threadId: null },
-			{ id: "message-4", read: false, threadId: "thread-null" },
-			{ id: "message-5", read: false, threadId: null },
-			{ id: "archive-older", read: false, threadId: "thread-archive" },
-			{ id: "archive-anchor", read: false, threadId: "thread-archive" },
-			{ id: "trash-older", read: false, threadId: "thread-trash" },
-			{ id: "trash-anchor", read: false, threadId: "thread-trash" },
-			{ id: "batch-message", read: false, threadId: null },
-			{ id: "batch-trash-older", read: false, threadId: "thread-batch-trash" },
-			{ id: "batch-trash-anchor", read: false, threadId: "thread-batch-trash" },
+			customer("message-1", "thread-1", 0),
+			customer("message-2", "thread-1", 1, true),
+			customer("message-3", null, 2),
+			customer("message-4", "thread-2", 3),
 		];
-		for (const [index, message] of messages.entries()) {
-			await this.createEmail(
-				message.id.startsWith("trash-") ? "sent" : "inbox",
-				{
-					id: message.id,
-					subject: "Customer question",
-					sender: "customer@example.com",
-					recipient: "team@example.com",
-					date: new Date(Date.parse("2026-07-14T10:00:00.000Z") + index * 60_000)
-						.toISOString(),
-					body: "<p>Hello</p>",
-					read: message.read,
-					thread_id: message.threadId,
-				},
-				[],
-				actor,
-			);
-		}
-		this.ctx.storage.sql.exec(
-			`UPDATE emails SET read = NULL WHERE id IN ('message-4', 'message-5')`,
-		);
+		for (const message of messages) await this.createEmail("inbox", message, [], { kind: "system" });
 		return { status: "seeded" as const };
 	}
 
-	async seedArchiveReplyForTest() {
-		return this.createEmail(
-			"inbox",
-			{
-				id: "archive-new-reply",
-				subject: "Customer question",
-				sender: "customer@example.com",
-				recipient: "team@example.com",
-				date: "2026-07-14T11:00:00.000Z",
-				body: "<p>New reply</p>",
-				read: false,
-				thread_id: "thread-archive",
-			},
-			[],
-			{ kind: "user", id: "seed-user" },
-		);
-	}
-
-	seedActiveOutboundForTest(emailId: string) {
-		const now = "2026-07-14T10:10:00.000Z";
-		this.ctx.storage.sql.exec(
-			`INSERT INTO outbound_deliveries (
-			 id, email_id, idempotency_key, kind, source, actor_kind, status,
-			 available_at, undo_until, created_at, updated_at
-			) VALUES (?, ?, ?, 'send', 'portal', 'user', 'queued', ?, ?, ?, ?)`,
-			`delivery-${emailId}`,
-			emailId,
-			`test-${emailId}`,
-			now,
-			now,
-			now,
-			now,
-		);
+	async replyForTest(id: string, threadId: string) {
+		await this.createEmail("inbox", customer(id, threadId, 60), [], { kind: "system" });
 	}
 
 	mutationTruthStateForTest() {
-		const emails = [...this.ctx.storage.sql.exec(
-			`SELECT id, folder_id AS folderId, read
-			 FROM emails ORDER BY id`,
-		)];
-		const activities = [...this.ctx.storage.sql.exec(
-			`SELECT action, entity_id AS entityId, metadata_json AS metadataJson
-			 FROM activity_events
-			 WHERE action IN (
-			  'email_updated', 'conversation_read_state_changed',
-			  'email_moved',
-			  'batch_mark_read', 'batch_mark_unread',
-			  'conversation_archived', 'conversation_trashed',
-			  'batch_archive', 'batch_trash'
-			 )
-			 ORDER BY occurred_at, id`,
-		)];
-		const changes = [...this.ctx.storage.sql.exec(
-			`SELECT sequence, resource, entity_id AS entityId, operation
-			 FROM mailbox_changes ORDER BY sequence`,
-		)];
-		return { emails, activities, changes };
+		const sql = this.ctx.storage.sql;
+		return {
+			emails: sql.exec("SELECT id, folder_id AS folderId, read FROM emails ORDER BY id").toArray(),
+			states: sql.exec("SELECT conversation_id AS conversationId, place, owed, read, later_until AS laterUntil FROM conversation_state ORDER BY conversation_id").toArray(),
+			events: sql.exec("SELECT seq, conversation_id AS conversationId, batch, kind, actor_id AS actorId, undoes FROM conversation_events ORDER BY seq").toArray(),
+			changes: sql.exec("SELECT sequence, resource, entity_id AS entityId, operation FROM mailbox_changes ORDER BY sequence").toArray(),
+		};
 	}
 }
 
-type MutationTruthStub = DurableObjectStub<MutationTruthMailboxDO> & {
-	seedMutationTruthForTest(): Promise<{ status: "seeded" }>;
-	seedArchiveReplyForTest(): Promise<unknown>;
-	seedActiveOutboundForTest(emailId: string): Promise<void>;
-	mutationTruthStateForTest(): Promise<{
-		emails: Array<Record<string, unknown>>;
-		activities: Array<Record<string, unknown>>;
-		changes: Array<Record<string, unknown>>;
-	}>;
-};
+type MutationTruthStub = DurableObjectStub<MutationTruthMailboxDO>;
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
-		const mailboxId = url.searchParams.get("mailbox") ?? "team@example.com";
-		const stub = env.MAILBOX.get(
-			env.MAILBOX.idFromName(mailboxId),
-		) as MutationTruthStub;
-		if (url.pathname === "/seed") {
-			return Response.json(await stub.seedMutationTruthForTest());
-		}
-		if (url.pathname === "/state") {
-			return Response.json(await stub.mutationTruthStateForTest());
-		}
-		if (url.pathname === "/seed-archive-reply") {
-			await stub.seedArchiveReplyForTest();
+		const stub = env.MAILBOX.get(env.MAILBOX.idFromName(url.searchParams.get("mailbox") ?? "team@example.com")) as MutationTruthStub;
+		const body = request.method === "POST" ? await request.json() as unknown : null;
+		if (url.pathname === "/seed") return Response.json(await stub.seedMutationTruthForTest());
+		if (url.pathname === "/state") return Response.json(await stub.mutationTruthStateForTest());
+		if (url.pathname === "/reply" && body) {
+			const { id, threadId } = body as { id: string; threadId: string };
+			await stub.replyForTest(id, threadId);
 			return Response.json({ status: "created" });
 		}
-		if (url.pathname === "/seed-active-outbound") {
-			const body = await request.json() as { emailId: string };
-			await stub.seedActiveOutboundForTest(body.emailId);
-			return Response.json({ status: "created" });
-		}
-		if (url.pathname === "/update-email") {
-			const body = await request.json() as {
-				id: string;
-				changes: { read?: boolean };
-				actor: ActivityActor;
+		if (url.pathname === "/command" && body) {
+			const { actor, ...input } = body as {
+				command: ConversationCommand | { kind: "undo"; batch: string }; conversationIds: string[]; batch?: string; actor: ActivityActor;
 			};
-			return Response.json(
-				await stub.updateEmail(body.id, body.changes, body.actor),
-			);
-		}
-		if (url.pathname === "/conversation-read") {
-			const body = await request.json() as {
-				conversationId: string;
-				folderId: string;
-				read: boolean;
-				actor: ActivityActor;
-			};
-			return Response.json(await stub.setConversationRead(
-				body.conversationId,
-				body.folderId,
-				body.read,
-				body.actor,
-			));
-		}
-		if (url.pathname === "/conversation-archive") {
-			const body = await request.json() as {
-				conversationId: string;
-				folderId: string;
-				representativeEmailId: string;
-				actor: ActivityActor;
-			};
-			return Response.json(await stub.archiveConversation(
-				body.conversationId,
-				body.folderId,
-				body.representativeEmailId,
-				body.actor,
-			));
-		}
-		if (url.pathname === "/conversation-trash") {
-			const body = await request.json() as {
-				conversationId: string;
-				folderId: string;
-				representativeEmailId: string;
-				actor: ActivityActor;
-			};
-			return Response.json(await stub.trashConversation(
-				body.conversationId,
-				body.folderId,
-				body.representativeEmailId,
-				body.actor,
-			));
-		}
-		if (url.pathname === "/move") {
-			const body = await request.json() as {
-				id: string;
-				folderId: string;
-				actor: ActivityActor;
-			};
-			return Response.json({
-				result: await stub.moveEmail(body.id, body.folderId, body.actor),
-			});
-		}
-		if (url.pathname === "/batch") {
-			const body = await request.json() as {
-				command: BatchTriageCommand;
-				actor: ActivityActor;
-			};
-			return Response.json(await stub.batchTriage(body.command, body.actor));
+			return Response.json(await stub.command(input, actor));
 		}
 		return Response.json({ error: "Not found" }, { status: 404 });
 	},

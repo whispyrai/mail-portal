@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
-const durableObject = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+const durableObject = mailboxDOSource();
 const globalSearch = readFileSync(new URL("../lib/global-semantic-search.ts", import.meta.url), "utf8");
 const admin = readFileSync(new URL("../routes/admin.ts", import.meta.url), "utf8");
 
@@ -19,8 +20,8 @@ test("semantic indexing is durably scheduled and advances before later shared al
 	assert.doesNotMatch(durableObject, /advanceSemanticAttachmentExtraction\(/);
 	assert.match(durableObject, /\.nextAdvanceAt\(Date\.now\(\)\)/);
 	const alarmStart = durableObject.indexOf("async alarm(): Promise<void>");
-	const semanticPass = durableObject.indexOf("#processSemanticIndexAlarm(alarmNow)", alarmStart);
-	const automationPass = durableObject.indexOf("#processAutomationRulesAlarm()", alarmStart);
+	const semanticPass = durableObject.indexOf("_processSemanticIndexAlarm(alarmNow)", alarmStart);
+	const automationPass = durableObject.indexOf("_processAutomationRulesAlarm()", alarmStart);
 	assert.ok(alarmStart >= 0 && semanticPass > alarmStart && automationPass > semanticPass);
 });
 

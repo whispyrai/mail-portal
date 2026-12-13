@@ -23,9 +23,3 @@ test("a row that overlaps two pages contributes one change to the count", () => 
 		{ emails: [], totalCount: 14 }, { emails: [], totalCount: 14 },
 	]);
 });
-
-test("rows selected past the loaded pages still come off the total the moment they leave", () => {
-	const pages = [{ emails: [{ id: "a" }, { id: "b" }], totalCount: 573 }];
-	const projected = projectEmailList(pages, (row) => (row.id === "a" ? null : row), 222);
-	assert.deepEqual(projected, [{ emails: [{ id: "b" }], totalCount: 350 }]);
-});

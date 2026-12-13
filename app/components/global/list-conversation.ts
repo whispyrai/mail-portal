@@ -17,13 +17,14 @@ export function useListConversation() {
 	const { conversationId } = useParams();
 	const path = listPath(location.pathname);
 	return {
-		open(mailboxId: string, folderId: string, messageId: string) {
+		/** `openBatch` is the read that opening did, for the conversation's Undo to take back. */
+		open(mailboxId: string, folderId: string, messageId: string, openBatch?: string) {
 			const list = document.querySelector<HTMLElement>("[data-mail-list-scroll]");
 			if (list && !conversationId) listScroll.set(listKey(location.pathname, location.search), list.scrollTop);
 			navigate({
 				pathname: [path, mailboxId, folderId, messageId].map((part, index) => index ? encodeURIComponent(part) : part).join("/"),
 				search: location.search,
-			}, { replace: Boolean(conversationId), state: conversationId ? location.state : { listEntry: true }, preventScrollReset: true });
+			}, { replace: Boolean(conversationId), state: { ...(conversationId ? location.state : { listEntry: true }), openBatch }, preventScrollReset: true });
 		},
 		close() {
 			if (location.state?.listEntry) navigate(-1);

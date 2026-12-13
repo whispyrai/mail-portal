@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
-const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+const source = mailboxDOSource();
 const repairStart = source.indexOf("async repairInboundDerivedContent(");
 const cleanupStart = source.indexOf(
   "async enqueueUnownedInboundDerivedContentCleanup(",
@@ -53,8 +54,8 @@ test("derived-content repair is generation-fenced and changes only derived proje
   assert.match(repair, /transactionSync<InboundDerivedContentRepairResult>/);
   assert.match(repair, /delete\(schema\.attachments\)/);
   assert.match(repair, /delete\(schema\.emailBodyObjects\)/);
-  assert.match(repair, /#enqueueR2DeletionSync\(/);
-  assert.match(repair, /#adoptR2OwnershipSync\(/);
+  assert.match(repair, /_enqueueR2DeletionSync\(/);
+  assert.match(repair, /_adoptR2OwnershipSync\(/);
   assert.match(repair, /status: "cleanup_conflict"/);
   assert.match(
     repair,
@@ -68,9 +69,9 @@ test("derived-content repair is generation-fenced and changes only derived proje
 });
 
 test("cleanup scheduling succeeds before repair acceptance", () => {
-  assert.match(repair, /await this\.#scheduleAlarmAt\(Date\.now\(\) \+ 100\)/);
+  assert.match(repair, /await this\._scheduleAlarmAt\(Date\.now\(\) \+ 100\)/);
   assert.ok(
-    repair.indexOf("await this.#scheduleAlarmAt(Date.now() + 100)") <
+    repair.indexOf("await this._scheduleAlarmAt(Date.now() + 100)") <
       repair.indexOf("transactionSync<InboundDerivedContentRepairResult>"),
   );
   assert.doesNotMatch(repair, /DERIVED_CONTENT_CLEANUP_SCHEDULE_FAILED/);
@@ -85,10 +86,10 @@ test("attempt-owned cleanup RPC validates the exact bounded namespace before dur
   assert.match(cleanup, /select\(\)[\s\S]*from\(schema\.attachments\)/);
   assert.match(cleanup, /schema\.emailBodyObjects\.byte_length/);
   assert.match(cleanup, /classifyInboundDerivedContentCleanup\([\s\S]*owned/);
-  assert.match(cleanup, /#enqueueR2DeletionSync\(/);
+  assert.match(cleanup, /_enqueueR2DeletionSync\(/);
   assert.match(cleanup, /projectionAttemptId: input\.projectionAttemptId/);
   assert.ok(
-    cleanup.indexOf("await this.#scheduleAlarmAt(Date.now() + 100)") <
+    cleanup.indexOf("await this._scheduleAlarmAt(Date.now() + 100)") <
       cleanup.indexOf("transactionSync"),
   );
   assert.match(cleanup, /queued: cleanup\.queued\.length/);
@@ -97,14 +98,14 @@ test("attempt-owned cleanup RPC validates the exact bounded namespace before dur
 });
 
 test("repair and guarded cleanup are safe in either interleaving", () => {
-  const clearNewKeys = repair.indexOf("#adoptR2OwnershipSync(");
+  const clearNewKeys = repair.indexOf("_adoptR2OwnershipSync(");
   const queueSuperseded = repair.indexOf("for (const key of supersededKeys)");
   assert.notEqual(clearNewKeys, -1);
   assert.ok(clearNewKeys < queueSuperseded);
   assert.match(repair, /command\.attemptId,[\s\S]*\[\.\.\.newKeys\]/);
 
   const ownershipRead = cleanup.indexOf("const owned = new Map");
-  const cleanupInsert = cleanup.indexOf("#enqueueR2DeletionSync(");
+  const cleanupInsert = cleanup.indexOf("_enqueueR2DeletionSync(");
   assert.notEqual(ownershipRead, -1);
   assert.ok(ownershipRead < cleanupInsert);
 });

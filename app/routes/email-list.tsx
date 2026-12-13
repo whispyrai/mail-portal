@@ -10,7 +10,7 @@ import {
 	UsersIcon,
 } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, redirect, useLocation, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { Folders, getFolderDisplayName } from "shared/folders";
 import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
@@ -24,12 +24,12 @@ import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { useSteadyOrder } from "~/hooks/useSteadyOrder";
 import { useUIStore } from "~/hooks/useUIStore";
-import { holdRowsStill } from "~/lib/still-rows";
 import { indexDeliveryHighlights } from "~/lib/delivery-highlights";
 import { explainFailedDelivery } from "../../shared/delivery-failure";
 import { type MailCommand } from "~/lib/mail-keyboard";
 import { visibleOutboxEmails, shouldLoadOutboundState } from "~/lib/outbound-folder-state";
-import { triageTarget, useEmailList, useRowOverrides, useOutboundDeliveries, useSetConversationRead, useTriage, useUpdateEmail, useThreadReplies } from "~/queries/emails";
+import { useRun } from "~/queries/conversations";
+import { useEmailList, useOutboundDeliveries, useThreadReplies } from "~/queries/emails";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useCurrentActor } from "~/queries/shell";
 import { listScroll } from "~/components/global/list-conversation";
@@ -102,9 +102,7 @@ export default function EmailListRoute() {
 	const location = useLocation();
 	const queryClient = useQueryClient();
 	const { requestThreadAction, clearThreadAction } = useUIStore();
-	const triage = useTriage();
-	const updateEmail = useUpdateEmail();
-	const setConversationRead = useSetConversationRead();
+	const run = useRun();
 	const { data: mailboxes } = useMailboxes();
 	const { data: actor } = useCurrentActor();
 
@@ -166,16 +164,9 @@ export default function EmailListRoute() {
 	const canAutoRead = shared || actor?.mailbox === mailboxId;
 	const bulk = BULK_BY_FOLDER(folder);
 	const folderName = getFolderDisplayName(folder);
+	const back = folder === Folders.SENT ? "Back in Waiting on Them" : `Moved back to ${folderName}`;
 	useEffect(() => { if (!conversationId) document.title = folderName; }, [folderName, conversationId, location.key]);
 	const listContainer = useRef<HTMLDivElement>(null);
-	const listRef = useCallback((node: HTMLDivElement) => {
-		listContainer.current = node;
-		const release = holdRowsStill(node);
-		return () => {
-			release();
-			listContainer.current = null;
-		};
-	}, []);
 	const scrollKey = mailboxPath(mailboxId, folder);
 	// Keep the selection token in the URL while the picked IDs stay on this browser.
 	const [selection, setSelection, restoreSelection] = useListSelection(scrollKey);
@@ -191,14 +182,9 @@ export default function EmailListRoute() {
 		const id = directMessage || own === Folders.OUTBOX ? email.id : email.conversation_id ?? email.thread_id ?? email.id;
 		if (!conversationId && listContainer.current) listScroll.set(scrollKey, listContainer.current.scrollTop);
 		const marksRead = canAutoRead && isUnread(email) && rowFolder !== Folders.SENT && !isOutbox;
-		// The reader's Undo of a triage puts back the unread messages this open marked read.
-		const unreadBeforeOpen = marksRead ? Math.max(1, email.thread_unread_count ?? 1) : undefined;
-		navigate({ pathname: mailboxPath(mailboxId, own, id), search: searchParams.toString() }, { replace: Boolean(conversationId), state: { ...(conversationId ? location.state : { listEntry: true }), unreadBeforeOpen }, preventScrollReset: true });
-		if (marksRead) {
-			const target = triageTarget(email, folder);
-			if (target.conversationId) setConversationRead.mutate({ mailboxId, emailId: email.id, conversationId: target.conversationId, folderId: folder, read: true });
-			else updateEmail.mutate({ mailboxId, id: email.id, data: { read: true } });
-		}
+		// The reader's Undo of what it does takes back the read this open did.
+		const openBatch = marksRead ? run({ command: { kind: "read", read: true }, rows: [{ mailboxId, row: email }] }) : undefined;
+		navigate({ pathname: mailboxPath(mailboxId, own, id), search: searchParams.toString() }, { replace: Boolean(conversationId), state: { ...(conversationId ? location.state : { listEntry: true }), openBatch }, preventScrollReset: true });
 	};
 	const closeConversation = () => location.state?.listEntry ? navigate(-1) : navigate({ pathname: mailboxPath(mailboxId, folder), search: searchParams.toString() }, { replace: true, preventScrollReset: true });
 
@@ -252,20 +238,13 @@ export default function EmailListRoute() {
 	const runBulk = (action: BulkAction) => {
 		const rows = selectedEmails;
 		if (rows.length === 0) return;
-		const targets = rows.map((row) => triageTarget(row, folder));
+		const picked = rows.map((row) => ({ mailboxId, row }));
 		if (action === "archive" || action === "trash") {
 			const before = selection;
-			void triage({ mailboxId, targets, kind: action, done: `${action === "archive" ? "Done" : "Moved to Trash"}: ${rows.length} conversation${rows.length === 1 ? "" : "s"}`, onUndo: () => restoreSelection(before) });
+			run({ command: { kind: "place", place: action === "archive" ? "done" : "trash" }, rows: picked, done: `${action === "archive" ? "Done" : "Moved to Trash"}: ${rows.length} conversation${rows.length === 1 ? "" : "s"}`, undone: back, onRestore: () => restoreSelection(before) });
 			leave(rows);
 		} else if (action === "later") setLaterFor(rows);
-		else {
-			const read = action === "read";
-			for (const row of rows) {
-				const target = triageTarget(row, folder);
-				if (target.conversationId) setConversationRead.mutate({ mailboxId, emailId: row.id, conversationId: target.conversationId, folderId: folder, read });
-				else updateEmail.mutate({ mailboxId, id: row.id, data: { read } });
-			}
-		}
+		else run({ command: { kind: "read", read: action === "read" }, rows: picked });
 	};
 	const selectMatching = (matches: (row: Email) => boolean, initial: ReadonlySet<string>) => {
 		const next = new Set([...initial, ...emails.filter(matches).map((row) => row.id)]);
@@ -342,7 +321,7 @@ export default function EmailListRoute() {
 			}
 			const target = currentId ? byId.get(currentId) : command === "open-message" ? emails[0] : undefined;
 			if (!target || (target.bulk_job_id && command !== "open-message")) return;
-			const one = triageTarget(target, folder);
+			const one = [{ mailboxId, row: target }];
 			switch (command) {
 				case "open-message":
 					openConversation(target);
@@ -359,7 +338,7 @@ export default function EmailListRoute() {
 				case "archive":
 				case "trash":
 					if (!bulk.has(command)) return;
-					void triage({ mailboxId, targets: [one], kind: command, done: command === "archive" ? "Done" : "Moved to Trash" });
+					run({ command: { kind: "place", place: command === "archive" ? "done" : "trash" }, rows: one, done: command === "archive" ? "Done" : "Moved to Trash", undone: back });
 					setCursorId(ids[index + 1] ?? ids[index - 1] ?? null);
 					// Archiving the open conversation opens the next one, the way a sweep through mail goes on.
 					if (openId === target.id && (emails[index + 1] ?? emails[index - 1])) {
@@ -369,14 +348,13 @@ export default function EmailListRoute() {
 					return;
 				case "toggle-unread":
 					if (!bulk.has("read")) return;
-					if (one.conversationId) setConversationRead.mutate({ mailboxId, emailId: target.id, conversationId: one.conversationId, folderId: folder, read: isUnread(target) });
-					else updateEmail.mutate({ mailboxId, id: target.id, data: { read: isUnread(target) } });
+					run({ command: { kind: "read", read: isUnread(target) }, rows: one });
 					return;
 				case "later": {
 					if (!bulk.has("later")) return;
 					const at = takePickedLater();
 					if (!at) return setLaterFor([target]);
-					void triage({ mailboxId, targets: [one], kind: "later", until: at.toISOString(), done: laterDone(at) });
+					run({ command: { kind: "later", until: at.toISOString() }, rows: one, done: laterDone(at), undone: "Later canceled" });
 					if (folder !== Folders.SENT) leave([target]);
 					return;
 				}
@@ -429,7 +407,7 @@ export default function EmailListRoute() {
 				/>
 			)}
 			{list.isPending && bulk.size > 0 && <div aria-hidden className="min-h-10 shrink-0 border-b border-kumo-line" />}
-			<div ref={listRef} className="min-h-0 flex-1 overflow-y-auto" aria-busy={list.isFetching}>
+			<div ref={listContainer} className="min-h-0 flex-1 overflow-y-auto" aria-busy={list.isFetching}>
 				{list.isPending ? (
 					<SkeletonRows label="Loading conversations" />
 				) : list.isError && emails.length === 0 ? (
@@ -490,8 +468,7 @@ export default function EmailListRoute() {
 			{similar && <Suspense><SelectSimilarSheet email={similar} onPick={(scope) => selectSender(similar, scope)} onClose={() => setSimilar(null)} /></Suspense>}
 			{laterFor && (
 				<Suspense><LaterDialog
-					mailboxId={mailboxId}
-					target={laterFor.map((row) => triageTarget(row, folder))}
+					rows={laterFor.map((row) => ({ mailboxId, row }))}
 					open
 					onOpenChange={(open) => !open && setLaterFor(null)}
 					onDone={folder === Folders.SENT ? undefined : () => leave(laterFor)}

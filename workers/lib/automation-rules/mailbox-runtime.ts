@@ -2,17 +2,10 @@ import { Folders, InternalFolders } from "../../../shared/folders.ts";
 import type {
 	AutomationMessageSnapshot,
 } from "../../../shared/automation-rules.ts";
-import type {
-	AutomationActionPlan,
-	AutomationPlanningContext,
-	AutomationRunClaim,
-	AutomationRulesSql,
-} from "./index.ts";
+import type { AutomationPlanningContext, AutomationRulesSql } from "./index.ts";
 
 export const AUTOMATION_MAILBOX_RUNTIME_LIMITS = {
-	conversationMessages: 200,
 	dryRunMessages: 100,
-	messageSqlBatch: 90,
 } as const;
 
 type MessageRow = {
@@ -23,16 +16,6 @@ type MessageRow = {
 	subject: string | null;
 	date: string | null;
 };
-
-type AutomationActivityInput = {
-	actor: { kind: "rule"; id: string };
-	action: "email_moved";
-	entityType: "email" | "conversation";
-	entityId: string;
-	metadata: Record<string, unknown>;
-};
-
-export type AutomationActivityRecorder = (input: AutomationActivityInput) => void;
 
 function first<T extends Record<string, ArrayBuffer | string | number | null>>(
 	sql: AutomationRulesSql,
@@ -80,26 +63,10 @@ function snapshotForMessage(
 	};
 }
 
-function currentInboxScope(
-	sql: AutomationRulesSql,
-	message: MessageRow,
-	conversationId: string,
-): AutomationPlanningContext["currentInboxScope"] {
-	if (message.folderId !== Folders.INBOX) return null;
-	const rows = [...sql.exec<{ id: string }>(
-		`SELECT id FROM emails
-		 WHERE folder_id = ? AND COALESCE(thread_id, id) = ?
-		 ORDER BY date ASC, id ASC LIMIT ?`,
-		Folders.INBOX,
-		conversationId,
-		AUTOMATION_MAILBOX_RUNTIME_LIMITS.conversationMessages + 1,
-	)];
-	if (
-		rows.length === 0 ||
-		rows.length > AUTOMATION_MAILBOX_RUNTIME_LIMITS.conversationMessages ||
-		!rows.some((row) => row.id === message.id)
-	) return null;
-	return { conversationMessageIds: rows.map((row) => row.id) };
+/** A rule acts on mail that arrives in a conversation the Inbox holds. */
+function inInbox(sql: AutomationRulesSql, message: MessageRow, conversationId: string): boolean {
+	return message.folderId === Folders.INBOX && first<{ place: string }>(sql,
+		"SELECT place FROM conversation_state WHERE conversation_id = ?", conversationId)?.place === "inbox";
 }
 
 export function readAutomationPlanningContext(
@@ -111,7 +78,7 @@ export function readAutomationPlanningContext(
 	const snapshot = snapshotForMessage(sql, message);
 	return {
 		snapshot,
-		currentInboxScope: currentInboxScope(sql, message, snapshot.conversationId),
+		inInbox: inInbox(sql, message, snapshot.conversationId),
 	};
 }
 
@@ -136,57 +103,4 @@ export function readAutomationDryRunContexts(
 		const context = readAutomationPlanningContext(sql, id);
 		return context ? [context] : [];
 	});
-}
-
-function placeholders(values: readonly string[]): string {
-	return values.map(() => "?").join(", ");
-}
-
-function chunks<T>(values: readonly T[], size: number): T[][] {
-	const result: T[][] = [];
-	for (let start = 0; start < values.length; start += size) {
-		result.push(values.slice(start, start + size));
-	}
-	return result;
-}
-
-export function applyAutomationActionPlan(
-	sql: AutomationRulesSql,
-	claim: AutomationRunClaim,
-	context: AutomationPlanningContext,
-	plan: AutomationActionPlan,
-	recordActivity: AutomationActivityRecorder,
-): void {
-	const scope = context.currentInboxScope;
-	if (!scope) return;
-	const messageIds = scope.conversationMessageIds;
-	const messageBatches = chunks(messageIds, AUTOMATION_MAILBOX_RUNTIME_LIMITS.messageSqlBatch);
-
-	if (plan.move) {
-		let movedCount = 0;
-		for (const batch of messageBatches) {
-			movedCount += [...sql.exec<{ id: string }>(
-				`UPDATE emails SET folder_id = ?, previous_folder_id = NULL, trashed_at = NULL
-				 WHERE id IN (${placeholders(batch)}) AND folder_id = ? RETURNING id`,
-				plan.move.folderId,
-				...batch,
-				Folders.INBOX,
-			)].length;
-		}
-		if (movedCount > 0) {
-			recordActivity({
-				actor: { kind: "rule", id: plan.move.ruleId },
-				action: "email_moved",
-				entityType: "conversation",
-				entityId: context.snapshot.conversationId,
-				metadata: {
-					fromFolderId: Folders.INBOX,
-					toFolderId: plan.move.folderId,
-					affectedCount: movedCount,
-					automationRunId: claim.id,
-					ruleVersion: plan.move.ruleVersion,
-				},
-			});
-		}
-	}
 }

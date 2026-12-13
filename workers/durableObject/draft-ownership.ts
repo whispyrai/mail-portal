@@ -6,5 +6,5 @@ import { Folders } from "../../shared/folders.ts";
  * it stays everyone's.
  */
 export const draftOfAnotherSql = (email: string, viewer: string) => `(${viewer} IS NOT NULL AND ${email}.folder_id = '${Folders.DRAFT}' AND EXISTS (
-	SELECT 1 FROM activity_events a WHERE a.entity_type = 'email' AND a.entity_id = ${email}.id
-		AND a.action = 'draft_created' AND a.actor_kind = 'user' AND a.actor_id IS NOT ${viewer}))`;
+	SELECT 1 FROM conversation_events d WHERE d.email_id = ${email}.id
+		AND d.kind = 'draft' AND d.actor_kind = 'user' AND d.actor_id IS NOT ${viewer}))`;

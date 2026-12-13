@@ -22,14 +22,13 @@ test("a conversation whose subject changed is one row with every message counted
 	const db = mailbox();
 	insert(db, { id: "a1", folder_id: "inbox", subject: "Budget", thread_id: "t1", date: "2026-01-01T00:00:00Z", read: 1, recipient_memory_origin: "live_inbound" });
 	insert(db, { id: "a2", folder_id: "inbox", subject: "Budget (revised)", thread_id: "t1", date: "2026-01-02T00:00:00Z", read: 0, recipient_memory_origin: "live_inbound" });
-	insert(db, { id: "a3", folder_id: "archive", subject: "Re: Budget (revised)", thread_id: "t1", date: "2026-01-03T00:00:00Z", read: 0, recipient_memory_origin: "live_inbound" });
+	insert(db, { id: "a3", folder_id: "sent", subject: "Re: Budget (revised)", thread_id: "t1", date: "2026-01-03T00:00:00Z", read: 1, recipient_memory_origin: "accepted_outbound" });
 	assert.deepEqual(summary(db, "inbox").map((row) => ({ ...row })), [{ conversation_id: "t1", latest_email_id: "a2", message_count: 2, unread_count: 1, category: "people" }]);
 	const conversation = { ...db.prepare("SELECT message_count, unread_count, latest_folder_id FROM conversations WHERE id = 't1'").get() };
-	assert.deepEqual(conversation, { message_count: 3, unread_count: 2, latest_folder_id: "archive" });
+	assert.deepEqual(conversation, { message_count: 3, unread_count: 1, latest_folder_id: "sent" });
 
 	db.prepare("UPDATE emails SET read = 1 WHERE id = 'a2'").run();
-	db.prepare("UPDATE emails SET folder_id = 'archive' WHERE id = 'a1'").run();
-	assert.deepEqual(summary(db, "inbox").map((row) => ({ ...row })), [{ conversation_id: "t1", latest_email_id: "a2", message_count: 1, unread_count: 0, category: "people" }]);
+	assert.deepEqual(summary(db, "inbox").map((row) => ({ ...row })), [{ conversation_id: "t1", latest_email_id: "a2", message_count: 2, unread_count: 0, category: "people" }]);
 	db.prepare("DELETE FROM emails WHERE thread_id = 't1'").run();
 	assert.equal(summary(db, "inbox").length, 0);
 	assert.equal(db.prepare("SELECT COUNT(*) AS n FROM conversations").get()?.n, 0);

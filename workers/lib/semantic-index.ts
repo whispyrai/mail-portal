@@ -4,6 +4,7 @@ import {
   SEMANTIC_MESSAGE_CHUNK_VERSION,
   SEMANTIC_MESSAGE_POLICY_VERSION,
   semanticMessageChunks,
+  semanticFolderSql,
   semanticMessageEligible,
   semanticSourceFingerprint,
   semanticVectorId,
@@ -181,7 +182,7 @@ function attachmentRow(
 			`SELECT a.id AS attachmentId, a.email_id AS messageId,
 				v.version AS attachmentVersion, a.filename, a.mimetype,
 				a.size AS declaredSize, COALESCE(a.content_id, '') AS contentId,
-				COALESCE(a.disposition, '') AS disposition, e.folder_id AS folderId
+				COALESCE(a.disposition, '') AS disposition, ${semanticFolderSql("e")} AS folderId
 			 FROM attachments a
 			 JOIN emails e ON e.id = a.email_id
 			 JOIN semantic_attachment_versions v ON v.attachment_id = a.id
@@ -219,7 +220,7 @@ function sourceRow(
 ): SemanticMessageSource | null {
   const row = first(
     store.sql.exec<SqlRow>(
-      `SELECT id, folder_id AS folderId, COALESCE(subject, '') AS subject,
+      `SELECT id, ${semanticFolderSql("emails")} AS folderId, COALESCE(subject, '') AS subject,
 			COALESCE(sender, '') AS sender, COALESCE(recipient, '') AS recipient,
 			COALESCE(cc, '') AS cc, COALESCE(bcc, '') AS bcc,
 			COALESCE(date, '') AS date, SUBSTR(COALESCE(body, ''), 1, 96000) AS body
@@ -526,7 +527,7 @@ export function createSemanticIndex(input: {
     const rows = [
       ...store.sql.exec<SqlRow>(
         `SELECT id, COALESCE(date, '') AS date FROM emails
-			 WHERE folder_id NOT IN (?1, ?2, ?3, ?4, ?5)
+			 WHERE ${semanticFolderSql("emails")} NOT IN (?1, ?2, ?3, ?4, ?5)
 			   AND (?6 IS NULL OR COALESCE(date, '') < ?6 OR (COALESCE(date, '') = ?6 AND id > ?7))
 			 ORDER BY COALESCE(date, '') DESC, id ASC
 			 LIMIT ?8`,
@@ -568,7 +569,7 @@ export function createSemanticIndex(input: {
 				`SELECT a.id, a.email_id AS messageId, COALESCE(e.date, '') AS date
 				 FROM attachments a
 				 JOIN emails e ON e.id = a.email_id
-				 WHERE e.folder_id NOT IN (?1, ?2, ?3, ?4, ?5)
+				 WHERE ${semanticFolderSql("e")} NOT IN (?1, ?2, ?3, ?4, ?5)
 				   AND (
 					 ?6 IS NULL OR COALESCE(e.date, '') < ?6
 					 OR (COALESCE(e.date, '') = ?6 AND a.email_id > ?7)
@@ -1187,7 +1188,7 @@ export function createSemanticIndex(input: {
 					 x.lease_expires_at AS leaseExpiresAt,
 					 x.attachment_version AS attachmentVersion,
 					 x.filename, x.mimetype, x.declared_size AS declaredSize,
-					 a.email_id AS messageId, e.folder_id AS folderId,
+					 a.email_id AS messageId, ${semanticFolderSql("e")} AS folderId,
 					 COALESCE(a.content_id, '') AS contentId,
 					 COALESCE(a.disposition, '') AS disposition,
 					 v.version AS currentVersion
@@ -1403,7 +1404,7 @@ export function createSemanticIndex(input: {
 					a.filename AS attachmentStorageFilename,
 					COALESCE(e.subject, '') AS subject, COALESCE(e.sender, '') AS sender,
 					COALESCE(e.recipient, '') AS recipient, COALESCE(e.date, '') AS date,
-					e.folder_id AS folderId
+					${semanticFolderSql("e")} AS folderId
 				 FROM semantic_chunks c
 				 JOIN semantic_sources s ON s.source_id = c.source_id
 				 JOIN emails e ON e.id = c.message_id

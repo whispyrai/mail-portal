@@ -340,6 +340,8 @@ const threads = new Map([
 		.filter((conversation) => conversation.thread_id !== "t-thread")
 		.map((conversation) => [conversation.thread_id, [conversation]]),
 ]);
+// Rows and links name the conversation; its id reads as the conversation's newest message, as the mailbox answers it.
+for (const [conversationId, messages] of threads) if (!byId.has(conversationId)) byId.set(conversationId, messages.at(-1));
 
 /**
  * Fixtures only the folder-list, message-metadata, thread and body reads. Every

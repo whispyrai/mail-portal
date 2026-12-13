@@ -41,13 +41,16 @@ function before() {
 	return db;
 }
 
+/** Through v15: the state 54 left, before 57 turned folders into message kinds and conversation state. */
+const THROUGH_V15 = mailboxMigrations.slice(0, mailboxMigrations.findIndex((migration) => migration.name === "57_conversation_state"));
+
 const one = <T>(db: DatabaseSync, query: string, ...args: string[]) => db.prepare(query).get(...args) as T;
 const all = <T>(db: DatabaseSync, query: string) => db.prepare(query).all() as T[];
 
 test("54_one_list loses no mail: custom folders land in Archive, Suspicious and forged mail in Junk, starred and labelled mail stay", () => {
 	const db = before();
 	const count = one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM emails").n;
-	applySqliteMigrations(db, mailboxMigrations);
+	applySqliteMigrations(db, THROUGH_V15);
 	assert.equal(one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM emails").n, count, "every message survives");
 	const folder = (id: string) => one<{ folder_id: string }>(db, "SELECT folder_id FROM emails WHERE id = ?", id).folder_id;
 	assert.equal(folder("in-client-folder"), "archive");
@@ -70,7 +73,7 @@ test("54_one_list loses no mail: custom folders land in Archive, Suspicious and 
 
 test("54_one_list keeps rules that archive, turns filing into archiving, and drops rules left with nothing to do", () => {
 	const db = before();
-	applySqliteMigrations(db, mailboxMigrations);
+	applySqliteMigrations(db, THROUGH_V15);
 	assert.deepEqual(all<{ id: string }>(db, "SELECT id FROM automation_rules ORDER BY id").map((row) => row.id), ["archive", "file-clients"]);
 	const actions = (id: string) => JSON.parse(one<{ definition_json: string }>(db, "SELECT definition_json FROM automation_rule_versions WHERE rule_id = ?", id).definition_json).actions;
 	assert.deepEqual(actions("file-clients"), [{ kind: "move_to_folder", folderId: "archive" }]);
@@ -81,7 +84,7 @@ test("54_one_list keeps rules that archive, turns filing into archiving, and dro
 
 test("54_one_list adds the brief line, the outreach answer and sender decisions", () => {
 	const db = before();
-	applySqliteMigrations(db, mailboxMigrations);
+	applySqliteMigrations(db, THROUGH_V15);
 	const columns = all<{ name: string }>(db, "PRAGMA table_info(conversations)").map((column) => column.name);
 	for (const name of ["brief_line", "brief_line_email_id", "outreach"]) assert.ok(columns.includes(name), name);
 	db.exec("INSERT INTO sender_decisions VALUES ('Maulik@Studio.example', 'blocked', 'now')");

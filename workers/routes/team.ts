@@ -187,31 +187,47 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
 	return app;
 }
 
-/** Mailbox actions worth showing an admin, in plain words. Autosaves, retries and cleanup stay out. */
+/**
+ * What an administrator did in a mailbox, in plain words: the log's own actions, then the older history it carried.
+ * Autosaves, retries and cleanup stay out.
+ */
 const MAILBOX_ACTIONS: Record<string, string> = {
-	outbound_provider_accepted: "Sent mail",
-	teammate_replied: "Replied",
-	outbound_cancelled_recovered_as_draft: "Cancelled a send",
-	draft_created: "Started a draft",
+	"place:inbox": "Moved a conversation to the Inbox",
+	"place:done": "Marked a conversation Done",
+	"place:junk": "Moved a conversation to Junk",
+	"place:trash": "Moved a conversation to Trash",
+	later: "Set a conversation for Later",
+	read: "Marked mail read",
+	unread: "Marked mail unread",
+	undo: "Undid an action",
+	sent: "Sent mail",
+	replied: "Replied",
+	draft: "Started a draft",
 	draft_discarded: "Discarded a draft",
+	outbound_cancelled_recovered_as_draft: "Cancelled a send",
+	conversation_done: "Marked a conversation Done",
+	conversation_to_inbox: "Moved a conversation to the Inbox",
+	conversation_archived: "Archived a conversation",
+	conversation_trashed: "Moved a conversation to Trash",
+	conversation_snoozed: "Set a conversation for Later",
+	conversation_read_state_changed: "Changed read state",
 	batch_archive: "Archived mail",
 	batch_trash: "Moved mail to Trash",
 	batch_mark_read: "Marked mail read",
 	batch_mark_unread: "Marked mail unread",
-	conversation_archived: "Archived a conversation",
-	conversation_trashed: "Moved a conversation to Trash",
-	conversation_read_state_changed: "Changed read state",
 	thread_marked_read: "Marked mail read",
 	email_trashed: "Moved mail to Trash",
 	email_restored: "Restored mail from Trash",
 	email_moved: "Moved mail",
-	email_updated: "Changed mail",
 	email_snoozed: "Set mail for Later",
-	label_applied: "Labelled mail",
-	label_removed: "Removed a label",
-	folder_created: "Created a folder",
-	folder_deleted: "Deleted a folder",
 };
+
+function actionLabel({ action, detail }: { action: string; detail: string | number | null }): string | undefined {
+	if (action === "team") return detail === null ? undefined : String(detail);
+	if (action === "sender") return detail === "allowed" ? "Allowed a sender" : detail === "blocked" ? "Blocked a sender" : "Undid a sender decision";
+	if (action === "email_updated") return detail === null ? "Changed mail" : Number(detail) ? "Marked mail read" : "Marked mail unread";
+	return MAILBOX_ACTIONS[action];
+}
 
 async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
 	const [{ results: deactivations }, { results: adminActions }, { results: users }, { results: mailboxes }] = await Promise.all([
@@ -238,10 +254,7 @@ async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
 	const inMailboxes = await Promise.all(mailboxes.map(async ({ id, address, owner_user_id }) => {
 		const events = await getMailboxStub(env, id).listAdminMailboxActivity(actors, null, 100, owner_user_id);
 		return events.flatMap((event) => {
-			let action = MAILBOX_ACTIONS[event.action];
-			if (event.action === "email_updated") {
-				if (event.read !== null && event.read !== undefined) action = event.read ? "Marked mail read" : "Marked mail unread";
-			}
+			const action = actionLabel(event);
 			const actorEmail = emailByActor.get(event.actor_id);
 			return action && actorEmail ? [{
 				id: event.id, action, actorEmail, mailbox: address, at: event.occurred_at,

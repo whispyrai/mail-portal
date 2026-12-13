@@ -242,7 +242,7 @@ test(
 			{
 				status: "existing",
 				id: rawOnlyIdentity.emailId,
-				folder: "archive",
+				folder: "inbox",
 				rawSha256: rawOnlyIdentity.rawSha256,
 			},
 		);
@@ -298,7 +298,7 @@ test(
       );
       assert.deepEqual(
         await rpc("/import-create", { ...owned, ...ownedSeed, count: 1 }),
-        { status: "duplicate", folder: "archive" },
+        { status: "duplicate", folder: "inbox" },
       );
       const ownedFinalized = await finalizeUntilTerminal(
         owned,
@@ -375,7 +375,7 @@ test(
         {
           status: "existing",
           id: lostCreateResponse.emailId,
-          folder: "archive",
+          folder: "inbox",
         },
       );
       assert.equal((await state(lostCreateResponse)).objectExists, true);
@@ -625,7 +625,7 @@ test(
       );
       assert.deepEqual(
         await rpc("/import-create", { ...large, ...largeSeed, count: 513 }),
-        { status: "duplicate", folder: "archive" },
+        { status: "duplicate", folder: "inbox" },
       );
       assert.equal(
         (

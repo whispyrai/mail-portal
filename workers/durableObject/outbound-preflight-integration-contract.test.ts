@@ -4,18 +4,19 @@ import test from "node:test";
 import {
 	classMethodText,
 	parseTypescriptSource,
+	mailboxDOSource,
 } from "../testing/typescript-source.ts";
 
 test("outbound preflight finishes before an immediately dispatched provider attempt", async () => {
-	const source = await readFile(new URL("./index.ts", import.meta.url), "utf8");
+	const source = mailboxDOSource();
 	const method = classMethodText(
 		parseTypescriptSource(source, "index.ts"),
 		"dispatchNextOutbound",
 	);
 	const authorization = method.indexOf(
-		"await this.#outboundActorStillAuthorized",
+		"await this._outboundActorStillAuthorized",
 	);
-	const attachments = method.indexOf("await this.#loadOutboundAttachments");
+	const attachments = method.indexOf("await this._loadOutboundAttachments");
 	const preparation = method.indexOf("await prepareSesSend");
 	const begin = method.indexOf("service.beginProviderAttempt");
 	const beginEnd = method.indexOf(");", begin) + 2;
@@ -32,27 +33,27 @@ test("outbound preflight finishes before an immediately dispatched provider atte
 	assert.equal(method.slice(beginEnd, dispatch).trim(), "");
 	assert.doesNotMatch(
 		method.slice(begin, dispatch),
-		/await|console\.|#recordActivity|#scheduleAlarm/,
+		/await|console\.|_recordActivity|#scheduleAlarm/,
 	);
 	assert.doesNotMatch(method, /message:\s*observed\.detail/);
 });
 
 test("the isolated outbound lane runs first and owns its final rearm", async () => {
-	const source = await readFile(new URL("./index.ts", import.meta.url), "utf8");
+	const source = mailboxDOSource();
 	const parsed = parseTypescriptSource(source, "index.ts");
 	const alarm = classMethodText(parsed, "alarm");
 	const outbound = alarm.indexOf("runOutboundAlarmLane(");
-	const importPromotion = alarm.indexOf("this.#processImportPromotionIntents(");
+	const importPromotion = alarm.indexOf("this._processImportPromotionIntents(");
 	assert.ok(outbound >= 0);
 	assert.ok(importPromotion > outbound);
-	assert.equal(alarm.match(/#processOutboundAlarm/g)?.length, 1);
+	assert.equal(alarm.match(/_processOutboundAlarm/g)?.length, 1);
 
 	const processOutbound = classMethodText(parsed, "processOutboundAlarm");
 	const dispatchOutbound = classMethodText(parsed, "dispatchNextOutbound");
-	assert.match(processOutbound, /#dispatchNextOutbound\(service\)/);
-	assert.doesNotMatch(processOutbound + dispatchOutbound, /#ensureOutboundAlarm/);
+	assert.match(processOutbound, /_dispatchNextOutbound\(service\)/);
+	assert.doesNotMatch(processOutbound + dispatchOutbound, /_ensureOutboundAlarm/);
 	assert.match(
 		dispatchOutbound,
-		/#scheduleAlarmAt\(Date\.parse\(preflight\.delivery\.leaseExpiresAt!\)\)/,
+		/_scheduleAlarmAt\(Date\.parse\(preflight\.delivery\.leaseExpiresAt!\)\)/,
 	);
 });
