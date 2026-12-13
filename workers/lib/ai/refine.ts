@@ -45,14 +45,14 @@ const output = z.object({ text: z.string().trim().min(1).max(5000) });
 
 /** The owner's selected words rewritten as asked: free wording, checked in code to carry no fact the original lacks. */
 export async function refineText(env: Env, identity: { mailboxId: string; actorUserId: string }, input: {
-	action: RefineAction; text: string; model?: string; signal?: AbortSignal;
+	action: RefineAction; text: string; model?: string; signal?: AbortSignal; defer?: (work: Promise<unknown>) => void;
 }) {
 	const language: DraftLanguage = input.action === "arabic" ? "Arabic" : input.action === "english" ? "English" : draftLanguage(input.text);
 	const allowed = factTokens(input.text);
 	return runAiFrame(env, { feature: "draft_refinement", ...identity }, {
 		prompt: REFINE_PROMPT,
 		pack: { action: input.action, language, text: input.text },
-		model: input.model, signal: input.signal, maxTokens: 900,
+		model: input.model, signal: input.signal, defer: input.defer, maxTokens: 900,
 		decode: (raw) => {
 			const text = plainDraftText(output.parse(raw).text);
 			if (/[{}\p{Bidi_Control}]/u.test(text) || !draftLanguageMatches(text, language)) throw new Error("Rewrite is not in the asked language");

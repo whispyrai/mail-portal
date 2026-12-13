@@ -8,7 +8,8 @@ const PREFIX = { mailboxRoutes: "/api/v1/mailboxes/:mailboxId/ai", adminApp: "/a
 // Route modules that register on their own `app` and are mounted under a prefix (workers/index.ts).
 const FILE_PREFIX = { "workers/routes/shared-mailbox-admin.ts": "/api/v1/admin", "workers/routes/admin-outbound-recovery.ts": "/admin" };
 // Callers that are not the UI by nature: the SES webhook, OAuth and MCP for outside clients, and the PWA manifest.
-const NOT_UI = [/^\/webhooks\//, /^\/authorize/, /^\/oauth/, /^\/mcp/, /^\/\.well-known/, /^\/manifest\.webmanifest$/, /^\*$/];
+// The warm route is the post-deploy wake that scripts/warm-mailboxes.mjs calls, not a screen action.
+const NOT_UI = [/^\/api\/v1\/admin\/mailboxes\/:address\/warm$/, /^\/webhooks\//, /^\/authorize/, /^\/oauth/, /^\/mcp/, /^\/\.well-known/, /^\/manifest\.webmanifest$/, /^\*$/];
 // Worker-rendered pages are UI too: their links, forms and inline scripts are callers.
 const WORKER_PAGES = ["routes/admin", "routes/auth-pages", "routes/brand", "routes/credential-recovery", "oauth/consent"].map((name) => `workers/${name}.ts`);
 

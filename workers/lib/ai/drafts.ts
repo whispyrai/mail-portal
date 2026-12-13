@@ -150,7 +150,7 @@ export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResul
 	const { request, mailboxId, actorUserId } = input;
 	if (request.kind === "refine") {
 		if (input.cachedOnly) return null;
-		const rewritten = await refineText(env, { mailboxId, actorUserId }, { action: request.action, text: request.text, model: input.model, signal: input.signal })
+		const rewritten = await refineText(env, { mailboxId, actorUserId }, { action: request.action, text: request.text, model: input.model, signal: input.signal, defer: input.defer })
 			.catch((error: unknown) => {
 				if (input.signal?.aborted || error instanceof AiPaused) throw error;
 				throw new UnsupportedDraft(undefined, "A rewrite needs the original meaning");

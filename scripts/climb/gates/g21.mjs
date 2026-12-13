@@ -22,6 +22,7 @@ async function calibrate(brand, lib, models) {
 	const repeats = [];
 	const misses = [];
 	const rejected = [];
+	const fallbacks = [];
 	// Account for every provider call, including a hedge that lost the race.
 	const deferred = [];
 	const defer = (work) => deferred.push(work);
@@ -35,13 +36,24 @@ async function calibrate(brand, lib, models) {
 					return { refused: true };
 				} finally { await settle(); }
 			};
+			// A first call whose models all missed the deadline or failed their checks shows the owner-blank fallback, which is rightly not
+			// cached; reopening it tries again. Reported apart, not as a cache miss.
+			const lastWrite = () => brand.db.prepare("SELECT max(created_at) AS at FROM ai_response_cache").get().at ?? 0;
+			const [paidStart, writtenBefore] = [rows().length, lastWrite()];
 			const first = await measured();
+			const paidFirst = rows().slice(paidStart);
+			if (paidFirst.length && paidFirst.every((row) => row.state === "completed" && !/bge|markdown/.test(row.model)) && lastWrite() === writtenBefore) {
+				fallbacks.push({ name, calls: paidFirst.map((row) => `${row.feature}:${row.model}`) });
+				return first;
+			}
 			if (first?.refused) rejected.push(name);
 			else if (!valid(first)) throw new Error("Unexpected feature output");
 			const paidBefore = rows().length;
 			const second = await measured();
 			const payload = (value) => name === "search_interpreter" ? value?.filters : value;
-			repeats.push({ name, cached: JSON.stringify(payload(first)) === JSON.stringify(payload(second)) && rows().length === paidBefore });
+			const same = JSON.stringify(payload(first)) === JSON.stringify(payload(second));
+			const paidAgain = rows().slice(paidBefore).map((row) => `${row.feature}:${row.model}:${row.state}`);
+			repeats.push({ name, cached: same && !paidAgain.length, ...(same ? {} : { changed: Object.keys({ ...first, ...second }).filter((key) => JSON.stringify(first?.[key]) !== JSON.stringify(second?.[key])) }), ...(paidAgain.length ? { paidAgain } : {}) });
 			return first;
 		} catch (error) {
 			misses.push({ name, error: error.message });
@@ -88,15 +100,22 @@ async function calibrate(brand, lib, models) {
 	const draftParams = { ...args, company, examples: history.samples.slice(0, 40),
 		signature, shared: false, defer };
 	const draftCosts = [];
-	const draft = (label, input) => repeat(label, async () => {
+	// The frame answers from any model's validated result, so a candidate is measured on a fresh write (as "write
+	// again" asks) and its repeat reads that write back from the cache.
+	const draft = (label, input) => {
+		let fresh = true;
+		return repeat(label, async () => {
 		const before = rows().length;
-		try { return await lib.makeDraft(brand.env, { ...draftParams, ...input }); }
+		const request = fresh && input.request.kind !== "refine" ? { ...input.request, regeneration: { id: crypto.randomUUID() } } : input.request;
+		fresh = false;
+		try { return await lib.makeDraft(brand.env, { ...draftParams, ...input, request }); }
 		finally {
 			await settle();
 			const calls = rows().slice(before).filter((row) => row.state === "completed" && ["writing_draft", "draft_claim_check"].includes(row.feature));
 			if (calls.length) draftCosts.push({ model: input.model, neurons: calls.reduce((sum, row) => sum + row.neurons, 0) });
 		}
 	}, (x) => Boolean(x?.text) && (!draftParams.signature || !x.text.includes(draftParams.signature)));
+	};
 	const newRequest = { kind: "new", prompt: "Write a quick introduction and ask if they'd like to discuss their needs." };
 	for (const model of models) {
 		await draft(`writing_draft:${model}`, { model, thread: sample?.thread ?? [],
@@ -107,7 +126,7 @@ async function calibrate(brand, lib, models) {
 	await repeat("draft_refinement", () => lib.makeDraft(brand.env, { ...draftParams, thread: [],
 		request: { kind: "refine", action: "shorter", text: "Thanks for getting in touch. Would you have time for a short conversation to talk through what you need?" },
 	}), (x) => !!x?.text);
-	return { brand: brand.brand, ledger: rows().slice(started), draftCosts, repeats, misses, rejected, activity: brand.activity(),
+	return { brand: brand.brand, ledger: rows().slice(started), draftCosts, repeats, misses, rejected, fallbacks, activity: brand.activity(),
 		activeMailboxCount: brand.activeMailboxCount, people: accounts.length, counts: brand.month(), storedVectors: Object.values(brand.manifest.counts).reduce((a, b) => a + b, 0) + brand.attachmentCount(),
 		attachments: brand.attachmentCount(), usage: await lib.readAiUsage(brand.env) };
 }
@@ -200,7 +219,7 @@ export default {
 			writeFileSync(join(runDir, "replay.json"), JSON.stringify({ assumptions, measured, replayed, observedCalls: observed.length }, null, 2));
 			return {
 				status: !observed.length ? "not-measured" : hasMeter && !allMisses.length && cacheHits === caches.length && compare.every((r) => r.complete && r.totalUsd <= lib.MONTHLY_AI_LIMIT_USD) ? "pass" : "fail",
-				value: { assumptions, brands: measured.length, observedCalls: observed.length, ledgerCalls: booked.length, meterMatches: hasMeter, cacheHits, cacheChecks: caches.length, models: compare, errors: allMisses.map(({ brand, name }) => ({ brand, name })), groundedRefusals: measured.flatMap((b) => b.rejected.map((name) => ({ brand: b.brand, name }))) },
+				value: { assumptions, brands: measured.length, observedCalls: observed.length, ledgerCalls: booked.length, meterMatches: hasMeter, cacheHits, cacheChecks: caches.length, models: compare, errors: allMisses.map(({ brand, name }) => ({ brand, name })), groundedRefusals: measured.flatMap((b) => b.rejected.map((name) => ({ brand: b.brand, name }))), uncachedFallbacks: measured.flatMap((b) => b.fallbacks.map((x) => ({ brand: b.brand, ...x }))) },
 				detail: runDir,
 			};
 		});
