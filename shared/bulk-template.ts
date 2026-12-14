@@ -15,12 +15,16 @@ export const MERGE_FIELD_HTML = new RegExp(`<span\\b[^>]*\\s${MERGE_FIELD_ATTRIB
 /** A template's own words, without its fields: what sets its direction, as each copy is filled with another person's values. */
 export const withoutFields = (template: string) => template.replace(FIELD, "");
 
-/** A template's fields shown by their labels ("Quick idea for {{Company}}"), for a subject listed with the Sent row. */
+/** Whether a template has a field: then its words differ per recipient and it needs its own words to be shown by. */
+export const hasFields = (template: string) => new RegExp(FIELD.source).test(template);
+
+/**
+ * A template shown as words a person reads ("Quick idea for [Company]"): each field by its label in brackets, the way a
+ * draft names a blank, for the subject listed with the Sent row and the campaign. A field the list does not name says
+ * what it is, never its key.
+ */
 export function labelledTemplate(template: string, fields: readonly { key: string; label: string }[]): string {
-	return template.replace(FIELD, (whole, key: string) => {
-		const field = fields.find((candidate) => candidate.key === key);
-		return field ? `{{${field.label}}}` : whole;
-	});
+	return template.replace(FIELD, (_whole, key: string) => `[${fields.find((candidate) => candidate.key === key)?.label ?? "Recipient detail"}]`);
 }
 const FIELD_LINE = /^[ \t]*\{\{\s*([\w.-]+)\s*\}\}[ \t]*(?:\r?\n){0,2}/gm;
 

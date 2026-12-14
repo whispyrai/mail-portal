@@ -1,20 +1,36 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router";
+import { Link, Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router";
 import { useIsFetching } from "@tanstack/react-query";
-import { PencilSimpleIcon } from "@phosphor-icons/react";
+import { EnvelopeSimpleIcon, PencilSimpleIcon } from "@phosphor-icons/react";
 import { Button, useKumoToastManager } from "@cloudflare/kumo";
 import { Dialog } from "@cloudflare/kumo/primitives/dialog";
 import { installMailApp, useCaptureInstallPrompt } from "~/components/settings/push-notifications/install-prompt";
 import Header from "~/components/Header";
 import Sidebar from "~/components/Sidebar";
 import MailKeyboardController from "~/components/MailKeyboardController";
+import { EmptyState } from "~/components/ui/EmptyState";
 import { useMedia } from "~/components/ui/Sheet";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { ToastSlot } from "~/components/ui/ToastSlot";
 import { useUIStore } from "~/hooks/useUIStore";
+import { useMailboxes } from "~/queries/mailboxes";
 import { useAccount, useCurrentActor } from "~/queries/shell";
 import { setThemePreference } from "~/lib/theme";
-import { canonicalPath, listOfPath, scopeOf } from "~/lib/mail-path";
+import { canonicalPath, listOfPath, pathOf, scopeOf, viewOf } from "~/lib/mail-path";
+
+/**
+ * A link that names a mailbox the person has no mailbox called (a typo, one removed, or one they cannot open): said in
+ * those words, with the same view over all their mailboxes one tap away.
+ */
+function NoSuchMailbox({ mailbox, pathname, search }: { mailbox: string; pathname: string; search: string }) {
+	const view = viewOf(pathname, search);
+	const elsewhere = !view || view.view === "team" ? "/inbox"
+		: view.view === "settings" ? pathOf({ ...view, mailbox: null })
+		: pathOf({ ...view, mailbox: null, open: null });
+	return <EmptyState role="alert" icon={<EnvelopeSimpleIcon size={20} />} title="No Such Mailbox"
+		description={`You have no mailbox called ${mailbox}. It may have been removed, or the link may have a typo.`}
+		action={<Link to={elsewhere} className="rounded-md border border-kumo-line px-3 py-1.5 text-sm font-medium hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-kumo-ring">{view?.view === "settings" ? "Open your settings" : "Show all your mailboxes"}</Link>} />;
+}
 
 const ShellBackground = lazy(() => import("./ShellBackground"));
 const ComposeEmail = lazy(() => import("~/components/ComposeEmail"));
@@ -96,7 +112,10 @@ export default function GlobalShell() {
 	const startCompose = useUIStore((store) => store.startCompose);
 	const phoneCompose = actor && !open && !composing && !conversationId && (Boolean(listOfPath(pathname)) || pathname.startsWith("/search"));
 	// New mail is written from the mailbox the screen is narrowed to, else the person's own.
-	const composeFrom = mailboxId ?? scopeOf(search) ?? actor?.mailbox;
+	const { data: mailboxes } = useMailboxes();
+	const named = mailboxId ?? scopeOf(search);
+	const unknownMailbox = mailboxes && named && !mailboxes.some((box) => box.id === named) ? named : null;
+	const composeFrom = unknownMailbox ? actor?.mailbox : mailboxId ?? scopeOf(search) ?? actor?.mailbox;
 
 	const route = pathname + search;
 	const previousRoute = useRef(route);
@@ -136,7 +155,7 @@ export default function GlobalShell() {
 				{actor?.role === "AGENT" && !conversationId && <NewDeviceOffer key={actor.email} email={actor.email} />}
 				{settled && <Suspense><ShellBackground backgroundMailbox={mailboxId ?? actor?.mailbox} mailboxId={mailboxId} route={route} isAdmin={actor?.role === "ADMIN"} /></Suspense>}
 				<main className="min-h-0 min-w-0 flex-1 overflow-hidden">
-					<Outlet />
+					{unknownMailbox ? <NoSuchMailbox mailbox={unknownMailbox} pathname={pathname} search={search} /> : <Outlet />}
 				</main>
 				<ToastSlot rank={0} />
 				{phoneCompose && <div data-mail-compose-entry className="flex shrink-0 justify-end border-t border-kumo-line bg-kumo-base px-3 pt-2 pb-safe md:hidden">

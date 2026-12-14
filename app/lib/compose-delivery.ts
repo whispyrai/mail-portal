@@ -1,5 +1,5 @@
 import { ownerBlankMessage } from "../../shared/owner-blanks.ts";
-import { htmlToParts, partsBlankCount } from "../../shared/message-parts.ts";
+import { htmlToParts, partsBlankCount, partsHaveWriting } from "../../shared/message-parts.ts";
 import type { AttachmentRef } from "../types/index.ts";
 import {
 	evaluateComposeAttachments,
@@ -9,6 +9,7 @@ import {
 	composeMissingAttachmentFingerprint,
 	shouldWarnMissingAttachment,
 } from "./compose-missing-attachment.ts";
+import type { ComposeDraftSnapshot } from "./compose-draft-lifecycle.ts";
 import { recipientProblem } from "./recipient-input.ts";
 import { validateScheduledDate } from "./send-later.ts";
 
@@ -90,4 +91,21 @@ export function composeDeliveryPersistenceKey(input: {
 		input.mode,
 		input.originalEmailId ?? "none",
 	].join(":");
+}
+
+/** A reply the writer added nothing to: nothing written in its greeting or body, and nothing attached. */
+export function composeReplyIsUnwritten(snapshot: ComposeDraftSnapshot): boolean {
+	return snapshot.attachments.length === 0 && !partsHaveWriting(htmlToParts(snapshot.body));
+}
+
+/** Nothing to keep: no recipient, subject, writing or file. The signature and a forward's history are not writing. */
+export function composeDraftIsEmpty(snapshot: ComposeDraftSnapshot): boolean {
+	return (
+		!snapshot.to.trim() &&
+		!snapshot.cc.trim() &&
+		!snapshot.bcc.trim() &&
+		!snapshot.subject.trim() &&
+		!partsHaveWriting(htmlToParts(snapshot.body)) &&
+		snapshot.attachments.length === 0
+	);
 }

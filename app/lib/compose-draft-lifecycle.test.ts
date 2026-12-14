@@ -4,13 +4,12 @@ import {
 	composeDraftFingerprint,
 	composeDraftLifecycle,
 	composeDraftSaveKey,
-	composeDraftIsEmpty,
-	composeReplyIsUnwritten,
 	composeDraftTransition,
 	planComposeClose,
 	shouldCaptureProgrammaticComposeChange,
 	type ComposeDraftLifecycle,
 } from "./compose-draft-lifecycle.ts";
+import { composeDraftIsEmpty, composeReplyIsUnwritten } from "./compose-delivery.ts";
 
 test("Draft save keys survive exact recovery and isolate content revisions", async () => {
 	const baseline = await composeDraftSaveKey({

@@ -124,6 +124,10 @@ export function largeState(count, log = () => {}) {
 
 /** Restore a seed snapshot (<dir>/wiser.tar.zst + wiser.manifest.json) and pick its admin account. */
 export async function snapshotState(snapshotDir, brand = runtimeBrand) {
+	// A real snapshot keeps its mail settings and bodies under the brand's own bucket names. Built for the gates' private
+	// buckets, the app lists conversations (Durable Objects) but answers 404 for every one of them: a world that looks
+	// whole and is not.
+	if (!process.env.CLIMB_GATES_REAL_SNAPSHOT) throw new Error("a real snapshot needs CLIMB_GATES_REAL_SNAPSHOT=1 (its R2 objects live under the brand's bucket names)");
 	const dir = freshDir("snapshot");
 	const result = await run("tar", ["--zstd", "-xf", join(snapshotDir, `${brand}.tar.zst`), "-C", dir]);
 	if (result.code !== 0) throw new Error(`snapshot restore failed: ${result.output}`);

@@ -12,8 +12,6 @@ export default [
 		route("settings/:tab", "routes/settings.tsx"),
 		route("team/:tab", "routes/team.tsx"),
 		route("mailbox/:mailboxId/open/:emailId", "routes/open-message.tsx"),
-		// "/" (where sign-in lands) matches no splat; as a route of the layout its loader sends it to /inbox.
-		index("routes/not-found.tsx", { id: "index" }),
 		// "/" has no view of its own: it is here only so the layout's loader sends it to the Inbox.
 		index("routes/not-found.tsx", { id: "home" }),
 		route("*", "routes/not-found.tsx"),

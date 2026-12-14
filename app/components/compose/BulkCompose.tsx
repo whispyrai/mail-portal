@@ -268,7 +268,7 @@ export function BulkSubject({ bulk, value, onChange, onEnter, disabled }: {
 		editable: !disabled,
 		onUpdate: ({ editor: current }) => onChange(current.getText()),
 		editorProps: {
-			attributes: { role: "textbox", "aria-label": "Subject", "aria-multiline": "false", class: "min-w-0 flex-1 whitespace-nowrap outline-none [&_p]:m-0" },
+			attributes: { role: "textbox", "aria-label": "Subject", "aria-multiline": "false", class: "min-w-0 flex-1 whitespace-nowrap outline-none" },
 			// Enter moves on to the message; only Send sends.
 			handleKeyDown: (_view, event) => {
 				if (event.key !== "Enter" || event.isComposing) return false;

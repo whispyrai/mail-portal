@@ -56,6 +56,16 @@ function ensureLinkTargetHook() {
 	});
 }
 
+/** A static file this app serves (its icons), named by its full address: the frame loads it from here. */
+function ownAsset(value: string): string | null {
+	try {
+		const url = new URL(value.trim());
+		return url.origin === location.origin && !url.pathname.startsWith("/api/") && !url.username && !url.password ? url.href : null;
+	} catch {
+		return null;
+	}
+}
+
 const contentId = (value: string) => value.trim().replace(/^cid:/i, "").replace(/^<|>$/g, "").trim().toLowerCase();
 
 function linkifyTextNodes(root: DocumentFragment) {
@@ -127,6 +137,10 @@ export function prepareMail(body: string, { messageId, mailboxId, attachments, l
 	const source = plain ? plainTextToHtml(body) : body;
 	let privateImages = false;
 	const remote = (value: string) => {
+		// A picture this app serves itself (the signature logo in our own mail) loads from here, as the frame's policy
+		// allows; the image route is for other people's servers. Never anything under /api/.
+		const own = ownAsset(value);
+		if (own) return own;
 		const url = remoteImageUrl(value);
 		if (!url || !mailboxId) return null;
 		privateImages = true;

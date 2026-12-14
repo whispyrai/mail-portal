@@ -1,5 +1,5 @@
 import { messageIdentitySql } from "../../shared/message-identity.ts";
-import { Folders, getFolderDisplayName, InternalFolders } from "../../shared/folders.ts";
+import { currentFolderId, Folders, getFolderDisplayName, InternalFolders } from "../../shared/folders.ts";
 import { messagesOfListSql } from "../durableObject/lists.ts";
 import { hasAttachmentsSql, snippetSourceSql } from "./list-projection.ts";
 import { htmlToSnippet } from "../../shared/html-text.ts";
@@ -193,7 +193,11 @@ function ftsExpression(search: NormalizedSearch): string | null | false {
 
 const LIST_IDS = Object.values(Folders) as string[];
 /** The list id a search filter names, by id or by name, case aside. */
-const listNamed = (value: string) => LIST_IDS.find((id) => id === value.toLowerCase() || getFolderDisplayName(id).toLowerCase() === value.toLowerCase()) ?? "";
+// A list is named by its id, its name or an id it had before ("in:archive" is Done).
+const listNamed = (value: string) => {
+	const word = currentFolderId(value.toLowerCase());
+	return LIST_IDS.find((id) => id === word || getFolderDisplayName(id).toLowerCase() === word) ?? "";
+};
 
 function fragments(search: NormalizedSearch, params: Parameters) {
 	const fts = ftsExpression(search);

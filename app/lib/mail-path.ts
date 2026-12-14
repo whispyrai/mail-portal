@@ -1,4 +1,4 @@
-import { Folders } from "../../shared/folders.ts";
+import { Folders, RETIRED_FOLDER_IDS } from "../../shared/folders.ts";
 
 /**
  * The URL is the state: which list, which mailbox it is narrowed to, which conversation is open and what was searched.
@@ -89,8 +89,9 @@ export const listOfPath = (pathname: string): List | null => {
 
 /** What the old place ids, folder segments and list names meant, in today's names. */
 const OLD_LIST: Record<string, List | "search"> = {
-	inbox: "inbox", later: "later", snoozed: "later", sent: "sent", outbox: "sent", sending: "sent", drafts: "drafts", draft: "drafts",
-	done: "done", archive: "done", junk: "junk", spam: "junk", suspicious: "junk", trash: "trash", search: "search",
+	...RETIRED_FOLDER_IDS,
+	inbox: "inbox", later: "later", sent: "sent", outbox: "sent", sending: "sent", drafts: "drafts", draft: "drafts",
+	done: "done", junk: "junk", trash: "trash", search: "search",
 	today: "inbox", meaning: "inbox", mailboxes: "inbox",
 };
 const OLD_TEAM: Record<string, (typeof TEAM_TABS)[number]> = { company: "company-notes", "shared-mailboxes": "people", "ai-usage": "health", alerts: "health", activity: "health" };

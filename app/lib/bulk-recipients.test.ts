@@ -25,7 +25,7 @@ test("an Arabic CSV finds its email column and fills each person's fields", () =
 	const [email, name] = [list.fields[0]!, list.fields[1]!];
 	const subject = `أهلاً {{${name.key}}} {{${email.key}}}`;
 	assert.equal(personalText(subject, list.rows[1]!.recipient), "أهلاً عبد الله, علي second@example.co");
-	assert.equal(labelledTemplate(subject, list.fields), "أهلاً {{الاسم}} {{البريد}}");
+	assert.equal(labelledTemplate(subject, list.fields), "أهلاً [الاسم] [البريد]");
 });
 
 test("a CSV without an email header uses the column that holds addresses", () => {

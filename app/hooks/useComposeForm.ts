@@ -41,8 +41,6 @@ import {
   composeDraftFingerprint,
   composeDraftSaveKey,
   composeDraftIsDirty,
-  composeDraftIsEmpty,
-  composeReplyIsUnwritten,
   composeDraftLifecycle,
   composeDraftTransition,
   planComposeClose,
@@ -51,6 +49,7 @@ import {
   type ComposeDraftLifecycleEvent,
   type ComposeDraftSnapshot,
 } from "~/lib/compose-draft-lifecycle";
+import { composeDraftIsEmpty, composeReplyIsUnwritten } from "~/lib/compose-delivery";
 import { buildInitialComposeFields } from "~/lib/compose-initialization";
 
 interface DraftIdentity {

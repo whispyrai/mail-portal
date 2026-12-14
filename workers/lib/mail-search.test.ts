@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { mailboxMigrations } from "../durableObject/migrations.ts";
-import { applySqliteMigrations, fileConversations } from "../testing/sqlite-migrations.test.ts";
+import { applySqliteMigrations, fileConversations, sqlStorage } from "../testing/sqlite-migrations.test.ts";
+import { apply } from "../durableObject/commands.ts";
 import { buildMailSearchPlan, searchSnippet } from "./mail-search.ts";
 import { SearchQueryError } from "../../shared/mail-search.ts";
 
@@ -346,5 +347,21 @@ test("conversation search prefers a subject with more matching words and keeps q
 	const search = { query: "Vendor support payment method", groupByConversation: true, excludeSpam: true };
 	assert.deepEqual(run(db, search).rows.map(({ id }) => id), ["support", "receipt"]);
 	assert.deepEqual(run(db, { ...search, folder: ["junk"] }).rows.map(({ id }) => id), ["fake"]);
+	db.close();
+});
+
+test("the search words lists had before their rename still find their mail", () => {
+	const db = database();
+	db.exec(`INSERT INTO emails (${EMAIL_COLUMNS}) VALUES
+		('filed', 'inbox', 'Quarterly invoice', 'a@example.com', 'team@example.com', NULL, NULL, '2026-08-01T10:00:00.000Z', 1, 'invoice', NULL, NULL, 'd'),
+		('waiting', 'inbox', 'Invoice reminder', 'b@example.com', 'team@example.com', NULL, NULL, '2026-08-02T10:00:00.000Z', 1, 'invoice', NULL, NULL, 'l'),
+		('fake', 'inbox', 'Invoice overdue', 'c@example.com', 'team@example.com', NULL, NULL, '2026-08-03T10:00:00.000Z', 1, 'invoice', NULL, NULL, 'j');`);
+	fileConversations(db, { d: "done", j: "junk" });
+	apply(sqlStorage(db), { actor: { kind: "system" }, command: { kind: "later", until: "2099-01-01T00:00:00.000Z" }, conversationIds: ["l"] });
+	const ids = (query: string) => run(db, { query, groupByConversation: true }).rows.map(({ id }) => id);
+	for (const [old, now, id] of [["archive", "done", "filed"], ["snoozed", "later", "waiting"], ["spam", "junk", "fake"], ["suspicious", "junk", "fake"]]) {
+		assert.deepEqual(ids(`invoice in:${old}`), [id], `in:${old}`);
+		assert.deepEqual(ids(`invoice in:${old}`), ids(`invoice in:${now}`), `in:${old} is in:${now}`);
+	}
 	db.close();
 });

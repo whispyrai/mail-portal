@@ -48,8 +48,22 @@ export const FOLDER_TOOL_DESCRIPTION = "Folder to list: inbox, sent, draft, done
 
 const PLACES: readonly string[] = [Folders.INBOX, Folders.LATER, Folders.DONE, Folders.JUNK, Folders.TRASH];
 
+/**
+ * The ids lists had before they were named for what they are. Anything written with one (a link, a search word, a
+ * rule, an import queued before the rename) still means the list it named.
+ */
+export const RETIRED_FOLDER_IDS: Readonly<Record<string, Place>> = {
+	archive: Folders.DONE, snoozed: Folders.LATER, spam: Folders.JUNK, suspicious: Folders.JUNK,
+};
+
+/** Today's id for a folder id from any version. */
+export const currentFolderId = (folderId: string): string => RETIRED_FOLDER_IDS[folderId.toLowerCase()] ?? folderId;
+
 /** The place a list shows, or null for the lists of mail we wrote (Sent, Drafts, a send on its way). */
-export const placeOfList = (folderId: string | null | undefined): Place | null => (folderId && PLACES.includes(folderId) ? folderId as Place : null);
+export const placeOfList = (folderId: string | null | undefined): Place | null => {
+	const id = folderId ? currentFolderId(folderId) : null;
+	return id && PLACES.includes(id) ? id as Place : null;
+};
 
 /** The list that shows a place: the place's own name. */
 export const listOfPlace = (place: Place): FolderId => place;

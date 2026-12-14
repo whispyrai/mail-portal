@@ -91,7 +91,9 @@ export function draftContext(input: DraftInput) {
 	const following = Boolean(target && target === latest && outbound);
 	const instruction = request.kind === "new" ? request.prompt : request.kind === "reply" ? request.note : undefined;
 	const source = following ? inbound ?? target : target;
-	const languageText = source?.body.trim() || source?.subject || instruction || "";
+	// A follow-up continues our own message, so it speaks the language we last wrote in.
+	const spoken = following ? target : source;
+	const languageText = spoken?.body.trim() || spoken?.subject || instruction || "";
 	const language: DraftLanguage = draftLanguage(languageText);
 	const correspondent = request.kind === "new" ? parseRecipientText(request.recipient ?? "")[0] ?? "" :
 		following ? parseRecipientText(target?.recipient ?? "")[0] ?? "" : emailAddress(target?.sender ?? "");

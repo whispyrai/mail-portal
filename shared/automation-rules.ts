@@ -132,7 +132,7 @@ export const AutomationRuleConditionSchema = z.union([
 	EveryIncomingCondition,
 ]);
 
-/** The one thing a rule does: move the message out of the Inbox into Archive. */
+/** The one thing a rule does: move the message out of the Inbox into Done. */
 export const AutomationRuleActionSchema = z.object({
 	kind: z.literal("move_to_folder"),
 	folderId: z.literal(Folders.DONE),

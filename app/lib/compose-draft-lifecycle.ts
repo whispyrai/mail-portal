@@ -1,5 +1,3 @@
-import { htmlToParts, partsHaveWriting } from "../../shared/message-parts.ts";
-
 export type ComposeDraftSavePhase =
 	| "saved"
 	| "pending"
@@ -142,23 +140,6 @@ export async function composeDraftSaveKey(input: {
 		.map((byte) => byte.toString(16).padStart(2, "0"))
 		.join("");
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-/** A reply the writer added nothing to: nothing written in its greeting or body, and nothing attached. */
-export function composeReplyIsUnwritten(snapshot: ComposeDraftSnapshot): boolean {
-	return snapshot.attachments.length === 0 && !partsHaveWriting(htmlToParts(snapshot.body));
-}
-
-/** Nothing to keep: no recipient, subject, writing or file. The signature and a forward's history are not writing. */
-export function composeDraftIsEmpty(snapshot: ComposeDraftSnapshot): boolean {
-	return (
-		!snapshot.to.trim() &&
-		!snapshot.cc.trim() &&
-		!snapshot.bcc.trim() &&
-		!snapshot.subject.trim() &&
-		!partsHaveWriting(htmlToParts(snapshot.body)) &&
-		snapshot.attachments.length === 0
-	);
 }
 
 export function planComposeClose(input: {

@@ -12,6 +12,8 @@ import { runLayoutContract } from "../lib/layout-contract.mjs";
 import { work } from "../lib/runtime.mjs";
 
 const snapshot = process.env.CLIMB_GATES_SNAPSHOT ?? join(homedir(), "climb/mail/snapshots/real-v3");
+// The snapshot is real mail: the app is built for the brand's own buckets, where its mail lives (state.mjs).
+process.env.CLIMB_GATES_REAL_SNAPSHOT ??= "1";
 
 test("no interaction target moves under the pointer", { skip: !existsSync(snapshot) && `no snapshot at ${snapshot}`, timeout: 60 * 60_000 }, async () => {
 	const ctx = createContext({ evidence: join(work, "s1-net"), snapshot, log: (line) => console.error(`  ${line}`) });

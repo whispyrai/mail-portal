@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { ATTACHMENT_LIMITS } from "../../shared/attachments.ts";
 import { messageMime } from "../../shared/message-parts.ts";
+import { hasFields } from "../../shared/bulk-template.ts";
 import {
 	bulkAdmissionFingerprint,
 	bulkPersonalizedHtmlValidationError,
@@ -55,6 +56,10 @@ const BulkSendBody = z
 			.optional(),
 	})
 	.strict()
+	// A subject that differs per recipient is listed by its own words ("Hi [Name]"), never by its field keys.
+	.refine((data) => data.displaySubject !== undefined || !hasFields(data.subject), {
+		path: ["displaySubject"], message: "A subject with fields needs the words it is listed by.",
+	})
 	// Each copy goes out the way a single message from the composer does: rendered from its parts (workers/lib/schemas.ts).
 	.transform((data) => data.html === undefined ? data : { ...data, ...messageMime(data.html) });
 

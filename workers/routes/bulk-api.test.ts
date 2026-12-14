@@ -82,6 +82,7 @@ test("an exact bulk admission replay returns the one authoritative job", async (
 			body: JSON.stringify({
 				operationId: "9a5e7bd2-52df-4f4d-b8a9-27a42c7e3147",
 				subject: "Hello {{company}}",
+				displaySubject: "Hello [Company]",
 				text: "Hi {{first_name}}",
 				recipients: [
 					{ email: "a@example.com", company: "A", first_name: "Ada" },
@@ -114,6 +115,17 @@ test("an exact bulk admission replay returns the one authoritative job", async (
 	assert.equal(calls[0]?.operationId, "9a5e7bd2-52df-4f4d-b8a9-27a42c7e3147");
 	assert.equal(calls[0]?.fromEmail, "team@example.com");
 	assert.equal(settingsKey, "mailboxes/team@example.com.json");
+});
+
+test("a subject that differs per recipient is refused without the words it is listed by", async () => {
+	const { app, calls } = appWithResult({ status: "accepted", jobId: "job", total: 1, replayed: false, admissionStatus: "queued" });
+	const response = await app.request("http://mail.example.com/api/v1/mailboxes/team@example.com/bulk", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ operationId: "9a5e7bd2-52df-4f4d-b8a9-27a42c7e3147", subject: "Hello {{company}}", text: "Hi", recipients: [{ email: "a@example.com", company: "A" }] }),
+	}, { BUCKET: { get: async () => null } } as never);
+	assert.equal(response.status, 400);
+	assert.equal(calls.length, 0);
 });
 
 test("bulk reservation rejects malformed HTML before creating durable state", async () => {

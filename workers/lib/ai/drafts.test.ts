@@ -18,6 +18,14 @@ test("the pack records sides, attachments and the language of the answered messa
 	assert.equal(view.language, "Arabic");
 });
 
+test("a follow-up continues in the language of the message it follows up", () => {
+	const theirs = { ...thread[0]!, body: "ممكن تبعتلي عرض السعر النهاردة؟ شكراً مقدماً. Thanks.", date: "2026-01-02T00:00:00Z" };
+	const view = draftContext({ ...input, thread: [theirs, { ...sent, body: "Here is the signed order form we discussed." }],
+		request: { kind: "follow-up", conversationId: "one" } });
+	assert.equal(view.following, true);
+	assert.equal(view.language, "English");
+});
+
 test("style examples prefer the correspondent, then the language, and exclude this thread", () => {
 	const examples = [
 		{ id: "1", subject: "", recipients: "other@example.com", body: "Could you send the deck?" },
