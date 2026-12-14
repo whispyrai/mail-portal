@@ -1,0 +1,43 @@
+import realEstateMarket from "./seed/real-estate-market-quiz-2026-08.json" with { type: "json" };
+import whispyrSystem from "./seed/whispyr-system-quiz-2026-08.json" with { type: "json" };
+import whispyrWeek1 from "./seed/whispyr-week-1-quiz-2026-12.json" with { type: "json" };
+
+export type Lang = "en" | "ar";
+export interface Bilingual {
+	en: string;
+	ar: string;
+}
+export type QuestionType = "single" | "multi" | "short";
+
+export interface SeedOption {
+	id: string;
+	en: string;
+	ar: string;
+}
+
+export interface SeedQuestion {
+	position: number;
+	type: QuestionType;
+	points: number;
+	title: Bilingual;
+	prompt: Bilingual;
+	options?: SeedOption[]; // MCQ only
+	correct?: string[]; // MCQ only — option ids
+	explanation?: Bilingual; // MCQ only
+	rubric?: Bilingual; // short only
+}
+
+export interface SeedQuiz {
+	key: string;
+	title: Bilingual;
+	description: Bilingual;
+	scoring: { total: number; mcq: number; short: number };
+	questions: SeedQuestion[];
+}
+
+// The JSON loader infers `type` as `string`; cast through unknown to the strict shape.
+export const SEED_QUIZZES: SeedQuiz[] = [
+	realEstateMarket as unknown as SeedQuiz,
+	whispyrSystem as unknown as SeedQuiz,
+	whispyrWeek1 as unknown as SeedQuiz,
+];
