@@ -1,4 +1,5 @@
 import { failNext, openInbox } from "../lib/browser.mjs";
+import { api } from "../lib/runtime.mjs";
 
 const LIMIT_MS = 100;
 const SERVER_DELAY_MS = 1_500;
@@ -42,9 +43,11 @@ export default {
 				await openInbox(page, app);
 				let id;
 				if (action.panel) {
-					const row = page.locator("[data-email-id]").nth(2);
-					id = await row.getAttribute("data-email-id");
-					await row.click();
+					// Already read, so opening it sends nothing first: Done starts from the state the panel read.
+					id = await page.locator("[data-email-id]").nth(2).getAttribute("data-email-id");
+					await api(app.baseUrl, app.cookie, `${app.mailboxPath}/commands`, { method: "POST", body: { command: { kind: "read", read: true }, conversationIds: [id] } });
+					await openInbox(page, app);
+					await page.locator(`[data-email-id="${id}"]`).click();
 					await page.getByRole("button", { name: "Close", exact: true }).waitFor();
 				} else {
 					await page.keyboard.press("j");

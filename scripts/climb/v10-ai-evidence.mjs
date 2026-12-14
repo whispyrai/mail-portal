@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createContext } from "./lib/context.mjs";
-import { mapPool, practice } from "../../workers/lib/ai/gate-practice.mjs";
+import { mapPool, practice } from "./gate-practice.mjs";
 
 const [snapshot, out] = process.argv.slice(2);
 const ctx = createContext({ evidence: join(dirname(out), "case-runs"), snapshot });
@@ -32,7 +32,7 @@ const evidence = await practice(ctx, "v10", async ({ lib, profiles, withBrand })
 					});
 				} catch (error) { return { held: error.message, reason: error.reason }; }
 			};
-			if (name === "City Edge") return { name, mailboxId, brief: await lib.conversationBrief(brand.env, mailboxId, conversationId, thread, defer) };
+			if (name === "City Edge") return { name, mailboxId, brief: await lib.conversationBrief(brand.env, mailboxId, thread, defer) };
 			const draft = await run(false);
 			const auto = name === "Anthropic" || name === "Mrsool" ? await run(true) : undefined;
 			return { name, mailboxId, draft, auto, ms: Date.now() - started };

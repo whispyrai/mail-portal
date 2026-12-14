@@ -4,12 +4,13 @@ import ts from "typescript";
 import { repo } from "../lib/runtime.mjs";
 
 // Routers mounted under a prefix (workers/app.ts, workers/routes/admin.ts); every other router is mounted at "/".
-const PREFIX = { mailboxRoutes: "/api/v1/mailboxes/:mailboxId/ai", adminApp: "/admin", adminInboundRecoveryApp: "/admin" };
+const PREFIX = { mailboxRoutes: "/api/v1/mailboxes/:mailboxId/ai", adminApp: "/admin", adminInboundRecoveryApp: "/admin", quizRoutes: "/api/v1/quizzes", adminQuizRoutes: "/api/v1/admin/quizzes" };
 // Route modules that register on their own `app` and are mounted under a prefix (workers/index.ts).
 const FILE_PREFIX = { "workers/routes/shared-mailbox-admin.ts": "/api/v1/admin", "workers/routes/admin-outbound-recovery.ts": "/admin" };
 // Callers that are not the UI by nature: the SES webhook, OAuth and MCP for outside clients, and the PWA manifest.
-// The warm route is the post-deploy wake that scripts/warm-mailboxes.mjs calls, not a screen action.
-const NOT_UI = [/^\/api\/v1\/admin\/mailboxes\/:address\/warm$/, /^\/webhooks\//, /^\/authorize/, /^\/oauth/, /^\/mcp/, /^\/\.well-known/, /^\/manifest\.webmanifest$/, /^\*$/];
+// The warm and restore routes are what scripts/warm-mailboxes.mjs and scripts/restore-mailboxes.mjs call around a
+// deploy, not screen actions.
+const NOT_UI = [/^\/api\/v1\/admin\/mailboxes\/:address\/(?:warm|restore)$/, /^\/webhooks\//, /^\/authorize/, /^\/oauth/, /^\/mcp/, /^\/\.well-known/, /^\/manifest\.webmanifest$/, /^\*$/];
 // Worker-rendered pages are UI too: their links, forms and inline scripts are callers.
 const WORKER_PAGES = ["routes/admin", "routes/auth-pages", "routes/brand", "routes/credential-recovery", "oauth/consent"].map((name) => `workers/${name}.ts`);
 

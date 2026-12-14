@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createContext } from "./lib/context.mjs";
-import { mapPool, practice } from "../../workers/lib/ai/gate-practice.mjs";
+import { mapPool, practice } from "./gate-practice.mjs";
 
 const [snapshot, out] = process.argv.slice(2);
 const ctx = createContext({ evidence: join(dirname(out), "case-runs"), snapshot });

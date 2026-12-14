@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { mapPool, practice } from "../../../workers/lib/ai/gate-practice.mjs";
+import { mapPool, practice } from "../gate-practice.mjs";
 import { calibrateJudge } from "./g23-calibration.mjs";
 import { judgeDraftBatch, sendable } from "./g23-judge.mjs";
 
@@ -155,7 +155,7 @@ const gate = {
 					const now = Date.now();
 					const moment = outgoing ? now - Date.parse(latest.date) >= lib.FOLLOW_UP_MIN_AGE_MS ? "nudge" : "addendum" : "reply";
 					const examples = brand.history(box.address).samples.slice(0, 40);
-					const signature = brand.signature(box);
+					const signature = brand.signature(box, lib.textDirection(`${latest.subject ?? ""}\n${(latest.body ?? "").slice(0, 200)}`));
 					const writer = box.shared ? box.name : actor.name ?? box.name;
 					let offered = outgoing;
 					let gateError = null;
@@ -204,7 +204,7 @@ const gate = {
 					if (offered && (outgoing || evaluation.length <= 80 || parseInt(key.slice(-2), 16) < 32)) onDemand = await draft("on-demand");
 					const judged = outgoing ? onDemand : background;
 					return { ...item, ...(judged ?? { text: null, ms: 0, neurons: 0, error: gateError }), background, onDemand, offered, attempted: offered, signature, moment, writer, shared: !!box.shared,
-						company: { ...company, neverSay: undefined }, samples: examples.slice(0, 3).map((m) => m.body.slice(0, 700)),
+						company, samples: examples.slice(0, 3).map((m) => m.body.slice(0, 700)),
 						thread: lib.draftEvidence(thread, box.address, latest.id) };
 				});
 				all.push(...results);

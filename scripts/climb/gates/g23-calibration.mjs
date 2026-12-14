@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { mapPool } from "../../../workers/lib/ai/gate-practice.mjs";
+import { mapPool } from "../gate-practice.mjs";
 import { judgeDraftBatch, sendable } from "./g23-judge.mjs";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex").slice(0, 20);

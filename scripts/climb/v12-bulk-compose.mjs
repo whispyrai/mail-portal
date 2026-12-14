@@ -69,9 +69,9 @@ try {
 		await shot(page, "1-recipients");
 
 		const lines = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/bulk/first-lines"), { timeout: 60_000 });
-		await page.getByRole("switch", { name: "Personal first line" }).click();
+		await page.getByRole("switch", { name: "Opening line" }).click();
 		assert.ok((await lines).ok(), "first lines answered");
-		await page.getByText(/get a first line from your past mail|No first line came from your past mail/).waitFor({ timeout: 180_000 });
+		await page.getByText(/get a short opening line|You have not written with these people before/).waitFor({ timeout: 180_000 });
 		await shot(page, "2-first-lines");
 
 		await page.getByRole("button", { name: "Review and send", exact: true }).click();
@@ -80,7 +80,7 @@ try {
 		await dialog.locator("iframe").first().waitFor();
 		await page.waitForTimeout(800);
 		await shot(page, "3-review");
-		const firstLines = dialog.getByRole("region", { name: "First lines" });
+		const firstLines = dialog.getByRole("region", { name: "Opening lines" });
 		if (await firstLines.count()) {
 			await firstLines.scrollIntoViewIfNeeded();
 			await shot(page, "4-review-first-lines");

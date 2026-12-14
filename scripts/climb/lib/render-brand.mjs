@@ -15,6 +15,7 @@ let app;
 let browserEngines = [];
 let completed = 0;
 const details = { brand, completed, coldOpenRetries: 0, phases: {} };
+const MESSAGE_DEADLINE_MS = 120_000;
 const log = (line) => console.error(`G3R ${brand} ${line}`);
 function checkpoint(final = false) {
 	const tmp = `${output}.tmp`;
@@ -67,7 +68,7 @@ try {
 		// Prefer sharing sessions in each mailbox, but select independently of this order.
 		const ordered = picked.sort((a, b) => a.mailbox.localeCompare(b.mailbox) || a.id.localeCompare(b.id));
 		await Promise.all(Array.from({ length: Math.min(pass.workers, picked.length) }, async () => {
-			const worker = await session();
+			let worker = await session();
 			try {
 				while (next < ordered.length) {
 					const row = ordered[next++];
@@ -80,20 +81,28 @@ try {
 							await result.record(reference, variant, datum, page, target);
 							seen.add(variant);
 						};
+						// A page that never settles is recorded as unmeasured; closing its context ends every wait on it.
+						const hung = setTimeout(() => worker.context.close().catch(() => {}), MESSAGE_DEADLINE_MS);
 						try {
 							await measureMessage(worker, row, engine, source, record, { consoleOnly, timing: pass.timing });
 						} catch (error) {
 							// Some old routes consume the query param before the pane
 							// updates on warm navigation. Try a fresh document once.
-							if (seen.size) throw error;
+							if (seen.size || worker.page.isClosed()) throw error;
 							details.coldOpenRetries++;
 							await measureMessage(worker, row, engine, source, record, { cold: true, consoleOnly, timing: pass.timing });
+						} finally {
+							clearTimeout(hung);
 						}
 					} catch (error) {
 						const reason = String(error.message).split("\n")[0].slice(0, 200);
 						for (const { width } of engine.viewports) for (const theme of ["light", "dark"]) for (const images of IMAGE_PASSES) {
 							const variant = `${pass.name}:${engine.name}/${width}/${theme}/${images}`;
 							if (!seen.has(variant)) await result.record(reference, variant, { findings: { unmeasured: 1 }, reason }, worker.page);
+						}
+						if (worker.page.isClosed()) {
+							log(`${engine.name} ${row.mailbox}/${row.id} did not settle in ${MESSAGE_DEADLINE_MS / 1000}s`);
+							worker = await session();
 						}
 					}
 					completed++;

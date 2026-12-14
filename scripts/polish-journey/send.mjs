@@ -75,7 +75,7 @@ export async function verifySendFeedback(page, baseUrl, name) {
 		const outlived = (await readToasts(page)).filter((toast) => toast.text.startsWith("Sending"));
 		if (outlived.length) throw new Error(`The sending notice outlived its countdown: ${JSON.stringify(outlived)}`);
 		await save("resolved");
-		await notices.getByRole("button", { name: "Open Message" }).click();
+		await notices.getByRole("button", { name: "Open message" }).click();
 		await page.waitForURL((url) => url.pathname.endsWith(`/open/${emailId}`));
 		await save("opened");
 		record(item, name, "PASS", "Sending and Undo survive in-app navigation. The failure shows its reason and opens the message that failed.", shots);

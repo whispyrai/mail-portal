@@ -10,7 +10,7 @@ const identities = {
 	whispyr: {
 		name: "sales-mail-portal",
 		domain: "whispyrcrm.com",
-		features: ["semantic_search"],
+		features: ["semantic_search", "quiz"],
 		databaseName: "sales_portal_users",
 		databaseId: "f322fd13-dc49-4390-888c-ff862ca05882",
 		bucket: "sales-mail-portal",

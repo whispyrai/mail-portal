@@ -162,15 +162,19 @@ async function discardReply(page) {
 	await page.locator("[aria-label='Message body']").waitFor({ state: "hidden", timeout: 10_000 }).catch(() => {});
 }
 
-/** A conversation of more than one message in a shared mailbox (where teammates show), else any with a reply. */
-async function openThread(page, app, { shared = "contact@wiserchat.ai" } = {}) {
+/**
+ * A conversation of more than one message in a shared mailbox (where teammates show), else any with a reply; with
+ * `sole`, a conversation of one message (where a reply's autosaved draft must not turn it into a thread).
+ */
+async function openThread(page, app, { shared = "contact@wiserchat.ai", sole = false } = {}) {
 	await page.goto(`${app.baseUrl}/inbox${shared ? `?${new URLSearchParams({ mailbox: shared })}` : ""}`);
 	await page.locator("[data-email-id]").first().waitFor({ timeout: 30_000 });
 	await wait(2_000);
 	// One we answered, so its header already carries a time when a teammate's presence arrives beside it.
 	const answered = page.locator("[data-email-id]:has([aria-label$=' messages'])", { hasText: /replied/ });
 	const rows = page.locator("[data-email-id]:has([aria-label$=' messages'])");
-	const row = (await answered.count()) ? answered.first() : (await rows.count()) ? rows.first() : page.locator("[data-email-id]").first();
+	const lone = page.locator("[data-email-id]:not(:has([aria-label$=' messages']))");
+	const row = sole && (await lone.count()) ? lone.first() : (await answered.count()) ? answered.first() : (await rows.count()) ? rows.first() : page.locator("[data-email-id]").first();
 	const id = await row.getAttribute("data-email-id");
 	return { row, id };
 }
@@ -216,13 +220,13 @@ export const FLOWS = [
 			return verdict(await stop(page));
 		},
 	},
-	{
-		name: "a reply holds still while its draft streams in",
+	...[false, true].map((sole) => ({
+		name: sole ? "a reply to a lone message holds still while its draft streams in" : "a reply holds still while its draft streams in",
 		async run(page, app) {
 			// The prepared reply lands 2.5 s after Reply; then Draft with AI streams a new one over it.
 			await replyAi(page, 2_500);
 			await slowBrief(page, 0);
-			const { row } = await openThread(page, app);
+			const { row } = await openThread(page, app, { sole });
 			await row.locator("[data-row-open]").click();
 			await page.getByRole("button", { name: "Reply", exact: true }).first().click();
 			await page.locator("[aria-label='Message body']").waitFor({ timeout: 15_000 });
@@ -239,7 +243,7 @@ export const FLOWS = [
 			await discardReply(page);
 			return verdict(result, text.includes("Sunday works for us") ? "" : `the draft never arrived (body "${text.replace(/\s+/g, " ").slice(0, 80)}")`);
 		},
-	},
+	})),
 	{
 		name: "toasts come and go over a reply being written",
 		async run(page, app) {

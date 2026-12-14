@@ -208,7 +208,6 @@ function baseBindings(phase, concurrency, queueName) {
     AWS_SECRET_ACCESS_KEY: "local-only",
     SES_CONFIGURATION_SET: "local-only",
     SES_EVENT_WEBHOOK_SECRET: "local-only",
-    AI_MODEL: "local-only",
     AI_CHEAP_MODEL: "local-only",
     AI_STRONG_MODEL: "local-only",
     AI_COST_ALERT_USD: "25",

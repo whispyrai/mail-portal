@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { mapPool, practice } from "../../../workers/lib/ai/gate-practice.mjs";
+import { mapPool, practice } from "../gate-practice.mjs";
 
 function shuffle(values, key) {
 	return values.map((value, i) => ({ value, rank: createHash("sha256").update(`${key}:${i}`).digest("hex") }))
@@ -138,7 +138,7 @@ export default {
 		return practice(ctx, "g22", async ({ lib, profiles, withBrand, runDir }) => {
 			const signature = (box) => {
 				const { enabled, text } = lib.normalizeEffectiveSignature(box.signature);
-				return enabled && text.trim() ? text.trim() : lib.identitySignOff(box.address) ?? "";
+				return enabled ? text.trim() : "";
 			};
 			const people = profiles.flatMap((brand) => brand.manifest.mailboxes.all.filter((box) => !box.shared).map((box) => {
 				const account = brand.manifest.accounts.find((a) => a.email === box.owner);

@@ -82,7 +82,8 @@ export function browserSession(app, browser, viewport) {
 		await context.routeWebSocket((url) => new URL(url).host !== new URL(app.baseUrl).host, (ws) => ws.close());
 		page.on("console", (event) => {
 			if (CSP.test(event.text())) events.push("csp");
-			else if (event.type() === "error") events.push(`console: ${event.text().slice(0, 160)}`);
+			// The resource's path, ids folded, tells one known failure from a new one.
+			else if (event.type() === "error") events.push(`console: ${event.text().slice(0, 160)}${event.location().url ? ` at ${new URL(event.location().url).pathname.replace(/[^/]*(?:@|%40)[^/]*|[0-9a-f-]{16,}/gi, ":id")}` : ""}`);
 		});
 		page.on("pageerror", (error) => {
 			if (!isPlaywrightServiceWorkerError(error)) events.push(`console: ${String(error).slice(0, 160)}`);

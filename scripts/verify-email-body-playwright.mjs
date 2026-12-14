@@ -262,12 +262,12 @@ async function verifyInlineCidRendering({ context, baseUrl, name }) {
 		await preview.getByRole("img", { name: "inline-proof.png" }).waitFor();
 		await preview.getByRole("button", { name: "Close preview" }).click();
 		await preview.waitFor({ state: "hidden" });
-		const backToList = page.getByRole("button", { name: "Back to list" });
+		const backToList = page.getByRole("button", { name: "Back to the list" });
 		if (await backToList.isVisible()) {
 			const conversationUrl = page.url();
 			await backToList.click();
 			const left = await page.waitForURL((url) => url.href !== conversationUrl, { timeout: 3_000 }).then(() => true, () => false);
-			expectProduct(left, `${name}: "Back to list" in an open conversation does nothing (URL stays ${new URL(conversationUrl).pathname}). useUIStore.closePanel replaces composeOptions with a new object when no composer is open, so the email-list subscription's "next.composeOptions === previous.composeOptions" guard never passes and closeConversation() never runs (app/hooks/useUIStore.ts closePanel, app/routes/email-list.tsx)`);
+			expectProduct(left, `${name}: "Back to the list" in an open conversation does nothing (URL stays ${new URL(conversationUrl).pathname}). useUIStore.closePanel replaces composeOptions with a new object when no composer is open, so the email-list subscription's "next.composeOptions === previous.composeOptions" guard never passes and closeConversation() never runs (app/hooks/useUIStore.ts closePanel, app/routes/email-list.tsx)`);
 			// Leave through the mail menu instead, so the switch below is still an in-app navigation without a reload.
 			if (!left) {
 				await page.getByRole("button", { name: "Mail menu", exact: true }).click();

@@ -32,7 +32,7 @@ const ENVIRONMENTS = {
 		name: "sales-mail-portal",
 		brand: "whispyr",
 		domains: "whispyrcrm.com",
-		features: ["semantic_search"],
+		features: ["semantic_search", "quiz"],
 		databaseName: "sales_portal_users",
 		databaseId: "f322fd13-dc49-4390-888c-ff862ca05882",
 		attachmentBucket: "sales-mail-portal",

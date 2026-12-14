@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { practice } from "../../../workers/lib/ai/gate-practice.mjs";
+import { practice } from "../gate-practice.mjs";
 
 const neuronMigration = new URL("../../../migrations/0018_add_ai_usage_neurons.sql", import.meta.url);
 
@@ -82,7 +82,7 @@ async function calibrate(brand, lib, models) {
 		await repeat("conversation_ledger", () => lib.reviewLedgerArrival(brand.env, mailboxId, evidence, ledgerMail.id,
 			ledgerMail.body, "them", true), (value) => Array.isArray(value?.resolved));
 	}
-	if (brandBrief) await repeat("conversation_brief", () => lib.conversationBrief(brand.env, brandBrief.mailboxId, brandBrief.id, brandBrief.thread, defer), (x) => !!x?.about?.citations.length);
+	if (brandBrief) await repeat("conversation_brief", () => lib.conversationBrief(brand.env, brandBrief.mailboxId, brandBrief.thread, defer), (x) => !!x?.about?.citations.length);
 	if (arabic) await repeat("message_translation", () => lib.translateMessage(brand.env, mailboxId, arabic), (x) => !!x?.text);
 	const call = (feature, ...text) => lib.createSemanticEmbeddingRunner(brand.env, { ...args, feature })(text);
 	await repeat("semantic_query_embedding", () => call("semantic_query_embedding", query), (x) => x[0]?.length === lib.VECTOR_DIMENSIONS);
@@ -118,8 +118,8 @@ async function calibrate(brand, lib, models) {
 	};
 	const newRequest = { kind: "new", prompt: "Write a quick introduction and ask if they'd like to discuss their needs." };
 	for (const model of models) {
-		await draft(`writing_draft:${model}`, { model, thread: sample?.thread ?? [],
-			request: sample ? { kind: "reply", conversationId: sample.id, automatic: true } : newRequest });
+		await draft(`writing_draft:${model}`, { model, thread: sample?.thread ?? [], mode: sample ? "background" : undefined,
+			request: sample ? { kind: "reply", conversationId: sample.id } : newRequest });
 		if (sentSample) await draft(`followup:${model}`, { model, thread: sentSample.thread, request: { kind: "follow-up", conversationId: sentSample.id } });
 		if (sample) await draft(`new:${model}`, { model, thread: [], request: newRequest });
 	}

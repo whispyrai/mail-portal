@@ -58,6 +58,7 @@ export function collectResults(shots) {
 				group.renders++;
 				ids[name].add(key(row));
 				lane.classes[name] = (lane.classes[name] ?? 0) + 1;
+				if (name === "consoleErrors") (group.reasons ??= {})[detail.reason] = (group.reasons[detail.reason] ?? 0) + 1;
 				const prior = group.examples;
 				const candidate = { ...example, score, ...(detail.reason ? { reason: detail.reason } : {}) };
 				group.examples = top([...prior, candidate]);
@@ -96,6 +97,7 @@ export function mergeResults(brands) {
 			if (!datum) continue;
 			classes[name].renders += datum.renders;
 			classes[name].messages += datum.messages;
+			for (const [reason, count] of Object.entries(datum.reasons ?? {})) (classes[name].reasons ??= {})[reason] = (classes[name].reasons[reason] ?? 0) + count;
 			classes[name].examples = top([...classes[name].examples, ...datum.examples]);
 		}
 	}
