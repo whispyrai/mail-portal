@@ -55,7 +55,6 @@ test("MailboxDO selects one Automation dry-run winner and replays it after a lat
 				EMAIL_ADDRESSES: [],
 				AWS_REGION: "eu-west-2",
 				SES_CONFIGURATION_SET: "mail-portal-events",
-				AI_MODEL: "test",
 				AI_CHEAP_MODEL: "test",
 				AI_STRONG_MODEL: "test",
 				AI_COST_ALERT_USD: "25",

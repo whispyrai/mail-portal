@@ -32,9 +32,8 @@ import {
 	type SessionClaims,
 } from "../lib/auth";
 import { getUserById, getUserByMcpTokenHash } from "../lib/users";
-import {
-	DEFAULT_MCP_SCOPES,
-} from "../lib/mcp-authorization";
+import { DEFAULT_MCP_SCOPES, QUIZ_MCP_SCOPES } from "../lib/mcp-authorization";
+import { quizFeatureOn } from "../lib/features.ts";
 import { escapeHtml } from "../lib/email-helpers";
 import { pageShell, brandLogo, resolveBrand, type BrandConfig } from "../routes/brand";
 import type { Env } from "../types";
@@ -82,9 +81,7 @@ export async function authorizeGet(c: Ctx) {
 			appName: client?.clientName?.trim() || "An application",
 			session,
 			txn,
-			scopes: oauthReq.scope.length
-				? oauthReq.scope
-				: [...DEFAULT_MCP_SCOPES],
+			scopes: connectorScopes(c.env, oauthReq.scope),
 		}),
 	);
 }
@@ -128,9 +125,7 @@ export async function authorizePost(c: Ctx) {
 	}
 	if (user.role !== "ADMIN") return c.html(renderError(brand, ADMIN_ONLY), 403);
 
-	const grantedScopes = oauthReq.scope.length
-		? oauthReq.scope
-		: [...DEFAULT_MCP_SCOPES];
+	const grantedScopes = connectorScopes(c.env, oauthReq.scope);
 	const { redirectTo } = await c.env.OAUTH_PROVIDER.completeAuthorization({
 		request: oauthReq,
 		userId: user.id,
@@ -168,10 +163,15 @@ export async function resolveLegacyBearer(
 			userId: user.id,
 			role: user.role,
 			mailbox: user.mailbox_address,
-			scopes: [...DEFAULT_MCP_SCOPES],
+			scopes: quizFeatureOn(env) ? [...DEFAULT_MCP_SCOPES, ...QUIZ_MCP_SCOPES] : [...DEFAULT_MCP_SCOPES],
 			sessionVersion: user.session_version,
 		},
 	};
+}
+
+function connectorScopes(env: Env, requested: string[]) {
+	const scopes = requested.length ? requested : [...DEFAULT_MCP_SCOPES];
+	return quizFeatureOn(env) ? scopes : scopes.filter((scope) => scope !== "quiz.read" && scope !== "quiz.write");
 }
 
 // ── helpers ─────────────────────────────────────────────────────────
@@ -232,6 +232,8 @@ function renderConsent(
 		scopes.has("email.send")
 			? `<li>Create and update reviewable drafts for <strong>${mailbox}</strong> or any other mailbox you can access. Sending, moving, and deleting stay in the mail portal.</li>`
 			: "",
+		scopes.has("quiz.read") ? "<li>Read team quiz results</li>" : "",
+		scopes.has("quiz.write") ? "<li>Mark short quiz answers</li>" : "",
 	].join("");
 	return pageShell(
 		brand,

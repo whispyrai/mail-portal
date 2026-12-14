@@ -11,6 +11,7 @@ import { resolveUnambiguousThreadReference, sesProviderMessageId } from "../lib/
 import { RecipientMemoryOrigins } from "../../shared/recipient-suggestions.ts";
 import { type EmailData, type AttachmentData, assertInboundProjectionDeadlineIsActive } from "./mailbox-support.ts";
 import { MailboxFeedImports } from "./mailbox-feed-imports.ts";
+import { draftOfAnotherSql } from "./draft-ownership.ts";
 
 export abstract class MailboxArrivals extends MailboxFeedImports {
   protected async _processImportPromotionIntents(now: number): Promise<void> {
@@ -114,9 +115,11 @@ export abstract class MailboxArrivals extends MailboxFeedImports {
 
   // ── Folders (Drizzle) ──────────────────────────────────────────
 
-  /** Each folder's unread count is its unread conversations, as its list shows them. */
-  /** Each list a person opens, whether it holds anything, and how many of its conversations are unread. */
-  async getFolders() {
+  /**
+   * Each list a person opens, whether it holds anything, and how many of its conversations are unread. Drafts counts
+   * only the drafts `viewer` may read: a teammate's unsent draft is theirs.
+   */
+  async getFolders(viewer?: string) {
     this._settle();
     const sql = this.ctx.storage.sql;
     const places = new Map(sql.exec<{ place: string; total: number; unread: number }>(
@@ -124,8 +127,13 @@ export abstract class MailboxArrivals extends MailboxFeedImports {
     ).toArray().map((row) => [row.place, row]));
     const kinds = new Map(sql.exec<{ folder_id: string; total: number; unread: number }>(
       `SELECT folder_id, COUNT(*) AS total, SUM(unread_count > 0) AS unread FROM conversation_folders
-				WHERE folder_id IN ('${Folders.SENT}', '${Folders.DRAFT}', '${Folders.OUTBOX}') GROUP BY folder_id`,
+				WHERE folder_id IN ('${Folders.SENT}', '${Folders.OUTBOX}') GROUP BY folder_id`,
     ).toArray().map((row) => [row.folder_id, row]));
+    kinds.set(Folders.DRAFT, sql.exec<{ folder_id: string; total: number; unread: number }>(
+      `SELECT '${Folders.DRAFT}' AS folder_id, COUNT(DISTINCT COALESCE(e.thread_id, e.id)) AS total,
+				COUNT(DISTINCT CASE WHEN e.read = 0 THEN COALESCE(e.thread_id, e.id) END) AS unread
+			FROM emails e WHERE e.folder_id = '${Folders.DRAFT}' AND NOT ${draftOfAnotherSql("e", "?1")}`, viewer ?? null,
+    ).one());
     return Object.values(Folders).map((id) => {
       const place = placeOfList(id);
       const count = place ? places.get(place) : kinds.get(id);

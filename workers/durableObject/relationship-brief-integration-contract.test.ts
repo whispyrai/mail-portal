@@ -36,6 +36,8 @@ test("People replay removes Trash evidence before the relationship brief project
 		CREATE TABLE mailbox_changes (
 			sequence INTEGER PRIMARY KEY AUTOINCREMENT, resource TEXT, entity_id TEXT
 		);
+		CREATE TABLE conversation_state (conversation_id TEXT PRIMARY KEY, place TEXT NOT NULL);
+		INSERT INTO conversation_state VALUES ('conversation-junk-message', 'junk'), ('conversation-trash-message', 'trash');
 		INSERT INTO folders VALUES
 			('inbox','Inbox'),('sent','Sent'),('archive','Archive'),('snoozed','Snoozed'),
 			('draft','Drafts'),('outbox','Outbox'),('junk','Junk'),('trash','Trash'),
@@ -64,8 +66,8 @@ test("People replay removes Trash evidence before the relationship brief project
 	for (const [id, folder, origin] of [
 		["draft-message", "draft", "live_inbound"],
 		["outbox-message", "outbox", "accepted_outbound"],
-		["junk-message", "junk", "live_inbound"],
-		["trash-message", "trash", "live_inbound"],
+		["junk-message", "inbox", "live_inbound"],
+		["trash-message", "inbox", "live_inbound"],
 		["legacy-message", "inbox", null],
 	] as const) {
 		database.prepare(`
@@ -85,7 +87,7 @@ test("People replay removes Trash evidence before the relationship brief project
 	assert.equal(readRelationshipBriefEvidence(store.sql, "person-1").state, "ready");
 	assert.equal(database.prepare("SELECT COUNT(*) AS total FROM mail_message_participants").get()?.total, 1);
 
-	database.prepare("UPDATE emails SET folder_id = 'trash' WHERE id = 'message-1'").run();
+	database.prepare("INSERT INTO conversation_state VALUES ('conversation-1', 'trash')").run();
 	database.prepare("INSERT INTO mailbox_changes (resource, entity_id) VALUES ('message', 'message-1')").run();
 	assert.equal(projector.getPerson("person-1").status, "ready");
 	assert.deepEqual(readRelationshipBriefEvidence(store.sql, "person-1"), { state: "not_found" });

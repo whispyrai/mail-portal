@@ -29,10 +29,14 @@ import {
 	runLiveAuthorizedRead,
 } from "../lib/live-authorized-read.ts";
 import {
+	hasQuizScope,
 	mcpCredentialSessionVersion,
 	mcpCredentialVersionMatches,
 } from "../lib/mcp-authorization";
 import type { Env } from "../types";
+import { quizFeatureOn } from "../lib/features.ts";
+import { getQuizById, getQuizByKey, listAttempts, listQuizzes } from "../quiz/queries.ts";
+import { markShortAnswer, quizMarkQueue } from "../quiz/admin-routes.ts";
 
 /** Per-connection identity, injected via ctx.props by the /mcp auth handler. */
 interface McpProps {
@@ -538,5 +542,47 @@ export class EmailMCP extends McpAgent<Env, unknown, McpProps> {
 				return mcpText(read.value);
 			},
 		);
+
+		const quizEnabled = quizFeatureOn(env);
+		if (!quizEnabled || this.props?.role !== "ADMIN") return;
+		const quizAllowed = (scope: "quiz.read" | "quiz.write") =>
+			hasQuizScope(quizEnabled, this.props, scope, (id) => getUserById(env, id));
+		const readQuizzes = async (read: () => Promise<unknown>) => {
+			try {
+				return mcpText(await runLiveAuthorizedRead(() => quizAllowed("quiz.read"), read));
+			} catch (error) {
+				const response = liveReadFailure(error);
+				if (response) return response;
+				throw error;
+			}
+		};
+		this.server.tool("quiz_overview", "List quizzes and their release status. Admin only.", {}, () => readQuizzes(async () =>
+			(await listQuizzes(env)).map((quiz) => ({
+				id: quiz.id, title: quiz.title_en, status: quiz.status, released: quiz.results_released_at !== null,
+			})),
+		));
+		this.server.tool("quiz_results", "Read marks and submission status for a quiz. Admin only.", {
+			quiz: z.string().describe("Quiz id or key"),
+		}, ({ quiz: ref }) => readQuizzes(async () => {
+			const quiz = await getQuizById(env, ref) ?? await getQuizByKey(env, ref);
+			if (!quiz) return { error: "Quiz could not be found." };
+			return (await listAttempts(env, quiz.id)).map((attempt) => ({
+				personId: attempt.user_id, status: attempt.status, score: attempt.total_score, total: attempt.total_max,
+			}));
+		}));
+		this.server.tool("quiz_mark_queue", "Read the next unmarked short answer and its rubric. Admin only.", {
+			quizId: z.string().describe("Quiz id from quiz_overview"),
+		}, ({ quizId }) => readQuizzes(() => quizMarkQueue(env, quizId)));
+		this.server.tool("quiz_grade_answer", "Mark an unmarked short answer and optionally leave a note. Admin only.", {
+			quizId: z.string(), personId: z.string(), questionId: z.string(), points: z.number(), note: z.string().max(20_000).optional(),
+		}, async ({ quizId, personId, questionId, points, note }) => {
+			if (!(await quizAllowed("quiz.write"))) return mcpError("Quiz marking requires an active admin with quiz.write access.");
+			const quiz = await getQuizById(env, quizId);
+			if (!quiz) return mcpError("Quiz could not be found.");
+			const result = await markShortAnswer(env, quiz, questionId, personId, points, note ?? "");
+			return result === "saved" ? mcpText({ saved: true }) : mcpError(result === "invalid"
+				? "Choose a score in half-point steps within the question's range." : "This answer is no longer waiting for a mark.");
+		});
+
 	}
 }

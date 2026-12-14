@@ -10,6 +10,7 @@ import {
 
 function testApp(operations: SearchOperations) {
 	const app = new Hono<SearchRouteContext>();
+	app.use(async (c, next) => { c.set("session", { sub: "usr_reader" } as never); await next(); });
 	app.route("/", createSearchRoutes({ operations: () => operations }));
 	return app;
 }
@@ -48,6 +49,7 @@ test("search route authoritatively parses the raw grammar and preserves explicit
 		limit: 25,
 		sortColumn: "sender",
 		sortDirection: "ASC",
+		viewer: "usr_reader",
 	});
 	assert.deepEqual(await response.json(), { emails: [{ id: "mail-1" }], totalCount: 1 });
 });

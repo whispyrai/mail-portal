@@ -88,7 +88,7 @@ export interface GetEmailsOptions {
   limit?: number;
   sortColumn?: SortColumn;
   sortDirection?: "ASC" | "DESC";
-  /** The reader's user id: the Drafts list leaves out drafts other people are writing. */
+  /** The reader's user id: a teammate's unsent draft is never read by anyone else. */
   viewer?: string;
 }
 

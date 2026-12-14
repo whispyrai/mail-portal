@@ -142,7 +142,7 @@ export abstract class MailboxAutomation extends MailboxOperations {
           if (!current)
             throw new AutomationRuleError(
               "NOT_FOUND",
-              "Automation Rule was not found",
+              "This rule was removed.",
             );
           return current.draftVersion === null
             ? automation.setEnabled(input)
@@ -202,7 +202,7 @@ export abstract class MailboxAutomation extends MailboxOperations {
     if (input.ruleId && !requestedRule) {
       throw new AutomationRuleError(
         "NOT_FOUND",
-        "Automation Rule was not found",
+        "This rule was removed.",
       );
     }
     if (
@@ -212,7 +212,7 @@ export abstract class MailboxAutomation extends MailboxOperations {
     ) {
       throw new AutomationRuleError(
         "CONFLICT",
-        "Automation Rule draft changed; refresh and try again",
+        "This rule changed. Refresh and try again.",
       );
     }
     const enabled = currentRules.filter(
@@ -225,7 +225,7 @@ export abstract class MailboxAutomation extends MailboxOperations {
       if (!version) {
         throw new AutomationRuleError(
           "INVALID",
-          "An active Automation Rule version is unavailable",
+          "This rule is not on.",
         );
       }
       return {
@@ -402,7 +402,7 @@ export abstract class MailboxAutomation extends MailboxOperations {
     )
       throw new AutomationRuleError(
         "INVALID",
-        "Automation Rule test query is invalid",
+        "This test could not be read.",
       );
     const rows = [
       ...this.ctx.storage.sql.exec<{

@@ -397,7 +397,7 @@ test("dry run derives one scoped test winner and distinguishes fresh creation fr
 test("serialized Durable Object error names retain stable conflict mapping", async () => {
 	const app = appWith({
 		async createAutomationRuleDraft() {
-			const error = new Error("Automation Rule changed; refresh and try again");
+			const error = new Error("This rule changed. Refresh and try again.");
 			error.name = "AutomationRuleError:CONFLICT";
 			throw error;
 		},
@@ -409,7 +409,7 @@ test("serialized Durable Object error names retain stable conflict mapping", asy
 	});
 	assert.equal(response.status, 409);
 	assert.deepEqual(await response.json(), {
-		error: "Automation Rule changed; refresh and try again",
+		error: "This rule changed. Refresh and try again.",
 		code: "CONFLICT",
 	});
 });

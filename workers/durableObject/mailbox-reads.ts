@@ -18,10 +18,11 @@ import { eq, and, or, asc, desc, sql, type SQL } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { Folders, InternalFolders, placeOfList } from "../../shared/folders";
 import { type Env } from "../types";
-import { applyMigrations, mailboxMigrations } from "./migrations";
+import { migrateMailbox, restoreMailbox } from "./migrate-mailbox.ts";
 import { linkResend, syncCampaign } from "./operations.ts";
 
 const OPERATIONS_CARRIED_KEY = "operations:carried";
+const quoted = (value: string) => `'${value.replaceAll("'", "''")}'`;
 import { htmlToSnippet } from "../lib/push/payload";
 import { type ConversationListRow } from "../../shared/conversation";
 import { hasAttachmentsSql, SNIPPET_LENGTH, snippetSourceSql } from "../lib/list-projection";
@@ -66,22 +67,29 @@ export abstract class MailboxReads extends DurableObject<Env> {
   constructor(state: DurableObjectState, env: Env) {
     super(state, env);
     this.db = drizzle(this.ctx.storage, { schema });
-    applyMigrations(this.ctx.storage.sql, mailboxMigrations, this.ctx.storage);
-    this._carryIntoOperations();
-    if (this.ctx.id.name) this._rememberAddress(this.ctx.id.name);
-    // A reply left to prepare (queued on upgrade, or cut short when this object last stopped) resumes on wake.
-    if (this.ctx.storage.sql.exec("SELECT 1 FROM prepared_reply_queue LIMIT 1").toArray().length) {
-      void this.ctx.blockConcurrencyWhile(() => this._scheduleAlarmAt(Date.now() + PREPARED_REPLY_GAP_MS));
-    }
-    // After an upgrade, the messages still to understand are worked through by the alarm, a chunk at a time.
-    if (this.ctx.storage.sql.exec("SELECT 1 FROM message_understanding_backfill LIMIT 1").toArray().length) {
-      void this.ctx.blockConcurrencyWhile(() => this._scheduleAlarmAt(Date.now() + 50));
-    }
-    if (this.ctx.storage.sql.exec("SELECT 1 FROM message_classification_queue LIMIT 1").toArray().length) {
-      void this.ctx.blockConcurrencyWhile(() => this._scheduleAlarmAt(Date.now() + 1_000));
-    }
-    // Later comes back on time even when nothing else wakes the mailbox (one upgraded with conversations in Later).
-    void this.ctx.blockConcurrencyWhile(() => this._scheduleLaterAlarm());
+    void this.ctx.blockConcurrencyWhile(async () => {
+      await migrateMailbox(this.ctx, this.env);
+      this._carryIntoOperations();
+      if (this.ctx.id.name) this._rememberAddress(this.ctx.id.name);
+      // A reply left to prepare (queued on upgrade, or cut short when this object last stopped) resumes on wake.
+      if (this.ctx.storage.sql.exec("SELECT 1 FROM prepared_reply_queue LIMIT 1").toArray().length) {
+        await this._scheduleAlarmAt(Date.now() + PREPARED_REPLY_GAP_MS);
+      }
+      // After an upgrade, the messages still to understand are worked through by the alarm, a chunk at a time.
+      if (this.ctx.storage.sql.exec("SELECT 1 FROM message_understanding_backfill LIMIT 1").toArray().length) {
+        await this._scheduleAlarmAt(Date.now() + 50);
+      }
+      if (this.ctx.storage.sql.exec("SELECT 1 FROM message_classification_queue LIMIT 1").toArray().length) {
+        await this._scheduleAlarmAt(Date.now() + 1_000);
+      }
+      // Later comes back on time even when nothing else wakes the mailbox (one upgraded with conversations in Later).
+      await this._scheduleLaterAlarm();
+    });
+  }
+
+  /** Puts this mailbox back to how it was before this release's migrations ran (migrate-mailbox.ts). */
+  async restoreBeforeMigrations(by: string): Promise<boolean> {
+    return restoreMailbox(this.ctx, this.env, by);
   }
 
   /**
@@ -170,6 +178,7 @@ export abstract class MailboxReads extends DurableObject<Env> {
       limit: rawLimit = 25,
       sortColumn: rawSortColumn = "date",
       sortDirection = "DESC",
+      viewer,
     } = options;
 
     // Cap pagination limit to prevent unbounded queries
@@ -190,6 +199,7 @@ export abstract class MailboxReads extends DurableObject<Env> {
     if (thread_id) {
       conditions.push(eq(schema.emails.thread_id, thread_id));
     }
+    if (viewer) conditions.push(sql.raw(`NOT ${draftOfAnotherSql("emails", quoted(viewer))}`));
 
     const orderCol = SORT_COLUMN_MAP[sortColumn];
     const orderDir = sortDirection === "ASC" ? asc(orderCol) : desc(orderCol);
@@ -231,10 +241,10 @@ export abstract class MailboxReads extends DurableObject<Env> {
    * Count total emails matching the given filters (for pagination).
    */
   async countEmails(
-    options: { folder?: string; thread_id?: string } = {},
+    options: { folder?: string; thread_id?: string; viewer?: string } = {},
   ) {
     this._settle();
-    const { folder, thread_id } = options;
+    const { folder, thread_id, viewer } = options;
     const conditions: string[] = [];
     const params: (string | number)[] = [];
 
@@ -245,6 +255,7 @@ export abstract class MailboxReads extends DurableObject<Env> {
       params.push(thread_id);
     }
 
+    if (viewer) conditions.push(`NOT ${draftOfAnotherSql("emails", quoted(viewer))}`);
     conditions.unshift(`folder_id <> '${InternalFolders.RETIRED_OUTBOUND}'`);
     const where =
       conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -410,8 +421,8 @@ export abstract class MailboxReads extends DurableObject<Env> {
     return this.ctx.storage.kv.get<string>(`teammate-reply-copy:${deliveryId}`) ?? null;
   }
 
-  /** A message, or given a conversation id (what links carry), the conversation's newest message. */
-  async getEmail(requested: string) {
+  /** A message, or given a conversation id (what links carry), the conversation's newest message; `viewer` never reads a teammate's unsent draft. */
+  async getEmail(requested: string, viewer?: string) {
     await this._selfHealCleanupAlarm();
     this._settle();
     const id = messageNamedBy(this.ctx.storage.sql, requested) ?? requested;
@@ -422,6 +433,7 @@ export abstract class MailboxReads extends DurableObject<Env> {
         and(
           eq(schema.emails.id, id),
           sql`${schema.emails.folder_id} <> ${InternalFolders.RETIRED_OUTBOUND}`,
+          viewer ? sql.raw(`NOT ${draftOfAnotherSql("emails", quoted(viewer))}`) : undefined,
         ),
       )
       .get();
@@ -498,14 +510,15 @@ export abstract class MailboxReads extends DurableObject<Env> {
   async getThreadWritingRows(id: string) {
     return this.ctx.storage.sql.exec<{
       id: string; sender: string | null; sender_name: string | null; recipient: string | null;
-      subject: string | null; body: string | null; date: string; folder_id: string;
+      subject: string | null; body: string | null; date: string; folder_id: string; place: string | null;
       raw_headers: string | null; classification: string | null; sent_by: string | null; body_external: number;
     }>(`
       WITH conversation(id) AS (
         SELECT COALESCE((SELECT COALESCE(thread_id, id) FROM emails WHERE id = ?1), ?1)
       )
       SELECT e.id, e.sender, e.sender_name, e.recipient, e.subject, substr(e.body, 1, 14000) AS body,
-             e.date, e.folder_id, e.raw_headers, e.classification,
+             e.date, e.folder_id, (SELECT s.place FROM conversation_state s WHERE s.conversation_id = c.id) AS place,
+             e.raw_headers, e.classification,
              (SELECT d.actor_id FROM outbound_deliveries d WHERE d.email_id = e.id AND d.actor_kind = 'user') AS sent_by,
              EXISTS(SELECT 1 FROM email_body_objects p WHERE p.email_id = e.id) AS body_external
       FROM emails e, conversation c
@@ -520,11 +533,7 @@ export abstract class MailboxReads extends DurableObject<Env> {
     }));
   }
 
-  /**
-   * Fetch a thread's email rows, bounded body previews, external-body metadata,
-   * and attachments in batched queries instead of N+1 getEmail calls.
-   */
-  /** The conversation's messages; given a `viewer`, without the drafts other people are writing in it. */
+  /** The conversation's messages with their attachments, in batched queries; given a `viewer`, without the drafts other people are writing in it. */
   async getThreadEmails(threadId: string, viewer?: string) {
     this._settle();
     const emailRows = [

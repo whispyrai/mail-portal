@@ -406,7 +406,7 @@ export abstract class MailboxBulkJobs extends MailboxBulk {
     )];
     // A sent copy whose conversation has mail back from them since reads as replied.
     const repliedSql = `d.status = 'sent' AND EXISTS (SELECT 1 FROM emails r WHERE r.thread_id = e.thread_id
-      AND r.folder_id IN ('inbox', 'archive', 'snoozed') AND r.date > e.date)`;
+      AND r.folder_id = 'inbox' AND r.date > e.date)`;
     const recipients = [...this.ctx.storage.sql.exec<{ emailId: string; email: string; status: "replied" | OutboundDeliveryStatus }>(
       `SELECT d.email_id AS emailId, e.recipient AS email, CASE WHEN ${repliedSql} THEN 'replied' ELSE d.status END AS status
        FROM outbound_deliveries d JOIN emails e ON e.id = d.email_id

@@ -132,7 +132,7 @@ async function boundedJsonBody(request: Request): Promise<unknown> {
 async function parseBody<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
 	const result = schema.safeParse(await boundedJsonBody(request));
 	if (!result.success) {
-		throw new AutomationRequestError(400, "INVALID", "Automation request is invalid");
+		throw new AutomationRequestError(400, "INVALID", "This request could not be read.");
 	}
 	return result.data;
 }
@@ -225,10 +225,10 @@ function mapAutomationError(c: AppContext, error: unknown) {
 		return c.json({ error: error.message, code: error.code }, error.status);
 	}
 	if (error instanceof z.ZodError) {
-		return c.json({ error: "Automation request is invalid", code: "INVALID" }, 400);
+		return c.json({ error: "This request could not be read.", code: "INVALID" }, 400);
 	}
 	const code = errorCode(error);
-	const message = error instanceof Error ? error.message.slice(serializedRuleError(error)?.[0].length ?? 0) : "Rules are unavailable";
+	const message = error instanceof Error ? error.message.slice(serializedRuleError(error)?.[0].length ?? 0) : "Rules could not load. Try again.";
 	if (code === "NOT_FOUND") return c.json({ error: message, code }, 404);
 	if (
 		code === "CONFLICT" ||
@@ -241,7 +241,7 @@ function mapAutomationError(c: AppContext, error: unknown) {
 	console.error("[automation-rules] route failure", {
 		error: error instanceof Error ? error.message : String(error),
 	});
-	return c.json({ error: "Rules are unavailable", code: "UNAVAILABLE" }, 500);
+	return c.json({ error: "Rules could not load. Try again.", code: "UNAVAILABLE" }, 500);
 }
 
 async function sessionAndManagement(c: AppContext, dependencies: AutomationRouteDependencies) {
@@ -332,7 +332,7 @@ function publicRun(mailboxId: string, run: AutomationRunRouteView) {
 			: {
 				state: "unavailable" as const,
 				messageId: run.triggerMessageId,
-				label: "Message no longer available" as const,
+				label: "Message deleted" as const,
 			},
 		rulesetGeneration: run.rulesetGeneration,
 		state: run.state,
@@ -429,7 +429,7 @@ export function createAutomationRuleRoutes(
 			if (!(await canStillDisclose(c))) return c.json({ error: "Forbidden" }, 403);
 			return result
 				? c.json({ ...result, canManage: identity.canManage })
-				: c.json({ error: "Automation Rule was not found", code: "NOT_FOUND" }, 404);
+				: c.json({ error: "This rule was removed.", code: "NOT_FOUND" }, 404);
 		} catch (error) {
 			return automationError(c, error);
 		}
@@ -562,7 +562,7 @@ export function createAutomationRuleRoutes(
 			if (!(await canStillDisclose(c))) return c.json({ error: "Forbidden" }, 403);
 			return result
 				? c.json({ versions: result.versions, canManage: identity.canManage })
-				: c.json({ error: "Automation Rule was not found", code: "NOT_FOUND" }, 404);
+				: c.json({ error: "This rule was removed.", code: "NOT_FOUND" }, 404);
 		} catch (error) {
 			return automationError(c, error);
 		}

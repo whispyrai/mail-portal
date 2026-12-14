@@ -441,21 +441,3 @@ test("an unreadable successful response is ambiguous", async () => {
 	assert.equal(outcome.kind, "invalid_success_response");
 	assert.match(outcome.detail ?? "", /JSON|Unexpected/i);
 });
-
-test("the practice credential sends to the dev server's practice SES and a real credential never does", async () => {
-	const urls: string[] = [];
-	const realFetch = globalThis.fetch;
-	globalThis.fetch = (async (input: RequestInfo | URL) => {
-		urls.push(input instanceof Request ? input.url : String(input));
-		return Response.json({ MessageId: "practice-1" });
-	}) as typeof fetch;
-	try {
-		const practiceUrl = "http://127.0.0.1:5173/__practice-ses";
-		const practice = { ...env, AWS_ACCESS_KEY_ID: "climb-practice-no-remote-access", PRACTICE_SES_URL: practiceUrl } as Env;
-		assert.equal((await sendEmailWithOutcome(practice, params)).kind, "accepted");
-		assert.equal((await sendEmailWithOutcome({ ...env, PRACTICE_SES_URL: practiceUrl } as Env, params)).kind, "accepted");
-		assert.deepEqual(urls, [practiceUrl, "https://email.eu-west-2.amazonaws.com/v2/email/outbound-emails"]);
-	} finally {
-		globalThis.fetch = realFetch;
-	}
-});

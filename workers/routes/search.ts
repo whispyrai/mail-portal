@@ -125,7 +125,7 @@ export function createSearchRoutes(dependencies: SearchRouteDependencies) {
 	const routes = new Hono<SearchRouteContext>();
 	routes.get("/api/v1/mailboxes/:mailboxId/search", async (c) => {
 		try {
-			const options = searchOptionsFromUrl(new URL(c.req.url));
+			const options = { ...searchOptionsFromUrl(new URL(c.req.url)), viewer: c.get("session")?.sub };
 			buildMailSearchPlan(options);
 			const operations = dependencies.operations(c);
 			const [emails, totalCount] = await Promise.all([

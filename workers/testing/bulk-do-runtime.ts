@@ -41,7 +41,7 @@ export async function startBulkRuntime(options: { rate: number; ses?: (call: num
 				BRAND: "wiser", FEATURES: [], DOMAINS: "wiserchat.ai", EMAIL_ADDRESSES: [],
 				AWS_REGION: "eu-west-2", AWS_ACCESS_KEY_ID: "test", AWS_SECRET_ACCESS_KEY: "test",
 				SES_CONFIGURATION_SET: "mail-portal-events", SES_MAX_SEND_RATE: String(options.rate),
-				AI_MODEL: "test", AI_CHEAP_MODEL: "test", AI_STRONG_MODEL: "test",
+				AI_CHEAP_MODEL: "test", AI_STRONG_MODEL: "test",
 				AI_COST_ALERT_USD: "25", AI_COST_REVIEW_USD: "50", VAPID_SUBJECT: "mailto:test@example.com",
 			},
 			outboundService: async (request: Request) => {

@@ -62,3 +62,8 @@ test("runtime readers cannot import the previous message re-decision functions",
 	const offenders = files.filter((file) => !file.endsWith(".test.ts") && old.test(readFileSync(file, "utf8")));
 	assert.deepEqual(offenders, []);
 });
+
+test("the alarm works through the understanding backfill a chunk at a time, each chunk one transaction", async () => {
+	const { callIsInsideTransaction, mailboxDOSource, parseTypescriptSource } = await import("../testing/typescript-source.ts");
+	assert.equal(callIsInsideTransaction(parseTypescriptSource(mailboxDOSource(), "index.ts"), "alarm", "backfillMessageUnderstanding"), true);
+});

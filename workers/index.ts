@@ -2,6 +2,8 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { quizRoutes } from "./quiz/rep-routes.ts";
+import { adminQuizRoutes } from "./quiz/admin-routes.ts";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
@@ -214,6 +216,8 @@ app.route("/", savedViewsApp);
 app.route("/", adminAlertRoutes);
 app.route("/", listRoutes);
 app.route("/", teamRoutes);
+app.route("/api/v1/quizzes", quizRoutes);
+app.route("/api/v1/admin/quizzes", adminQuizRoutes);
 app.route("/", feedRoutes);
 app.route("/", operationRoutes);
 app.route("/", accountRoutes);
@@ -379,7 +383,7 @@ app.delete("/api/v1/mailboxes/:mailboxId", async (c: AppContext) => {
 	if (ownerId === session.sub)
 		return c.json({ error: "You cannot deactivate your own mailbox" }, 409);
 	// A person's mailbox goes with their sign-in; a Shared one stands alone.
-	if (ownerId) await accountLifecycle(c.env).deactivate(ownerId);
+	if (ownerId) await accountLifecycle(c.env).deactivate(ownerId, session.sub);
 	else await mailboxAccess(c.env).deactivateMailbox(session.sub, mailboxId);
 
 	return c.body(null, 204);
@@ -416,6 +420,7 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 		| "DESC"
 		| undefined;
 	const stub = c.var.mailboxStub;
+	const viewer = c.get("session")!.sub;
 
 	const emails = await stub.getEmails({
 		folder,
@@ -424,9 +429,10 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 		limit,
 		sortColumn,
 		sortDirection,
+		viewer,
 	});
 	if (folder) {
-		const totalCount = await stub.countEmails({ folder, thread_id });
+		const totalCount = await stub.countEmails({ folder, thread_id, viewer });
 		return c.json({ emails, totalCount });
 	}
 	return c.json(emails);
@@ -440,7 +446,7 @@ app.post("/api/v1/mailboxes/:mailboxId/emails", handleSendEmail);
 app.post("/api/v1/mailboxes/:mailboxId/drafts", handleSaveDraft);
 
 app.get("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
-	const email = await c.var.mailboxStub.getEmail(c.req.param("id")!);
+	const email = await c.var.mailboxStub.getEmail(c.req.param("id")!, c.get("session")!.sub);
 	if (!email) return c.json({ error: "Email not found" }, 404);
 	return new Response(JSON.stringify(email), {
 		headers: { "Content-Type": "application/json" },
@@ -488,7 +494,7 @@ app.get("/api/v1/mailboxes/:mailboxId/bulk/:jobId", handleGetBulkJob);
 // -- Folders --------------------------------------------------------
 
 app.get("/api/v1/mailboxes/:mailboxId/folders", async (c: AppContext) =>
-	c.json(await c.var.mailboxStub.getFolders()),
+	c.json(await c.var.mailboxStub.getFolders(c.get("session")!.sub)),
 );
 
 export { app };

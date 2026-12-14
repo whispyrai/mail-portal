@@ -10,11 +10,11 @@ import { normalizeMailAddress } from "../lib/mail-address.ts";
 import {
 	InvalidMailboxSignatureError,
 	defaultMailboxSignature,
-	identitySignOff,
 	learnMailboxSignature,
 	normalizeEffectiveSignature,
 	resolveMailboxSignature,
 	parseSignatureUpdate,
+	SIGNATURE_COMPANY,
 } from "../lib/mailbox-signature-settings.ts";
 import {
 	MailboxSettingsConflictError,
@@ -153,7 +153,7 @@ function signatureResponse(
 ): MailboxSignatureSettingsResponse {
 	const brand = resolveBrand(c.env.BRAND);
 	const fromName = settings.fromName;
-	const company = ({ whispyr: "Whispyr AI CRM", wiser: "WiserChat", marquista: "Marquista", "1997visuals": "1997 Visuals" })[brand.id];
+	const company = SIGNATURE_COMPANY[brand.id];
 	const host = c.env.DOMAINS?.split(",")[0]?.trim();
 	const requestUrl = new URL(c.req.url);
 	const loopback = requestUrl.hostname === "localhost" || requestUrl.hostname === "127.0.0.1";
@@ -195,7 +195,7 @@ export function createMailboxSignatureSettingsRoutes(
 	});
 
 	function learnFromMail(env: Env, mailbox: string, settings: Record<string, unknown>) {
-		if (identitySignOff(mailbox) || String(settings.type).toUpperCase() === "SHARED" || normalizeEffectiveSignature(settings.signature).text.trim()) return undefined;
+		if (String(settings.type).toUpperCase() === "SHARED" || normalizeEffectiveSignature(settings.signature).text.trim()) return undefined;
 		const ownerUserId = typeof settings.ownerUserId === "string" ? settings.ownerUserId : null;
 		return dependencies.operations.learnSignature?.(env, mailbox, ownerUserId).catch(() => undefined);
 	}

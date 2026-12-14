@@ -1,4 +1,5 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { requestRestore, restoreRecordKey, type RestoreAnswer } from "../durableObject/migrate-mailbox.ts";
 import { z } from "zod";
 import type { SessionClaims } from "../lib/auth.ts";
 import {
@@ -29,6 +30,8 @@ export type SharedMailboxAdminDependencies = {
 		userId: string,
 	) => Promise<void>;
 	warmMailbox?: (env: Env, address: string) => Promise<void>;
+	restoreMailbox?: (env: Env, address: string, by: string) => Promise<RestoreAnswer>;
+	releaseMailbox?: (env: Env, address: string) => Promise<void>;
 };
 
 const RegisterSharedMailboxBody = z.object({
@@ -94,6 +97,10 @@ const productionDependencies: SharedMailboxAdminDependencies = {
 	async warmMailbox(env, address) {
 		await env.MAILBOX.get(env.MAILBOX.idFromName(address)).getFolders();
 	},
+	restoreMailbox: requestRestore,
+	async releaseMailbox(env, address) {
+		await env.BUCKET.delete(restoreRecordKey(env.MAILBOX.idFromName(address).toString()));
+	},
 };
 
 export function createSharedMailboxAdminApp(
@@ -133,16 +140,33 @@ export function createSharedMailboxAdminApp(
 
 	// A mailbox migrates when it first wakes after a deploy. scripts/warm-mailboxes.mjs wakes each registered mailbox
 	// through this route so no one's first open pays for it; it answers how long the wake took and nothing of the mailbox.
+	const managedAddress = async (c: Context<SharedMailboxAdminContext>) => {
+		const address = normalizeMailAddress(c.req.param("address") ?? "");
+		const registered = await dependencies.access(c.env).listManagedMailboxes(c.get("session")!.sub);
+		return address && registered.some((mailbox) => mailbox.address === address) ? address : null;
+	};
+
 	app.post("/mailboxes/:address/warm", async (c) => {
-		const session = c.get("session")!;
-		const address = normalizeMailAddress(c.req.param("address"));
-		const registered = await dependencies.access(c.env).listManagedMailboxes(session.sub);
-		if (!address || !registered.some((mailbox) => mailbox.address === address)) {
-			return c.json({ error: "Mailbox not found" }, 404);
-		}
+		const address = await managedAddress(c);
+		if (!address) return c.json({ error: "Mailbox not found" }, 404);
 		const started = Date.now();
 		await dependencies.warmMailbox?.(c.env, address);
 		return c.json({ address, ms: Date.now() - started });
+	});
+
+	// Rollback of a release (durableObject/migrate-mailbox.ts, scripts/restore-mailboxes.mjs): the mailbox goes back to just
+	// before the release's migrations ran and is held there until it is released, once the release is fixed.
+	app.post("/mailboxes/:address/restore", async (c) => {
+		const address = await managedAddress(c);
+		if (!address || !dependencies.restoreMailbox) return c.json({ error: "Mailbox not found" }, 404);
+		return c.json({ address, ...(await dependencies.restoreMailbox(c.env, address, c.get("session")!.sub)) });
+	});
+
+	app.delete("/mailboxes/:address/restore", async (c) => {
+		const address = await managedAddress(c);
+		if (!address || !dependencies.releaseMailbox) return c.json({ error: "Mailbox not found" }, 404);
+		await dependencies.releaseMailbox(c.env, address);
+		return c.json({ address, released: true });
 	});
 
 	app.post("/shared-mailboxes", async (c) => {

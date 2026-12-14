@@ -280,7 +280,7 @@ test("Team activity shows the acting admin and affected mailbox, only to admins"
 	const result = await request(deps(), endpoint, {}, { env });
 	assert.equal(result.status, 200);
 	assert.deepEqual(await result.json(), { entries: [{
-		id: "archived", action: "Archived mail", actorEmail: "admin@wiserchat.ai",
+		id: "archived", action: "Marked mail Done", actorEmail: "admin@wiserchat.ai",
 		mailbox: "agent@wiserchat.ai", at: "2026-12-09T10:00:00.000Z",
 	}, {
 		id: "deactivated", action: "Deactivated teammate", actorEmail: "admin@wiserchat.ai",

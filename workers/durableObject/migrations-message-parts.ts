@@ -44,7 +44,7 @@ export function partsFromLegacyDraft(html: string): string {
 	return partsToHtml(parts);
 }
 
-/** v16, the structured message (applied by Hesham, never by an agent): saved drafts move to part markup. */
+/** v16, the structured message: saved drafts move to part markup. */
 export const messagePartMigrations: Migration[] = [{
 	name: "63_message_parts",
 	sql: "SELECT 1;",

@@ -396,7 +396,7 @@ export abstract class MailboxOutboundDispatch extends MailboxAlarms {
   /** Whether `delivery` is a copy of a campaign that was stopped (its operation ended cancelled). */
   protected _stoppedCampaignOf(delivery: { kind: string; idempotencyKey: string }) {
     return delivery.kind === "bulk" && this.ctx.storage.sql.exec(
-      "SELECT 1 FROM operations WHERE kind = 'campaign' AND state = 'cancelled' AND ?1 GLOB 'bulk:' || id || ':*'", delivery.idempotencyKey,
+      "SELECT 1 FROM operations WHERE id = ? AND kind = 'campaign' AND state = 'cancelled'", delivery.idempotencyKey.split(":")[1] ?? "",
     ).toArray().length > 0;
   }
 

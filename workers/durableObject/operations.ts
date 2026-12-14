@@ -1,4 +1,4 @@
-import { CAMPAIGN_COPY_COUNTS } from "./migrations-operations.ts";
+import { CAMPAIGN_COPY_COUNTS, campaignCopiesSql } from "./migrations-operations.ts";
 import { RECENT_OPERATION_MS, type Operation, type OperationKind, type OperationState } from "../../shared/operation.ts";
 
 type Row = {
@@ -44,6 +44,13 @@ export function liveOperations(sql: SqlStorage, mailboxId: string, now = Date.no
 		 ORDER BY created_at DESC LIMIT 500`,
 		since,
 	).toArray().map((row) => fromOperationRow(mailboxId, row));
+}
+
+/** A draft or Brief whose worker died before it said how it ended has failed; left running it would hold its button for good. */
+export function settleAbandonedWork(sql: SqlStorage, now = Date.now()) {
+	sql.exec(`UPDATE operations SET state = 'failed', error_code = 'unavailable', error_retryable = 1, updated_at = ?1
+		WHERE state IN ('queued', 'running') AND updated_at < ?2 AND kind IN ('draft', 'brief')`,
+	new Date(now).toISOString(), new Date(now - 2 * 60_000).toISOString());
 }
 
 export function operationsById(sql: SqlStorage, mailboxId: string, ids: readonly string[]): Operation[] {
@@ -106,7 +113,7 @@ export function syncCampaign(sql: SqlStorage, job: {
 	sql.exec(
 		`UPDATE operations SET progress_total = ?2, skipped = ?3, updated_at = ?4, (progress_done, progress_failed) = (
 			${CAMPAIGN_COPY_COUNTS}
-			FROM outbound_deliveries WHERE kind = 'bulk' AND idempotency_key GLOB 'bulk:' || ?1 || ':*')
+			FROM outbound_deliveries WHERE ${campaignCopiesSql("?1")})
 		 WHERE id = ?1 AND kind = 'campaign'`,
 		job.id, job.total, job.failed, at,
 	);

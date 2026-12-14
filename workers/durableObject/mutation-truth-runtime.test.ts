@@ -72,7 +72,6 @@ test(
 					EMAIL_ADDRESSES: [],
 					AWS_REGION: "eu-west-2",
 					SES_CONFIGURATION_SET: "mail-portal-events",
-					AI_MODEL: "test",
 					AI_CHEAP_MODEL: "test",
 					AI_STRONG_MODEL: "test",
 					AI_COST_ALERT_USD: "25",
@@ -155,6 +154,17 @@ test(
 			after = await state();
 			assert.equal(place(after, "thread-2"), "inbox");
 			assert.equal(after.events.at(-1)?.kind, "arrive");
+
+			// A teammate's unsent draft is theirs: no list, count, open, badge or search gives it to anyone else.
+			const drafts = await runtime!.dispatchFetch(`http://mutation.test/drafts?mailbox=shared%40example.com&viewer=hesham`);
+			assert.deepEqual(await drafts.json(), { listed: ["draft-hesham"], counted: 1, opened: ["draft-hesham"], badge: 1, found: ["draft-hesham"] });
+
+			// A blocked sender's mail lands in Junk and is never suggested in To or kept as a person.
+			assert.deepEqual(await request("/junk"), {
+				places: [{ id: "from-blocked@example.com", place: "junk" }, { id: "from-known@example.com", place: "inbox" }],
+				remembered: ["known@example.com"],
+				people: ["known@example.com"],
+			});
 
 		} finally {
 			await runtime?.dispose();

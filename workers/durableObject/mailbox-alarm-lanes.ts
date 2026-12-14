@@ -53,7 +53,7 @@ export abstract class MailboxAlarmLanes extends MailboxR2Deletion {
       [
         "understanding_backfill",
         async () => {
-          if (backfillMessageUnderstanding(this.ctx.storage.sql)) await this._scheduleAlarmAt(Date.now() + 50);
+          if (this.ctx.storage.transactionSync(() => backfillMessageUnderstanding(this.ctx.storage.sql))) await this._scheduleAlarmAt(Date.now() + 50);
         },
       ],
       [
@@ -66,8 +66,8 @@ export abstract class MailboxAlarmLanes extends MailboxR2Deletion {
               const ledger = await this.getConversationLedger(id);
               const stub = getMailboxStub(this.env, mailboxId);
               await runAiOperation(stub, { kind: "system", id: null }, "brief", conversationSubject(id), undefined, async (writing) => {
-                const brief = await conversationBrief(this.env, mailboxId, id, thread, (work) => this.ctx.waitUntil(work.catch(() => undefined)), false, false, ledger,
-                  { onStart: async () => writing() });
+                const brief = await conversationBrief(this.env, mailboxId, thread, (work) => this.ctx.waitUntil(work.catch(() => undefined)), false, false, ledger,
+                  { onStart: async () => writing(), background: true });
                 if (brief && thread.at(-1)) await this.setBriefLine(id, thread.at(-1)!.id, brief.about.text);
               }, true);
             })().catch(() => undefined));

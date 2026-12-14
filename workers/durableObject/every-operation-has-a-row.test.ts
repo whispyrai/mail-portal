@@ -7,7 +7,8 @@ import type { OutboundDeliveryStatus } from "../../shared/delivery-status.ts";
 import { transitionDelivery, type DeliveryTransition } from "../lib/outbound-delivery-contract.ts";
 import { applySqliteMigrations, sqlStorage } from "../testing/sqlite-migrations.test.ts";
 import { mailboxMigrations } from "./migrations.ts";
-import { linkResend, liveOperations, readOperation, recordOperation, syncCampaign } from "./operations.ts";
+import { campaignCopiesSql } from "./migrations-operations.ts";
+import { linkResend, liveOperations, readOperation, recordOperation, settleAbandonedWork, syncCampaign } from "./operations.ts";
 import { startBulkRuntime } from "../testing/bulk-do-runtime.ts";
 import { campaignLine } from "../../app/lib/operation-copy.ts";
 
@@ -54,6 +55,18 @@ test("an operation moves only along its legal transitions, the database refusing
 	}
 	// A failed row always says why; nothing else carries a reason.
 	assert.throws(() => db.prepare("UPDATE operations SET error_code = NULL WHERE state = 'failed'").run(), /CHECK/);
+});
+
+test("a draft or Brief whose worker died fails after two minutes; a send and a fresh draft are left alone", () => {
+	const { db, sql } = mailbox();
+	const at = (ms: number) => new Date(Date.parse(T0) + ms).toISOString();
+	recordOperation(sql, { id: "dead", kind: "draft", subject: { kind: "conversation", id: "c-1" }, state: "running", actor: { kind: "user", id: "user-1" }, at: T0 });
+	recordOperation(sql, { id: "brief", kind: "brief", subject: { kind: "conversation", id: "c-2" }, state: "queued", actor: { kind: "user", id: "user-1" }, at: T0 });
+	recordOperation(sql, { id: "fresh", kind: "draft", subject: { kind: "conversation", id: "c-3" }, state: "running", actor: { kind: "user", id: "user-1" }, at: at(100_000) });
+	deliver(db, "compose", "sending", { kind: "compose" });
+	settleAbandonedWork(sql, Date.parse(T0) + 130_000);
+	assert.deepEqual(["dead", "brief", "fresh", "compose"].map((id) => readOperation(sql, MAILBOX, id)!.state), ["failed", "failed", "running", "running"]);
+	assert.deepEqual(readOperation(sql, MAILBOX, "dead")!.error, { code: "unavailable", retryable: true });
 });
 
 test("every send is an operation from the moment it is queued", () => {
@@ -160,6 +173,7 @@ test("a campaign is one operation counting its copies, with when it will be done
 	assert.deepEqual([campaign.kind, campaign.state, campaign.progress], ["campaign", "running", { done: 0, failed: 0, total: 3 }]);
 	assert.equal(campaign.deadlineAt, new Date(NOW + 3_000).toISOString());
 	for (const index of [0, 1, 2]) deliver(db, `copy-${index}`, "queued", { kind: "bulk", key: `bulk:job_1:${index}` });
+	deliver(db, "other-campaign", "failed", { kind: "bulk", key: "bulk:job_10:0" });
 	move(db, "copy-0", "sending");
 	move(db, "copy-0", "sent");
 	campaign = readOperation(sql, MAILBOX, "job_1")!;
@@ -179,6 +193,9 @@ test("a campaign is one operation counting its copies, with when it will be done
 	assert.equal(inFlight(campaign), false);
 	// Copies are not sends of their own: the campaign is the one row.
 	assert.equal(db.prepare("SELECT COUNT(*) AS n FROM operations").get()!.n, 1);
+	// Its copies are found through the unique key's index, never by reading every delivery the mailbox ever sent.
+	const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT 1 FROM outbound_deliveries WHERE ${campaignCopiesSql("?")}`).all("job_1").map((row) => String(row.detail));
+	assert.match(plan.join(" "), /SEARCH outbound_deliveries USING INDEX .*idempotency_key[><=]/);
 });
 
 test("a stopped campaign queues no further copy, cancels the waiting ones, and ends cancelled: sent to n of m", { timeout: 120_000 }, async () => {

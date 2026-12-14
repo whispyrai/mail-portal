@@ -29,10 +29,13 @@ const CAMPAIGN_OF = `substr(NEW.idempotency_key, 6, instr(substr(NEW.idempotency
  */
 export const CAMPAIGN_COPY_COUNTS = `SELECT COALESCE(SUM(status = 'sent' OR (status = 'sending' AND dispatch_phase = 'provider')), 0),
 	COALESCE(SUM(status IN ('failed', 'bounced', 'unknown', 'cancelled')), 0)`;
+/** A campaign's copies, `bulk:<campaign>:<n>`, read as a range of the unique key's index (a GLOB built by || scans). */
+export const campaignCopiesSql = (campaign: string) =>
+	`kind = 'bulk' AND idempotency_key >= 'bulk:' || ${campaign} || ':' AND idempotency_key < 'bulk:' || ${campaign} || ';'`;
 /** Its total and skipped copies come from the job. */
 const CAMPAIGN_COUNTS = `UPDATE operations SET (progress_done, progress_failed) = (
 		${CAMPAIGN_COPY_COUNTS}
-		FROM outbound_deliveries WHERE kind = 'bulk' AND idempotency_key GLOB 'bulk:' || operations.id || ':*'
+		FROM outbound_deliveries WHERE ${campaignCopiesSql("operations.id")}
 	), updated_at = NEW.updated_at
 	WHERE id = ${CAMPAIGN_OF} AND kind = 'campaign';
 	UPDATE operations SET state = CASE
@@ -43,7 +46,7 @@ const CHANGE = (operation: "created" | "updated") => `INSERT INTO mailbox_change
 	VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'operation', NEW.id, NULL, '${operation}');`;
 
 /**
- * v16, one operation contract (applied by Hesham, never by an agent). Every long piece of work is one row: a send is
+ * v16, one operation contract. Every long piece of work is one row: a send is
  * its delivery seen as the person sees it, a campaign counts its copies, an AI draft or Brief is written by the
  * worker that runs it. The rows move only along shared/operation.ts's transitions, the database refusing any other
  * move, and each change reaches the app through the live feed. Existing deliveries get their row; nothing else moves.

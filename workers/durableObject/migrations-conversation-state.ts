@@ -6,6 +6,8 @@ import type { ConversationState, Place } from "../../shared/conversation-state.t
 /** A message's folder is its kind from here on; where its conversation is lives in conversation_state. */
 export const MESSAGE_KINDS = ["inbox", "sent", "draft", "outbox", "_cancelled_outbound"] as const;
 const KINDS = MESSAGE_KINDS.map((kind) => `'${kind}'`).join(", ");
+/** A draft someone moved to Trash was thrown away: it is retired, never a live draft again. */
+const trashedDraft = (alias: string) => `(${alias}folder_id = 'trash' AND ${alias}previous_folder_id IS 'draft')`;
 
 /** A state row is written only together with the event that explains it: the newest event of that conversation, with the same after. */
 const MATCHES_EVENT = `EXISTS (
@@ -56,7 +58,7 @@ function withoutTriggers(sql: SqlStorage, names: string[], change: () => void) {
 }
 
 /**
- * v16, the conversation is the unit (applied by Hesham, never by an agent). One state row per conversation and an
+ * v16, the conversation is the unit. One state row per conversation and an
  * append-only event log; nothing is lost:
  * - Later comes from both of its old stores (the later table and mail moved to Later); one that already came due is in the Inbox.
  * - Done, Junk and Trash come from where the conversation's mail was; mail still in the Inbox keeps the conversation there.
@@ -151,13 +153,14 @@ export const conversationStateMigrations: Migration[] = [{
 				MIN(CASE WHEN e.folder_id = 'snoozed' THEN e.snoozed_until END) AS snoozed_until,
 				COALESCE(c.follow_up_dismissed_at >= MAX(CASE WHEN e.folder_id IN ('sent', 'outbox') THEN e.date END), 0) AS dismissed
 			FROM conversations c JOIN emails e ON COALESCE(e.thread_id, e.id) = c.id
-			WHERE e.folder_id NOT IN ('draft', '_cancelled_outbound')
+			WHERE e.folder_id NOT IN ('draft', '_cancelled_outbound') AND NOT ${trashedDraft("e.")}
 			GROUP BY c.id`).toArray();
 		const places = new Map(built.map((row) => [row.id, placeFrom(row, later.get(row.id))]));
 
 		// Each message keeps only its kind. The feed and search index see no change: the mail itself did not change.
 		withoutTriggers(sql, ["mailbox_changes_emails_update", "emails_search_update"], () => sql.exec(`
 			UPDATE emails SET folder_id = CASE
+				WHEN ${trashedDraft("")} THEN '_cancelled_outbound'
 				WHEN previous_folder_id IN ('sent', 'outbox') OR snooze_source_folder_id IN ('sent', 'outbox')
 					OR recipient_memory_origin = 'accepted_outbound' OR id IN (SELECT email_id FROM outbound_deliveries)
 					OR lower(COALESCE(sender, '')) = (SELECT lower(sender) FROM emails WHERE folder_id IN ('sent', 'outbox')

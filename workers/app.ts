@@ -6,6 +6,7 @@
 // Access gate with hand-rolled email+password sessions and per-mailbox / role
 // authorization (locked-decisions D-20..25, D-62..64).
 
+import { quizFeatureOn } from "./lib/features.ts";
 import { Hono, type Context } from "hono";
 import { createRequestHandler } from "react-router";
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
@@ -176,7 +177,11 @@ app.use("*", async (c, next) => {
   const path = url.pathname;
   const host = c.req.header("host") || url.host;
 
-  if (isPublicPath(path)) return next();
+  const quizPath = /^\/(?:quizzes|team\/quizzes|api\/v1\/(?:admin\/)?quizzes|admin\/quizzes)(?:\/|\.data$|$)/.test(path);
+  if (quizPath && !quizFeatureOn(c.env)) {
+    return path.startsWith("/api/") ? c.json({ error: "Quizzes are unavailable." }, 404) : c.notFound();
+  }
+  if (!quizPath && isPublicPath(path)) return next();
   if (path === "/" && !isAppHost(host)) return next(); // apex landing
 
   const returnTo =
@@ -348,6 +353,9 @@ async function fetchWithBranding(
       const brand = resolveBrand(env.BRAND);
       const brandedMetadata = {
         ...metadata,
+        ...(Array.isArray((metadata as { scopes_supported?: unknown }).scopes_supported) && !quizFeatureOn(env)
+          ? { scopes_supported: (metadata as { scopes_supported: unknown[] }).scopes_supported.filter((scope) => scope !== "quiz.read" && scope !== "quiz.write") }
+          : {}),
         logo_uri: `${new URL(request.url).origin}${brand.pwaIcon512}`,
         resource_name: brand.appName,
       };

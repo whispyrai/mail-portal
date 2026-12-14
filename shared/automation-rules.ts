@@ -169,7 +169,7 @@ export type AutomationRuleAction = z.infer<typeof AutomationRuleActionSchema>;
 export type AutomationRuleDefinition = z.infer<typeof AutomationRuleDefinitionSchema>;
 
 export class AutomationRuleContractError extends Error {
-	constructor(message = "Automation Rule definition is invalid") {
+	constructor(message = "This rule could not be read.") {
 		super(message);
 		this.name = "AutomationRuleContractError";
 	}
@@ -180,7 +180,7 @@ export function parseAutomationRuleDefinition(input: unknown): AutomationRuleDef
 	if (!result.success) throw new AutomationRuleContractError();
 	const canonical = JSON.stringify(result.data);
 	if (new TextEncoder().encode(canonical).byteLength > AUTOMATION_RULE_LIMITS.definitionBytes) {
-		throw new AutomationRuleContractError("Automation Rule definition is too large");
+		throw new AutomationRuleContractError("This rule is too long.");
 	}
 	return result.data;
 }

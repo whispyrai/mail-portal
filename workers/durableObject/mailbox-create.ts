@@ -680,7 +680,7 @@ export abstract class MailboxCreate extends MailboxArrivals {
           if (captured.captureFailed) automationCaptureError = captured.error;
         }
         if (
-          mailboxAddress &&
+          mailboxAddress && !suspicious &&
           email.recipient_memory_origin ===
             RecipientMemoryOrigins.LIVE_INBOUND &&
           recipientMemoryFolderEligible(folderId)
@@ -694,7 +694,7 @@ export abstract class MailboxCreate extends MailboxArrivals {
             addresses: interaction.addresses,
           });
         }
-        if (mailboxAddress && email.recipient_memory_origin) {
+        if (mailboxAddress && !suspicious && email.recipient_memory_origin) {
           createMailPeopleProjector({
             store: this.ctx.storage,
             mailboxAddress,

@@ -25,6 +25,7 @@ import {
 	setUserPassword,
 	type User,
 } from "../lib/users.ts";
+import { mailboxDisplayName } from "../lib/mailbox-display-name.ts";
 import type { Env } from "../types.ts";
 import { getMailboxStub } from "../lib/email-helpers.ts";
 import { recordTeamActivity } from "../lib/team-activity.ts";
@@ -62,12 +63,7 @@ const productionDependencies: TeamDependencies = {
 	adminId,
 	listUsers,
 	getUserById,
-	async mailboxName(env, address) {
-		const settings = await env.BUCKET.get(`mailboxes/${address}.json`);
-		if (!settings) return null;
-		const { fromName } = await settings.json<{ fromName?: string }>();
-		return fromName ?? null;
-	},
+	mailboxName: mailboxDisplayName,
 	async addressTaken(env, address) {
 		const [user, mailbox] = await Promise.all([
 			getUserByEmail(env, address),
@@ -207,11 +203,11 @@ const MAILBOX_ACTIONS: Record<string, string> = {
 	outbound_cancelled_recovered_as_draft: "Cancelled a send",
 	conversation_done: "Marked a conversation Done",
 	conversation_to_inbox: "Moved a conversation to the Inbox",
-	conversation_archived: "Archived a conversation",
+	conversation_archived: "Marked a conversation Done",
 	conversation_trashed: "Moved a conversation to Trash",
 	conversation_snoozed: "Set a conversation for Later",
 	conversation_read_state_changed: "Changed read state",
-	batch_archive: "Archived mail",
+	batch_archive: "Marked mail Done",
 	batch_trash: "Moved mail to Trash",
 	batch_mark_read: "Marked mail read",
 	batch_mark_unread: "Marked mail unread",
@@ -230,7 +226,7 @@ function actionLabel({ action, detail }: { action: string; detail: string | numb
 }
 
 async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
-	const [{ results: deactivations }, { results: adminActions }, { results: users }, { results: mailboxes }] = await Promise.all([
+	const [{ results: deactivations }, { results: users }, { results: mailboxes }] = await Promise.all([
 		env.DB.prepare(
 			`SELECT audit.id, actor.email AS actorEmail, teammate.mailbox_address AS mailbox, audit.created_at AS timestamp
 			 FROM credential_recovery_audit audit
@@ -239,11 +235,6 @@ async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
 			 WHERE audit.event_type = 'account_deactivated' AND audit.actor_user_id <> audit.user_id
 			 ORDER BY audit.created_at DESC, audit.id DESC LIMIT 100`,
 		).all<Omit<TeamActivity, "action" | "at"> & { timestamp: number }>(),
-		env.DB.prepare(
-			`SELECT activity.id, activity.action, actor.email AS actorEmail, activity.mailbox, activity.created_at AS timestamp
-			 FROM team_activity activity JOIN users actor ON actor.id = activity.actor_id
-			 ORDER BY activity.created_at DESC, activity.id DESC LIMIT 100`,
-		).all<Omit<TeamActivity, "at"> & { timestamp: number }>(),
 		env.DB.prepare("SELECT id, email, role FROM users").all<{ id: string; email: string; role: string }>(),
 		env.DB.prepare("SELECT id, address, owner_user_id FROM mailboxes")
 			.all<{ id: string; address: string; owner_user_id: string | null }>(),
@@ -258,13 +249,12 @@ async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
 			const actorEmail = emailByActor.get(event.actor_id);
 			return action && actorEmail ? [{
 				id: event.id, action, actorEmail, mailbox: address, at: event.occurred_at,
-				...(event.email_id ? { message: { id: event.email_id, subject: event.subject || "(No subject)" } } : {}),
+				...(event.email_id ? { message: { id: event.email_id, subject: event.subject || "No subject" } } : {}),
 			}] : [];
 		});
 	}));
 	return [
 		...deactivations.map(({ timestamp, ...entry }) => ({ ...entry, action: "Deactivated teammate", at: new Date(timestamp).toISOString() })),
-		...adminActions.map(({ timestamp, ...entry }) => ({ ...entry, at: new Date(timestamp).toISOString() })),
 		...inMailboxes.flat(),
 	].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)).slice(0, 100);
 }

@@ -2,6 +2,7 @@ import type { ActivityActor } from "../lib/activity.ts";
 import type { ConversationCommand } from "../../shared/conversation-state.ts";
 import type { Env } from "../types.ts";
 import { MailboxDO } from "../durableObject/index.ts";
+import { apply } from "../durableObject/commands.ts";
 
 const customer = (id: string, threadId: string | null, minute: number, read = false) => ({
 	id,
@@ -31,6 +32,36 @@ export class MutationTruthMailboxDO extends MailboxDO {
 		await this.createEmail("inbox", customer(id, threadId, 60), [], { kind: "system" });
 	}
 
+	/** A blocked sender's mail and an ordinary one, arriving live: who each teaches the mailbox. */
+	async junkArrivalForTest() {
+		this.ctx.storage.sql.exec("INSERT INTO sender_decisions (address, decision, decided_at) VALUES ('blocked@example.com', 'blocked', '2026-07-14T09:00:00.000Z')");
+		for (const sender of ["blocked@example.com", "known@example.com"]) {
+			await this.createEmail("inbox", { ...customer(`from-${sender}`, null, 90), sender, recipient_memory_origin: "live_inbound" }, [], { kind: "system" }, "team@example.com");
+		}
+		const sql = this.ctx.storage.sql;
+		return {
+			places: sql.exec("SELECT conversation_id AS id, place FROM conversation_state WHERE conversation_id LIKE 'from-%' ORDER BY 1").toArray(),
+			remembered: sql.exec("SELECT DISTINCT address FROM recipient_interactions ORDER BY 1").toArray().map((row) => row.address),
+			people: sql.exec("SELECT address FROM mail_people ORDER BY 1").toArray().map((row) => row.address),
+		};
+	}
+
+	/** Two teammates' unsent drafts on one shared mailbox: what each read path gives one of them. */
+	async draftsForTest(viewer: string) {
+		for (const [id, author] of [["draft-hesham", "hesham"], ["draft-ibrahem", "ibrahem"]] as const) {
+			await this.createEmail("draft", { ...customer(id, `thread-${id}`, 120), sender: "team@example.com", body: "<p>Budget for Q1</p>" }, [], { kind: "user", id: author });
+			apply(this.ctx.storage.sql, { actor: { kind: "user", id: author }, command: { kind: "draft", emailId: id }, conversationIds: [`thread-${id}`] });
+		}
+		const ids = (rows: Array<{ id: string }>) => rows.map((row) => row.id).sort();
+		return {
+			listed: ids(await this.getEmails({ folder: "draft", viewer })),
+			counted: await this.countEmails({ folder: "draft", viewer }),
+			opened: ids([await this.getEmail("draft-hesham", viewer), await this.getEmail("draft-ibrahem", viewer)].filter((row) => row !== null)),
+			badge: (await this.getFolders(viewer)).find((folder) => folder.id === "draft")?.unreadCount,
+			found: ids(await this.searchEmails({ query: "budget", viewer })),
+		};
+	}
+
 	mutationTruthStateForTest() {
 		const sql = this.ctx.storage.sql;
 		return {
@@ -50,6 +81,8 @@ export default {
 		const stub = env.MAILBOX.get(env.MAILBOX.idFromName(url.searchParams.get("mailbox") ?? "team@example.com")) as MutationTruthStub;
 		const body = request.method === "POST" ? await request.json() as unknown : null;
 		if (url.pathname === "/seed") return Response.json(await stub.seedMutationTruthForTest());
+		if (url.pathname === "/drafts") return Response.json(await stub.draftsForTest(String(url.searchParams.get("viewer"))));
+		if (url.pathname === "/junk") return Response.json(await stub.junkArrivalForTest());
 		if (url.pathname === "/state") return Response.json(await stub.mutationTruthStateForTest());
 		if (url.pathname === "/reply" && body) {
 			const { id, threadId } = body as { id: string; threadId: string };

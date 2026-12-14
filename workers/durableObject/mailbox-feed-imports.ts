@@ -1,6 +1,6 @@
 import { apply } from "./commands.ts";
 import { eventsBySeq, readActivity, type MailboxFeedSlice } from "./events.ts";
-import { liveOperations, operationsById } from "./operations.ts";
+import { liveOperations, operationsById, settleAbandonedWork } from "./operations.ts";
 import { eq, and, sql, type SQL } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { InternalFolders } from "../../shared/folders";
@@ -112,6 +112,7 @@ export abstract class MailboxFeedImports extends MailboxDraftCleanup {
   async feed(after: string | null, viewer: Omit<PresenceEntry, "conversationId"> & { conversationId: string | null }, shared: { activity: string | null } | null = null, now = Date.now()): Promise<MailboxFeedSlice> {
     const sql = this.ctx.storage.sql;
     this._settle();
+    settleAbandonedWork(sql, now);
     if (shared && viewer.conversationId) {
       const conversationId = viewer.conversationId;
       this.ctx.storage.transactionSync(() => apply(sql, {

@@ -38,6 +38,8 @@ function v15Mailbox() {
 	mail("wait-1", "c-waiting", "sent", { body: "Here is the offer. Could you confirm by Friday?" });
 	mail("dismissed-1", "c-dismissed", "sent", { body: "Here is the offer. Could you confirm by Friday?" });
 	mail("draft-1", "c-inbox", "draft", { body: "Draft reply" });
+	mail("draft-trashed", "c-inbox", "trash", { body: "Thrown away", previous_folder_id: "draft", trashed_at: "2026-12-02T00:00:00Z" });
+	mail("draft-only-trashed", "c-draft-trashed", "trash", { body: "Thrown away too", previous_folder_id: "draft", trashed_at: "2026-12-02T00:00:00Z" });
 	db.exec(`
 		UPDATE conversations SET follow_up_dismissed_at = '2026-12-31T00:00:00Z' WHERE id = 'c-dismissed';
 		INSERT INTO later (conversation_id, until, state, set_by, set_at) VALUES
@@ -86,6 +88,9 @@ test("57 builds one state per conversation from where its mail was, and loses no
 	assert.equal(kinds.get("trash-1"), "inbox");
 	assert.equal(kinds.get("snoozed-1"), "inbox");
 	assert.equal(kinds.get("draft-1"), "draft");
+	assert.equal(kinds.get("draft-trashed"), "_cancelled_outbound", "a draft moved to Trash is never a live draft again");
+	assert.equal(kinds.get("draft-only-trashed"), "_cancelled_outbound");
+	assert.equal(state.has("c-draft-trashed"), false, "a conversation of a thrown-away draft has no place");
 	assert.deepEqual(db.prepare("SELECT id FROM folders ORDER BY id").all().map((row) => row.id), [...MESSAGE_KINDS].sort());
 
 	assert.deepEqual(replayState(sqlStorage(db)), state, "the log alone gives the state");

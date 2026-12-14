@@ -7,7 +7,7 @@ const SYSTEM_FOLDERS = "'inbox', 'sent', 'draft', 'outbox', 'snoozed', 'archive'
 type RuleAction = { kind: string; folderId?: string };
 
 /**
- * v12, one list (applied by Hesham, never by an agent). No mail moves out of sight and none is lost:
+ * v12, one list. No mail moves out of sight and none is lost:
  * - Suspicious and Spam become one Junk (stored as 'spam'); mail whose From domain failed its own DMARC check joins it.
  * - Mail filed in a custom folder lands in Archive; the custom folders go.
  * - Labels and Star go. Labelled or starred mail stays exactly where it is; only the tag is dropped.
