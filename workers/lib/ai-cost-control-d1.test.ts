@@ -5,7 +5,7 @@ import test from "node:test";
 import type { AiUsageReservation } from "./ai-cost-control.ts";
 import { D1AiCostControlStore } from "./ai-cost-control-d1.ts";
 
-import { sqliteD1 } from "./ai/sqlite-d1.mjs";
+import { sqliteD1 } from "../testing/sqlite-d1.mjs";
 
 const MONTH_KEY = "2026-07";
 const APPROVED_BUDGET_MICROS = 1_000_000;

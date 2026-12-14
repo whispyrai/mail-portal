@@ -4,7 +4,6 @@ import { MICROS_PER_NEURON, NEURON_RATES, neuronCount } from "./model-rates.ts";
 
 export const MONTHLY_AI_LIMIT_USD = 2;
 export const DAILY_FREE_NEURONS = 10_000;
-export const BRAND_DAILY_FREE_NEURONS = DAILY_FREE_NEURONS / 4;
 export const NEURON_USD = MICROS_PER_NEURON / 1e6;
 export const VECTOR_DIMENSIONS = 1024;
 

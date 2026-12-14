@@ -19,7 +19,7 @@ export function reviewLedgerArrival(env: Env, mailboxId: string, ledger: LedgerV
 	if (!body || ledger.latest?.id !== id || (!related.length && (!implicitAsk || hasOwnEvidence))) return Promise.resolve(null);
 	const mail = body.slice(0, 3_000);
 	const input = { by, mail, implicitAsk: implicitAsk && !hasOwnEvidence, related: related.map(({ source }, item) => ({ item, text: source.text.slice(0, 260) })) };
-	return runTextModel(env, { feature: "conversation_ledger", mailboxId }, {
+	return runTextModel(env, { feature: "conversation_ledger", mailboxId, background: true }, {
 
 		maxTokens: 330,
 		messages: [
@@ -37,7 +37,9 @@ export function reviewLedgerArrival(env: Env, mailboxId: string, ledger: LedgerV
 			const resolved = suggested.resolved.flatMap(({ item, evidence, status }) => {
 				const original = related[item];
 				const citation = cite(evidence);
-				return original && citation ? [{ kind: original.kind, source: original.source, status, evidence: citation }] : [];
+				// Mail answers what was asked of its writer or keeps its writer's own word; only the side that asked or promised withdraws it.
+				return original && citation && (status === "fulfilled" || original.by === by)
+					? [{ kind: original.kind, source: original.source, status, evidence: citation }] : [];
 			});
 			return { ask, commitment, resolved };
 		},

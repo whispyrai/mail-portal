@@ -14,7 +14,10 @@ const languageNames = {
 	Hebrew: /\p{Script=Hebrew}/u,
 	Hindi: /\p{Script=Devanagari}/u,
 } as const;
-export type DraftLanguage = keyof typeof languageNames;
+export type DraftLanguage = keyof typeof languageNames | "Other";
+// Latin letters are English only when English words outnumber the common words of French, Spanish, German, Italian and Portuguese.
+const englishWords = /\b(?:the|and|is|are|to|of|for|with|you|we|it|this|that|please|thanks|thank|hi|hello|can|will|have|our|your)\b/giu;
+const otherLatinWords = /\b(?:le|les|des|une|est|et|pour|avec|vous|nous|merci|bonjour|der|das|und|ist|nicht|mit|für|ich|danke|el|los|las|que|por|para|una|gracias|hola|usted|che|sono|grazie|ciao|não|obrigad[oa]|você|uma)\b/giu;
 
 function languageLetters(text: string) {
 	return text.replace(/(?:https?:\/\/|www\.)\S+|\b[^\s<>]+@[^\s<>]+\b/gu, "").match(/\p{L}/gu) ?? [];
@@ -27,9 +30,10 @@ export function draftLanguage(text: string, instruction = ""): DraftLanguage {
 	if (/(?:الرد|رد|اكتب)\s+بال(?:لغة\s+ال)?عربي[ةه]?/u.test(instruction)) return "Arabic";
 	const letters = languageLetters(text);
 	if (letters.some((letter) => languageNames.Japanese.test(letter))) return "Japanese";
-	return (Object.entries(languageNames) as [DraftLanguage, RegExp][])
+	const language = (Object.entries(languageNames) as [keyof typeof languageNames, RegExp][])
 		.map(([language, script]) => ({ language, count: letters.filter((letter) => script.test(letter)).length }))
 		.sort((a, b) => b.count - a.count)[0]!.language;
+	return language === "English" && (text.match(otherLatinWords)?.length ?? 0) > (text.match(englishWords)?.length ?? 0) ? "Other" : language;
 }
 
 export function draftLanguageMatches(text: string, language: DraftLanguage) {

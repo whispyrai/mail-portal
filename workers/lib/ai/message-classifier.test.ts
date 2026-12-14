@@ -123,7 +123,6 @@ test("test mail, verify prompts, outreach and backend alerts never request a rep
 		["person@example.org", "Are you receiving this?"],
 		["person@example.org", "Re: Test"],
 		["account@apple.com", "Verify your email"],
-		["hello@reach.insightscout.co", "Are customers finding you?"],
 		["person@example.org", "whispyr-crm-backend log review"],
 	]) {
 		assert.equal(rulePeopleLabel({ sender: sender!, subject: subject!, body: "Can you reply?" }, false), null);

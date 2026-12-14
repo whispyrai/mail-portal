@@ -32,7 +32,7 @@ test("deactivate revokes cookies, OAuth/MCP and recovery grants, and reactivatio
     },
   });
 
-  await lifecycle.deactivate("usr_member");
+  await lifecycle.deactivate("usr_member", "usr_admin");
   await lifecycle.activate("usr_member");
 
   assert.equal(state.active, 1);
@@ -72,7 +72,7 @@ test("push cleanup failure cannot roll back durable account revocation", async (
     },
   });
 
-  const result = await lifecycle.deactivate("usr_member");
+  const result = await lifecycle.deactivate("usr_member", "usr_admin");
   assert.equal(deactivated, true);
   assert.deepEqual(result.pushCleanupFailedMailboxIds, ["team@wiserchat.ai"]);
 });

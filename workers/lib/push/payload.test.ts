@@ -116,7 +116,7 @@ test("payload body is just the subject when the email has no body text", () => {
 
 test("missing subject → placeholder", () => {
 	const p = buildPushPayload({ ...base, subject: "", body: "" });
-	assert.equal(p.body, "(no subject)");
+	assert.equal(p.body, "No subject");
 });
 
 test("clickUrl deep-links through the current Message resolver (URL-encoded)", () => {
@@ -155,7 +155,7 @@ test("hostile control and bidi-only text falls back without making inbound paylo
 		body: "\u200b",
 	});
 	assert.equal(payload.title, "safe.sender");
-	assert.equal(payload.body, "(no subject)");
+	assert.equal(payload.body, "No subject");
 	assert.deepEqual(
 		validateStoredPushPayload(payload, { emailId: base.emailId, mailboxId: base.mailboxId }),
 		payload,

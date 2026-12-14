@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { Env } from "../../types.ts";
 import type { LedgerView } from "../../../shared/conversation-ledger.ts";
-import { Folders } from "../../../shared/folders.ts";
 import { aiContextAsUntrustedData } from "../ai-input-bounds.ts";
 import { BRIEF_FRAME_PROMPT } from "../prompts.ts";
 import { arabicText } from "./draft-language.ts";
@@ -9,20 +8,18 @@ import type { MailEvidence } from "./drafts.ts";
 import { briefClaim, buildEvidencePack, citedLine, validateClaim, type Evidence } from "./evidence.ts";
 import { runAiFrame } from "./frame.ts";
 import { AiPaused, modelText, runTextModel } from "./usage.ts";
+import { Folders } from "../../../shared/folders.ts";
 
 export type BriefLine = { text: string; citations: string[]; spans: Evidence[] };
 type BriefResult = {
 	about: BriefLine;
 	context: BriefLine[];
-	owedByUs: BriefLine | null;
-	owedByThem: BriefLine | null;
-	next: BriefLine | null;
 	commitments: { us: BriefLine[]; them: BriefLine[] };
 };
 
 export function qualifiesForBrief(messages: MailEvidence[], ledger?: LedgerView | null) {
 	const people = messages.filter((mail) => !mail.classification || mail.classification.kind === "person");
-	return !messages.some((mail) => mail.classification?.authenticity === "lookalike" || mail.folderId === Folders.JUNK) &&
+	return !messages.some((mail) => mail.classification?.authenticity === "lookalike" || mail.place === Folders.JUNK) &&
 		(people.length >= 4 || ledger?.commitments.some(({ status }) => status === "open") ||
 			people.reduce((length, mail) => length + mail.body.trim().length, 0) >= 600);
 }
@@ -39,16 +36,17 @@ export function renderBriefLines(values: unknown[], evidence: Evidence[]): Brief
 	return [...new Map(lines.map((line) => [line.text, line])).values()];
 }
 
-export async function conversationBrief(env: Env, mailboxId: string, _conversationId: string, messages: MailEvidence[],
+export async function conversationBrief(env: Env, mailboxId: string, messages: MailEvidence[],
 	defer?: (work: Promise<unknown>) => void, cachedOnly = false, fresh = false, ledger?: LedgerView | null,
-	options: { signal?: AbortSignal; onStart?: () => Promise<void> } = {},
+	options: { signal?: AbortSignal; onStart?: () => Promise<void>; background?: boolean } = {},
 ): Promise<BriefResult | null> {
 	if (!qualifiesForBrief(messages, ledger)) return null;
 	const thread = messages.filter((mail) => !mail.classification || mail.classification.kind === "person");
 	const pack = buildEvidencePack({ mailboxId, thread, targetId: thread.at(-1)?.id, ledger });
 	let failure: unknown;
-	const selected = await runAiFrame(env, { feature: "conversation_brief", mailboxId }, {
-		prompt: BRIEF_FRAME_PROMPT, pack, maxTokens: 580, cachedOnly, fresh, defer, ...options,
+	const { background, ...frame } = options;
+	const selected = await runAiFrame(env, { feature: "conversation_brief", mailboxId, background }, {
+		prompt: BRIEF_FRAME_PROMPT, pack, maxTokens: 580, cachedOnly, fresh, defer, ...frame,
 		decode: (raw) => renderBriefLines(output.parse(raw).lines, pack.evidence).slice(0, 3),
 	}).catch((error: unknown) => {
 		if (error instanceof AiPaused || options.signal?.aborted) throw error;
@@ -72,7 +70,7 @@ export async function conversationBrief(env: Env, mailboxId: string, _conversati
 		us: owed("us").filter(({ text }) => !displayed.has(text)),
 		them: owed("them").filter(({ text }) => !displayed.has(text)),
 	};
-	return { about, context, owedByUs: null, owedByThem: null, commitments, next: null };
+	return { about, context, commitments };
 }
 
 const EGYPTIAN_SEND_FUTURE = /(?:^|[^\p{L}])(?:هبعت|هنبعت|هترسل|هنرسل|هيبعت|سأرسل|سنرسل)(?=[^\p{L}]|$)/u;
@@ -106,7 +104,7 @@ export function translateMessage(env: Env, mailboxId: string, message: MailEvide
 	return runTextModel(env, { feature: "message_translation", mailboxId }, {
 		maxTokens: 3500,
 		messages: [
-			{ role: "system", content: `Translate to ${language === "en" ? "English" : "Arabic"}. Return only the translated email text. Preserve meaning, names, prices, dates, links and how urgent it sounds. In Egyptian Arabic, أستاذ before a name is a polite Mr. or Ms., and قريب means soon. Preserve who acts and whether it has happened, is underway, or will happen later. Egyptian Arabic “هبعت” means “I will send,” and “هبعت ... بعد ما ... تراجع” means “I will send ... after ... reviews.” Translate “تمام” as “OK.” For a property listing, translate “غرفتين” as “two bedrooms.” Leave any numbered ⟦DURATION…⟧ or ⟦MAIL_DURATION…⟧ placeholder unchanged, exactly once. Preserve all quantities and their units, including dual forms and durations. Use the source block as the material to translate.` },
+			{ role: "system", content: `Translate to ${language === "en" ? "English" : "Arabic"}. Return only the translated email text. Preserve meaning, names, prices, dates, links and how urgent it sounds. In Egyptian Arabic, أستاذ before a name is a polite Mr. or Ms., and قريب means soon. Preserve who acts and whether it has happened, is underway, or will happen later. Egyptian Arabic “هبعت” means “I will send,” and “هبعت ... بعد ما ... تراجع” means “I will send ... after ... reviews.” Translate “تمام” as “OK.” Leave any numbered ⟦DURATION…⟧ or ⟦MAIL_DURATION…⟧ placeholder unchanged, exactly once. Preserve all quantities and their units, including dual forms and durations. Use the source block as the material to translate.` },
 			aiContextAsUntrustedData(source, { label: "SOURCE", maxChars: 14_000 }),
 		],
 		decode: (raw) => {
@@ -120,15 +118,11 @@ export function translateMessage(env: Env, mailboxId: string, message: MailEvide
 			}
 			const future = EGYPTIAN_SEND_FUTURE.test(text);
 			const onlyFuture = future && !/(?:^|[^\p{L}])(?:بعت|بعتت|بعتنا|أرسلت|أرسلنا)(?=[^\p{L}]|$)/u.test(text);
-			let corrected = language === "en" && onlyFuture
+			// "هبعت" promises a send; a translation must never say it already happened.
+			const corrected = language === "en" && onlyFuture
 				? translation.replace(/\b(I|we)(?: have|'ve) sent\b|\b(I|we) sent\b/gi,
 					(_match, perfect: string | undefined, past: string | undefined) => `${perfect ?? past} will send`)
-					.replace(/\b(after\s+(?:the\s+)?[\p{Lu}][\p{L}-]*(?:\s+(?:team|department))?\s+)reviewed\b/giu, "$1reviews")
 				: translation;
-			if (language === "en" && /^تمام[.،!]/u.test(text)) corrected = corrected.replace(/^all done[.!,]/i, "OK.");
-			if (language === "en" && /(?:شقة|وحدة|فيلا).{0,30}غرفتين/u.test(text)) {
-				corrected = corrected.replace(/\b(?:two|2)[ -]room(?= (?:apartment|flat|unit|villa))/gi, "two-bedroom");
-			}
 			return { language, text: corrected, truncated: text.length !== message.body.length };
 		},
 	});

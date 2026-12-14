@@ -19,6 +19,7 @@ import {
 } from "../../../shared/mail-people.ts";
 import { RECIPIENT_MEMORY_LIMITS } from "../../../shared/recipient-suggestions.ts";
 import { normalizeMailAddress } from "../mail-address.ts";
+import { outOfJunkAndTrashSql } from "../recipient-memory.ts";
 
 type SqlValue = string | number | null;
 type SqlRow = Record<string, SqlValue>;
@@ -40,8 +41,6 @@ const EXCLUDED_FOLDERS = new Set<string>([
 	Folders.DRAFT,
 	Folders.OUTBOX,
 	InternalFolders.RETIRED_OUTBOUND,
-	Folders.JUNK,
-	Folders.TRASH,
 ]);
 
 export function normalizeObservedSenderName(value: string | null | undefined): string | null {
@@ -230,7 +229,7 @@ export function createMailPeopleProjector(input: {
 		const email = one(sql, `
 			SELECT id, folder_id, sender, sender_name, recipient, cc, bcc, date,
 				thread_id, recipient_memory_origin
-			FROM emails WHERE id = ?1 LIMIT 1
+			FROM emails WHERE id = ?1 AND ${outOfJunkAndTrashSql()} LIMIT 1
 		`, messageId);
 		if (!email) return;
 		const folderId = string(email, "folder_id");
@@ -324,15 +323,14 @@ export function createMailPeopleProjector(input: {
 			`SELECT id, date FROM emails
 			 WHERE recipient_memory_origin IN ('live_inbound', 'accepted_outbound', 'admin_import')
 			   AND date IS NOT NULL
-			   AND folder_id NOT IN (?1, ?2, ?3, ?4, ?5)
-			   AND (?6 IS NULL OR date < ?6 OR (date = ?6 AND id > ?7))
+			   AND folder_id NOT IN (?1, ?2, ?3)
+			   AND ${outOfJunkAndTrashSql()}
+			   AND (?4 IS NULL OR date < ?4 OR (date = ?4 AND id > ?5))
 			 ORDER BY date DESC, id ASC
-			 LIMIT ?8`,
+			 LIMIT ?6`,
 			Folders.DRAFT,
 			Folders.OUTBOX,
 			InternalFolders.RETIRED_OUTBOUND,
-			Folders.JUNK,
-			Folders.TRASH,
 			cursorDate,
 			cursorId,
 			batchSize + 1,

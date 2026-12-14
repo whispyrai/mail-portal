@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { GLOBAL_TODAY_BRIEF_AI_CONFIG } from "../../shared/global-today-brief.ts";
 import {
 	AiCostController,
 	DEFAULT_AI_COST_CONFIG,
@@ -234,10 +233,10 @@ test("strong tier requires a supported feature and a reasoned escalation", async
 	);
 
 	const brief = await controller(store).beginUsage({
-		feature: GLOBAL_TODAY_BRIEF_AI_CONFIG.feature,
-		requestedTier: GLOBAL_TODAY_BRIEF_AI_CONFIG.requestedTier,
-		escalationReason: GLOBAL_TODAY_BRIEF_AI_CONFIG.escalationReason,
-		estimatedCostMicros: GLOBAL_TODAY_BRIEF_AI_CONFIG.estimatedCostMicros,
+		feature: "writing_draft",
+		requestedTier: "strong",
+		escalationReason: "A draft the person asked for runs on the strong model.",
+		estimatedCostMicros: 20_000,
 	});
 	assert.deepEqual(
 		{ decision: brief.decision, tier: brief.tier, mode: brief.mode },

@@ -31,13 +31,8 @@ export type ExactLiveMailboxRosterLoader = (
 	sessionVersion: number | undefined,
 ) => Promise<ExactLiveMailboxRoster | null>;
 
-// Deactivation stops delivery and sign-in; an active admin keeps access to the person's canonical mail history.
-const browserMailboxAvailable = `(m.is_active = 1 OR (
-	u.role = 'ADMIN' AND m.type = 'PERSONAL' AND m.id = m.address AND EXISTS (
-		SELECT 1 FROM users former WHERE former.id = m.owner_user_id
-		AND former.mailbox_address = m.id AND former.is_active = 0
-	)
-))`;
+// Deactivating a person stops their sign-in only: their mailbox stays active, keeps receiving mail, and admins open it.
+const browserMailboxAvailable = "m.is_active = 1";
 
 export async function hasExactLiveMailboxAccess(
 	env: Env,

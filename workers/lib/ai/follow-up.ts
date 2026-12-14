@@ -146,13 +146,16 @@ export const followUpResolvedSql = (sent: string, conversation: string, automati
 	`(${followUpHasReplySql(sent, conversation, automatic)} OR ${followUpHasBounceSql(sent, automatic !== storedAutomaticMailSql)})`;
 
 /**
- * Our message `sent` waits on an answer: it went to a person (not ourselves, a no-reply address or a report), it is
+ * Our message `sent` waits on an answer: it went to a person (not ourselves, a no-reply address or a report), it does
+ * more than close the exchange (a thank-you or a confirmation waits on nobody; one that sends a file still waits), it is
  * not a campaign copy or a duplicate we sent again in another conversation, and nobody answered or bounced it.
  * Where the conversation is (Done, Later, Junk) is its state, not this rule's.
  */
 export const followUpWaitingSql = (sent: string, conversation: string, automatic = storedAutomaticMailSql) => `(
 		1
 		AND ${sent}.category = 'people' AND instr(COALESCE(${sent}.recipient, ''), '@') > 0
+		${automatic === storedAutomaticMailSql ? `AND (json_extract(${sent}.classification, '$.label') IS NOT 'fyi'
+			OR EXISTS (SELECT 1 FROM attachments sent_file WHERE sent_file.email_id = ${sent}.id AND COALESCE(sent_file.disposition, '') <> 'inline'))` : ""}
 		AND trim(${sent}.recipient) <> trim(${sent}.sender) COLLATE NOCASE
 		AND NOT ${globsAny(`lower(${sent}.recipient)`, ["*no-reply@*", "*noreply@*", "*mailer-daemon@*"])}
 		AND NOT ${globsAny(`lower(COALESCE(${sent}.subject, ''))`, [

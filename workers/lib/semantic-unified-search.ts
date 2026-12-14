@@ -16,7 +16,7 @@ type SearchRpc = {
 	searchEmails(options: MailSearchOptions): Promise<SearchRow[]>;
 	searchIdentities(options: MailSearchOptions): Promise<string[]>;
 	messageIdentities(emailIds: string[]): Promise<Array<{ id: string; identity: string }>>;
-	getEmail(id: string): Promise<SearchRow | null>;
+	getEmail(id: string, viewer?: string): Promise<SearchRow | null>;
 };
 
 export async function searchWithAi(env: Env, input: {
@@ -50,6 +50,7 @@ export async function searchWithAi(env: Env, input: {
 	if (input.files) options.has_attachment = true;
 	else options.groupByConversation = true;
 	options.excludeSpam = true;
+	options.viewer = actorUserId;
 	return {
 		...await rankMailboxSearchPage(stub as SearchRpc, options, { mailboxId, page, limit }, async () => {
 			if (input.files || !isSemanticSearchEnabled(env.FEATURES, resolveBrand(env.BRAND).id) || !env.SEMANTIC_INDEX) return [];
@@ -86,8 +87,8 @@ export async function rankMailboxSearchPage<S extends { mailboxId: string; messa
 			const verified = results.filter((r) => r.mailboxId === mailboxId && (!isConstrained || lexicalIds.has(r.messageId)));
 			const identityOf = new Map((await search.messageIdentities(verified.map((result) => result.messageId))).map((row) => [row.id, row.identity]));
 			return (await Promise.all(verified.map(async (result) => {
-				const row = await search.getEmail(result.messageId);
-				return row && (!options.excludeSpam || options.folder?.length || (row.folder_id !== Folders.JUNK && row.folder_id !== Folders.DRAFT))
+				const row = await search.getEmail(result.messageId, options.viewer);
+				return row && (!options.excludeSpam || options.folder?.length || row.folder_id !== Folders.DRAFT)
 					? { ...result, conversationId: row.thread_id ?? row.id, identity: identityOf.get(result.messageId) } : null;
 			}))).filter((r) => r !== null);
 		} catch {

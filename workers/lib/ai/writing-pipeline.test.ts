@@ -71,7 +71,7 @@ test("projection applies configured credit to ledger charges and reports existin
 });
 
 test("the single-message fallback removes quotes and retains folder provenance", async () => {
-	const { threadFrom } = await import("./routes.ts");
+	const { readDraftThread: threadFrom } = await import("./prepare-draft.ts");
 	const stub = {
 		async getThreadWritingRows() { return []; },
 		async getEmail() { return { id: "one", folder_id: "sent", sender: mailboxId,
@@ -84,7 +84,7 @@ test("the single-message fallback removes quotes and retains folder provenance",
 });
 
 test("thread writing evidence associates file attachments with their own message", async () => {
-	const { threadFrom } = await import("./routes.ts");
+	const { readDraftThread: threadFrom } = await import("./prepare-draft.ts");
 	const stub = {
 		async getThreadWritingRows() { return [{ id: "one", sent_by: "writer" }, { id: "two" }]; },
 		async getThreadEmails() {

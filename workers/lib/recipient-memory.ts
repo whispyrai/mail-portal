@@ -28,9 +28,11 @@ const RECIPIENT_MEMORY_EXCLUDED_FOLDERS = new Set<string>([
 	Folders.DRAFT,
 	Folders.OUTBOX,
 	InternalFolders.RETIRED_OUTBOUND,
-	Folders.JUNK,
-	Folders.TRASH,
 ]);
+
+/** Mail whose conversation is in Junk or Trash teaches no one: a phishing sender is never suggested or a person. */
+export const outOfJunkAndTrashSql = (emails = "emails") => `NOT EXISTS (SELECT 1 FROM conversation_state junk_or_trash
+	WHERE junk_or_trash.conversation_id = COALESCE(${emails}.thread_id, ${emails}.id) AND junk_or_trash.place IN ('${Folders.JUNK}', '${Folders.TRASH}'))`;
 
 interface RecipientInteractionInput {
 	sourceEmailId: string;
@@ -155,17 +157,16 @@ export function seedRecipientInteractions(
 		`SELECT id, folder_id, sender, recipient, cc, bcc, date
 		 FROM emails
 		 WHERE recipient_memory_origin IN (?1, ?2)
-		   AND folder_id NOT IN (?3, ?4, ?5, ?6, ?7)
+		   AND folder_id NOT IN (?3, ?4, ?5)
+		   AND ${outOfJunkAndTrashSql()}
 		   AND date IS NOT NULL
 		 ORDER BY date DESC, id DESC
-		 LIMIT ?8`,
+		 LIMIT ?6`,
 		RecipientMemoryOrigins.LIVE_INBOUND,
 		RecipientMemoryOrigins.ACCEPTED_OUTBOUND,
 		Folders.DRAFT,
 		Folders.OUTBOX,
 		InternalFolders.RETIRED_OUTBOUND,
-		Folders.JUNK,
-		Folders.TRASH,
 		RECIPIENT_MEMORY_LIMITS.seedEmailRows,
 	)];
 	let interactionCount = 0;

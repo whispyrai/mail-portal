@@ -8,12 +8,12 @@ import { createRequire } from "node:module";
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 import { build } from "esbuild";
 
-const repo = new URL("../../../", import.meta.url).pathname;
+const repo = new URL("../../", import.meta.url).pathname;
 const mail = join(homedir(), "climb/mail");
 const standin = join(homedir(), "Documents/hesham-os/wiserchat/initiatives/team-mail-portal/climb/tool/lib/ai-standin.mjs");
 export const BRANDS = ["whispyr", "wiser", "marquista", "1997visuals"];
 
-import { sqliteD1 } from "./sqlite-d1.mjs";
+import { sqliteD1 } from "../../workers/testing/sqlite-d1.mjs";
 
 export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate === "g21" ? Number(process.env.CLIMB_AI_PORT ?? 5411) : Number(process.env.MAIL_A1_G22_PORT ?? 5412) } = {}) {
 	const evidence = ctx.evidence(gate);
@@ -79,7 +79,8 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 					'export { attachmentNames } from "./workers/lib/ai/thread.ts";',
 					'export { htmlToParts, partsToHtml, signatureParts } from "./shared/message-parts.ts";',
 					'export { COMPANY_NOTES } from "./workers/lib/prompts.ts";',
-					'export { normalizeEffectiveSignature, identitySignOff, learnMailboxSignature, signatureSamplesSql } from "./workers/lib/mailbox-signature-settings.ts";',
+					'export { defaultMailboxSignature, learnMailboxSignature, normalizeEffectiveSignature, resolveMailboxSignature, signatureSamplesSql, SIGNATURE_COMPANY } from "./workers/lib/mailbox-signature-settings.ts";',
+					'export { textDirection } from "./shared/bidi.ts";',
 					'export { createSemanticEmbeddingRunner, createSemanticIndexProvider } from "./workers/lib/semantic-provider.ts";',
 					'export { createWorkersAiSemanticRichDocumentConverter } from "./workers/lib/semantic-attachment-converter.ts";',
 					...[
@@ -140,7 +141,7 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 	if (!d1File) throw new Error(`No D1 database for ${brand}`);
 	const db = new DatabaseSync(join(d1Root, d1File));
 	if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'ai_inference_leases'").get()) {
-		db.exec(readFileSync(new URL("../../../migrations/0025_create_ai_inference_leases.sql", import.meta.url), "utf8"));
+		db.exec(readFileSync(new URL("../../migrations/0025_create_ai_inference_leases.sql", import.meta.url), "utf8"));
 	}
 	const r2Root = join(root, "v3/r2");
 	const r2 = readdirSync(join(r2Root, "miniflare-R2BucketObject")).filter((f) => f.endsWith(".sqlite")).map((f) =>
@@ -177,6 +178,9 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 		return { ...evidence(body ? readFileSync(body, "utf8") : ""), attachmentNames };
 	};
 	const corpus = JSON.parse(readFileSync(manifest.corpus, "utf8"));
+	// The cases kept as regressions are named in the snapshot, beside the mail they come from, never in the repo.
+	const regressionFile = join(snapshots, "regression-keys.json");
+	const regressionKeys = new Set(existsSync(regressionFile) ? JSON.parse(readFileSync(regressionFile, "utf8")) : []);
 	const topUps = new Set(Object.values(manifest.keys ?? {}).filter((m) => m.source === "top-up").map((m) => m.messageId));
 	const realIds = new Map(manifest.mailboxes.all.map(({ address }) => [address, new Set()]));
 	for (const item of corpus) {
@@ -265,9 +269,17 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 			const owner = manifest.accounts.find(({ email }) => email === mailbox);
 			return boxes.get(mailbox)?.sql.prepare(lib.signatureSamplesSql).all(mailbox, owner?.userId ?? null) ?? [];
 		},
-		signature(box) {
-			const { enabled, text } = lib.normalizeEffectiveSignature(box.signature);
-			return enabled && text.trim() ? text.trim() : lib.identitySignOff(box.address) ?? "";
+		/**
+		 * How the composer ends a message from this mailbox (routes/mailbox-signature-settings.ts, useComposeSignature): the
+		 * stored signature, else one learned from the owner's sent mail, else the default; its closing follows `dir`.
+		 */
+		signature(box, dir = null) {
+			const learned = box.shared ? "" : lib.learnMailboxSignature(this.signatureSamples(box.address), box.address);
+			const fallback = learned ? { enabled: true, text: learned } : lib.defaultMailboxSignature({
+				address: box.address, fromName: box.name, shared: box.shared, company: lib.SIGNATURE_COMPANY[manifest.brand], logoUrl: "",
+			});
+			const { signOff, signature } = lib.signatureParts(lib.resolveMailboxSignature(box.signature, fallback), dir);
+			return [signOff?.text, signature?.text].filter(Boolean).join("\n");
 		},
 		month() {
 			return {
@@ -309,7 +321,7 @@ function loadBrand({ brand, manifest, history }, snapshots, runDir, ai, lib) {
 		},
 		regressionCases(email) {
 			return Object.entries(manifest.keys ?? {}).flatMap(([name, entry]) => {
-				if (entry.source !== "top-up" || !/^(?:rep-(?:price|arabic|routing)|producer-brief|wiser-contract)$|mohamed|ismail|kiran|sara|mahmoud|julia|anthropic|mrsool|home.?bakery|(?:^|-)mit(?:-|$)/i.test(name)) return [];
+				if (entry.source !== "top-up" || !regressionKeys.has(name)) return [];
 				const anchor = entry.emailIds?.[email];
 				const thread = anchor ? this.thread(email, anchor) : [];
 				return thread.length ? [{ id: thread[0].thread_id ?? thread[0].id, thread, regression: name }] : [];

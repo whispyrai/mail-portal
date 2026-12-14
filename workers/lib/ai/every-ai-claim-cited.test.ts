@@ -51,7 +51,7 @@ test("voice stays outside claim evidence and a removed message cannot support a 
 test("a draft click still writes on FYI, a warm result shares the same cache, and prompt edits miss", async () => {
 	const f = fixture([{ lines: [{ kind: "action", action: "thanks" }] }, { lines: [{ kind: "action", action: "question" }] }]);
 	const base = { ...draftInput, thread };
-	const automatic = { ...base, alreadyNeedsReply: true, request: { ...base.request, automatic: true } };
+	const automatic = { ...base, alreadyNeedsReply: true, mode: "background" as const };
 	const warm = await makeDraft(f.env, automatic);
 	assert.equal((await makeDraft(f.env, { ...automatic, cachedOnly: true }))?.text, warm.text);
 	assert.equal((await makeDraft(f.env, base)).text, warm.text);
@@ -85,7 +85,7 @@ test("a paid parse failure retries once on another model, and a cached retry cos
 
 test("separate cache clients share one paid inference through the database lease", async () => {
 	const f = fixture([{ lines: [{ kind: "action", action: "thanks" }] }]);
-	const { sqliteD1 } = await import("./sqlite-d1.mjs");
+	const { sqliteD1 } = await import("../../testing/sqlite-d1.mjs");
 	const actor = { feature: "draft_lease_test", mailboxId: draftInput.mailboxId, actorUserId: draftInput.actorUserId };
 	const input = { prompt: "Choose thanks.", pack: { source: "Owner message" }, decode: (body: unknown) => body };
 	const secondEnv = { ...f.env, DB: sqliteD1(f.database) };
@@ -144,17 +144,23 @@ test("conversational kinds cannot smuggle factual claims or promises", () => {
 		["question", "Could you confirm the call is on Friday?"],
 		["question", "Could you tell Omar the integration is live?"],
 		["question", "Could you confirm the platform syncs incoming calls?"],
-		["acknowledgement", "Thanks for confirming our plan is free."],
-		["acknowledgement", "Thanks for sending the company profile and showreel."],
-		["acknowledgement", "Thanks for your email. Your contract was approved."],
 		["next_step", "We will set up a quick call tomorrow."],
 		["next_step", "We can continue on WhatsApp."],
 		["pleasantry", "Looking forward to giving you the $50 discount."],
 		["commitment", "We will send the deck."],
 	]) assert.equal(render(kind!, text!)?.source, kind === "commitment" ? "owner" : undefined, text);
+	// A thank-you that names a fact keeps only its thanks.
+	for (const [kind, text, kept] of [
+		["acknowledgement", "Thanks for your email. Your contract was approved.", "Thanks for your email."],
+		["pleasantry", "Thank you for inviting me to the FDC Opening on September 22.", "Thank you for inviting me."],
+		["acknowledgement", "Thanks for letting me know about the Supabase project pause.", "Thanks for letting me know."],
+	]) assert.deepEqual(renderDraftLines([{ kind, text }], [], options).map((line) => [line.kind, line.text, line.source]), [["acknowledgement", kept, "shell"]], text);
+	for (const text of ["Thanks for confirming our plan is free.", "Thanks for sending the company profile and showreel."]) {
+		assert.deepEqual(renderDraftLines([{ kind: "acknowledgement", text }], [], options), [], text);
+	}
 	const arabic = { ...options, language: "Arabic" as const };
 	assert.equal(renderDraftLines([{ kind: "question", text: "ممكن تبعت تفاصيل أكتر؟" }], [], arabic)[0]?.source, "shell");
-	assert.equal(renderDraftLines([{ kind: "acknowledgement", text: "شكراً على تأكيد السعر ١٠٠ جنيه." }], [], arabic)[0]?.source, undefined);
+	assert.deepEqual(renderDraftLines([{ kind: "acknowledgement", text: "شكراً على تأكيد السعر ١٠٠ جنيه." }], [], arabic), []);
 });
 
 test("commitments need an exact open promise from our side and a bulk opener cannot echo", () => {

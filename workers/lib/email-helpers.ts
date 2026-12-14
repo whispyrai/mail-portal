@@ -343,8 +343,9 @@ type MailboxThreadReaderStub = {
 export async function getFullEmail(
 	stub: DurableObjectStub<MailboxDO>,
 	emailId: string,
+	viewer?: string,
 ) {
-	const email = (await stub.getEmail(emailId)) as EmailFull | null;
+	const email = (await stub.getEmail(emailId, viewer)) as EmailFull | null;
 	if (!email) return null;
 
 	const textBody = email.body ? stripHtmlToText(email.body) : "";

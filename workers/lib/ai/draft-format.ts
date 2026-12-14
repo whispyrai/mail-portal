@@ -21,15 +21,9 @@ export function firstContactName(address: string, display?: string) {
 	return undefined;
 }
 
-const arabicFirstNames = new Map([
-	["ahmed", "أحمد"], ["ali", "علي"], ["hesham", "هشام"], ["ibrahim", "إبراهيم"], ["ibrahem", "إبراهيم"],
-	["ismail", "إسماعيل"], ["mahmoud", "محمود"], ["mohamed", "محمد"], ["mohammed", "محمد"],
-	["nour", "نور"], ["omar", "عمر"], ["rawan", "روان"], ["sara", "سارة"], ["zeyad", "زياد"], ["zeinab", "زينب"],
-]);
-
 export function arabicContactName(first: string | undefined, written: string | null | undefined) {
 	if (!first) return undefined;
-	return written?.trim().split(/\s+/u)[0] || arabicFirstNames.get(first.toLowerCase());
+	return written?.trim().split(/\s+/u)[0];
 }
 
 export function replyGreeting(examples: SentWriting[], arabic: boolean, configured?: string) {

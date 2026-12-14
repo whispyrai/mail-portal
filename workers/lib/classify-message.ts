@@ -120,14 +120,12 @@ function messageKind(mail: ClassificationInput, sender: string, headers: Map<str
 	const whispyrNotification = sender === "hello@whispyrai.com" && mail.senderName?.toLowerCase() === "whispyr ai";
 	if (!sender.includes("@") || MACHINE_SENDER.test(sender) || MACHINE_SENDER.test(replyTo) || MACHINE_SUBJECT.test(mail.subject) ||
 		ENGINEERING_SUBJECT.test(mail.subject) || INTERNAL_TEST.test(mail.subject.trim()) || ROUTING_TEST.test(mail.subject.trim()) ||
-		(ACCESS_NOTICE.test(mail.subject.trim()) && BROADCAST_CUE.test(mail.body ?? "")) || /(?:^|[.@])insightscout\.co$/i.test(sender) ||
+		(ACCESS_NOTICE.test(mail.subject.trim()) && BROADCAST_CUE.test(mail.body ?? "")) ||
 		ARABIC_CODE.test(mail.subject) || ACCESS_CODE.test(mail.subject) ||
 		(SERVICE_SENDER.test(sender) && (SERVICE_INVITE.test(mail.subject) || SERVICE_VERIFICATION.test(mail.subject))) ||
 		whispyrNotification || (APP_REMINDER.test(mail.subject) && /@(?:whispyrcrm|whispyrai)\.com$/i.test(sender)) ||
 		(autoSubmitted && autoSubmitted !== "no") || precedence === "junk" ||
 		headers.has("x-google-calendar-notification") || contentType.includes("text/calendar") ||
-		(/^dispatches@|@eventival\.com$/i.test(sender) ||
-			/@elgounafilmfestival\.com$/i.test(sender) && /^(?:your accreditation request|you(?:['’]re| are) invited|gff (?:hangout|\d{4})\b)/i.test(mail.subject)) ||
 		/^your (?:max|pro|plus|team)\b.{0,50}\bplan is now\b/i.test(mail.subject) ||
 		feedback) return "notification";
 	return "person";
@@ -135,9 +133,37 @@ function messageKind(mail: ClassificationInput, sender: string, headers: Map<str
 
 /** A message that only acknowledges: every word thanks, agrees or confirms receipt, so nothing is asked and nothing is owed. */
 const ACKNOWLEDGEMENT = /^(?:(?:thanks?|thank|you|to|so|very|much|many|again|a lot|got it|received|noted|great|perfect|ok(?:ay)?|sure|appreciated|cheers|تمام|شكرا|شكراً|شكرًا|تسلم|جزيلا|جزيلاً|كتير|ليك|لك|ميرسي)[\s!.,،]*)+$/iu;
+const SIGN_OFF = /^(?:best(?: regards| wishes)?|(?:kind|warm|warmest) regards|regards|cheers|sincerely|(?:many )?thanks(?: again)?|thank you|مع (?:أطيب|خالص) التحيات|تحياتي|مع التحية)[\s,،!.]*$/iu;
+const GREETING = /^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening)|أهلا[ًً]?|مرحبا[ًً]?|السلام عليكم|صباح الخير|مساء الخير)(?: [\p{L}\p{M}'’.-]+){0,3}[\s,،!]*$/iu;
+const CLOSING = new RegExp(`^(?:${[
+	"(?:ok(?:ay)?|great|perfect|sure|noted|got it|will do|sounds (?:good|great)|that works(?: for (?:me|us))?|confirmed|no problem|my pleasure|any ?time|glad to help|happy to help|you(?:'|’)?re (?:very |most )?welcome|you are (?:very |most )?welcome|(?:many )?thanks|thank you)(?: (?:so|very) much| a lot| again)?(?: for .{1,60})?",
+	"see you(?: .{1,30})?",
+	"talk (?:soon|then|to you (?:then|soon|tomorrow|on .{1,30}))",
+	"looking forward to (?:it|(?:our|the) (?:call|meeting|chat).{0,40}|(?:seeing|meeting|speaking (?:with|to)) you.{0,40})",
+	"(?:the |our )?(?:call|meeting) (?:is )?(?:confirmed|booked|set).{0,40}",
+	"(?:i|we)(?:'|’)?ll (?:see|call|talk to) you (?:then|tomorrow|soon|on .{1,30}|at .{1,30})",
+	"have a (?:great|good|nice|lovely) (?:day|weekend|week|evening)",
+	"(?:i |we )?(?:really |truly )?appreciate (?:it|that|your (?:help|time|support))",
+	"(?:شكرا[ًً]?|متشكر(?:ين)?|ألف شكر|العفو|عفوا[ًً]?|تمام|اتفقنا|تم التأكيد|ماشي|أكيد|نشوفك|نتكلم (?:بكرة|بعدين|قريب)|بالتوفيق|يومك سعيد|في انتظار (?:المكالمة|الاجتماع|المقابلة)).{0,40}",
+].join("|")})$`, "iu");
+
+/**
+ * Our message closes the exchange: past its greeting and before its sign-off it only thanks, welcomes or confirms
+ * ("Thanks, see you Tuesday."), so it waits on nobody. A message that sends something or asks waits on them.
+ */
+export function closesExchange(body: string) {
+	const lines = body.split("\n").map((line) => line.trim()).filter(Boolean);
+	const start = GREETING.test(lines[0] ?? "") ? 1 : 0;
+	const end = lines.findIndex((line, index) => index >= start && SIGN_OFF.test(line));
+	const signed = end < 0 && lines.length > start + 1 && /^\p{Lu}[\p{L}'’.-]*(?: \p{Lu}[\p{L}'’.-]*){0,2}$/u.test(lines.at(-1)!);
+	const words = lines.slice(start, end >= 0 ? end : signed ? -1 : undefined).join("\n");
+	return words.length <= 400 && !REQUEST.test(words) &&
+		words.split(/[.!؟\n,،]+|\s[—–-]\s/u).map((part) => part.trim()).filter(Boolean).every((part) => CLOSING.test(part));
+}
+
 function deterministicLabel(body: string, subject: string, outgoing: boolean) {
 	if (/^(?:(?:legal|copyright|privacy) notice|إشعار (?:قانوني|حقوق)|إنذار قانوني)/iu.test(subject)) return null;
-	if (outgoing) return "waiting";
+	if (outgoing) return closesExchange(body) ? "fyi" : "waiting";
 	if (REQUEST.test(body) && !BROADCAST_CUE.test(body)) return "needs_reply";
 	if (ACKNOWLEDGEMENT.test(body.trim()) || /^(?:fyi|for your information)\b/i.test(body)) return "fyi";
 	return undefined;

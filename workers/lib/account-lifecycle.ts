@@ -1,7 +1,7 @@
 export type AccountLifecycleStore = {
   deactivate(input: {
     userId: string;
-    adminId?: string;
+    adminId: string;
     at: number;
   }): Promise<{ mailboxIds: string[] }>;
   activate(userId: string): Promise<void>;
@@ -13,7 +13,7 @@ export function createAccountLifecycle(deps: {
   now?: () => number;
 }) {
   return {
-    async deactivate(userId: string, adminId?: string) {
+    async deactivate(userId: string, adminId: string) {
       const result = await deps.store.deactivate({
         userId,
         adminId,

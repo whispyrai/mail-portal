@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { draftContext, makeDraft, NothingToAnswer, writerExamples } from "./drafts.ts";
+import { draftContext, makeDraft, NothingToAnswer, UnsupportedDraft, writerExamples } from "./drafts.ts";
 import { renderDraftLines } from "./draft-lines.ts";
 import type { Evidence } from "./evidence.ts";
+import { addMessageEvidence, emptyLedger } from "../conversation-evidence.ts";
 import { draftInput, fixture, mailboxId, thread } from "./writing-fixture.test.ts";
 
 const thanks = { lines: [{ kind: "action", action: "thanks" }] };
@@ -40,7 +41,7 @@ test("FYI is withheld in the background and drafts after an explicit press", asy
 	const f = fixture([thanks]);
 	const mail = { ...thread[0]!, body: "FYI the venue changed.", classification: { ...thread[0]!.classification!, label: "fyi" as const } };
 	const base = { ...input, thread: [mail] };
-	await assert.rejects(makeDraft(f.env, { ...base, request: { ...base.request, automatic: true } }), NothingToAnswer);
+	await assert.rejects(makeDraft(f.env, { ...base, mode: "background" as const }), NothingToAnswer);
 	assert.equal(f.calls(), 0);
 	assert.equal((await makeDraft(f.env, base)).text, "Hello,\n\nThanks for your email.");
 });
@@ -65,8 +66,9 @@ test("cancelling while the writer is running returns immediately", async () => {
 
 test("an Arabic reply uses the person's name in Arabic and a company uses the generic greeting", () => {
 	const body = "ممكن ترسل التفاصيل؟";
-	const person = { ...thread[0]!, sender: "omar@example.com", senderName: "Omar Hassan", body };
+	const person = { ...thread[0]!, sender: "omar@example.com", senderName: "عمر حسن", body };
 	assert.equal(draftContext({ ...input, thread: [person] }).salutation, "أهلاً عمر،");
+	assert.equal(draftContext({ ...input, thread: [{ ...person, senderName: "Omar Hassan" }] }).salutation, "مرحباً،");
 	const company = { ...person, sender: "support@example.com", senderName: "Support team" };
 	assert.equal(draftContext({ ...input, thread: [company] }).salutation, "مرحباً،");
 });
@@ -112,11 +114,19 @@ test("a reply answers instead of handing the correspondent their own words back"
 
 test("the writer can leave a closed exchange alone, and clicking still writes an editable draft", async () => {
 	const f = fixture([{ lines: [] }]);
-	const automatic = { ...input, alreadyNeedsReply: true, request: { ...input.request, automatic: true } };
+	const automatic = { ...input, alreadyNeedsReply: true, mode: "background" as const };
 	await assert.rejects(makeDraft(f.env, automatic), NothingToAnswer);
 	assert.equal(await makeDraft(f.env, { ...automatic, cachedOnly: true }), null);
-	assert.equal((await makeDraft(f.env, input)).ownerBlanks.length, 1);
+	assert.equal((await makeDraft(f.env, input)).text, "Hello,\n\nThanks for your email.\n[Reply about: Demo]");
 	assert.equal(f.calls(), 1);
+});
+
+test("a model run that fails is a failure the writer can retry, never a ready draft", async () => {
+	const f = fixture([]);
+	await assert.rejects(makeDraft(f.env, input), { message: "Unexpected inference" });
+	assert.equal(f.calls(), 0);
+	const empty = fixture([{ lines: [] }]);
+	await assert.rejects(makeDraft(empty.env, { ...input, request: { kind: "new", prompt: "Ask about the launch date." } }), UnsupportedDraft);
 });
 
 test("a dated follow-up request needs the owner's schedule", async () => {
@@ -147,8 +157,7 @@ test("following up on an open commitment on our side prompts the owner to supply
 	const f = fixture([]);
 	const mail = { ...sent, body: "I’ll send you an invitation." };
 	const result = await makeDraft(f.env, { ...input, request: { kind: "follow-up", conversationId: "one" }, thread: [thread[0]!, mail] });
-	assert.match(result.text, /Thanks for your email/u);
-	assert.doesNotMatch(result.text, /following up on my email/u);
+	assert.doesNotMatch(result.text, /Thanks for your email|following up on my email/u);
 	assert.deepEqual(result.ownerBlanks.map(({ label }) => label), ["add your next action"]);
 	assert.equal(f.calls(), 0);
 });
@@ -169,4 +178,55 @@ test("waiting for their call is not a promise to call them", async () => {
 	assert.match(result.text, /following up on my email/u);
 	assert.deepEqual(result.ownerBlanks, []);
 	assert.equal(f.calls(), 1);
+});
+
+test("a thread in neither English nor Arabic is answered with the languages drafts are written in", async () => {
+	const f = fixture([]);
+	for (const body of ["Bonjour, pouvez-vous nous envoyer le devis avant vendredi ? Merci", "Hola, ¿nos puede enviar la cotización? Gracias", "Можете прислать предложение?"]) {
+		await assert.rejects(makeDraft(f.env, { ...input, thread: [{ ...thread[0]!, body }] }), { message: "Drafts are written in English or Arabic." });
+	}
+	assert.equal(f.calls(), 0);
+	assert.equal(draftContext({ ...input, thread: [{ ...thread[0]!, body: "Hi, could you send the quote for the team before Friday? Merci" }] }).language, "English");
+});
+
+test("an answer the owner must write names the ask it answers, in their words", async () => {
+	const asks: Evidence[] = [
+		{ id: "a1", kind: "ask", status: "open", messageId: "theirs", side: "them", text: "Does a WhatsApp enquiry from someone already in the CRM create a second record?" },
+		{ id: "a2", kind: "ask", status: "open", messageId: "theirs", side: "them", text: "Can you send the contract?" },
+	];
+	const options = { language: "English" as const, following: false, targetId: "theirs", asks };
+	assert.deepEqual(renderDraftLines([{ kind: "owner", cites: ["a2"] }, { kind: "owner" }], asks, options).map(({ text }) => text),
+		["{{Answer: Can you send the contract?}}", "{{Answer: Does a WhatsApp enquiry from someone already in the CRM create a…}}"]);
+	assert.deepEqual(renderDraftLines([{ kind: "owner" }], asks, { ...options, language: "Arabic" }).map(({ text }) => text),
+		["{{رد على: Does a WhatsApp enquiry from someone already in the CRM create a…}}"]);
+	assert.deepEqual(renderDraftLines([{ kind: "owner" }], [], { ...options, asks: [] }).map(({ text }) => text), ["{{your answer}}"]);
+	assert.deepEqual(renderDraftLines([{ kind: "owner" }], [], { ...options, asks: [{ ...asks[0]!, text: "Plus One: https://www.instagram.com/plusoneegy" }] }).map(({ text }) => text), ["{{your answer}}"]);
+	assert.deepEqual(renderDraftLines([{ kind: "owner" }], [], { ...options, asks: [{ ...asks[0]!, text: "\"Is there an alternative to Y?\"" }], topic: "People are asking how to find leads" }).map(({ text }) => text),
+		["{{Reply about: People are asking how to find leads}}"]);
+	assert.deepEqual(renderDraftLines([{ kind: "owner" }], [], { ...options, asks: [{ ...asks[0]!, text: "Hi Zeyad, can you show me how the lead gets routed?" }] }).map(({ text }) => text),
+		["{{Answer: can you show me how the lead gets routed?}}"]);
+	assert.deepEqual(renderDraftLines([{ kind: "acknowledgement", text: "Thanks for letting me know about the launch." }], asks, options).map(({ text }) => text),
+		["Thanks for letting me know.", "{{Answer: Does a WhatsApp enquiry from someone already in the CRM create a…}}", "{{Answer: Can you send the contract?}}"]);
+	assert.deepEqual(renderDraftLines([{ kind: "claim", text: "We can start Monday.", cites: ["a1"] }, { kind: "owner" }, { kind: "owner" }, { kind: "owner" }], asks, options)
+		.map(({ text }) => text), ["{{Answer: Does a WhatsApp enquiry from someone already in the CRM create a…}}", "{{Answer: Can you send the contract?}}"]);
+
+	const ledger = emptyLedger(mailboxId);
+	addMessageEvidence(ledger, { id: "one", at: thread[0]!.date!, by: "them", body: "Can you send the contract?", recipient: mailboxId, rosterName: null,
+		author: { address: "prospect@example.com", name: null, company: null, role: null } });
+	const f = fixture([{ lines: [] }]);
+	const result = await makeDraft(f.env, { ...input, thread: [{ ...thread[0]!, body: "Can you send the contract?" }], ledger: { ...ledger, owed: "us", eventSeq: 1 } });
+	assert.deepEqual(result.ownerBlanks.map(({ label }) => label), ["Answer: Can you send the contract?"]);
+});
+
+test("a follow-up with nothing checkable from the model carries our open ask forward in our words", async () => {
+	const ask = "Could you send the floor plans?";
+	const mail = { ...sent, body: `Here is the proposal. ${ask}` };
+	const ledger = emptyLedger(mailboxId);
+	addMessageEvidence(ledger, { id: "sent", at: sent.date, by: "us", body: mail.body, recipient: sent.recipient, rosterName: null,
+		author: { address: mailboxId, name: null, company: null, role: null } });
+	const f = fixture([{ lines: [] }]);
+	const result = await makeDraft(f.env, { ...input, mailboxId: sent.sender, request: { kind: "follow-up", conversationId: "one" },
+		thread: [thread[0]!, mail], ledger: { ...ledger, owed: "them", eventSeq: 2 } });
+	assert.match(result.text, /following up on my email of 3 January\.\nCould you send the floor plans\?$/u);
+	assert.deepEqual(result.ownerBlanks, []);
 });

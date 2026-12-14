@@ -13,7 +13,7 @@ export function refineMessageClassification(env: Env, mailboxId: string, input: 
 	const { id, classification, subject, body } = input;
 	const evidence = { kind: classification.kind, subject: subject.slice(0, 200),
 		body: body.length <= 1800 ? body : body.slice(0, 1200) + "\n…\n" + body.slice(-600) };
-	return runTextModel(env, { feature: "people_label", mailboxId }, {
+	return runTextModel(env, { feature: "people_label", mailboxId, background: true }, {
 
 		maxTokens: 85,
 		messages: [

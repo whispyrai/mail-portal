@@ -7,7 +7,6 @@ import { z } from "zod";
 export const companySchema = z.object({
 	whatWeDo: z.string().trim().max(800),
 	whoWeWriteTo: z.string().trim().max(800),
-	neverSay: z.string().trim().max(800),
 	rulesForFirstReplies: z.string().trim().max(1200).optional(),
 	tone: z.string().trim().max(1200).optional(),
 	facts: z.string().trim().max(1200),

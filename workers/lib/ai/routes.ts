@@ -62,7 +62,7 @@ function adminAccess(c: AiContext) {
 const errors = (error: Error, c: AiContext) => {
 	if (error instanceof AiTimedOut) return c.json({ error: "Couldn’t write this one. Try again." }, 504);
 	if (error instanceof AiPaused) return c.json({ state: "budget_paused", message: error.message }, 200);
-	if (error instanceof NothingToAnswer) return c.json({ state: "nothing_to_answer", message: error.message, canWriteAnyway: error.canWriteAnyway }, 200);
+	if (error instanceof NothingToAnswer) return c.json({ state: "nothing_to_answer", message: error.message }, 200);
 	if (error instanceof UnsupportedDraft) return c.json({ state: "unsupported", message: error.message }, 200);
 	if (error instanceof SearchQueryError) return c.json({ error: error.message, code: error.code }, 400);
 	if (error instanceof AiRequestError) return c.json({ error: error.message }, error.status);
@@ -86,8 +86,6 @@ async function mailbox<T>(c: AiContext, callback: (scope: {
 		return callback({ id, actor, owner: row.owner_user_id, shared: row.type === "SHARED", stub: getMailboxStub(c.env, id) });
 	});
 }
-
-export const threadFrom = readDraftThread;
 
 mailboxRoutes.get("/conversations/:id/prepared-reply", async (c) => {
 	const messageId = c.req.query("messageId");
@@ -176,10 +174,10 @@ const brief = (fresh: boolean) => async (c: AiContext) => {
 	// already written. The pane reserves the Brief's room (or none) before it shows the conversation.
 	const peek = !fresh && c.req.query("cached") === "1";
 	const result = await mailbox(c, async (scope) => {
-		const [thread, ledger] = await Promise.all([threadFrom(scope.stub, id, c.env), scope.stub.getConversationLedger(id)]);
-		if (peek) return qualifiesForBrief(thread, ledger) ? await conversationBrief(c.env, scope.id, id, thread, undefined, true, false, ledger) ?? "writing" : null;
+		const [thread, ledger] = await Promise.all([readDraftThread(scope.stub, id, c.env), scope.stub.getConversationLedger(id)]);
+		if (peek) return qualifiesForBrief(thread, ledger) ? await conversationBrief(c.env, scope.id, thread, undefined, true, false, ledger) ?? "writing" : null;
 		return runAiOperation(scope.stub, { kind: "user", id: scope.actor }, "brief", conversationSubject(id), c.req.raw.signal, async (writing) => {
-			const value = await conversationBrief(c.env, scope.id, id, thread, (work) => c.executionCtx.waitUntil(work.catch(() => undefined)), false, fresh, ledger,
+			const value = await conversationBrief(c.env, scope.id, thread, (work) => c.executionCtx.waitUntil(work.catch(() => undefined)), false, fresh, ledger,
 				{ signal: c.req.raw.signal, onStart: async () => writing() });
 			if (value && thread.at(-1)) await scope.stub.setBriefLine(id, thread.at(-1)!.id, value.about.text);
 			return value;
@@ -194,7 +192,7 @@ mailboxRoutes.post("/messages/:id/translate", async (c) => {
 	const id = c.req.param("id");
 	const { target } = await jsonInput(c, z.object({ target: z.enum(["en", "ar"]).optional() }));
 	const result = await mailbox(c, async ({ id: mailboxId, stub }) => {
-		const m = await getFullEmail(stub, id);
+		const m = await getFullEmail(stub, id, c.var.session!.sub);
 		if (!m) throw new AiRequestError(404, "Message was not found");
 		return translateMessage(c.env, mailboxId, { id, sender: m.sender ?? "", subject: m.subject ?? "", body: await writingBody(c.env, stub, m) }, target);
 	});

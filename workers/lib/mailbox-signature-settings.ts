@@ -98,36 +98,8 @@ export function mergeStoredSignature(
 	return { ...current, signature: { ...signature } };
 }
 
-const IDENTITY_SIGN_OFFS = new Map<string, string[]>([
-	["hesham@whispyrcrm.com", ["Hesham El-Mahdi", "Co-Founder & CEO, Whispyr AI"]],
-	["zeyad@whispyrcrm.com", ["Zeyad El-Shehally", "Sales Team Leader, Whispyr AI"]],
-	["rawan@marquista.co", ["Rawan Elbadry", "Founder & CEO, Marquista", "WhatsApp: +971 50 916 9438"]],
-	["ahmed@wiserchat.ai", ["Ahmed El-Mahdi", "Co-founder & CEO, WiserChat"]],
-	["ibrahem@wiserchat.ai", ["Ibrahem AbdelRazek", "Head of Business Development, WiserChat"]],
-	["zeinab@1997visuals.com", ["Zeinab Mourad", "1997 Visuals"]],
-	["hello@wiserchat.ai", ["The WiserChat team"]],
-	["contact@wiserchat.ai", ["The WiserChat team"]],
-	["hello@marquista.co", ["The Marquista team"]],
-	["contact@marquista.co", ["The Marquista team"]],
-]);
-
-export function identitySignOff(address: string) {
-	const lines = IDENTITY_SIGN_OFFS.get(address.toLowerCase());
-	return lines ? ["Best regards,", ...lines].join("\n") : undefined;
-}
-
-const ARABIC_SIGN_OFF_NAMES = new Map([
-	["hesham@whispyrcrm.com", "هشام"],
-	["zeyad@whispyrcrm.com", "زياد"],
-	["rawan@marquista.co", "روان"],
-	["ahmed@wiserchat.ai", "أحمد"],
-	["ibrahem@wiserchat.ai", "إبراهيم"],
-	["zeinab@1997visuals.com", "زينب"],
-]);
-
-export function arabicSignOffName(address: string) {
-	return ARABIC_SIGN_OFF_NAMES.get(address.toLowerCase());
-}
+/** The company line of a mailbox's default signature, by brand. */
+export const SIGNATURE_COMPANY = { whispyr: "Whispyr AI CRM", wiser: "WiserChat", marquista: "Marquista", "1997visuals": "1997 Visuals" } as const;
 
 export function defaultMailboxSignature(input: {
 	address: string;
@@ -142,7 +114,7 @@ export function defaultMailboxSignature(input: {
 	const lines = input.shared ? [input.company] : [displayName, input.company];
 	return {
 		enabled: true,
-		text: identitySignOff(input.address) ?? ["Best regards,", ...lines].join("\n"),
+		text: ["Best regards,", ...lines].join("\n"),
 		logo: { url: input.logoUrl, alt: `${input.company} logo` },
 	};
 }

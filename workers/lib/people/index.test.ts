@@ -35,6 +35,7 @@ function database() {
 			resource TEXT NOT NULL,
 			entity_id TEXT NOT NULL
 		);
+		CREATE TABLE conversation_state (conversation_id TEXT PRIMARY KEY, place TEXT NOT NULL);
 		CREATE TABLE recipient_interactions (
 			mailbox_address TEXT NOT NULL,
 			address TEXT NOT NULL,
@@ -268,8 +269,8 @@ test("projection includes only explicitly authoritative mail in eligible folders
 		{ id: "draft", folder: "draft", origin: "live_inbound", eligible: false },
 		{ id: "outbox", folder: "outbox", origin: "accepted_outbound", eligible: false },
 		{ id: "retired", folder: "_cancelled_outbound", origin: "accepted_outbound", eligible: false },
-		{ id: "junk", folder: "junk", origin: "live_inbound", eligible: false },
-		{ id: "trash", folder: "trash", origin: "live_inbound", eligible: false },
+		{ id: "junk", folder: "inbox", place: "junk", origin: "live_inbound", eligible: false },
+		{ id: "trash", folder: "inbox", place: "trash", origin: "live_inbound", eligible: false },
 		{ id: "failed", folder: "sent", origin: null, eligible: false },
 		{ id: "unknown", folder: "inbox", origin: null, eligible: false },
 	] as const;
@@ -287,6 +288,7 @@ test("projection includes only explicitly authoritative mail in eligible folders
 			thread: `conversation-${fixture.id}`,
 			origin: fixture.origin,
 		});
+		if ("place" in fixture) state.value.prepare("INSERT INTO conversation_state VALUES (?, ?)").run(`conversation-${fixture.id}`, fixture.place);
 		state.projector.projectMessage(fixture.id);
 	}
 	assert.deepEqual(
@@ -505,12 +507,12 @@ test("ready reads replay more than one change page and reconcile Trash plus rest
 	const initial = state.projector.listPeople({ q: "", sort: "recent", limit: 50, cursor: null });
 	assert.equal(initial.status, "ready");
 
-	state.value.prepare("UPDATE emails SET folder_id = 'trash' WHERE id = 'message-1'").run();
+	state.value.prepare("INSERT INTO conversation_state VALUES ('conversation-1', 'trash')").run();
 	state.value.prepare("INSERT INTO mailbox_changes (resource, entity_id) VALUES ('message', 'message-1')").run();
 	const trashed = state.projector.listPeople({ q: "", sort: "recent", limit: 50, cursor: null });
 	assert.deepEqual(trashed, { status: "ready", people: [], nextCursor: null });
 
-	state.value.prepare("UPDATE emails SET folder_id = 'inbox' WHERE id = 'message-1'").run();
+	state.value.prepare("UPDATE conversation_state SET place = 'inbox' WHERE conversation_id = 'conversation-1'").run();
 	for (let index = 0; index < 101; index += 1) {
 		state.value.prepare("INSERT INTO mailbox_changes (resource, entity_id) VALUES ('attachment', ?)")
 			.run(`attachment-${index}`);

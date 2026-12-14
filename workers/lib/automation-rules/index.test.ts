@@ -469,7 +469,7 @@ test("archiving cannot bypass the bounded retained-rule limit", async () => {
 		}),
 		(error: unknown) =>
 			error instanceof AutomationRuleError &&
-			error.message.includes("retained Automation Rule limit"),
+			error.message.includes("limit of saved rules"),
 	);
 	database.close();
 });
@@ -498,7 +498,7 @@ test("immutable version numbering is bounded per Rule", async () => {
 		}),
 		(error: unknown) =>
 			error instanceof AutomationRuleError &&
-			error.message.includes("retained version limit"),
+			error.message.includes("limit of saved versions"),
 	);
 	database.close();
 });

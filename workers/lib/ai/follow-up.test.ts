@@ -106,3 +106,26 @@ test("a campaign copy is never waiting on a reply", () => {
 	assert.deepEqual(waiting(db), ["personal"]);
 	db.close();
 });
+
+test("our closing message waits on nobody; one that sends something or asks still waits on them", () => {
+	const db = new DatabaseSync(":memory:");
+	applySqliteMigrations(db, mailboxMigrations);
+	const insert = db.prepare(`INSERT INTO emails (id, thread_id, folder_id, date, sender, recipient, subject, body)
+		VALUES (?, ?, 'sent', '2026-01-01T10:00:00Z', 'rep@example.com', ?, 'Our call', ?)`);
+	const messages: [string, string][] = [
+		["thanks", "Hi Amanda,\n\nThanks for your time today.\n\nBest regards,\nSam Lee\nBrand"],
+		["welcome", "You're welcome!"],
+		["confirmed", "Great, the call is confirmed for Monday at 10.\nBest,\nSam"],
+		["arabic", "شكراً جزيلاً\nتحياتي"],
+		["proposal", "Hi Amanda,\nPlease find our proposal below.\nBest regards,\nSam"],
+		["question", "Thanks! Does Monday work for you?"],
+		["file", "Thanks for the call."],
+	];
+	for (const [id, body] of messages) {
+		insert.run(id, id, `${id}@example.org`, body);
+		db.prepare("UPDATE emails SET classification = ? WHERE id = ?").run(JSON.stringify(classifyMessage({ sender: "rep@example.com", subject: "Our call", body }, true)), id);
+	}
+	db.prepare("INSERT INTO attachments (id, email_id, filename, mimetype, size, disposition) VALUES ('a1', 'file', 'quote.pdf', 'application/pdf', 10, 'attachment')").run();
+	assert.deepEqual(waiting(db), ["file", "proposal", "question"]);
+	db.close();
+});

@@ -2,7 +2,7 @@ import { classifyMessage } from "../classify-message.ts";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { Env } from "../../types.ts";
-import { sqliteD1 } from "./sqlite-d1.mjs";
+import { sqliteD1 } from "../../testing/sqlite-d1.mjs";
 import { COMPANY_NOTES } from "../prompts.ts";
 
 export function fixture(responses: unknown[]) {

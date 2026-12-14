@@ -76,11 +76,7 @@ export function bypassMailboxContentAuthorization(method: string, pathname: stri
 	);
 }
 
-/** The name a mailbox writes as, from its settings: what the app shows for the person signed in to it. */
-export async function mailboxDisplayName(env: Env, address: string): Promise<string | null> {
-	const settings = await env.BUCKET.get(`mailboxes/${address}.json`);
-	return (await settings?.json<{ fromName?: string }>())?.fromName?.trim() || null;
-}
+export { mailboxDisplayName } from "./mailbox-display-name.ts";
 
 export const requireMailbox = createMiddleware<MailboxContext>(async (c, next) => {
 	const rawId = c.req.param("mailboxId");

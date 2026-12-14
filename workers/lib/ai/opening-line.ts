@@ -3,8 +3,8 @@ import { emailAddress } from "./replyable-mail.ts";
 import type { LedgerView } from "../../../shared/conversation-ledger.ts";
 import type { SentWriting } from "./writing.ts";
 import type { Env } from "../../types.ts";
-import { makeDraft, UnsupportedDraft, type MailEvidence } from "./drafts.ts";
-import { AiTimedOut } from "./usage.ts";
+import { makeDraft, type MailEvidence } from "./drafts.ts";
+import { AiPaused } from "./usage.ts";
 import type { CompanyNotes } from "../prompts.ts";
 
 export async function writeOpeningLine(env: Env, input: {
@@ -33,7 +33,8 @@ export async function writeOpeningLine(env: Env, input: {
 		if (!text.trim() || text.length > 300 || /[\[\]\r\n]/u.test(text)) return { abstain: true };
 		return { line: text };
 	} catch (error) {
-		if (error instanceof UnsupportedDraft || error instanceof AiTimedOut) return { abstain: true };
-		throw error;
+		// One person's line that could not be written leaves that person without one; a paused budget stops the batch.
+		if (error instanceof AiPaused) throw error;
+		return { abstain: true };
 	}
 }

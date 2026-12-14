@@ -159,6 +159,8 @@ export type BeginAiUsageInput = {
 	estimatedCostMicros: number;
 	cacheKey?: string;
 	cacheHit?: boolean;
+	/** Work no one is waiting for (a Brief or draft prepared ahead, a label): it pauses at the alert threshold, before what a person asks for. */
+	background?: boolean;
 };
 
 export type AiUsageDecision =
@@ -195,7 +197,6 @@ const STRONG_TIER_FEATURES = new Set([
 	"draft_grounding",
 	"assistant_chat",
 	"compose_draft",
-	"global_today_brief",
 	"reply_draft",
 	"relationship_insight",
 ]);
@@ -330,8 +331,9 @@ export class AiCostController {
 			return this.#blocked(identity, "admin_review_required", true, estimatedCostMicros);
 		}
 
+		const pausesAtAlert = tier === "strong" || input.background === true;
 		if (
-			!this.#config.dailyFreeMicros && tier === "strong" &&
+			!this.#config.dailyFreeMicros && pausesAtAlert &&
 			(currentTotal >= this.#config.alertThresholdMicros ||
 				currentTotal + estimatedCostMicros > this.#config.alertThresholdMicros)
 		) {
@@ -350,7 +352,7 @@ export class AiCostController {
 			expiresAt: now + AI_USAGE_RESERVATION_TTL_MS,
 		};
 		const maximumTotalMicros =
-			tier === "strong"
+			pausesAtAlert
 				? Math.min(approvedLimit, this.#config.alertThresholdMicros)
 				: approvedLimit;
 		try {
@@ -362,7 +364,7 @@ export class AiCostController {
 			if (!reserved.reserved) {
 				const total = reserved.month.spentMicros + reserved.month.reservedMicros;
 				const reason =
-					tier === "strong" && (reserved.projectedNetMicros ?? total + estimatedCostMicros) <= approvedLimit
+					pausesAtAlert && (reserved.projectedNetMicros ?? total + estimatedCostMicros) <= approvedLimit
 						? "strong_tier_paused_at_alert_threshold"
 						: "admin_review_required";
 				return this.#blocked(

@@ -3,6 +3,8 @@ import { AiTimedOut } from "./deadline.ts";
 export async function acquireAiLease(db: D1Database, key: string, signal?: AbortSignal) {
 	const token = crypto.randomUUID();
 	const until = Date.now() + 90_000;
+	// A waiter reads until the holder lets go or its lease runs out, and writes only to claim.
+	const held = () => db.prepare("SELECT 1 FROM ai_inference_leases WHERE cache_key = ? AND expires_at > ?").bind(key, Date.now()).first();
 	while (Date.now() < until) {
 		signal?.throwIfAborted();
 		const now = Date.now();
@@ -17,13 +19,19 @@ export async function acquireAiLease(db: D1Database, key: string, signal?: Abort
 						.bind(key, Date.now()).first<{ token: string }>();
 					if (row?.token !== token) throw new AiTimedOut();
 				},
+				// Letting go also clears leases whose holders died, so no key's lease outlives its expiry for long.
 				async release() {
-					await db.prepare("DELETE FROM ai_inference_leases WHERE cache_key = ? AND token = ?")
-						.bind(key, token).run();
+					await db.batch([
+						db.prepare("DELETE FROM ai_inference_leases WHERE cache_key = ? AND token = ?").bind(key, token),
+						db.prepare("DELETE FROM ai_inference_leases WHERE expires_at <= ?").bind(Date.now()),
+					]);
 				},
 			};
 		}
-		await new Promise<void>((resolve) => setTimeout(resolve, 180));
+		do {
+			await new Promise<void>((resolve) => setTimeout(resolve, 180));
+			signal?.throwIfAborted();
+		} while (Date.now() < until && await held());
 	}
 	throw new AiTimedOut();
 }

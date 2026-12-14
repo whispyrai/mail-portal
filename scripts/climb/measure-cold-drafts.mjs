@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { mapPool, practice } from "./gate-practice.mjs";
 
 const [, , snapshot, evidence] = process.argv;
-if (!snapshot || !evidence) throw new Error("Usage: node workers/lib/ai/measure-cold-drafts.mjs SNAPSHOT EVIDENCE");
+if (!snapshot || !evidence) throw new Error("Usage: node scripts/climb/measure-cold-drafts.mjs SNAPSHOT EVIDENCE");
 const results = await practice({
 	snapshot,
 	evidence(gate) {

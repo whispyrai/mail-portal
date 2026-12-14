@@ -9,8 +9,8 @@ const person = storedMail({ id: "one", sender: "prospect@example.com", recipient
 test("only external people pass the draft gate", () => {
 	assert.equal(isReplyableDraftMail(person, person.recipient), true);
 	assert.equal(isReplyableDraftMail({ ...person, sender: "teammate@our.example" }, person.recipient), false);
-	for (const folderId of [Folders.JUNK, Folders.TRASH]) {
-		assert.equal(isReplyableDraftMail({ ...person, folderId }), false, folderId);
+	for (const place of [Folders.JUNK, Folders.TRASH]) {
+		assert.equal(isReplyableDraftMail({ ...person, place }), false, place);
 	}
 	for (const [key, value] of [
 		["Content-Type", 'text/calendar; method="REQUEST"'], ["X-Google-Calendar-Notification", "Invitation"],

@@ -45,7 +45,7 @@ export function buildPushPayload(input: BuildPushPayloadInput): PushPayload {
 		fromName?.trim() || fromAddress.split("@")[0] || "New email",
 		MAX_TITLE_LENGTH,
 	) || truncateText(fromAddress.split("@")[0] || "New email", MAX_TITLE_LENGTH) || "New email";
-	const subjectText = truncateText(subject?.trim() || "(no subject)", MAX_SUBJECT_LENGTH) || "(no subject)";
+	const subjectText = truncateText(subject?.trim() || "No subject", MAX_SUBJECT_LENGTH) || "No subject";
 	const snippet = htmlToSnippet(body);
 
 	return {

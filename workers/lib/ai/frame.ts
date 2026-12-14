@@ -31,6 +31,8 @@ export async function runAiFrame<T>(env: Env, identity: AiIdentity, input: {
 	];
 	const launch = (model: string, cachedOnly: boolean, timeout: number) => {
 		const timer = new AbortController();
+		// A late answer is kept for the next ask, but dated when it was asked for, so the retry the user saw stays newest.
+		const generatedAt = new Date().toISOString();
 		const signal = input.signal ? AbortSignal.any([input.signal, timer.signal]) : timer.signal;
 		const work = runTextModel(env, identity, {
 			model, messages, jsonObject: true, maxTokens: input.maxTokens ?? 700,
@@ -38,7 +40,7 @@ export async function runAiFrame<T>(env: Env, identity: AiIdentity, input: {
 			decode: (raw) => {
 				const value = modelJson(raw);
 				input.decode(value);
-				return { generatedAt: new Date().toISOString(), data: value };
+				return { generatedAt, data: value };
 			},
 		});
 		if (!cachedOnly) input.defer?.(work);

@@ -2,7 +2,7 @@ import type { Env } from "../../types.ts";
 import { resolveAiCostControlConfig } from "../ai-cost-control.ts";
 import { createAiCostController, getCachedAiResponse, putCachedAiResponse } from "../ai-cost-control-d1.ts";
 import { readChatStream, readModelUsage, runChatModel, type ModelMessage } from "./model-output.ts";
-import { LLAMA, MARKDOWN, SCOUT, NEURON_RATES, neuronCount, neuronMicros } from "./model-rates.ts";
+import { MARKDOWN, SCOUT, NEURON_RATES, neuronCount, neuronMicros } from "./model-rates.ts";
 export { aiDeadline, AiTimedOut } from "./deadline.ts";
 import { acquireAiLease } from "./lease.ts";
 import { raiseAlert } from "../admin-alerts.ts";
@@ -14,7 +14,8 @@ export class AiPaused extends Error {
 	constructor() { super(AI_PAUSE_MESSAGE); }
 }
 
-export type AiIdentity = { feature: string; mailboxId?: string; actorUserId?: string };
+/** `background`: no one is waiting for it, so the budget pauses it before what a person asks for. */
+export type AiIdentity = { feature: string; mailboxId?: string; actorUserId?: string; background?: boolean };
 type RunParams<T> = AiIdentity & {
 	model: string;
 	key: unknown;
@@ -32,8 +33,7 @@ export async function costedCached<T>(env: Env, input: RunParams<T> & { cachedOn
 export async function costedCached<T>(env: Env, input: RunParams<T>): Promise<T>;
 export async function costedCached<T>(env: Env, input: RunParams<T>): Promise<T | null> {
 	const base = resolveAiCostControlConfig(env);
-	const tier = input.model === LLAMA || (input.feature === "writing_draft" && input.model !== SCOUT) ? "strong" : "cheap";
-	const config = { ...base, [tier === "strong" ? "strongModel" : "cheapModel"]: input.model };
+	const config = { ...base, cheapModel: input.model };
 	const cacheScope = JSON.stringify([input.mailboxId, input.actorUserId]);
 	const keyBytes = new TextEncoder().encode(JSON.stringify([base.environment, cacheScope, input.feature, input.model, input.key]));
 	const cacheKey = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", keyBytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -41,7 +41,7 @@ export async function costedCached<T>(env: Env, input: RunParams<T>): Promise<T 
 	const estimated = Math.max(1, neuronMicros(neuronCount(input.model, input.inputTokens, input.maxOutputTokens)));
 	const estimatedMicros = input.model === MARKDOWN ? 1 : estimated;
 	const usage = {
-		...input, requestedTier: tier, escalationReason: tier === "strong" ? "Selected for personal draft quality" : undefined,
+		...input, requestedTier: "cheap",
 		cacheKey, estimatedCostMicros: estimatedMicros,
 	} as const;
 	const requestAt = Date.now();
@@ -76,8 +76,8 @@ export async function costedCached<T>(env: Env, input: RunParams<T>): Promise<T 
 			const result = await controller.completeUsage(id, { actualCostMicros, promptTokens, completionTokens });
 			if (!result.completed) throw new Error("AI usage could not be recorded");
 			if (result.emitAlert) await alertBudget(env, base.environment, result.month.monthKey);
+			// An answer paid for is kept even when its caller stopped waiting: the next ask reads it instead of paying again.
 			const value = input.decode(raw);
-			if (input.signal?.aborted) return value;
 			await input.checkCurrent?.();
 			await lease.verify();
 			const now = Date.now();

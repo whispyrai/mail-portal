@@ -113,6 +113,10 @@ test("D1 deactivation revokes sessions, keeps the password through reactivation,
     100,
   );
   db.prepare(
+    `INSERT INTO users (id, email, password_hash, password_salt, session_version, role, is_active, mailbox_address, created_at, updated_at)
+		 VALUES ('usr_admin', 'admin@wiserchat.ai', 'hash', 'salt', 1, 'ADMIN', 1, 'admin@wiserchat.ai', 100, 100)`,
+  ).run();
+  db.prepare(
     `INSERT INTO mailboxes
 		 (id, address, type, owner_user_id, is_active, created_at, updated_at)
 		 VALUES (?, ?, 'PERSONAL', ?, 1, 100, 100),
@@ -152,7 +156,8 @@ test("D1 deactivation revokes sessions, keeps the password through reactivation,
   } as unknown as Env;
 
   const lifecycle = accountLifecycle(env);
-  await lifecycle.deactivate("usr_member");
+  await lifecycle.deactivate("usr_member", "usr_admin");
+  assert.equal(db.prepare("SELECT actor_user_id FROM credential_recovery_audit WHERE event_type = 'account_deactivated'").get()?.actor_user_id, "usr_admin", "Team activity names who deactivated");
   assert.equal(db.prepare("SELECT is_active FROM users WHERE id = 'usr_member'").get()?.is_active, 0);
   assert.equal(db.prepare("SELECT is_active FROM mailboxes WHERE owner_user_id = 'usr_member'").get()?.is_active, 1);
   await lifecycle.activate("usr_member");
@@ -269,7 +274,7 @@ test("deactivating an administrator cleans up every active mailbox they could re
   } as unknown as Env;
 
   const lifecycle = accountLifecycle(env);
-  await lifecycle.deactivate("usr_admin");
+  await lifecycle.deactivate("usr_admin", "usr_member");
 
   assert.deepEqual(purged.sort(), [
     "admin@wiserchat.ai:usr_admin",

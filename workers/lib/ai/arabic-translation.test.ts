@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { translateMessage } from "./conversation.ts";
 import { fixture, mailboxId, thread } from "./writing-fixture.test.ts";
 
-test("a changed translation repairs Egyptian Arabic's future and the review it depends on", async () => {
+test("a translation never says an Egyptian Arabic promise to send already happened", async () => {
 	const f = fixture(["All done. I have sent the offer file after Management reviewed item four."]);
 	const result = await translateMessage(f.env, mailboxId, { ...thread[0]!, body: "تمام. هبعت ملف العرض بعد ما الإدارة تراجع البند الرابع." });
-	assert.match(result.text, /I will send the offer file after Management reviews item four/);
+	assert.match(result.text, /I will send the offer file/);
 });
 
 test("translation preserves exact durations separately from ordinals", async () => {

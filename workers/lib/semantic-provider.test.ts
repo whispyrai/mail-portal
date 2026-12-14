@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "../types.ts";
-import { sqliteD1 } from "./ai/sqlite-d1.mjs";
+import { sqliteD1 } from "../testing/sqlite-d1.mjs";
 import { createSemanticEmbeddingRunner } from "./semantic-provider.ts";
 import { SemanticIndexDeferredError } from "./semantic-index-runtime.ts";
 

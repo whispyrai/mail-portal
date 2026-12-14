@@ -55,11 +55,14 @@ function normalizedText(value: string, maximum: number): string {
 }
 
 /**
- * The list a message reads in: its own kind while its conversation is in the Inbox, else the list of the conversation's
- * place (Done, Later, Junk, Trash). Mail in Junk or Trash is never evidence.
+ * The list a message reads in: mail received or sent reads in its kind while its conversation is in the Inbox, else in
+ * the list of the conversation's place (Done, Later, Junk, Trash). A draft or a copy on its way out is always its own
+ * kind, wherever its conversation is. Mail in Junk or Trash is never evidence.
  */
-export const semanticFolderSql = (email: string) => `COALESCE(NULLIF((SELECT place.place FROM conversation_state place
-	WHERE place.conversation_id = COALESCE(${email}.thread_id, ${email}.id)), '${Folders.INBOX}'), ${email}.folder_id)`;
+export const semanticFolderSql = (email: string) => `CASE WHEN ${email}.folder_id IN ('${Folders.INBOX}', '${Folders.SENT}')
+	THEN COALESCE(NULLIF((SELECT place.place FROM conversation_state place
+		WHERE place.conversation_id = COALESCE(${email}.thread_id, ${email}.id)), '${Folders.INBOX}'), ${email}.folder_id)
+	ELSE ${email}.folder_id END`;
 
 export function semanticMessageEligible(folderId: string): boolean {
 	return Boolean(folderId) && !isInternalFolderId(folderId) && !EXCLUDED_FOLDERS.has(folderId);

@@ -1,3 +1,4 @@
+import { draftOfAnotherSql } from "../durableObject/draft-ownership.ts";
 import { messageIdentitySql } from "../../shared/message-identity.ts";
 import { currentFolderId, Folders, getFolderDisplayName, InternalFolders } from "../../shared/folders.ts";
 import { messagesOfListSql } from "../durableObject/lists.ts";
@@ -38,6 +39,8 @@ export interface MailSearchOptions {
 	limit?: number;
 	groupByConversation?: boolean;
 	excludeSpam?: boolean;
+	/** Who reads: a teammate's unsent draft is never among their hits. */
+	viewer?: string;
 }
 
 export interface MailSearchPlan {
@@ -112,6 +115,7 @@ interface NormalizedSearch {
 	isRead?: boolean;
 	hasAttachment: boolean;
 	excludeSpam: boolean;
+	viewer?: string;
 }
 
 function mergeParsed(options: MailSearchOptions): NormalizedSearch {
@@ -166,6 +170,7 @@ function mergeParsed(options: MailSearchOptions): NormalizedSearch {
 		isRead: options.is_read ?? parsed?.is_read,
 		hasAttachment: Boolean(options.has_attachment ?? parsed?.has_attachment),
 		excludeSpam: options.excludeSpam ?? false,
+		viewer: options.viewer,
 	};
 }
 
@@ -209,6 +214,7 @@ function fragments(search: NormalizedSearch, params: Parameters) {
 			WHERE junk.conversation_id = COALESCE(e.thread_id, e.id) AND junk.place = 'junk')`);
 		conditions.push(`e.folder_id <> '${Folders.DRAFT}'`);
 	}
+	if (search.viewer) conditions.push(`NOT ${draftOfAnotherSql("e", params.add(search.viewer))}`);
 	// A list is named by its id or its name ("Done", "Junk"); one that names no list holds nothing.
 	if (search.folder.length) conditions.push(`(${search.folder.map((value) => messagesOfListSql("e", listNamed(value))).join(" OR ")})`);
 	if (search.dateStart) conditions.push(`e.date >= ${params.add(search.dateStart)}`);

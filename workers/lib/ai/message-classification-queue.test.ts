@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Env } from "../../types.ts";
 import { mailboxMigrations } from "../../durableObject/migrations.ts";
 import { applySqliteMigrations } from "../../testing/sqlite-migrations.test.ts";
-import { sqliteD1 } from "./sqlite-d1.mjs";
+import { sqliteD1 } from "../../testing/sqlite-d1.mjs";
 import { processMessageClassificationQueue } from "../../durableObject/mailbox-classification.ts";
 import { classifyMessage } from "../classify-message.ts";
 

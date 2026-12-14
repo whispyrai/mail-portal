@@ -2,7 +2,6 @@ import { z } from "zod";
 import { parseRecipientText } from "../../../shared/recipient-addresses.ts";
 import { aiDraftParts, type AiDraftParts } from "../../../shared/ai-draft-parts.ts";
 import { parseOwnerBlanks } from "../../../shared/owner-blanks.ts";
-import { Folders } from "../../../shared/folders.ts";
 import { COMPANY_NOTE_FIELDS } from "../../../shared/company-notes.ts";
 import type { LedgerView } from "../../../shared/conversation-ledger.ts";
 import type { MessageClassification } from "../../../shared/message-classification.ts";
@@ -26,11 +25,11 @@ export { draftEvidence, sentByMailbox } from "./evidence.ts";
 export const DRAFT_MODEL = QWEN;
 export const BACKGROUND_DRAFT_MS = 60_000;
 
-export type MailEvidence = { id: string; date?: string; authored?: boolean; sender: string; senderName?: string; subject: string; body: string; attachmentNames?: string[]; recipient?: string; folderId?: string; rawHeaders?: string | null; classification?: MessageClassification | null };
+export type MailEvidence = { id: string; date?: string; authored?: boolean; sender: string; senderName?: string; subject: string; body: string; attachmentNames?: string[]; recipient?: string; folderId?: string; place?: string; rawHeaders?: string | null; classification?: MessageClassification | null };
 const regeneration = { regeneration: z.object({ id: z.string().uuid() }).optional() };
 const conversation = { conversationId: z.string().min(1).max(200), threadMailboxId: z.string().min(1).max(320).optional(), messageId: z.string().min(1).max(200).optional() };
 export const draftSchema = z.discriminatedUnion("kind", [
-	z.object({ ...regeneration, ...conversation, kind: z.literal("reply"), automatic: z.boolean().optional(), note: z.string().trim().max(2000).optional() }),
+	z.object({ ...regeneration, ...conversation, kind: z.literal("reply"), note: z.string().trim().max(2000).optional() }),
 	z.object({ ...regeneration, ...conversation, kind: z.literal("follow-up") }),
 	z.object({ ...regeneration, kind: z.literal("new"), prompt: z.string().trim().min(1).max(2000), recipient: z.string().max(320).optional() }),
 	z.object({ kind: z.literal("refine"), action: z.enum(["shorter", "warmer", "more-formal", "arabic", "english"]), text: z.string().trim().min(1).max(5000) }),
@@ -53,18 +52,17 @@ export class UnsupportedDraft extends Error {
 	constructor(message = "Couldn’t write this one. Try again.", reason?: string) { super(message); this.reason = reason; }
 }
 export class NothingToAnswer extends UnsupportedDraft {
-	readonly canWriteAnyway: boolean;
-	constructor(reason: string, canWriteAnyway = true) { super(`Nothing to answer. ${reason}`, reason); this.canWriteAnyway = canWriteAnyway; }
+	constructor(reason: string) { super(`Nothing to answer. ${reason}`, reason); }
 }
 
-export function draftTarget(input: Pick<DraftInput, "request" | "mailboxId" | "thread" | "threadMailboxId">) {
+export function draftTarget(input: Pick<DraftInput, "request" | "mailboxId" | "thread" | "threadMailboxId" | "mode">) {
 	const { request, mailboxId, thread, threadMailboxId = mailboxId } = input;
 	const isOurs = (m: MailEvidence) => sentByMailbox(m, mailboxId) || sentByMailbox(m, threadMailboxId);
 	const latest = thread.at(-1);
 	const outbound = latest && isOurs(latest);
 	const received = [...thread].reverse().filter((m) => !isOurs(m));
 	const inbound = received.find((m) => !m.classification?.feedback) ?? received[0];
-	const selected = request.kind === "reply" && request.messageId && !request.automatic
+	const selected = request.kind === "reply" && request.messageId && input.mode !== "background"
 		? received.find((m) => m.id === request.messageId && (!m.classification?.feedback || m === inbound)) : undefined;
 	const target = request.kind === "new" ? undefined : selected ?? (outbound ? latest : inbound);
 	return { isOurs, latest, outbound, inbound, target };
@@ -116,11 +114,12 @@ export function draftContext(input: DraftInput) {
 	const now = input.now ?? Date.now();
 	const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 	const pack = buildEvidencePack({
-		thread: thread.filter(({ folderId }) => folderId !== Folders.JUNK && folderId !== Folders.TRASH), mailboxId, targetId: target?.id, threadMailboxId: input.threadMailboxId, ledger: input.ledger,
+		thread, mailboxId, targetId: target?.id, threadMailboxId: input.threadMailboxId, ledger: input.ledger,
 		company: input.company, voice, today, instruction,
 	});
-	const openAsks = pack.evidence.filter(({ kind, side, status }) => kind === "ask" && status === "open" &&
-		side === (following ? "us" : "them")).map(({ text }) => text);
+	const asks = pack.evidence.filter(({ kind, side, status }) => kind === "ask" && status === "open" &&
+		side === (following ? "us" : "them"));
+	const openAsks = asks.map(({ text }) => text);
 	const past = sentAnswers(input.examples, {
 		threadIds: new Set([...thread.map(({ id }) => id), ...("conversationId" in request ? [request.conversationId] : [])]),
 		subject: source?.subject, asks: [...openAsks, source?.body.slice(0, 1000) ?? "", instruction ?? ""], language,
@@ -144,14 +143,15 @@ export function draftContext(input: DraftInput) {
 			by === "us" && Boolean(author.address) && status === "open" && strength === "firm" && source.messageId === target.id && promisesNextAction(source.text))
 		: sourceUnits(target.body).some(({ text }) => promisesNextAction(text)));
 	const fixed = companyLines.length ? companyLines :
-		ourPendingAction ? [{ kind: "action", action: "thanks" }, { kind: "owner", slot: "next_action" }] :
+		ourPendingAction ? [{ kind: "owner", slot: "next_action" }] :
 		following && budget ? [{ kind: "action", action: "follow_up" }, { kind: "action", action: "budget" }] :
 		supportResolved ? [{ kind: "action", action: "support_thanks" }] : [];
 	const lastSentDate = following && target?.date ? new Date(target.date) : null;
 	const sentDate = lastSentDate && !Number.isNaN(lastSentDate.valueOf())
 		? new Intl.DateTimeFormat(arabic ? "ar-EG-u-nu-latn" : "en-GB", { timeZone: "Africa/Cairo", day: "numeric", month: "long" }).format(lastSentDate)
 		: undefined;
-	return { target, outbound, following, language, salutation, pack, openAsks, pastOffers: past.offers, budget, demo, sentDate, fixed, typicalWords: lengths[Math.floor(lengths.length / 2)] ?? 45 };
+	const topic = source?.subject.replace(/^(?:\s*(?:re|fwd?|aw|رد|إعادة توجيه)\s*:\s*)+/iu, "").trim();
+	return { target, outbound, following, language, salutation, pack, asks, openAsks, topic, pastOffers: past.offers, budget, demo, sentDate, fixed, typicalWords: lengths[Math.floor(lengths.length / 2)] ?? 45 };
 }
 
 const draftOutput = z.object({ lines: z.array(z.unknown()).max(12) });
@@ -176,29 +176,33 @@ export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResul
 		if (!rewritten) throw new UnsupportedDraft(undefined, "A rewrite needs the original meaning");
 		return { ...parseOwnerBlanks(rewritten.text), parts: aiDraftParts("", rewritten.text), claims: [], notes: [], language: rewritten.language };
 	}
-	const background = input.mode === "background" || (request.kind === "reply" && request.automatic);
+	const background = input.mode === "background";
 	const ctx = draftContext(input);
 	if (background && (request.kind !== "reply" || ctx.outbound || !ctx.target || !isReplyableDraftMail(ctx.target, input.threadMailboxId ?? mailboxId))) {
 		if (input.cachedOnly) return null;
-		throw new NothingToAnswer("This message doesn’t need a reply.", false);
+		throw new NothingToAnswer("This message doesn’t need a reply.");
 	}
 	if (background && (input.ledger && input.ledger.owed !== "us" ||
 		!input.alreadyNeedsReply && ctx.target?.classification?.label !== "needs_reply")) {
 		if (input.cachedOnly) return null;
 		throw new NothingToAnswer("There’s no open ask in their message.");
 	}
+	if (ctx.language !== "English" && ctx.language !== "Arabic") {
+		if (input.cachedOnly) return null;
+		throw new UnsupportedDraft("Drafts are written in English or Arabic.");
+	}
 	const feature = input.bulkOpening ? "bulk_first_line" : "writing_draft";
 	const citationOptions = { bulk: input.bulkOpening, targetId: ctx.target?.id,
 		sameMailbox: !input.threadMailboxId || input.threadMailboxId.toLowerCase() === mailboxId.toLowerCase() };
 	const render = (lines: unknown[]) => renderDraftLines(lines, ctx.pack.evidence, {
 		...citationOptions, language: ctx.language, following: ctx.following, policy: input.company.rulesForFirstReplies, pastOffers: ctx.pastOffers,
-		shared: input.shared, sentDate: ctx.sentDate, budget: ctx.budget, demo: ctx.demo,
+		shared: input.shared, sentDate: ctx.sentDate, budget: ctx.budget, demo: ctx.demo, asks: ctx.asks, topic: ctx.topic,
 	});
 	const bodyText = (lines: ReturnType<typeof render>) => lines.map(({ text }) => text).join("\n");
 	const assemble = (body: string) => parseOwnerBlanks([ctx.salutation, body].filter(Boolean).join("\n\n"));
 	let preview = "";
 	input.signal?.throwIfAborted();
-	const result = ctx.fixed.length ? render(ctx.fixed) : await runAiFrame(env, { feature, mailboxId, actorUserId }, {
+	const result = ctx.fixed.length ? render(ctx.fixed) : await runAiFrame(env, { feature, mailboxId, actorUserId, background }, {
 		prompt: input.bulkOpening ? BULK_OPENING_PROMPT : DRAFT_FRAME_PROMPT,
 		pack: { ...ctx.pack, ...quotable(ctx.pack.evidence, citationOptions),
 			openAsks: ctx.openAsks, pastOffers: ctx.pastOffers,
@@ -229,7 +233,8 @@ export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResul
 			return lines;
 		},
 	}).catch((error: unknown) => {
-		if (background || input.signal?.aborted || error instanceof AiPaused) throw error;
+		// Only a model that answered with no line we could check becomes the owner-blank draft; a failed run fails.
+		if (background || !(error instanceof UnsupportedDraft)) throw error;
 		return [];
 	});
 	if (!result) return null;
@@ -237,9 +242,12 @@ export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResul
 		if (input.cachedOnly) return null;
 		throw new NothingToAnswer("This message doesn’t need a reply.");
 	}
+	if (!result.length && request.kind === "new" && !input.bulkOpening) throw new UnsupportedDraft();
+	// With nothing checkable from the model: a follow-up carries our open ask forward in our words; a reply thanks them
+	// and leaves the owner one blank per open ask (two at most), each naming the ask it answers.
 	const fallback = ctx.following
-		? [{ kind: "action", action: "follow_up" }, { kind: "owner" }]
-		: [{ kind: "owner" }];
+		? [{ kind: "action", action: "follow_up" }, ...ctx.asks.slice(0, 1).map(({ id, text }) => ({ kind: "claim", text, cites: [id] }))]
+		: [{ kind: "action", action: "thanks" }, ...(ctx.asks.length ? ctx.asks.slice(0, 2).map(({ id }) => ({ kind: "owner", cites: [id] })) : [{ kind: "owner" }])];
 	const lines = result.length ? result : input.bulkOpening ? [] : render(fallback);
 
 	const notes = input.bulkOpening ? [] : COMPANY_NOTE_FIELDS.flatMap(([field, label]) => {
@@ -256,6 +264,5 @@ type DraftResult = {
 	language: DraftLanguage;
 	ownerBlanks: ReturnType<typeof parseOwnerBlanks>["ownerBlanks"];
 	claims: ReturnType<typeof renderDraftLines>;
-	subject?: string;
 	notes: { label: string; value: string }[];
 };

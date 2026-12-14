@@ -67,6 +67,7 @@ type DraftOptions = {
 	signal?: AbortSignal;
 	alreadyNeedsReply?: boolean;
 	cachedOnly?: boolean;
+	mode?: "background";
 	onStart?: () => Promise<void>;
 	defer?: (work: Promise<unknown>) => void;
 	progress?: DraftProgress;
@@ -74,7 +75,7 @@ type DraftOptions = {
 
 async function writeMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequest,
 	thread: Awaited<ReturnType<typeof readDraftThread>>, company: CompanyNotes, options: DraftOptions) {
-	const { signal, alreadyNeedsReply, progress, onStart, cachedOnly, defer } = options;
+	const { signal, alreadyNeedsReply, progress, onStart, cachedOnly, defer, mode } = options;
 	const { id, shared, owner } = box;
 	const stub = getMailboxStub(env, id);
 	const threadMailboxId = "threadMailboxId" in request ? request.threadMailboxId?.toLowerCase() : undefined;
@@ -89,7 +90,7 @@ async function writeMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequ
 	const senderName = settings?.fromName?.trim() || (ledger?.mailbox === id ? ledger.persona : null) || sent.find((m) => m.senderName)?.senderName;
 	const input = {
 		request, mailboxId: id, actorUserId: shared ? id : owner ?? id, shared, company, senderName, examples, greeting: greeting ?? undefined,
-		thread, threadMailboxId, signal, alreadyNeedsReply, progress, onStart, ledger, defer,
+		thread, threadMailboxId, signal, alreadyNeedsReply, progress, onStart, ledger, defer, mode,
 	};
 	return cachedOnly ? makeDraft(env, { ...input, cachedOnly: true }) : makeDraft(env, input);
 }
@@ -104,8 +105,8 @@ export async function prepareMailboxDraft(env: Env, box: DraftMailbox, request: 
 type MailboxDraft = NonNullable<Awaited<ReturnType<typeof writeMailboxDraft>>>;
 
 export function readyDraft(draft: MailboxDraft) {
-	const { parts, text, language, subject, notes } = draft;
-	return { state: "ready" as const, parts, text, language, subject, notes };
+	const { parts, text, language, notes } = draft;
+	return { state: "ready" as const, parts, text, language, notes };
 }
 
 export async function readPreparedReply(env: Env, mailboxId: string, conversationId: string, messageId: string) {
@@ -114,8 +115,8 @@ export async function readPreparedReply(env: Env, mailboxId: string, conversatio
 	]);
 	const latest = thread.at(-1);
 	if (!box || latest?.id !== messageId || latest.folderId !== Folders.INBOX) return null;
-	return writeMailboxDraft(env, box, { kind: "reply", automatic: true, conversationId, messageId }, thread,
-		await readCompanyNotes(env), { cachedOnly: true, alreadyNeedsReply: true });
+	return writeMailboxDraft(env, box, { kind: "reply", conversationId, messageId }, thread,
+		await readCompanyNotes(env), { cachedOnly: true, alreadyNeedsReply: true, mode: "background" });
 }
 
 export async function warmArrivalDraft(env: Env, id: string, conversationId: string, messageId: string, defer?: DraftOptions["defer"]) {
@@ -125,8 +126,8 @@ export async function warmArrivalDraft(env: Env, id: string, conversationId: str
 	if (!box || newest?.id !== messageId || newest.folderId !== Folders.INBOX || !isReplyableDraftMail(newest, id)) return;
 	try {
 		await runAiOperation(stub, { kind: "system", id: null }, "draft", conversationSubject(conversationId), undefined, (writing) =>
-			prepareMailboxDraft(env, box, { kind: "reply", automatic: true, conversationId, messageId }, thread,
-				{ alreadyNeedsReply: true, onStart: async () => writing(), defer }), true);
+			prepareMailboxDraft(env, box, { kind: "reply", conversationId, messageId }, thread,
+				{ alreadyNeedsReply: true, mode: "background", onStart: async () => writing(), defer }), true);
 	} catch (error) {
 		if (!(error instanceof UnsupportedDraft)) throw error;
 	}
