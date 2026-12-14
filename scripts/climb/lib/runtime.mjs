@@ -232,10 +232,16 @@ export async function sessionCookie(baseUrl, { email, password } = admin) {
 }
 
 export async function api(baseUrl, cookie, path, { method = "GET", body } = {}) {
-	const response = await fetch(`${baseUrl}${path}`, {
+	const send = () => fetch(`${baseUrl}${path}`, {
 		method,
 		headers: { cookie, origin: baseUrl, ...(body === undefined ? {} : { "content-type": "application/json" }) },
 		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+	// A kept-alive socket workerd closed while a slow request ran resets before the request reaches the Worker. A
+	// browser sends an idempotent request again on a fresh connection then (RFC 9110 9.2.2), and so does this.
+	const response = await send().catch((error) => {
+		if (method !== "GET" || error.cause?.code !== "ECONNRESET") throw error;
+		return send();
 	});
 	const text = await response.text();
 	if (!response.ok) throw new Error(`${method} ${path} -> ${response.status} ${text.slice(0, 300)}`);
