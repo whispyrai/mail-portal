@@ -4,13 +4,15 @@ import type { Editor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Node as ProseNode } from "@tiptap/pm/model";
-import { docHasWriting, draftNodes, PREVIEW_META, PARTS_META, replaceDraft, restoreDocument } from "~/lib/compose-document";
+import { docHasWriting, draftNodes, locateParts, PREVIEW_META, replaceDraft, restoreDocument, setSignature, writingEnd } from "~/lib/compose-document";
 import { BidiText } from "~/components/ui/BidiText";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import type { AiDraftParts } from "../../../shared/ai-draft-parts.ts";
 import { type AiDraft, type AiDraftAsk, type AiRefineAction, useAiDraft, usePreparedReply } from "~/queries/ai";
 import { useConversationOperation } from "~/queries/operations";
 import { useCurrentActor } from "~/queries/shell";
+import { useMailboxSignatureSettings } from "~/queries/mailbox-signature-settings";
+import { DEFAULT_SIGN_OFF, mailboxSignature } from "../../../shared/message-parts.ts";
 import { ComposeOwnerBlank } from "./ComposeOwnerBlank";
 import { ApiError } from "../../../shared/api-request.ts";
 import { inFlight } from "../../../shared/operation.ts";
@@ -28,29 +30,22 @@ const purple = "text-ai hover:bg-ai/10 focus-visible:ring-2 focus-visible:ring-a
 type Selection = { from: number; to: number; text: string };
 
 /** Where this composer's own AI request is: nothing asked, words streaming in, or come back without a draft and why. */
-type Status = { state: "idle" } | { state: "streaming" } | { state: "held"; message: string; paused: boolean } | { state: "failed"; message: string };
+type Status = { state: "idle" } | { state: "streaming" } | { state: "held"; message: string } | { state: "failed"; message: string };
 const IDLE: Status = { state: "idle" };
 
 export default function ComposeAi({
 	mailboxId,
 	request,
 	editor,
-	subject,
-	setSubject,
 	autoStart,
 	resumeSaved,
-	setStreaming,
 }: {
 	mailboxId: string;
 	/** What a full draft asks for; null for a composer that only rewrites (a forward). */
 	request: ((prompt: string) => AiDraftAsk) | null;
 	editor: Editor | null;
-	subject?: string;
-	setSubject?(subject: string): void;
 	autoStart: boolean;
 	resumeSaved: boolean;
-	/** A draft is streaming into the message: Send waits for it. */
-	setStreaming(streaming: boolean): void;
 }) {
 	const phone = useIsPhone();
 	const draft = useAiDraft();
@@ -64,9 +59,8 @@ export default function ComposeAi({
 	const [status, setStatus] = useState<Status>(IDLE);
 	const busy = status.state === "streaming";
 	const held = status.state === "held" || status.state === "failed" ? status.message : null;
-	const paused = status.state === "held" && status.paused;
 	const [menuOpen, setMenuOpen] = useState(false);
-	const [undo, setUndo] = useState<{ before: ProseNode; beforeSubject?: string } | null>(null);
+	const [undo, setUndo] = useState<{ before: ProseNode } | null>(null);
 	// The message as it was when a draft started streaming in: what a cancelled or failed draft goes back to.
 	const streamedOver = useRef<ProseNode | null>(null);
 	const pending = useRef<AbortController | null>(null);
@@ -85,21 +79,27 @@ export default function ComposeAi({
 	const [composeId] = useState(() => crypto.randomUUID());
 	const earlier = useConversationOperation(mailboxId, "draft", fullRequest && "conversationId" in fullRequest ? fullRequest.conversationId : undefined);
 	const writingEarlier = Boolean(earlier && inFlight(earlier) && earlier.actor.id === actor?.id && earlier.createdAt < openedAt);
+	const signing = useMailboxSignatureSettings(mailboxId).data;
 	const prepared = usePreparedReply(mailboxId, readPrepared ? fullRequest.conversationId : undefined, readPrepared ? fullRequest.messageId : undefined);
 
-	/** The draft's greeting and body go into the message as parts; the sign-off, signature and history stay. */
+	/**
+	 * The draft's greeting and body go into the message as parts; the sign-off, signature and history stay. A mailbox
+	 * that signs nothing gets the writer's name under a sign-off, so a draft never ends unsigned.
+	 */
 	const insertDraft = (result: AiDraft) => {
 		if (!editor || editor.isDestroyed) return false;
 		const before = editor.state.doc;
 		editor.view.dispatch(replaceDraft(editor.state, result.parts));
-		if (result.subject) setSubject?.(result.subject);
+		const { signOff, signature } = locateParts(editor.state.doc);
+		if (signing && !mailboxSignature(signing.signature) && !signOff && !signature && actor?.name) {
+			editor.view.dispatch(setSignature(editor.state, { text: actor.name }, DEFAULT_SIGN_OFF.ltr));
+		}
 		return !editor.state.doc.eq(before);
 	};
 	/** What the stream has so far, shown in the message (never saved) while the editor waits for the whole draft. */
 	const showStreamed = (parts: AiDraftParts) => {
 		if (!editor || editor.isDestroyed) return;
 		streamedOver.current ??= editor.state.doc;
-		editor.setEditable(false, false);
 		editor.view.dispatch(replaceDraft(editor.state, parts, false).setMeta(PREVIEW_META, true));
 	};
 	/** The message back as it was before the stream (the finished draft, if any, then goes on as one change). */
@@ -107,8 +107,9 @@ export default function ComposeAi({
 		const before = streamedOver.current;
 		streamedOver.current = null;
 		if (!editor || editor.isDestroyed) return;
-		if (before) editor.view.dispatch(restoreDocument(editor.state, before, false).setMeta(PREVIEW_META, true));
-		editor.setEditable(true, false);
+		if (!before) return;
+		const tr = restoreDocument(editor.state, before, false);
+		editor.view.dispatch(tr.setSelection(writingEnd(tr.doc)).setMeta(PREVIEW_META, true));
 	};
 
 	useEffect(() => {
@@ -155,14 +156,14 @@ export default function ComposeAi({
 		controller.abort();
 		setStatus(IDLE);
 		endStream();
-		setStreaming(false);
 	};
 
 	useEffect(() => {
 		if (!editor) return;
 		const form = controls.current?.closest("form");
-		const edited = () => {
-			if (applying.current) return;
+		const edited = (event?: Event) => {
+			// The "What should it say?" prompt is not the message: writing it keeps Undo of the last draft.
+			if (applying.current || (event?.target instanceof Node && controls.current?.contains(event.target))) return;
 			userEdited.current = true;
 			cancel();
 			setUndo(null);
@@ -171,11 +172,21 @@ export default function ComposeAi({
 		const updated = ({ transaction }: { transaction: { getMeta(key: string): unknown } }) => {
 			if (!transaction.getMeta(PREVIEW_META)) edited();
 		};
+		// Typing into a draft as it streams stops it: the message goes back to the writer's own words and the key lands
+		// there. Send stops it the same way (submit), and sends the writer's words.
+		const typing = (event: Event) => {
+			if (!pending.current || !(event.target instanceof Element) || !event.target.closest("[contenteditable=true]")) return;
+			if (event instanceof KeyboardEvent && (event.metaKey || event.ctrlKey || event.altKey || (event.key.length !== 1 && !["Enter", "Backspace", "Delete"].includes(event.key)))) return;
+			cancel();
+		};
+		const typed = ["keydown", "beforeinput", "paste", "drop"] as const;
 		editor.on("update", updated);
+		for (const type of typed) form?.addEventListener(type, typing, true);
 		form?.addEventListener("submit", cancel, true);
 		form?.addEventListener("input", edited, true);
 		return () => {
 			editor.off("update", updated);
+			for (const type of typed) form?.removeEventListener(type, typing, true);
 			form?.removeEventListener("submit", cancel, true);
 			form?.removeEventListener("input", edited, true);
 			if (pending.current) {
@@ -189,11 +200,8 @@ export default function ComposeAi({
 		if (!editor || editor.isDestroyed || pending.current) return;
 		const controller = new AbortController();
 		pending.current = controller;
-		const subjectField = controls.current?.closest("form")?.elements.namedItem("subject");
-		const beforeSubject = subjectField instanceof HTMLInputElement ? subjectField.value : subject;
 		const live = () => pending.current === controller && !editor.isDestroyed;
 		setStatus({ state: "streaming" });
-		if (input.kind !== "refine") setStreaming(true);
 		try {
 			const result = await draft.mutateAsync({
 				mailboxId, request: "conversationId" in input ? input : { ...input, composeId }, signal: controller.signal,
@@ -204,13 +212,13 @@ export default function ComposeAi({
 			if (!live()) return;
 			endStream();
 			if (result.state !== "ready") {
-				setStatus({ state: "held", message: result.message, paused: result.state === "budget_paused" });
+				setStatus({ state: "held", message: result.message });
 				return;
 			}
 			const before = editor.state.doc;
 			applying.current = true;
 			try {
-				if (apply(result)) setUndo({ before, beforeSubject: result.subject ? beforeSubject : undefined });
+				if (apply(result)) setUndo({ before });
 			} finally {
 				applying.current = false;
 			}
@@ -225,7 +233,6 @@ export default function ComposeAi({
 			if (pending.current === controller) {
 				pending.current = null;
 				setStatus((current) => (current.state === "streaming" ? IDLE : current));
-				setStreaming(false);
 			}
 		}
 	};
@@ -273,7 +280,7 @@ export default function ComposeAi({
 	const writing = busy || writingEarlier;
 
 	// One name for the one AI door: it drafts, drafts again, or (with text selected) offers rewrites of it.
-	const label = writing ? "Writing…" : "Draft with AI";
+	const label = writing ? "Writing…" : status.state === "failed" && !selection ? "Try again" : "Draft with AI";
 	const trigger = (
 		<Button
 			type="button"
@@ -281,7 +288,7 @@ export default function ComposeAi({
 			size="sm"
 			className={`${purple} justify-start sm:min-w-32`}
 			aria-busy={writing}
-			disabled={writing || paused}
+			disabled={writing}
 			icon={<SparkleIcon size={16} weight="fill" />}
 			onClick={() => {
 				if (selection) setMenuOpen(true);
@@ -295,14 +302,9 @@ export default function ComposeAi({
 	);
 
 	const rewriteOptions = REWRITES.map(({ action, label: text }) => (
-		<button
-			key={action}
-			type="button"
-			onClick={() => rewrite(action)}
-			className="flex w-full items-center rounded-md px-3 py-2.5 text-start text-base text-kumo-default hover:bg-ai/10 sm:py-1.5 sm:text-sm"
-		>
+		<Button key={action} variant="ghost" size="lg" onClick={() => rewrite(action)} className="w-full justify-start">
 			{text}
-		</button>
+		</Button>
 	));
 
 	return (
@@ -314,7 +316,7 @@ export default function ComposeAi({
 					<DropdownMenu.Trigger render={trigger} />
 					<DropdownMenu.Content>
 						<DropdownMenu.Group>
-							<DropdownMenu.Label>Rewrite the selected text</DropdownMenu.Label>
+							<DropdownMenu.Label>Rewrite the Selected Text</DropdownMenu.Label>
 							{REWRITES.map(({ action, label: text }) => (
 								<DropdownMenu.Item key={action} onClick={() => rewrite(action)}>
 									{text}
@@ -347,7 +349,6 @@ export default function ComposeAi({
 								applying.current = false;
 							}
 						}
-						if (undo.beforeSubject !== undefined) setSubject?.(undo.beforeSubject);
 						setUndo(null);
 						setNotes([]);
 					}}

@@ -2,6 +2,7 @@ import type {
 	AutomationRuleCondition,
 	AutomationRuleDefinition,
 	AutomationRuleState,
+	AutomationRunResultOutcome,
 	AutomationRunState,
 } from "../../shared/automation-rules.ts";
 
@@ -46,13 +47,31 @@ const RULE_STATE_LABELS: Record<AutomationRuleState, string> = {
 };
 
 const RUN_STATE_LABELS: Record<AutomationRunState, string> = {
-	pending: "Pending",
-	processing: "Processing",
-	no_match: "No match",
-	applied: "Applied",
-	applied_with_skips: "Applied with skips",
+	pending: "Waiting",
+	processing: "Running",
+	no_match: "No rule matched",
+	applied: "Marked Done",
+	applied_with_skips: "Marked Done, some rules skipped",
 	failed: "Failed",
 };
+
+const RUN_OUTCOME_LABELS: Record<AutomationRunResultOutcome, string> = {
+	not_matched: "No match",
+	applied: "Marked Done",
+	already_satisfied: "Already Done",
+	skipped_conflict: "Skipped because the conversation changed at the same moment",
+	skipped_invalid_target: "Skipped because this version of the rule could not be used",
+	skipped_scope_changed: "Skipped because the conversation had left the Inbox",
+	stopped: "Skipped because an earlier rule stops later rules",
+};
+
+const RUN_FAILURES = new Map([
+	["attempts_exhausted", "It stopped after several tries."],
+	["capture_failed", "The message could not be read when it arrived."],
+	["invalid_captured_definition", "A rule could not be used as it was saved."],
+	["inbox_scope_changed", "The conversation had left the Inbox."],
+	["scope_or_definition_invalid", "The conversation had left the Inbox, or a rule could not be used as it was saved."],
+]);
 
 export function automationRuleStateLabel(state: AutomationRuleState): string {
 	return RULE_STATE_LABELS[state];
@@ -60,6 +79,14 @@ export function automationRuleStateLabel(state: AutomationRuleState): string {
 
 export function automationRunStateLabel(state: AutomationRunState): string {
 	return RUN_STATE_LABELS[state];
+}
+
+export function automationRunOutcomeLabel(outcome: AutomationRunResultOutcome): string {
+	return RUN_OUTCOME_LABELS[outcome];
+}
+
+export function automationRunFailure(category: string): string {
+	return RUN_FAILURES.get(category) ?? "It could not finish.";
 }
 
 function quotedList(values: readonly string[]): string {
@@ -105,28 +132,4 @@ export function describeAutomationDefinition(
 		.map((condition) => describeAutomationCondition(condition))
 		.join(joiner);
 	return `When ${conditions}, mark the Inbox conversation Done.`;
-}
-
-export function relativeAutomationTime(
-	value: string | null | undefined,
-	now = Date.now(),
-): string {
-	if (!value) return "Never";
-	const timestamp = Date.parse(value);
-	if (!Number.isFinite(timestamp)) return "Unavailable";
-	const elapsed = Math.max(0, now - timestamp);
-	const minutes = Math.floor(elapsed / 60_000);
-	if (minutes < 1) return "Just now";
-	if (minutes < 60) return `${minutes}m ago`;
-	const hours = Math.floor(minutes / 60);
-	if (hours < 24) return `${hours}h ago`;
-	const days = Math.floor(hours / 24);
-	if (days < 30) return `${days}d ago`;
-	return new Intl.DateTimeFormat(undefined, {
-		month: "short",
-		day: "numeric",
-		year: timestamp < new Date(now).setFullYear(new Date(now).getFullYear() - 1)
-			? "numeric"
-			: undefined,
-	}).format(timestamp);
 }

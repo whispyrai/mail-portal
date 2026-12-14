@@ -13,28 +13,8 @@ export function planComposeEnqueueResult(
 	if (result.status === "cancelled" || result.status === "failed") {
 		return { action: "renew_revision_and_resend" };
 	}
-	if (result.status === "unknown") {
-		return {
-			action: "block",
-			message:
-				"An earlier send has an unknown outcome. Review it in Outbox before explicitly retrying the duplicate risk.",
-		};
-	}
-	if (result.status === "sent") {
-		return {
-			action: "block",
-			message: "This draft revision was already sent. It was not sent again.",
-		};
-	}
-	if (result.status === "bounced") {
-		return {
-			action: "block",
-			message:
-				"This draft revision already produced a bounced delivery. Review it before sending again.",
-		};
-	}
-	return {
-		action: "block",
-		message: `This draft revision already has a ${result.status} delivery. It was not sent again.`,
-	};
+	if (result.status === "unknown") return { action: "block", message: "This message may already have gone out. Check Sent before sending it again." };
+	if (result.status === "sent") return { action: "block", message: "This message was already sent." };
+	if (result.status === "bounced") return { action: "block", message: "This message already bounced. Check the address in Sent before sending it again." };
+	return { action: "block", message: "This message is already on its way." };
 }

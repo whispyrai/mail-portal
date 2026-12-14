@@ -2,63 +2,41 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { Button } from "@cloudflare/kumo";
 import { lazy, Suspense, type ReactNode } from "react";
 import LazyLoadBoundary from "~/components/LazyLoadBoundary";
 import { useUIStore } from "~/hooks/useUIStore";
 import { COMPOSE_DOCK_ID, composeSurface } from "~/lib/compose-surface";
 import { useIsPhone } from "~/components/ui/Sheet";
 import { ToastSlot } from "~/components/ui/ToastSlot";
+import { ErrorState } from "~/components/ui/ErrorState";
+import { BACK_TO_LIST } from "~/lib/concepts";
 
 const EmailPanel = lazy(() => import("~/components/EmailPanel"));
 
 function EmailPanelLoadingFallback({ onBack }: { onBack: () => void }) {
 	return (
-		<div className="animate-pulse p-5 space-y-4" role="status" aria-label="Opening conversation">
-			<button
-				type="button"
-				className="rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring md:hidden"
-				onClick={onBack}
-			>
-				Back to messages
-			</button>
-			<div className="h-5 w-2/3 rounded bg-kumo-fill" />
-			<div className="flex items-center gap-3">
-				<div className="size-10 rounded-full bg-kumo-fill" />
-				<div className="flex-1 space-y-2">
-					<div className="h-3 w-40 rounded bg-kumo-fill" />
-					<div className="h-2.5 w-24 rounded bg-kumo-fill" />
+		<div className="p-5 space-y-4" role="status" aria-label="Opening conversation">
+			<Button variant="ghost" className="md:hidden" onClick={onBack}>{BACK_TO_LIST}</Button>
+			<div className="animate-pulse space-y-4">
+				<div className="h-5 w-2/3 rounded bg-kumo-fill" />
+				<div className="flex items-center gap-3">
+					<div className="size-10 rounded-full bg-kumo-fill" />
+					<div className="flex-1 space-y-2">
+						<div className="h-3 w-40 rounded bg-kumo-fill" />
+						<div className="h-2.5 w-24 rounded bg-kumo-fill" />
+					</div>
 				</div>
 			</div>
-			<span className="sr-only">Opening conversation…</span>
 		</div>
 	);
 }
 
 function EmailPanelLoadError({ onBack }: { onBack: () => void }) {
 	return (
-		<div className="grid h-full place-items-center p-5" role="alert">
-			<div className="max-w-sm text-center">
-				<h2 className="font-semibold text-kumo-default">Conversation could not open</h2>
-				<p className="mt-2 text-sm text-kumo-subtle">
-					The message list is safe. Reload to try loading this conversation again.
-				</p>
-				<div className="mt-4 flex flex-wrap justify-center gap-2">
-					<button
-						type="button"
-						className="rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default"
-						onClick={onBack}
-					>
-						Back to messages
-					</button>
-					<button
-						type="button"
-						className="rounded-md bg-kumo-brand px-3 text-sm font-medium text-kumo-on-brand"
-						onClick={() => window.location.reload()}
-					>
-						Reload mail
-					</button>
-				</div>
-			</div>
+		<div className="grid h-full content-center justify-items-center">
+			<ErrorState title="Conversation Could Not Load" onRetry={() => window.location.reload()} />
+			<Button variant="ghost" className="md:hidden" onClick={onBack}>{BACK_TO_LIST}</Button>
 		</div>
 	);
 }

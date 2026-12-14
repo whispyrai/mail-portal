@@ -29,6 +29,8 @@ import type { Email } from "~/types";
 import { laterDone, laterPresets } from "~/lib/later-time";
 import { ACTIONS, actionsFor, commandOf, whereOf } from "~/lib/conversation-actions";
 import { ActionIcon } from "~/components/ActionIcon";
+import { Hint } from "~/components/ui/Hint";
+import { NO_SUBJECT } from "~/lib/concepts";
 
 const LaterDialog = lazy(() => import("~/components/LaterDialog"));
 
@@ -46,7 +48,7 @@ const OWN_CLICK = "button:not([data-row-open]):not([data-row-passive]), a, input
 export const isUnread = (email: Email) => (email.thread_unread_count !== undefined ? email.thread_unread_count > 0 : !email.read);
 
 /**
- * The one conversation row, used by every list of mail (a mailbox folder, All Inboxes, Waiting on them, Later, search).
+ * The one conversation row, used by every list of mail (a mailbox folder, Inbox, Waiting on them, Later, search).
  * It tells its story on its face and carries its own actions: a menu at every width, quick actions on hover,
  * and swipes on touch (start to end is Done, end to start is Later until tomorrow morning; both offer Undo).
  */
@@ -66,7 +68,7 @@ type RowProps = {
 	highlight?: (text: string) => ReactNode;
 	/** More row-menu actions the list offers (e.g. Select all from this sender). */
 	menuExtra?: RowAction[];
-	/** Something the row must show at its end instead of the time (an Outbox delivery's state). */
+	/** Something the row must show at its end instead of the time (a send's state while it is sending). */
 	trailing?: ReactNode;
 	/** One quiet line under the snippet (why a search hit matched, when Later brings it back). */
 	note?: ReactNode;
@@ -78,7 +80,7 @@ type RowProps = {
 	correspondent?: { address: string; name: string; company?: string | null };
 	/** A Waiting on Them row: Done takes the conversation off the list, like any other. */
 	waiting?: boolean;
-	/** Called once the row leaves this list through its own action (archive, later, delete). */
+	/** Called once the row leaves this list through its own action (Done, Later, delete). */
 	onLeave?(): void;
 };
 
@@ -132,7 +134,7 @@ export default function EmailRow({
 	const reportPhishing = useReportPhishing(mailboxId, email, onLeave);
 	const back = folderId === Folders.SENT ? "Back in Waiting on Them" : `Moved back to ${getFolderDisplayName(folderId)}`;
 
-	const archive = () => {
+	const markDone = () => {
 		run({ command: commandOf("done"), rows, done: ACTIONS.done.done, undone: back });
 		onLeave?.();
 	};
@@ -151,12 +153,12 @@ export default function EmailRow({
 	};
 	const toggleRead = () => run({ command: commandOf(unread ? "read" : "unread"), rows });
 
-	const swipe = useSwipe({ enabled: phone && (can.has("done") || can.has("later")), onStartToEnd: can.has("done") ? archive : undefined, onEndToStart: can.has("later") ? laterTomorrow : undefined });
+	const swipe = useSwipe({ enabled: phone && (can.has("done") || can.has("later")), onStartToEnd: can.has("done") ? markDone : undefined, onEndToStart: can.has("later") ? laterTomorrow : undefined });
 
 	const handled = shared ? handledLine(email, presence, activity) : null;
 	const read = unread ? "read" : "unread";
 	const quick = [
-		can.has("done") && { key: "done", label: ACTIONS.done.label, hint: "E", icon: <ActionIcon action="done" />, run: archive },
+		can.has("done") && { key: "done", label: ACTIONS.done.label, hint: "E", icon: <ActionIcon action="done" />, run: markDone },
 		can.has("inbox") && { key: "inbox", label: ACTIONS.inbox.label, hint: "I", icon: <ActionIcon action="inbox" />, run: toInbox },
 		can.has("later") && { key: "later", label: ACTIONS.later.label, hint: "H", icon: <ActionIcon action="later" />, run: () => setLaterOpen(true) },
 		can.has(read) && { key: "read", label: ACTIONS[read].label, hint: "U", icon: <ActionIcon action={read} />, run: toggleRead },
@@ -197,7 +199,7 @@ export default function EmailRow({
 							event.preventDefault();
 							onCheck(event.shiftKey);
 						}}
-						aria-label={`Select ${sender.text}: ${email.subject || "No subject"}`}
+						aria-label={`Select ${sender.text}: ${email.subject || NO_SUBJECT}`}
 						className="shrink-0"
 					/>
 				)}
@@ -211,15 +213,15 @@ export default function EmailRow({
 							<span data-row-mark aria-label={email.sender_trust === "reported" ? "Reported phishing" : "Suspected phishing"} className={`${MARK} bg-kumo-danger-tint font-medium text-kumo-danger`}><ShieldWarningIcon size={12} aria-hidden="true" /><span className={MARK_WORDS}>{email.sender_trust === "reported" ? "Reported phishing" : "Suspected phishing"}</span></span>
 						)}
 						{email.urgent && (
-							<Tooltip content="An account notice that needs you now, from its verified sender" asChild>
+							<Hint content="An account notice that needs you now, from its verified sender">
 								<span data-row-mark aria-label="Urgent" className={`${MARK} bg-kumo-danger-tint font-semibold text-kumo-danger`}><WarningCircleIcon size={12} aria-hidden="true" /><span className={MARK_WORDS}>Urgent</span></span>
-							</Tooltip>
+							</Hint>
 						)}
 						{/* Account, billing and security mail says it is genuine; beside Urgent, below the widest rows, the shield alone says it. */}
 						{(email.sender_trust === "verified_meta" || email.sender_trust === "verified" || (email.sender_trust === "verified_meta_policy" && email.urgent)) && (
-							<Tooltip content={email.sender_trust === "verified" ? `Sent by ${senderDomain(email.sender)}, checked against its own signature` : "Sent by Meta, checked against Meta's own signature"} asChild>
+							<Hint content={email.sender_trust === "verified" ? `Sent by ${senderDomain(email.sender)}, checked against its own signature` : "Sent by Meta, checked against Meta's own signature"}>
 								<span data-row-mark aria-label="Verified" className={`${MARK} bg-kumo-success/10 font-medium text-kumo-success`}><ShieldCheckIcon size={12} aria-hidden="true" /><span className={email.urgent ? "hidden @xl:inline" : MARK_WORDS}>Verified</span></span>
-							</Tooltip>
+							</Hint>
 						)}
 						{email.sender_trust === "verified_meta_policy" && !email.urgent && (
 							<span data-row-mark aria-label="Verified policy notice" className={`${MARK} bg-kumo-warning-tint font-semibold text-kumo-warning`}><ShieldCheckIcon size={12} aria-hidden="true" /><span className={MARK_WORDS}>Verified policy notice</span></span>
@@ -248,7 +250,7 @@ export default function EmailRow({
 					className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-sm text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-kumo-ring"
 				>
 					<span className="flex w-full min-w-0 items-baseline gap-1.5 text-sm">
-						<BidiText as="span" text={email.subject || "No subject"} highlight={highlight} className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "@xl:max-w-[60%]" : ""}`} />
+						<BidiText as="span" text={email.subject || NO_SUBJECT} highlight={highlight} className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "@xl:max-w-[60%]" : ""}`} />
 						{snippet && <SnippetLine text={snippet} highlight={highlight} className="hidden flex-1 text-kumo-subtle @xl:flex" />}
 					</span>
 					{/* A narrow row's last line: who on the team is in it, then the snippet. A shared mailbox's row keeps the
@@ -282,21 +284,22 @@ export default function EmailRow({
 					(phone ? (
 						<>
 							<Button variant="ghost" shape="square" size="sm" icon={<DotsThreeIcon size={18} weight="bold" />} aria-label="Conversation actions" onClick={() => setMenuOpen(true)} />
-							<Sheet open={menuOpen} onOpenChange={setMenuOpen} title={email.subject || "No subject"}>
+							<Sheet open={menuOpen} onOpenChange={setMenuOpen} title={email.subject || NO_SUBJECT}>
 								<div className="grid">
 									{menu.map((action) => (
-										<button
+										<Button
 											key={action.key}
-											type="button"
+											variant="ghost"
+											size="lg"
+											icon={action.icon}
 											onClick={() => {
 												setMenuOpen(false);
 												action.run();
 											}}
-											className="flex items-center gap-3 rounded-md px-2 py-2.5 text-start text-base text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
+											className="w-full justify-start"
 										>
-											<span className="text-kumo-subtle">{action.icon}</span>
 											{action.label}
-										</button>
+										</Button>
 									))}
 								</div>
 							</Sheet>

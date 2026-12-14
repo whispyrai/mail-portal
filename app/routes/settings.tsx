@@ -18,7 +18,7 @@ import { MailboxScope } from "~/components/global/MailboxScope";
 import { pathOf, scopeOf, SETTINGS_TABS } from "~/lib/mail-path";
 import { Address } from "~/components/ui/Address";
 import { accountKey, useAccount, useCurrentActor } from "~/queries/shell";
-import Rules from "./automations";
+import Rules from "~/components/automations/Rules";
 import { BidiText } from "~/components/ui/BidiText";
 
 const TAB_NAMES: Record<(typeof SETTINGS_TABS)[number], string> = { you: "You", notifications: "Notifications", rules: "Rules" };
@@ -36,7 +36,7 @@ function Account({ own, email, signedInAs }: { own: string; email: string; signe
 	const name = box.data?.settings?.fromName ?? signedInAs;
 	return <>
 		<Section heading="Name">
-			{box.isError ? <ErrorState title="Name Could Not Load" onRetry={() => void box.refetch()} /> : !box.data && !name ? <SkeletonRows count={1} label="Loading your name" /> : editing === "name" ? <SubmitForm cancel={() => setEditing(null)} saved="Name saved" submit={async (data) => {
+			{box.isError ? <ErrorState title="Name Could Not Load" onRetry={() => void box.refetch()} /> : !box.data && !name ? <SkeletonRows lines count={1} label="Loading your name" /> : editing === "name" ? <SubmitForm cancel={() => setEditing(null)} saved="Name saved" submit={async (data) => {
 				await update.mutateAsync({ mailboxId: own, settings: { fromName: String(data.get("name")).trim() } });
 				void cache.invalidateQueries({ queryKey: ["mailbox-signature-settings", own] });
 				setEditing(null);
@@ -54,7 +54,7 @@ function Account({ own, email, signedInAs }: { own: string; email: string; signe
 			</SubmitForm> : <div><Button variant="secondary" onClick={() => setEditing("password")}>Change password</Button></div>}
 		</Section>
 		<Section heading="Passkeys" description="Sign in with your face, fingerprint, or device PIN.">
-			{account.isError && <ErrorState title="Saved Passkeys Could Not Load" onRetry={() => void account.refetch()} />}
+			{account.isError ? <ErrorState title="Passkeys Could Not Load" onRetry={() => void account.refetch()} /> : account.isPending && <SkeletonRows lines count={1} label="Loading passkeys" />}
 			{account.data?.passkeys.map(({ id, createdAt }) => <div key={id} className="flex items-center justify-between gap-2">
 				<div className="text-sm">Added <Moment date={new Date(createdAt)} /></div>
 				<Button variant="ghost" onClick={() => ask({ title: "Remove Passkey?", description: "You can still sign in with your password.", confirmLabel: "Remove", destructive: true, action: async () => { await accountApi.removePasskey(id); refresh(); toast.add({ title: "Passkey removed" }); } })}>Remove</Button>
@@ -87,7 +87,7 @@ export default function Settings() {
 	const scope = scopeOf(params);
 	const mailboxId = scope ?? actor.data?.mailbox;
 	return <MailPage title="Settings" titleExtra={tab === "rules" ? <MailboxScope all={false} /> : undefined} tabs={tabs} active={tab} onTab={(next) => navigate(pathOf({ view: "settings", tab: next as "you", mailbox: scope }))}>
-		{actor.isError ? <ErrorState title="Settings Could Not Load" onRetry={() => void actor.refetch()} /> : !actor.data || !mailboxId ? <SkeletonRows count={5} /> : <>
+		{actor.isError ? <ErrorState title="Settings Could Not Load" onRetry={() => void actor.refetch()} /> : !actor.data || !mailboxId ? <SkeletonRows lines count={5} /> : <>
 			{/* Rules brings its own edge padding, so every tab's content starts at the same left edge. */}
 			<div className={`mx-auto w-full max-w-3xl py-4 ${tab === "rules" ? "flex h-full min-h-0 flex-col" : "px-4 md:px-6"}`}>
 				{tab === "rules" && <>

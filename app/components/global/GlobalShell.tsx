@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router";
 import { useIsFetching } from "@tanstack/react-query";
 import { EnvelopeSimpleIcon, PencilSimpleIcon } from "@phosphor-icons/react";
-import { Button, useKumoToastManager } from "@cloudflare/kumo";
+import { Button, buttonVariants, useKumoToastManager } from "@cloudflare/kumo";
 import { Dialog } from "@cloudflare/kumo/primitives/dialog";
 import { installMailApp, useCaptureInstallPrompt } from "~/components/settings/push-notifications/install-prompt";
 import Header from "~/components/Header";
@@ -17,6 +17,7 @@ import { useMailboxes } from "~/queries/mailboxes";
 import { useAccount, useCurrentActor } from "~/queries/shell";
 import { setThemePreference } from "~/lib/theme";
 import { canonicalPath, listOfPath, pathOf, scopeOf, viewOf } from "~/lib/mail-path";
+import { COMPOSE_FRAME, COMPOSE_WINDOW } from "~/lib/compose-surface";
 
 /**
  * A link that names a mailbox the person has no mailbox called (a typo, one removed, or one they cannot open): said in
@@ -24,12 +25,12 @@ import { canonicalPath, listOfPath, pathOf, scopeOf, viewOf } from "~/lib/mail-p
  */
 function NoSuchMailbox({ mailbox, pathname, search }: { mailbox: string; pathname: string; search: string }) {
 	const view = viewOf(pathname, search);
-	const elsewhere = !view || view.view === "team" ? "/inbox"
+	const elsewhere = !view || view.view === "team" || view.view === "quizzes" ? "/inbox"
 		: view.view === "settings" ? pathOf({ ...view, mailbox: null })
 		: pathOf({ ...view, mailbox: null, open: null });
 	return <EmptyState role="alert" icon={<EnvelopeSimpleIcon size={20} />} title="No Such Mailbox"
 		description={`You have no mailbox called ${mailbox}. It may have been removed, or the link may have a typo.`}
-		action={<Link to={elsewhere} className="rounded-md border border-kumo-line px-3 py-1.5 text-sm font-medium hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-kumo-ring">{view?.view === "settings" ? "Open your settings" : "Show all your mailboxes"}</Link>} />;
+		action={<Link to={elsewhere} className={buttonVariants({ variant: "secondary" })}>{view?.view === "settings" ? "Open your settings" : "Show all your mailboxes"}</Link>} />;
 }
 
 const ShellBackground = lazy(() => import("./ShellBackground"));
@@ -110,7 +111,8 @@ export default function GlobalShell() {
 	const close = useUIStore((store) => store.closeSidebar);
 	const composing = useUIStore((store) => store.isComposing);
 	const startCompose = useUIStore((store) => store.startCompose);
-	const phoneCompose = actor && !open && !composing && !conversationId && (Boolean(listOfPath(pathname)) || pathname.startsWith("/search"));
+	const listView = !conversationId && (Boolean(listOfPath(pathname)) || pathname.startsWith("/search"));
+	const phoneCompose = actor && !open && !composing && listView;
 	// New mail is written from the mailbox the screen is narrowed to, else the person's own.
 	const { data: mailboxes } = useMailboxes();
 	const named = mailboxId ?? scopeOf(search);
@@ -138,7 +140,7 @@ export default function GlobalShell() {
 			{narrow ? (
 				<Dialog.Root open={open} onOpenChange={(next) => { if (!next) close(); }}>
 					<Dialog.Portal>
-						<Dialog.Backdrop className="fixed inset-0 bg-kumo-contrast/30" />
+						<Dialog.Backdrop className="fixed inset-0 bg-kumo-overlay opacity-80" />
 						<Dialog.Popup id="mail-navigation" aria-label="Mail menu" className="fixed inset-y-0 start-0 flex w-64 max-w-[85vw] flex-col border-e border-kumo-line bg-kumo-recessed outline-none">
 							<Sidebar backgroundReady={settled} />
 						</Dialog.Popup>
@@ -151,18 +153,18 @@ export default function GlobalShell() {
 			)}
 			<div className="flex min-w-0 flex-1 flex-col">
 				<Header />
-				{/* Offered over the list, never over a message someone came to read. */}
-				{actor?.role === "AGENT" && !conversationId && <NewDeviceOffer key={actor.email} email={actor.email} />}
+				{/* Offered over a list, never over a message someone came to read or a page of settings. */}
+				{actor?.role === "AGENT" && listView && <NewDeviceOffer key={actor.email} email={actor.email} />}
 				{settled && <Suspense><ShellBackground backgroundMailbox={mailboxId ?? actor?.mailbox} mailboxId={mailboxId} route={route} isAdmin={actor?.role === "ADMIN"} /></Suspense>}
 				<main className="min-h-0 min-w-0 flex-1 overflow-hidden">
 					{unknownMailbox ? <NoSuchMailbox mailbox={unknownMailbox} pathname={pathname} search={search} /> : <Outlet />}
 				</main>
-				<ToastSlot rank={0} />
+				<ToastSlot rank={0} className={phoneCompose ? "pb-2" : "pb-safe"} />
 				{phoneCompose && <div data-mail-compose-entry className="flex shrink-0 justify-end border-t border-kumo-line bg-kumo-base px-3 pt-2 pb-safe md:hidden">
 					<Button variant="primary" icon={<PencilSimpleIcon size={17} />} onClick={() => startCompose()}>Compose</Button>
 				</div>}
 			</div>
-			{composing && <Suspense fallback={<div className="fixed inset-x-0 bottom-0 z-30 bg-kumo-base p-4 md:start-auto md:end-4 md:w-96"><SkeletonRows count={3} /></div>}><ComposeEmail mailboxId={composeFrom} /></Suspense>}
+			{composing && <Suspense fallback={<div className={COMPOSE_WINDOW}><div className={`${COMPOSE_FRAME} p-4`}><SkeletonRows lines count={3} label="Opening the composer" /></div></div>}><ComposeEmail mailboxId={composeFrom} /></Suspense>}
 		</div>
 	);
 }

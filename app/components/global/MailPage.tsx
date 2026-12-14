@@ -11,7 +11,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
  * A page of mail: its header (title, tabs), then its list in its own scroller, which comes back where it was left.
  * `selection` (the bar for ticked rows) lies over the header while it shows, so ticking a row never moves the rows.
  */
-export function MailPage({ title, titleExtra, description, tabs, active, onTab, selection, children }: { title: string; /** The mailbox the page shows (MailboxScope). */ titleExtra?: ReactNode; description?: string; tabs?: Tab[]; active?: string; onTab?(value: string): void; selection?: ReactNode; children: ReactNode }) {
+export function MailPage({ title, titleContent, compactTabs, headerDir, titleExtra, description, tabs, active, onTab, selection, children }: { title: string; titleContent?: ReactNode; compactTabs?: boolean; headerDir?: "ltr" | "rtl"; /** The mailbox the page shows (MailboxScope). */ titleExtra?: ReactNode; description?: string; tabs?: Tab[]; active?: string; onTab?(value: string): void; selection?: ReactNode; children: ReactNode }) {
 	const { pathname, search } = useLocation();
 	const { conversationId } = useParams();
 	const list = useRef<HTMLDivElement>(null);
@@ -36,13 +36,13 @@ export function MailPage({ title, titleExtra, description, tabs, active, onTab, 
 	// In a split view it shares the list pane with the toast slot under it, so it flexes rather than taking the full height.
 	return <div className="@container flex h-full min-h-0 min-w-0 flex-1 flex-col">
 		{/* The header is the tabs' container too, so they measure the room inside its padding, as in a mailbox's Inbox. */}
-		<div ref={header} className="@container relative flex shrink-0 flex-col gap-1 border-b border-kumo-line px-4 pt-2 @2xl:flex-row @2xl:flex-wrap @2xl:items-baseline @2xl:justify-between @2xl:gap-x-4 md:px-6">
+		<div ref={header} dir={headerDir} className={`@container relative flex shrink-0 gap-1 border-b border-kumo-line px-4 pt-2 md:px-6 ${compactTabs ? "items-center justify-between gap-2" : "flex-col @2xl:flex-row @2xl:flex-wrap @2xl:items-baseline @2xl:justify-between @2xl:gap-x-4"}`}>
 			{selection && <div className="absolute inset-0 z-10 flex flex-col justify-center bg-kumo-base">{selection}</div>}
 			<div className="min-w-0 py-1.5">
-				<h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold text-kumo-default">{title || "\u00a0"}{titleExtra}</h1>
+				<h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold text-kumo-default">{titleContent ?? (title || "\u00a0")}{titleExtra}</h1>
 				{description && <p className="mt-1 text-sm text-kumo-subtle">{description}</p>}
 			</div>
-			{tabs && <PageTabs tabs={tabs} active={active} onTab={onTab} className="@max-2xl:-ms-2" />}
+			{tabs && <PageTabs tabs={tabs} active={active} onTab={onTab} className={compactTabs ? "shrink-0" : "@max-2xl:-ms-2"} />}
 		</div>
 		<div ref={list} data-mail-list-scroll className="min-h-0 flex-1 overflow-y-auto"><div ref={content}>{children}</div></div>
 	</div>;

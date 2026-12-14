@@ -11,6 +11,8 @@ export default [
 		route("search/:mailboxId?/:conversationId?", "routes/search-results.tsx"),
 		route("settings/:tab", "routes/settings.tsx"),
 		route("team/:tab", "routes/team.tsx"),
+		route("team/:tab/:quizId/:personId?", "routes/team.tsx", { id: "team-quiz-detail" }),
+		route("quizzes/:quizId?", "routes/quizzes.tsx"),
 		route("mailbox/:mailboxId/open/:emailId", "routes/open-message.tsx"),
 		// "/" has no view of its own: it is here only so the layout's loader sends it to the Inbox.
 		index("routes/not-found.tsx", { id: "home" }),

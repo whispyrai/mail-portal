@@ -23,7 +23,7 @@ export default function Junk() {
 	const rows = useCrossList(hits, { bulk, open: (hit) => openConversation(hit.mailboxId, Folders.JUNK, hit.email), loadAll: list.hasMore ? list.loadAll : undefined });
 	return <MailListPage title="Junk" description="Unwanted mail, phishing and blocked senders, held back from your Inbox.">
 		{list.pending ? <SkeletonRows /> : list.error ? <ErrorState title="Junk Could Not Load" onRetry={list.retry} />
-			: !hits.length ? <EmptyState title="Junk Is Empty" description="Mail held back as spam or phishing, from any of your mailboxes, shows here." icon={<ShieldWarningIcon size={20} />} />
+			: !hits.length ? <EmptyState title="Junk" description="Unwanted mail and phishing, from any of your mailboxes, shows here." icon={<ShieldWarningIcon size={20} />} />
 			: <>
 				<BatchTriageToolbar loadedCount={hits.length} totalCount={list.total} selectedCount={rows.picked.length} selecting={rows.selecting} allowed={bulk}
 					onToggleAll={rows.toggleAll} onClear={rows.clear} onAction={rows.runBulk} onMakeRule={rows.makeRule} />

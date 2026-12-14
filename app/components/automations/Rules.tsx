@@ -1,8 +1,8 @@
-import { Button, Loader } from "@cloudflare/kumo";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import AutomationWorkspace from "~/components/automations/AutomationWorkspace";
+import AutomationWorkspace, { RuleRowsSkeleton } from "~/components/automations/AutomationWorkspace";
+import { ErrorState } from "~/components/ui/ErrorState";
 import {
 	exitRevokedMailbox,
 	resolveMailboxChangeFeedStorage,
@@ -14,7 +14,7 @@ function isSupportingAccessRevoked(error: unknown): boolean {
 	return error instanceof ApiError && error.status === 403;
 }
 
-export default function AutomationsRoute({ mailboxId }: { mailboxId: string }) {
+export default function Rules({ mailboxId }: { mailboxId: string }) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const mailboxQuery = useMailbox(mailboxId);
@@ -32,9 +32,8 @@ export default function AutomationsRoute({ mailboxId }: { mailboxId: string }) {
 	useEffect(() => {
 		if (supportingAccessRevoked) onAccessRevoked(mailboxId);
 	}, [mailboxId, onAccessRevoked, supportingAccessRevoked]);
-	if (revoked) return <div className="grid h-full place-items-center px-4 text-sm text-kumo-subtle" role="status" aria-live="assertive"><span className="flex items-center gap-2"><Loader size="sm" />Mailbox access changed. Returning to Mailboxes…</span></div>;
-	if (supportingAccessRevoked) return <div className="grid h-full place-items-center px-4 text-sm text-kumo-subtle" role="status" aria-live="assertive"><span className="flex items-center gap-2"><Loader size="sm" />Mailbox access changed. Returning to Mailboxes…</span></div>;
-	if (mailboxQuery.isLoading) return <div className="grid h-full place-items-center px-4 text-sm text-kumo-subtle" role="status"><span className="flex items-center gap-2"><Loader size="sm" />Loading Rules…</span></div>;
-	if (mailboxQuery.isError) return <div className="grid h-full place-items-center px-4 text-center" role="alert"><div><h1 className="font-semibold text-kumo-default">Rules could not open</h1><Button variant="secondary" className="mt-4" onClick={() => void mailboxQuery.refetch()}>Retry</Button></div></div>;
+	if (revoked || supportingAccessRevoked) return <p className="grid h-full place-items-center px-4 text-sm text-kumo-subtle" role="status" aria-live="assertive">Mailbox access changed. Returning to your Inbox.</p>;
+	if (mailboxQuery.isLoading) return <RuleRowsSkeleton label="Loading rules" />;
+	if (mailboxQuery.isError) return <ErrorState title="Rules Could Not Load" onRetry={() => void mailboxQuery.refetch()} retrying={mailboxQuery.isRefetching} />;
 	return <AutomationWorkspace mailboxId={mailboxId} mailbox={mailboxQuery.data} onAccessRevoked={onAccessRevoked} />;
 }

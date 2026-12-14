@@ -1,8 +1,8 @@
-import { Button, Dialog, DropdownMenu, Input, Meter, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
+import { Button, buttonVariants, Dialog, DropdownMenu, Input, Meter, useKumoToastManager } from "@cloudflare/kumo";
 import { BellIcon, DotsThreeIcon, UsersIcon } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { COMPANY_NOTE_FIELDS } from "../../shared/company-notes";
 import { teamApi } from "../../shared/team-api";
 import type { AdminAlert } from "../../shared/admin-alerts";
@@ -22,13 +22,27 @@ import { useCurrentActor } from "~/queries/shell";
 import { teamSettings } from "~/queries/team-settings";
 import { BidiText } from "~/components/ui/BidiText";
 
+import { AdminQuizzes } from "~/components/quizzes/AdminQuizzes";
+import { useBrand } from "~/hooks/useBrand";
+import { quizFeatureOn } from "../../workers/lib/features";
+import { Hint } from "~/components/ui/Hint";
+
+export function loader({ params, context }: LoaderFunctionArgs) {
+	if (params.quizId && params.tab !== "quizzes") throw new Response(null, { status: 404 });
+	if (params.tab === "quizzes") {
+		if (!quizFeatureOn(context.cloudflare.env)) throw new Response(null, { status: 404 });
+		if (context.session?.role !== "ADMIN") throw new Response(null, { status: 403 });
+	}
+	return null;
+}
+
 const tabs = [{ value: "people", label: "People" }, { value: "company-notes", label: "Company Notes" }, { value: "health", label: "Health" }];
 
 const peopleKey = ["team", "people"] as const;
 const boxesKey = ["team", "mailboxes"] as const;
 
 function TeamAddress({ address, className = "" }: { address: string; className?: string }) {
-	return <Tooltip content={address} asChild><bdi dir="ltr" tabIndex={0} className={`inline-block max-w-full truncate align-bottom ${className}`}>{address}</bdi></Tooltip>;
+	return <Hint content={address}><bdi dir="ltr" tabIndex={0} className={`inline-block max-w-full truncate align-bottom ${className}`}>{address}</bdi></Hint>;
 }
 
 function AdminDialog({ title, children }: { title: string; children: ReactNode }) {
@@ -115,7 +129,7 @@ function People({ actorEmail }: { actorEmail: string }) {
 	];
 	return <>
 		<div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-			{people.data && <p className="text-sm text-kumo-subtle">{rows.length} {rows.length === 1 ? "teammate" : "teammates"}</p>}
+			<p className="min-h-5 text-sm text-kumo-subtle">{people.data && `${rows.length} ${rows.length === 1 ? "teammate" : "teammates"}`}</p>
 
 			<Button variant="primary" onClick={() => setAdd(true)} className="w-full sm:ms-auto sm:w-auto">Add teammate</Button>
 		</div>
@@ -156,12 +170,12 @@ function Members({ mailboxId, address }: { mailboxId: string; address: string })
 	const members = query.data?.members ?? [];
 	const available = (people.data?.people ?? []).filter((person) => person.isActive && !members.some((row) => row.id === person.id));
 	if (query.isError) return <ErrorState title="Members Could Not Load" onRetry={() => void query.refetch()} />;
-	if (!query.data) return <SkeletonRows count={3} />;
+	if (!query.data) return <SkeletonRows lines count={3} />;
 	return <Section heading={`Members of ${address}`}>
 		{available.length > 0 && <div><Button variant="secondary" onClick={() => { setMember(available[0].id); setAdding(true); }}>Add member</Button></div>}
 		<RecordTable label="Mailbox members" rows={members} rowKey={(row) => row.id} columns={[
-			{ label: "Email", render: (row) => <TeamAddress address={row.email} /> },
-			{ label: "Access", render: (row) => row.isActive ? "Active" : <><p>Deactivated</p><p className="text-xs text-kumo-subtle">Signed out · Notifications off</p></> },
+			{ label: "Teammate", render: (row) => <TeamAddress address={row.email} /> },
+			{ label: "Status", render: (row) => row.isActive ? "Active" : <><p>Deactivated</p><p className="text-xs text-kumo-subtle">Signed out · Notifications off</p></> },
 			{ label: "Actions", render: (row) => <Button variant="ghost" size="sm" onClick={() => ask({
 				title: "Remove Mailbox Member?", description: `${row.email} will lose access to this mailbox.`, confirmLabel: "Remove", destructive: true,
 				action: async () => { await teamSettings.removeMember(mailboxId, row.id); refresh(); },
@@ -185,7 +199,7 @@ function SharedMailboxes() {
 	const rows = (boxes.data?.mailboxes ?? []).filter((row) => row.type === "SHARED");
 	return <>
 		<Section heading="Shared Mailboxes" description="One address teammates read and reply from together.">
-			{boxes.isPending ? <SkeletonRows count={3} /> : boxes.isError ? <ErrorState title="Shared Mailboxes Could Not Load" onRetry={() => void boxes.refetch()} /> :
+			{boxes.isPending ? <SkeletonRows lines count={3} /> : boxes.isError ? <ErrorState title="Shared Mailboxes Could Not Load" onRetry={() => void boxes.refetch()} /> :
 				<RecordTable label="Shared mailboxes" rows={rows} rowKey={(row) => row.id} columns={[
 					{ label: "Address", render: (row) => <TeamAddress address={row.address} /> },
 					{ label: "Members", render: (row) => row.memberCount },
@@ -218,11 +232,11 @@ function Company() {
 		if (!open && params.has("edit")) setParams({}, { replace: true });
 	};
 	if (query.isError) return <ErrorState title="Company Notes Could Not Load" onRetry={() => void query.refetch()} />;
-	if (!query.data) return <SkeletonRows count={5} />;
+	if (!query.data) return <SkeletonRows lines count={5} />;
 	const { notes } = query.data;
 	return <Section heading="Company Notes" description="Guide what AI drafts say about your company.">
-		{edit ? <AdminDialog title="Edit Company Notes"><SubmitForm label="Done" stickyActions cancel={() => setEdit(false)} saved="Company notes saved" submit={async (data) => {
-			cache.setQueryData(key, await teamSettings.saveCompany({ ...fieldsFrom(data, COMPANY_NOTE_FIELDS), neverSay: "" }));
+		{edit ? <AdminDialog title="Edit Company Notes"><SubmitForm label="Save" stickyActions cancel={() => setEdit(false)} saved="Company notes saved" submit={async (data) => {
+			cache.setQueryData(key, await teamSettings.saveCompany({ ...fieldsFrom(data, COMPANY_NOTE_FIELDS) }));
 			setEdit(false);
 		}}><TextFields fields={COMPANY_NOTE_FIELDS} values={notes} /></SubmitForm></AdminDialog> :
 			<><dl className="grid gap-4">{COMPANY_NOTE_FIELDS.map(([name, label]) => notes[name] && <div key={name}><dt className="text-sm font-semibold">{label}</dt><BidiText as="dd" block text={notes[name]} className="mt-1 break-words text-sm text-kumo-strong" /></div>)}</dl>
@@ -236,7 +250,7 @@ const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", y
 function Spend() {
 	const query = useQuery({ queryKey: ["team", "usage"], queryFn: teamSettings.usage });
 	if (query.isError) return <ErrorState title="AI Spend Could Not Load" onRetry={() => void query.refetch()} />;
-	if (!query.data) return <SkeletonRows count={2} />;
+	if (!query.data) return <SkeletonRows lines count={2} />;
 	const { month, spentUsd, budgetUsd, projectedUsd, paused } = query.data;
 	const start = new Date(`${month}-01T00:00:00Z`);
 	const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0));
@@ -258,7 +272,7 @@ function Events() {
 	const toast = useKumoToastManager();
 	const heading = "Alerts and Activity";
 	if (alerts.isError || activity.isError) return <Section heading={heading}><ErrorState title="Alerts and Activity Could Not Load" onRetry={() => { void alerts.refetch(); void activity.refetch(); }} /></Section>;
-	if (!alerts.data || !activity.data) return <Section heading={heading}><SkeletonRows count={4} /></Section>;
+	if (!alerts.data || !activity.data) return <Section heading={heading}><SkeletonRows lines count={4} /></Section>;
 	const rows: HealthRow[] = [
 		...alerts.data.alerts.map((alert) => ({ id: alert.id, at: alert.lastSeenAt, alert })),
 		...activity.data.entries.map((entry) => ({ id: entry.id, at: entry.at, activity: entry })),
@@ -285,14 +299,15 @@ function Events() {
 
 export default function Team() {
 	const actor = useCurrentActor();
-	const { tab } = useParams();
+	const { tab, quizId, personId } = useParams();
+	const { quizEnabled } = useBrand();
 	const navigate = useNavigate();
-	return <MailPage title="Team" tabs={actor.data?.role === "ADMIN" ? tabs : undefined} active={tab} onTab={(next) => navigate(`/team/${next}`)}>
+	return <MailPage title="Team" tabs={actor.data?.role === "ADMIN" ? (quizEnabled ? [...tabs, { value: "quizzes", label: "Quizzes" }] : tabs) : undefined} active={tab} onTab={(next) => navigate(`/team/${next}`)}>
 		<div className="mx-auto w-full max-w-5xl px-4 py-4 md:px-6">
-			{actor.isPending ? <SkeletonRows count={4} /> : actor.isError ? <ErrorState title="Team Could Not Load" onRetry={() => void actor.refetch()} /> :
-				actor.data.role !== "ADMIN" ? <EmptyState title="Admins Only" description="Team settings are available to mailbox admins." icon={<UsersIcon size={20} />} action={<Link to="/inbox" className="text-sm font-medium text-kumo-brand hover:underline">Back to Inbox</Link>} /> :
+			{actor.isPending ? <SkeletonRows lines count={4} /> : actor.isError ? <ErrorState title="Team Could Not Load" onRetry={() => void actor.refetch()} /> :
+				actor.data.role !== "ADMIN" ? <EmptyState title="Admins Only" description="Team settings are available to mailbox admins." icon={<UsersIcon size={20} />} action={<Link to="/inbox" className={buttonVariants({ variant: "secondary" })}>Back to Inbox</Link>} /> :
 				tab === "people" ? <><People actorEmail={actor.data.email} /><SharedMailboxes /></> :
-				tab === "company-notes" ? <Company /> : <><Spend /><Events /></>}
+				tab === "company-notes" ? <Company /> : tab === "quizzes" && quizEnabled ? <AdminQuizzes quizId={quizId} personId={personId} /> : <><Spend /><Events /></>}
 		</div>
 	</MailPage>;
 }

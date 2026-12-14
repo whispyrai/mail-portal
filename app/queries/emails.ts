@@ -76,15 +76,17 @@ export function useThreadReplies(
 
       // Populate individual email detail caches so clicking a thread
       // message in the panel doesn't re-fetch.
-      for (const email of emails) {
-        if (email.body_external) continue;
-        qc.setQueryData(queryKeys.emails.detail(mailboxId!, email.id), email);
-      }
+      for (const email of emails) if (!email.body_external) keepDetail(qc, mailboxId!, email);
 
       return emails;
     },
     enabled: !!mailboxId && !!threadId,
   });
+}
+
+/** A thread row carries no conversation state (place, owed, seq): it adds to the message's own read, whose state the panel acts from. */
+function keepDetail(qc: QueryClient, mailboxId: string, email: Email) {
+  qc.setQueryData<Email>(queryKeys.emails.detail(mailboxId, email.id), (held) => (held ? { ...held, ...email } : email));
 }
 
 /**
@@ -101,7 +103,7 @@ export function prefetchConversation(qc: QueryClient, mailboxId: string, emailId
       queryKey: queryKeys.emails.thread(mailboxId, threadId),
       queryFn: async ({ signal }) => {
         const emails = (await api.getThread(mailboxId, threadId, { signal })) as Email[];
-        for (const each of emails) if (!each.body_external) qc.setQueryData(queryKeys.emails.detail(mailboxId, each.id), each);
+        for (const each of emails) if (!each.body_external) keepDetail(qc, mailboxId, each);
         return emails;
       },
     });

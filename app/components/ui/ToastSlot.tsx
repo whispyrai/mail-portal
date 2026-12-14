@@ -8,8 +8,7 @@ import { createPortal } from "react-dom";
  * Toasts float, they never take room: each screen offers a slot on the line above its bottom bar (or at the foot of the
  * list beside an open conversation, or on a composer's top edge), and a toast rises from that line over what scrolls
  * above it. So nothing on screen moves when one comes or goes, and no bar, Send row or message being written is ever
- * covered. The
- * visible slot with the highest rank shows the newest toast. A slot with a `place` takes only the toasts raised for
+ * covered. The visible slot with the highest rank shows the newest toast. A slot with a `place` takes only the toasts raised for
  * that place (a reply's send, shown at the foot of its own conversation). An ambient toast (a campaign's progress, up
  * for minutes) never sits over a composer: it waits in the slot of the page behind.
  */
@@ -48,7 +47,7 @@ function slotFor({ place, ambient }: { place?: string; ambient?: boolean } = {})
 	return best;
 }
 
-export function ToastSlot({ rank, place, ambient = true, className = "" }: { rank: number; place?: string; ambient?: boolean; className?: string }) {
+export function ToastSlot({ rank, place, ambient = true, className = "pb-2" }: { rank: number; place?: string; ambient?: boolean; className?: string }) {
 	const ref = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		const slot = { id: nextId++, element: ref.current!, rank, place, ambient };
@@ -62,7 +61,7 @@ export function ToastSlot({ rank, place, ambient = true, className = "" }: { ran
 	// A line with no height; the newest toast shows above it and older ones wait behind it.
 	return <div className="relative h-0 shrink-0">
 		<div ref={ref} data-toast-slot role="region" aria-label="Notifications" aria-live="polite"
-			className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 px-3 pb-2 md:px-6 [&>*]:pointer-events-auto [&>*]:max-w-md [&>*+*]:hidden ${className}`} />
+			className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 px-3 md:px-6 [&>*]:pointer-events-auto [&>*]:max-w-md [&>*+*]:hidden ${className}`} />
 	</div>;
 }
 

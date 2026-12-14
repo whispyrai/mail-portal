@@ -1,8 +1,16 @@
 const WIDTHS = ["62%", "48%", "71%", "55%", "66%", "44%", "58%", "69%"];
 const BAR = "animate-pulse rounded bg-kumo-fill";
 
-/** Loading in the shape of what lands (law 8.1): mail rows with initials, sender, subject line and time. */
-export function SkeletonRows({ count = 8, label = "Loading" }: { count?: number; label?: string }) {
+/**
+ * Loading in the shape of what lands (law 8.1): mail rows with initials, sender, subject line and time; or, for
+ * settings, forms and tables of text, `lines` of text alone.
+ */
+export function SkeletonRows({ count = 8, label = "Loading", lines = false }: { count?: number; label?: string; lines?: boolean }) {
+	if (lines) return (
+		<div role="status" aria-label={label} className="grid gap-3 py-1">
+			{Array.from({ length: count }, (_, index) => <span key={index} aria-hidden="true" className={`${BAR} h-3`} style={{ width: WIDTHS[index % WIDTHS.length] }} />)}
+		</div>
+	);
 	return (
 		<div role="status" aria-label={label} className="divide-y divide-kumo-line">
 			{Array.from({ length: count }, (_, index) => (

@@ -160,8 +160,10 @@ test("every concept on screen is in the concept list, and no retired word is dra
 	const off = navigationLabels().filter(({ label }) => !fits(label));
 	assert.deepEqual(off, []);
 	for (const section of shortcutGuide()) assert.ok(GUIDE_GROUPS.has(section.group), section.group);
-	const retired = drawnText().filter(({ text }) => RETIRED.some((word) => new RegExp(`\\b${word}\\b`).test(text)));
+	// A bare lower-case word is an id in code ("outbox" folder, "archived" state), not words on screen.
+	const retired = drawnText().filter(({ text }) => !/^[a-z_-]+$/.test(text) && RETIRED.some((word) => new RegExp(`\\b${word}`, "i").test(text)));
 	assert.deepEqual(retired, []);
+	assert.deepEqual(drawnText().filter(({ text }) => /\(no subject\)/i.test(text)), [], "a missing subject is NO_SUBJECT, one spelling");
 	// The concept list written for the record matches the one the code reads, when it is on this machine.
 	const record = join(homedir(), "climb/mail/scratch/foundations/s3/concepts.md");
 	try {
@@ -177,7 +179,7 @@ test("the concept net rejects a label outside the list and a retired word", () =
 	assert.equal(fits("Go to Archive"), false);
 	assert.equal(fits("Shared Mailboxes"), false);
 	assert.equal(fits("Go to Done"), true);
-	assert.ok(RETIRED.some((word) => new RegExp(`\\b${word}\\b`).test("Move to Archive")));
+	assert.ok(RETIRED.some((word) => new RegExp(`\\b${word}`, "i").test("Held back as spam")));
 });
 
 // ── 3. Command bar ───────────────────────────────────────────────────────────

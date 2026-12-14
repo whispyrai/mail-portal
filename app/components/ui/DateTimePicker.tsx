@@ -26,7 +26,7 @@ const toMinutes = (value: string) => {
 };
 
 /**
- * The house date and time picker: a day from the calendar and a time on the 12-hour clock, both on Cairo time.
+ * The house date and time picker: a day from the calendar and a time on the 12-hour clock, both on the viewer's clock.
  * It stays open until Done, so both parts can be set, and is a bottom sheet on a phone (law 7.7).
  */
 export function DateTimePicker({
@@ -69,7 +69,6 @@ export function DateTimePicker({
 					onChange(fromWallTime({ ...wall, hour, minute }));
 				}}
 			/>
-			<p className="text-xs text-kumo-subtle">Cairo time</p>
 			<Button variant="primary" className="w-full justify-center" onClick={() => setOpen(false)}>Done</Button>
 		</div>
 	);

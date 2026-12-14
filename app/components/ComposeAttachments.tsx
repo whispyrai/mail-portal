@@ -17,6 +17,7 @@ import { formatBytes } from "~/lib/utils";
 import type { ComposeAttachment } from "~/hooks/useAttachments";
 import { bodyReferencesInlineAttachment } from "~/lib/compose-attachment-policy";
 import { BidiText } from "~/components/ui/BidiText";
+import { Hint } from "~/components/ui/Hint";
 
 interface ComposeAttachmentsProps {
 	attachments: ComposeAttachment[];
@@ -106,7 +107,7 @@ export default function ComposeAttachments({
 								) : (
 									<FileIcon size={16} className="text-kumo-subtle shrink-0" />
 								)}
-								<Tooltip content={a.filename} asChild>
+								<Hint content={a.filename}>
 								{/* A name uses the room it has; only a name wider than the composer is cut. */}
 								<span
 									className={`min-w-0 truncate font-medium ${
@@ -115,7 +116,7 @@ export default function ComposeAttachments({
 								>
 									<BidiText text={a.filename} />
 								</span>
-								</Tooltip>
+								</Hint>
 								<span
 									role={hasIssue ? "alert" : undefined}
 									className={hasIssue ? "min-w-[12rem] flex-1 break-words text-kumo-danger" : "text-kumo-subtle"}

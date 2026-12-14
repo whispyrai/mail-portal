@@ -8,6 +8,7 @@ import { Folders } from "shared/folders";
 import { useForegroundMailAlerts } from "./useForegroundMailAlerts";
 import { useCurrentActor } from "~/queries/shell";
 import { useEmails } from "~/queries/emails";
+import { NO_SUBJECT } from "~/lib/concepts";
 
 /**
  * Foreground new-mail notifications. Web Push owns the background/closed-app path.
@@ -62,7 +63,7 @@ export function useMailNotifications(activeMailbox: string | undefined) {
 		if (newestInbound.id !== lastInboundIdRef.current) {
 			lastInboundIdRef.current = newestInbound.id;
 			const fromName = (newestInbound.sender || "").split("@")[0] || "someone";
-			const subject = newestInbound.subject || "(no subject)";
+			const subject = newestInbound.subject || NO_SUBJECT;
 			toast.add({ title: `New email from ${fromName}`, description: subject });
 		}
 	}, [inbox, myEmail, toast]);

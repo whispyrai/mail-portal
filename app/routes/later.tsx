@@ -8,19 +8,17 @@ import { hitKey, useList } from "~/queries/lists";
 import { MailListPage, MoreRows } from "~/components/global/MailPage";
 import { EmptyState } from "~/components/ui/EmptyState";
 import { ErrorState } from "~/components/ui/ErrorState";
-import { formatClock, wallTime } from "~/lib/zoned-time";
+import { laterWhen } from "~/lib/later-time";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { conversationIdOf } from "~/queries/conversations";
 import { Folders } from "../../shared/folders";
 
 const bulk = new Set(actionsFor("later"));
-const returnDay = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "Africa/Cairo" });
 function ReturnTime({ until }: { until: string }) {
 	const date = new Date(until);
-	const { hour, minute } = wallTime(date);
 	return <time dateTime={date.toISOString()} className="grid gap-0.5 text-end">
-		<span>Back {returnDay.format(date)}</span>
-		<span className="font-medium text-kumo-strong">{formatClock(hour, minute)} Cairo time</span>
+		<span>Back</span>
+		<span className="font-medium text-kumo-strong">{laterWhen(date)}</span>
 	</time>;
 }
 /** Conversations set aside, soonest back first, across the person's mailboxes; each comes back to the Inbox at its time. */
@@ -32,7 +30,7 @@ export default function Later() {
 	const keys = useCrossList(rows, { bulk, open: (hit) => openConversation(hit.mailboxId, Folders.LATER, hit.email), loadAll: list.hasMore ? list.loadAll : undefined });
 	return <MailListPage title="Later" description="Conversations you set aside come back to your Inbox at the time you pick.">
 		{list.pending ? <SkeletonRows /> : list.error ? <ErrorState title="Later Could Not Load" onRetry={list.retry} />
-			: !rows.length ? <EmptyState title="Later Is Clear" description="Mail you set aside returns to your Inbox at the time you choose." icon={<ClockIcon size={20} />} />
+			: !rows.length ? <EmptyState title="Later" description="Mail you set aside returns to your Inbox at the time you choose." icon={<ClockIcon size={20} />} />
 			: <>
 				<BatchTriageToolbar loadedCount={rows.length} totalCount={list.total} selectedCount={keys.picked.length} selecting={keys.selecting} allowed={bulk}
 					onToggleAll={keys.toggleAll} onClear={keys.clear} onAction={keys.runBulk} onMakeRule={keys.makeRule} />

@@ -4,7 +4,7 @@ import {
 	ShieldWarningIcon, SignOutIcon, SunIcon, TrashIcon, TrayIcon, UsersIcon, XIcon,
 } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { NavLink, useLocation, useParams } from "react-router";
 import { teamApi } from "shared/team-api";
 import { useCurrentActor, useSavePreferences } from "~/queries/shell";
@@ -13,10 +13,14 @@ import { needsAttention } from "../../shared/operation.ts";
 import { useMailbox, useMailboxes } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
 import { LIST_NAMES, LISTS, listOfPath, listPath, pathOf, scopeOf, type List } from "~/lib/mail-path";
+import { useBrand } from "~/hooks/useBrand";
 import BrandLogo from "./BrandLogo";
 import { Initials } from "./ui/PersonChip";
 import { useIsPhone } from "./ui/Sheet";
 import { BidiText } from "~/components/ui/BidiText";
+
+// Only a Member of a brand with quizzes fetches the row (and the quiz query); everyone else boots without it.
+const QuizNavRow = lazy(() => import("./quizzes/QuizNavRow"));
 
 /** Every list, each one tap away: nothing folded away to guess at. */
 const ICONS: Record<List, typeof TrayIcon> = {
@@ -25,10 +29,11 @@ const ICONS: Record<List, typeof TrayIcon> = {
 
 const navClass = (active: boolean) => `flex min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-kumo-ring ${active ? "bg-kumo-fill font-semibold text-kumo-default" : "text-kumo-strong hover:bg-kumo-tint"}`;
 
-function NavRow({ to, name, icon, attentionCount, active }: { to: string; name: ReactNode; icon: ReactNode; attentionCount?: number; active: boolean }) {
+export function NavRow({ to, name, icon, attentionCount, dot, active }: { to: string; name: ReactNode; icon: ReactNode; attentionCount?: number; dot?: boolean; active: boolean }) {
 	return <NavLink to={to} className={navClass(active)} aria-current={active ? "page" : undefined}>
 		<span className="shrink-0" aria-hidden="true">{icon}</span>
 		<span dir="auto" className="min-w-0 flex-1 truncate [text-align:match-parent]">{name}</span>
+		{dot && <span role="img" aria-label="Quiz available" className="size-2 shrink-0 rounded-full bg-kumo-brand" />}
 		{Boolean(attentionCount) && <span dir="ltr" className="shrink-0 rounded-full bg-kumo-danger-tint px-1.5 text-xs font-medium tabular-nums text-kumo-danger" aria-label={`${attentionCount} deliveries need attention`}>{attentionCount}</span>}
 	</NavLink>;
 }
@@ -65,6 +70,7 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 	const params = useParams();
 	const { pathname, search } = useLocation();
 	const { data: actor } = useCurrentActor();
+	const { quizEnabled } = useBrand();
 	const boxes = useMailboxes();
 	const own = useMailbox(backgroundReady ? actor?.mailbox : undefined);
 	const startCompose = useUIStore((store) => store.startCompose);
@@ -98,6 +104,7 @@ export default function Sidebar({ backgroundReady }: { backgroundReady: boolean 
 			<div className="mt-4 grid gap-0.5 border-t border-kumo-line pt-3">
 				<NavRow to={pathOf({ view: "settings", tab: "you", mailbox: scope })} name="Settings" icon={<GearSixIcon size={17} />} active={pathname.startsWith("/settings")} />
 				{actor?.role === "ADMIN" && <NavRow to="/team/people" name="Team" icon={<UsersIcon size={17} />} active={pathname.startsWith("/team")} />}
+				{quizEnabled && actor?.role === "AGENT" && <Suspense><QuizNavRow pathname={pathname} /></Suspense>}
 			</div>
 		</nav>
 		{/* Drawn at its full height before the account arrives, so nothing above it moves when it does. */}

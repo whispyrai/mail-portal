@@ -26,20 +26,21 @@ import { ConfirmProvider } from "~/components/ui/Confirm";
 import { ToastHost } from "~/components/ui/ToastSlot";
 import { Toast } from "@cloudflare/kumo/primitives/toast";
 import { EmptyState } from "~/components/ui/EmptyState";
-import { SkeletonRows } from "~/components/ui/SkeletonRows";
+import { NOT_FOUND_DESCRIPTION } from "~/lib/concepts";
 import OperationToasts from "~/components/OperationToasts";
 import { createMailQueryClient } from "~/lib/mail-query-client";
 import { themeBootScript, watchTheme } from "~/lib/theme";
 import { resolveBrand } from "../workers/routes/brand";
 import {
 	isSemanticSearchEnabled,
+	isQuizEnabled,
 } from "../workers/lib/features";
 import { mailboxDisplayName } from "../workers/lib/mailbox";
 import { queryKeys } from "~/queries/keys";
 import type { Route } from "./+types/root";
 import "./index.css";
 
-// BRAND selects the active brand (WISER-238). Resolved server-side so the
+// BRAND selects the active brand. Resolved server-side so the
 // <html data-brand> below is set before first paint — no flash of the wrong
 // palette. resolveBrand fails safe to
 // whispyr for an unset/unknown value.
@@ -62,6 +63,7 @@ export async function loader({ context }: Route.LoaderArgs) {
 		legacyFavicon: b.legacyFavicon,
 		legacyFaviconType: b.legacyFaviconType,
 		legacyFaviconSizes: b.legacyFaviconSizes,
+		quizEnabled: isQuizEnabled(env.FEATURES, b.id),
 		semanticSearchEnabled: isSemanticSearchEnabled(env.FEATURES, b.id),
 		themeColor: b.themeColor,
 	};
@@ -113,7 +115,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 				<script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
 				{/* The browser offers to install only once, often before the app starts: it is held for Settings › Notifications. */}
 				<script dangerouslySetInnerHTML={{ __html: "addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__mailInstallPrompt=e})" }} />
-				{/* PWA: installable + home-screen behaviour (WISER-240). */}
+				{/* PWA: installable + home-screen behaviour. */}
 				<link rel="manifest" href="/manifest.webmanifest" />
 				<meta name="theme-color" content={themeColor} />
 				{/* No legacy apple-mobile-web-app-capable tag: it routes the install
@@ -145,12 +147,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
 				<Scripts />
 			</body>
 		</html>
-	);
-}
-
-export function HydrateFallback() {
-	return (
-		<main className="mx-auto max-w-3xl py-8"><SkeletonRows /></main>
 	);
 }
 
@@ -186,20 +182,9 @@ export default function App() {
 }
 
 export function ErrorBoundary({ error }: { error: unknown }) {
-	let title = "Something Went Wrong";
-	let description = "Please try again.";
-
-	if (isRouteErrorResponse(error)) {
-		if (error.status === 404) {
-			title = "Page Not Found";
-			description = "This page has moved. Start again from your Inbox.";
-		} else {
-			title = `Error ${error.status}`;
-			description = error.statusText || description;
-		}
-	} else if (error instanceof Error && import.meta.env.DEV) {
-		description = error.message;
-	}
+	const notFound = isRouteErrorResponse(error) && error.status === 404;
+	const title = notFound ? "Page Not Found" : "Something Went Wrong";
+	const description = notFound ? NOT_FOUND_DESCRIPTION : error instanceof Error && import.meta.env.DEV ? error.message : "Please try again.";
 
 	return (
 		<div className="flex items-center justify-center min-h-screen p-8">

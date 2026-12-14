@@ -1,5 +1,5 @@
-/** The team works on Cairo time; pickers show and choose wall-clock times there, whatever the device says. */
-export const HOUSE_TIME_ZONE = "Africa/Cairo";
+/** Times show and are picked on the viewer's own clock (law 4.6): the zone their device is set to. */
+export const VIEWER_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export type WallTime = { year: number; month: number; day: number; hour: number; minute: number };
 
@@ -12,7 +12,7 @@ function formatter(timeZone: string, options: Intl.DateTimeFormatOptions) {
 	return made;
 }
 
-export function wallTime(date: Date, timeZone = HOUSE_TIME_ZONE): WallTime {
+export function wallTime(date: Date, timeZone = VIEWER_TIME_ZONE): WallTime {
 	const parts = Object.fromEntries(
 		formatter(timeZone, { hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" })
 			.formatToParts(date)
@@ -22,7 +22,7 @@ export function wallTime(date: Date, timeZone = HOUSE_TIME_ZONE): WallTime {
 }
 
 /** The instant at which the clock on the wall in `timeZone` reads `time` (the later one when DST repeats an hour). */
-export function fromWallTime(time: WallTime, timeZone = HOUSE_TIME_ZONE): Date {
+export function fromWallTime(time: WallTime, timeZone = VIEWER_TIME_ZONE): Date {
 	const asUtc = Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute);
 	const offsetAt = (instant: number) => {
 		const seen = wallTime(new Date(instant), timeZone);
@@ -40,16 +40,16 @@ export function formatClock(hour: number, minute: number, arabic = false): strin
 
 const words = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
 
-/** "3 hours ago", "in 2 days", "just now": how long ago or how soon, for the house time (law 4.6). */
-export function formatRelative(date: Date, now = new Date()): string {
+/** "3 hours ago", "in 2 days", "just now": how long ago or how soon (law 4.6). */
+export function formatRelative(date: Date, now = new Date(), timeZone = VIEWER_TIME_ZONE): string {
 	const seconds = Math.round((date.getTime() - now.getTime()) / 1000);
 	if (Math.abs(seconds) < 45) return "just now";
 	if (Math.abs(seconds) < 3600 * 22) {
 		const unit = Math.abs(seconds) < 3600 ? 60 : 3600;
 		return words.format(Math.round(seconds / unit), unit === 60 ? "minute" : "hour");
 	}
-	// Past a day the words follow the calendar on the house clock, so "yesterday" stays yesterday until midnight.
-	const days = calendarDay(date) - calendarDay(now);
+	// Past a day the words follow the viewer's calendar, so "yesterday" stays yesterday until their midnight.
+	const days = calendarDay(date, timeZone) - calendarDay(now, timeZone);
 	if (days === 0) return words.format(Math.round(seconds / 3600), "hour");
 	if (Math.abs(days) < 7) return words.format(days, "day");
 	const units: [Intl.RelativeTimeFormatUnit, number][] = [["week", 7], ["month", 30.4375], ["year", 365.25]];
@@ -57,18 +57,18 @@ export function formatRelative(date: Date, now = new Date()): string {
 	return words.format(Math.round(days / size), unit);
 }
 
-/** Days since the epoch of the date on the house wall calendar. */
-function calendarDay(date: Date): number {
-	const { year, month, day } = wallTime(date);
+/** Days since the epoch of the date on the wall calendar in `timeZone`. */
+function calendarDay(date: Date, timeZone: string): number {
+	const { year, month, day } = wallTime(date, timeZone);
 	return Math.round(Date.UTC(year, month - 1, day) / 86_400_000);
 }
 
 /** "Mon, Oct 19, 2026, 12:57 PM", the exact time behind a relative one. */
-export function formatExact(date: Date, timeZone = HOUSE_TIME_ZONE): string {
+export function formatExact(date: Date, timeZone = VIEWER_TIME_ZONE): string {
 	return formatter(timeZone, { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(date);
 }
 
-/** "Sun, Dec 14, 9:00 AM", read on the house clock. */
-export function formatWallTime(date: Date, timeZone = HOUSE_TIME_ZONE): string {
+/** "Sun, Dec 14, 9:00 AM", read on the viewer's clock. */
+export function formatWallTime(date: Date, timeZone = VIEWER_TIME_ZONE): string {
 	return formatter(timeZone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(date);
 }

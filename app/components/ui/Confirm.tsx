@@ -6,6 +6,8 @@ export type ConfirmRequest = {
 	title: string;
 	description?: string;
 	confirmLabel: string;
+	cancelLabel?: string;
+	dir?: "ltr" | "rtl";
 	destructive?: boolean;
 	/** Runs on confirm. The dialog stays open, both buttons busy, until it settles; a failure keeps it open with the reason (law 8.5). */
 	action(): unknown;
@@ -51,14 +53,16 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 			{children}
 			<Dialog.Root role="alertdialog" open={request !== null} onOpenChange={(open) => !open && !pending && cancel()}>
 				<Dialog size="sm" className="w-[calc(100vw-2rem)] p-5 sm:w-96">
-					<Dialog.Title className="text-base font-semibold text-kumo-default">{request?.title}</Dialog.Title>
-					{request?.description && <Dialog.Description className="mt-1.5 text-sm text-kumo-subtle">{request.description}</Dialog.Description>}
-					{error && <p role="alert" className="mt-3 text-sm text-kumo-danger">{error}</p>}
-					<div className="mt-5 flex justify-end gap-2">
-						<Button variant="ghost" disabled={pending} onClick={cancel}>Cancel</Button>
-						<Button variant={request?.destructive ? "destructive" : "primary"} loading={pending} disabled={pending} onClick={() => void accept()}>
-							{request?.confirmLabel}
-						</Button>
+					<div dir={request?.dir}>
+						<Dialog.Title className="text-base font-semibold text-kumo-default">{request?.title}</Dialog.Title>
+						{request?.description && <Dialog.Description className="mt-1.5 text-sm text-kumo-subtle">{request.description}</Dialog.Description>}
+						{error && <p role="alert" className="mt-3 text-sm text-kumo-danger">{error}</p>}
+						<div className="mt-5 flex justify-end gap-2">
+							<Button variant="ghost" disabled={pending} onClick={cancel}>{request?.cancelLabel ?? "Cancel"}</Button>
+							<Button variant={request?.destructive ? "destructive" : "primary"} loading={pending} disabled={pending} onClick={() => void accept()}>
+								{request?.confirmLabel}
+							</Button>
+						</div>
 					</div>
 				</Dialog>
 			</Dialog.Root>

@@ -1,5 +1,4 @@
 import { Button, Tooltip } from "@cloudflare/kumo";
-import { ArrowRightIcon } from "@phosphor-icons/react";
 import { Fragment, useState } from "react";
 import { AiSurface } from "~/components/ui/AiSurface";
 import { useNotice } from "~/components/ui/notice";
@@ -13,13 +12,12 @@ type Cited = { id: string; sender: string };
 /** A Brief line reads in its own direction; a run in the other one (an Arabic quote, a name, a number) keeps its order. */
 const lineDir = (text: string) => textDirection(text) ?? "auto";
 
-export default function ConversationBrief({ mailboxId, conversationId, latestMessageId, messages, onCite, onNextStep }: {
+export default function ConversationBrief({ mailboxId, conversationId, latestMessageId, messages, onCite }: {
 	mailboxId: string;
 	conversationId: string;
 	latestMessageId: string;
 	messages: Cited[];
 	onCite(messageId: string): void;
-	onNextStep(): void;
 }) {
 	const { data, isError, refetch } = useConversationBrief(mailboxId, conversationId, latestMessageId);
 	const regenerate = useRegenerateBrief(mailboxId, conversationId, latestMessageId);
@@ -45,11 +43,11 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 	if (data?.state !== "ready") return <AiSurface title="Brief" className={card}>
 		<div className={folded}>{isError || data?.state === "not_needed" ? retry : data?.message}</div>
 	</AiSurface>;
-	const { about, context = [], owedByUs, owedByThem, next, commitments } = data.brief;
-	const ourItems = [...(owedByUs ? [owedByUs] : []), ...(commitments?.us ?? [])];
-	const theirItems = [...(owedByThem ? [owedByThem] : []), ...(commitments?.them ?? [])];
-	const newestCommitment = [ourItems.at(-1), theirItems.at(-1), next].find((item) => item?.citations.includes(latestMessageId))
-		?? ourItems.at(-1) ?? theirItems.at(-1) ?? next;
+	const { about, context = [], commitments } = data.brief;
+	const ourItems = commitments?.us ?? [];
+	const theirItems = commitments?.them ?? [];
+	const newestCommitment = [ourItems.at(-1), theirItems.at(-1)].find((item) => item?.citations.includes(latestMessageId))
+		?? ourItems.at(-1) ?? theirItems.at(-1);
 	// The lines are quoted from the mail, each in its own language; the headings follow what most of the Brief is in.
 	const arabic = lineDir([about, ...context, ...ourItems, ...theirItems].map(({ text }) => text).join(" ")) === "rtl";
 	const citations = (line: BriefLine) => {
@@ -108,12 +106,6 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 						<dd className="grid min-w-0 gap-1">{items.map((item) => <Fragment key={item.text}>{line(item)}</Fragment>)}</dd>
 					</div>)}
 				</dl>}
-				{next && <p dir={lineDir(next.text)} className="min-w-0 break-words">
-					<button type="button" onClick={onNextStep} className="rounded-sm text-start font-medium text-ai hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
-						<BidiText text={next.text} /> <ArrowRightIcon size={12} aria-hidden="true" className="inline rtl:-scale-x-100" />
-					</button>
-					{citations(next)}
-				</p>}
 			</div>}
 		</AiSurface>
 	);

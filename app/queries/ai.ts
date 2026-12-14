@@ -5,9 +5,9 @@ import { ApiError, apiRequest, mailboxPath } from "../../shared/api-request.ts";
 
 /** The AI answers a paused budget or an ungrounded ask as HTTP 200 with its own words for the control it disables. */
 export type AiHeld = { state: "budget_paused" | "unsupported"; message: string };
-export type DraftHold = AiHeld | { state: "nothing_to_answer"; message: string; canWriteAnyway: boolean };
+export type DraftHold = AiHeld | { state: "nothing_to_answer"; message: string };
 
-export type AiDraft = { state: "ready"; parts: AiDraftParts; text: string; language: string; subject?: string; notes: { label: string; value: string }[] };
+export type AiDraft = { state: "ready"; parts: AiDraftParts; text: string; language: string; notes: { label: string; value: string }[] };
 type Regeneration = { regeneration?: { id: string } };
 /** What a composer asks for. A new message or a rewrite answers no conversation: its operation is about the composer's draft. */
 export type AiDraftAsk =
@@ -18,7 +18,7 @@ export type AiDraftRequest = AiDraftAsk & { composeId?: string };
 export type AiRefineAction = "shorter" | "warmer" | "more-formal" | "arabic" | "english";
 
 export type BriefLine = { text: string; citations: string[]; spans?: { messageId?: string; text: string; start?: number; end?: number }[] };
-export type BriefContent = { about: BriefLine; context?: BriefLine[]; owedByUs: BriefLine | null; owedByThem: BriefLine | null; next: BriefLine | null; commitments?: { us: BriefLine[]; them: BriefLine[] } };
+export type BriefContent = { about: BriefLine; context?: BriefLine[]; commitments?: { us: BriefLine[]; them: BriefLine[] } };
 export type AiBrief = { state: "ready"; brief: BriefContent } | { state: "not_needed" } | AiHeld;
 
 export type AiTranslation = { state: "ready"; language: string; text: string; truncated: boolean } | AiHeld;

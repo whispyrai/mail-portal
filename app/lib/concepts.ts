@@ -7,7 +7,7 @@ export const CONCEPTS = [
 	"Later", "Sent", "Drafts", "Done", "Junk", "Trash",
 	"Conversation", "Mailbox", "Shared Mailbox", "Brief",
 	"Search", "Compose", "Keyboard Shortcuts",
-	"Settings", "Rules", "Team", "Company Notes",
+	"Settings", "Rules", "Team", "Company Notes", "Quizzes",
 ] as const;
 
 /** Tabs inside a concept's page. */
@@ -24,3 +24,11 @@ export const STATUSES = ["Sending", "Draft", "Unread"] as const;
 
 /** Words that named a place twice or hid one; none may be drawn again. */
 export const RETIRED = ["Archive", "Spam", "Snooze", "Snoozed", "Outbox", "Suspicious", "All Inboxes", "Bring back now", "Search or do anything"] as const;
+
+/** A message with no subject is shown with these words, and sent with none. */
+export const NO_SUBJECT = "No subject";
+
+/** The one way back from an open conversation to its list. */
+export const BACK_TO_LIST = "Back to the list";
+/** What a link that leads nowhere says, on its page and in the error boundary. */
+export const NOT_FOUND_DESCRIPTION = "This link does not lead to any mail.";

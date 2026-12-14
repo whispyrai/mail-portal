@@ -27,8 +27,7 @@ test("a definitive failed replay renews safely but an unknown replay remains blo
 		}),
 		{
 			action: "block",
-			message:
-				"An earlier send has an unknown outcome. Review it in Outbox before explicitly retrying the duplicate risk.",
+			message: "This message may already have gone out. Check Sent before sending it again.",
 		},
 	);
 });
@@ -42,15 +41,14 @@ test("active replays finish (the send's operation tells how it goes) while sent 
 		planComposeEnqueueResult({ outcome: "terminal_replay", status: "sent" }),
 		{
 			action: "block",
-			message: "This draft revision was already sent. It was not sent again.",
+			message: "This message was already sent.",
 		},
 	);
 	assert.deepEqual(
 		planComposeEnqueueResult({ outcome: "terminal_replay", status: "bounced" }),
 		{
 			action: "block",
-			message:
-				"This draft revision already produced a bounced delivery. Review it before sending again.",
+			message: "This message already bounced. Check the address in Sent before sending it again.",
 		},
 	);
 });

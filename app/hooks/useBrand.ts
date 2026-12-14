@@ -21,6 +21,7 @@ const FALLBACK = {
 	legacyFavicon: "/favicon.ico",
 	legacyFaviconType: "image/x-icon",
 	legacyFaviconSizes: "48x48 32x32 16x16",
+	quizEnabled: false,
 	semanticSearchEnabled: false,
 	themeColor: "rgb(250 248 245)",
 } as const;

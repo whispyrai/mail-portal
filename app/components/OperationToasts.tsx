@@ -36,7 +36,7 @@ export default function OperationToasts() {
 		const key = keyOf(operation);
 		if (closed.get(key) === operation.updatedAt) return false;
 		if (inFlight(operation)) {
-			// A send scheduled for later is told when it is sent, not on every visit; one long stuck is the Outbox's to say.
+			// A send scheduled for later is told when it is sent, not on every visit; one long stuck is Sending's to say.
 			const fresh = operation.kind === "campaign" || (!operation.scheduled && Date.parse(operation.updatedAt) > openedAt.current - FRESH_MS)
 				|| Date.parse(operation.createdAt) > openedAt.current;
 			if (!seen.current.has(key) && !fresh) return false;
@@ -125,7 +125,7 @@ function OperationToast({ operation, onClosed }: { operation: Operation; onClose
 				navigate(messagePath(operation.mailboxId, operation.emailId!));
 			};
 		const label = action === "undo" ? "Undo" : action === "retry" ? `Retry ${operation.progress?.failed.toLocaleString() ?? ""}`.trim()
-			: action === "stop" ? "Stop Sending" : "Open Message";
+			: action === "stop" ? "Stop sending" : "Open message";
 		return [{ children: label, variant: "secondary" as const, size: "sm" as const, onClick: run }];
 	};
 

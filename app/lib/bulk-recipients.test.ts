@@ -39,7 +39,7 @@ test("a CSV without an email header uses the column that holds addresses", () =>
 
 test("the first line follows a greeting, or opens the message, with the blank line the writer keeps", () => {
 	const name = mergeFieldHtml({ key: "column-2", label: "Name" });
-	const line = mergeFieldHtml({ key: "first_line", label: "First line" });
+	const line = mergeFieldHtml({ key: "first_line", label: "Opening line" });
 	const greeted = withFirstLine(`<p>Hi ${name},</p><p></p><p>We launched.</p>`);
 	assert.equal(greeted, `<p>Hi ${name},</p><p></p><p>${line}</p><p></p><p>We launched.</p>`);
 	assert.equal(withFirstLine("<p>We launched a new plan for teams like yours.</p>"), `<p>${line}</p><p></p><p>We launched a new plan for teams like yours.</p>`);

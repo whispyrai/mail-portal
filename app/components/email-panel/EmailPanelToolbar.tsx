@@ -3,10 +3,12 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { Button, Tooltip } from "@cloudflare/kumo";
-import { ArrowLeftIcon, DotsThreeIcon, XIcon } from "@phosphor-icons/react";
+import { DotsThreeIcon, XIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { useIsPhone } from "~/components/ui/Sheet";
 import PanelMenu, { PHONE_TOOL, type PanelMenuItem } from "./PanelMenu";
+import { BackButton as HouseBackButton } from "~/components/ui/BackButton";
+import { BACK_TO_LIST } from "~/lib/concepts";
 
 /** `waiting`: in its place from the first paint, pressable once what it acts on has loaded, so the bar never re-lays out. */
 export type ToolbarAction = { key: string; label: string; keyName?: string; icon: ReactNode; onClick(): void; waiting?: boolean };
@@ -16,7 +18,7 @@ const withKey = (label: string, keyName?: string) =>
 
 /** The way back to the list on a phone, at the start of the conversation's title. */
 export function BackButton({ onClick }: { onClick(): void }) {
-	return <Button variant="ghost" shape="square" size="base" icon={<ArrowLeftIcon size={18} className="rtl:-scale-x-100" />} onClick={onClick} aria-label="Back to list" className="shrink-0" />;
+	return <HouseBackButton label={BACK_TO_LIST} onClick={onClick} />;
 }
 
 /**

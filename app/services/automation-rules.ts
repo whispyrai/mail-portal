@@ -117,7 +117,7 @@ const AvailableRunMessageSchema = z.object({
 const UnavailableRunMessageSchema = z.object({
 	state: z.literal("unavailable"),
 	messageId: id,
-	label: z.literal("Message no longer available"),
+	label: z.literal("Message deleted"),
 }).strict();
 
 const AutomationRunSchema = z.object({
@@ -259,7 +259,7 @@ async function requestJson<T>(input: {
 			response.status,
 			typeof record.error === "string" && record.error.trim()
 				? record.error.trim()
-				: "Rules are unavailable",
+				: "Rules could not load. Try again.",
 			typeof record.code === "string" ? record.code : null,
 		);
 	}

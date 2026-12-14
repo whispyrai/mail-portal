@@ -9,7 +9,7 @@ import { type Run, useRun } from "~/queries/conversations";
 const DateTimePicker = lazy(() => import("~/components/ui/DateTimePicker").then((module) => ({ default: module.DateTimePicker })));
 
 /**
- * Later: one place for snoozing and reminders. A preset saves on tap. The conversation comes back at that time, or as
+ * Later: one place for setting mail aside and reminders. A preset saves on tap. The conversation comes back at that time, or as
  * soon as they reply.
  */
 export default function LaterDialog({
@@ -39,24 +39,15 @@ export default function LaterDialog({
 		<div className="grid gap-3">
 			<div className="grid">
 				{presets.map((preset) => (
-					<button
-						key={preset.label}
-						type="button"
-						onClick={() => save(preset.at)}
-						className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
-					>
-						<span className="font-medium text-kumo-default">{preset.label}</span>
+					<Button key={preset.label} variant="ghost" onClick={() => save(preset.at)} className="w-full justify-between">
+						<span className="font-medium">{preset.label}</span>
 						<span className="text-kumo-subtle">{laterWhen(preset.at)}</span>
-					</button>
+					</Button>
 				))}
 				{!picking && (
-					<button
-						type="button"
-						onClick={() => setPicking(true)}
-						className="flex items-center gap-2 rounded-md px-2 py-2 text-start text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
-					>
+					<Button variant="ghost" onClick={() => setPicking(true)} className="w-full justify-start font-medium">
 						Pick a date and time
-					</button>
+					</Button>
 				)}
 			</div>
 			{picking && (
@@ -65,7 +56,7 @@ export default function LaterDialog({
 						<DateTimePicker label="Bring it back on" value={custom} min={new Date()} onChange={setCustom} />
 					</Suspense>
 					<Button variant="primary" className="w-full justify-center sm:w-auto sm:justify-self-end" onClick={() => save(custom)} disabled={custom.getTime() <= Date.now()}>
-						Set Later
+						Save
 					</Button>
 				</div>
 			)}

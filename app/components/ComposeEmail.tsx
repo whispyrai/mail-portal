@@ -23,7 +23,7 @@ import { useBlocker, useLocation, useParams } from "react-router";
 import { useComposeForm } from "~/hooks/useComposeForm";
 import { useUIStore } from "~/hooks/useUIStore";
 import { planComposeShortcut, type ComposeShortcutOrigin } from "~/lib/compose-shortcuts";
-import { COMPOSE_DOCK_ID, composeSurface, INLINE_COMPOSE_HOST_ID, type ComposeSurface } from "~/lib/compose-surface";
+import { COMPOSE_DOCK_ID, COMPOSE_FRAME, COMPOSE_WINDOW, composeSurface, INLINE_COMPOSE_HOST_ID, type ComposeSurface } from "~/lib/compose-surface";
 import { holdPlace } from "~/lib/hold-place";
 import { useIsPhone } from "~/components/ui/Sheet";
 import { consumeComposeFileTransfer, transferContainsFiles } from "~/lib/compose-file-transfer";
@@ -147,7 +147,7 @@ function ComposeChrome({
       }}
       className={dock
         ? "flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-kumo-base"
-        : "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-kumo-base shadow-xl sm:rounded-t-lg sm:border sm:border-b-0 sm:border-kumo-line"}
+        : COMPOSE_FRAME}
     >
       {header}
       {children}
@@ -156,7 +156,7 @@ function ComposeChrome({
   // Docked beside the list, the list's own foot carries the notices.
   if (dock) return createPortal(frame, dock);
   return (
-    <div className="fixed inset-x-0 top-14 bottom-0 z-30 flex flex-col sm:inset-x-auto sm:top-auto sm:end-4 sm:h-[min(40rem,calc(100dvh-5rem))] sm:w-[min(38rem,calc(100vw-2rem))]">
+    <div className={COMPOSE_WINDOW}>
       {notices}
       {frame}
     </div>
@@ -193,8 +193,6 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     setDock(isComposing && !isInline && !phone ? document.getElementById(COMPOSE_DOCK_ID) : null);
   }, [isComposing, isInline, phone, route]);
   const [editor, setEditor] = useState<Editor | null>(null);
-  // An AI draft streaming into the message: Send waits for the finished draft.
-  const [draftStreaming, setDraftStreaming] = useState(false);
   // Replying starts in the message. Everything else starts at the recipient
   // the writer still has to choose or confirm.
   const focusesBody =
@@ -370,7 +368,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   const fileDragDepthRef = useRef(0);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const blanksLeft = partsBlankCount(htmlToParts(body));
-  const sendBlocked = isSending || isResolvingClose || isUploading || hasAttachmentIssue || blanksLeft > 0 || draftStreaming;
+  const sendBlocked = isSending || isResolvingClose || isUploading || hasAttachmentIssue || blanksLeft > 0;
   const sendButtonLabel = isSending
     ? "Sending…"
     : isUploading
@@ -619,12 +617,15 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
             )}
 
             {showsFrom && (
-              <FromPicker
-                mailboxes={mailboxes}
-                value={originMailboxId ?? ""}
-                onChange={changeFrom}
-                disabled={attachments.length > 0 || isSending}
-              />
+              <>
+                <FromPicker
+                  mailboxes={mailboxes}
+                  value={originMailboxId ?? ""}
+                  onChange={changeFrom}
+                  disabled={attachments.length > 0 || isSending}
+                />
+                {attachments.length > 0 && <p className="-mt-2 text-xs text-kumo-subtle">Remove the attachments to send from another mailbox.</p>}
+              </>
             )}
 
             {bulkMode ? (
@@ -736,7 +737,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                   disabled={sendBlocked || bulk.ready.length === 0 || !subject.trim() || Boolean(bulk.writing)}
                   className="basis-full sm:basis-auto"
                 >
-                  {bulk.writing ? "Writing first lines…" : isUploading ? "Uploading…" : "Review and send"}
+                  {bulk.writing ? "Writing opening lines…" : isUploading ? "Uploading…" : bulk.ready.length === 0 ? "Add people" : !subject.trim() ? "Add a subject" : "Review and send"}
                 </Button>
               ) : <SendButton
                 label={sendButtonLabel}
@@ -756,11 +757,8 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                     mailboxId={originMailboxId}
                     request={aiRequest}
                     editor={editor}
-                    subject={subject}
-                    setSubject={isInline ? undefined : setSubject}
                     autoStart={composeOptions.aiDraft === "follow-up"}
                     resumeSaved={Boolean(composeOptions.draftEmail)}
-                    setStreaming={setDraftStreaming}
                   />
                 )}
                 {canInsertSignature && (

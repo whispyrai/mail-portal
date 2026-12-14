@@ -56,7 +56,7 @@ export function PersonChip({ name, address, withInitials = true, className, mail
 						</a>
 					</div>
 				</div>
-				{mailboxId && <Suspense fallback={<SkeletonRows count={2} />}><PersonCardDetails mailboxId={mailboxId} address={address} /></Suspense>}
+				{mailboxId && <Suspense fallback={<SkeletonRows lines count={2} />}><PersonCardDetails mailboxId={mailboxId} address={address} /></Suspense>}
 				{children}
 			</Popover.Content>
 		</Popover>

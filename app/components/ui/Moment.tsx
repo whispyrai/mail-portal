@@ -3,7 +3,7 @@ import { useState } from "react";
 import { formatExact, formatRelative } from "~/lib/zoned-time";
 
 /**
- * The one house time (law 4.6): how long ago or how soon, with the exact Cairo time on hover, tap and focus.
+ * The one house time (law 4.6): how long ago or how soon, with the exact time, on the viewer's clock, on hover, tap and focus.
  * `short` replaces the relative words with the caller's compact form (a list's "2:14 PM" or "Dec 3").
  * `passive` sits inside something that opens on click (a list row): the exact time shows on hover and a click is the row's.
  */

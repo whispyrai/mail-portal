@@ -67,9 +67,6 @@ interface ThreadMessageProps {
 	onSized?: () => void;
 }
 
-function Avatar({ isDraft, sender }: { isDraft?: boolean; sender: string }) {
-	return <Initials name={isDraft ? "Draft" : sender} />;
-}
 
 function MessageTime({ date, sent }: { date: string; sent?: boolean }) {
 	const iso = toIsoDate(date);
@@ -108,7 +105,7 @@ export default function ThreadMessage({
 	const readerLanguageName = reader === "ar" ? "Arabic" : "English";
 	const translation = useTranslation(mailboxId, email.id, translated, reader);
 	const notice = useNotice();
-	// Suspicious mail says so above its body; any other message can still be reported from its menu.
+	// Mail that may be phishing says so above its body; any other message can still be reported from its menu.
 	const reportPhishing = useReportPhishing(mailboxId ?? "", email, onReported);
 	// Phishing can't be answered or followed: no reply actions, no working links.
 	const { unsafe } = useMessageTrust(mailboxId ?? "", email, !isDraft && !isSelf);
@@ -117,10 +114,10 @@ export default function ThreadMessage({
 		notice.failed("Couldn't translate this message", translation.error);
 		setTranslated(false);
 	}, [translation.isError]);
-	const containerClassName = `${FOCUS_RING} ${isLast ? "" : "border-b border-kumo-line"} ${isDraft ? "border-s-2 border-s-kumo-warning" : ""}`;
+	const containerClassName = `${FOCUS_RING} ${isLast ? "" : "border-b border-kumo-line"}`;
 	// A shared mailbox signs our sends "Youssef Tarek | WiserChat"; the person is the part before the bar.
 	const senderName = email.sender_name?.trim().replace(/^"(.*)"$/, "$1").split(" | ")[0]!.trim();
-	const senderLabel = isDraft ? (email.in_reply_to ? "Draft reply" : "Draft") : email.sent_by_you ? "You" : email.sent_by_name || senderName || email.sender;
+	const senderLabel = isDraft || email.sent_by_you ? "You" : email.sent_by_name || senderName || email.sender;
 	const showsSenderAddress = !isDraft && senderLabel !== email.sender;
 	const text = useMemo(() => htmlToSnippet(email.body || email.snippet || "", 400), [email.body, email.snippet]);
 	const anchor = {
@@ -144,7 +141,7 @@ export default function ThreadMessage({
 						aria-expanded={false}
 						className={`flex min-w-0 flex-1 items-center gap-3 py-2.5 ps-4 text-start after:absolute after:inset-0 md:ps-6 ${FOCUS_RING}`}
 					>
-						<Avatar isDraft={isDraft} sender={senderLabel} />
+						<Initials name={senderLabel} />
 						<BidiText text={senderLabel} className="w-40 shrink-0 truncate text-sm font-medium text-kumo-default max-sm:w-auto max-sm:max-w-[45%]" />
 						<SnippetLine text={text} highlight={(part) => <BidiText text={part} />} className="flex flex-1 text-sm text-kumo-subtle" />
 					</button>
@@ -176,17 +173,17 @@ export default function ThreadMessage({
 				<div className="flex items-center justify-between gap-2">
 					<div className="flex min-w-0 items-center gap-2.5">
 						{isSoleMessage ? (
-							<Avatar isDraft={isDraft} sender={senderLabel} />
+							<Initials name={senderLabel} />
 						) : (
 							<button type="button" onClick={onToggleExpand} aria-expanded aria-label={`Collapse message from ${senderLabel}`} className={`rounded-full ${FOCUS_RING}`}>
-								<Avatar isDraft={isDraft} sender={senderLabel} />
+								<Initials name={senderLabel} />
 							</button>
 						)}
 						<Sender label={senderLabel} address={!isDraft ? email.sender : null} showAddress={showsSenderAddress} mailboxId={mailboxId} isSelf={isSelf} isDraft={isDraft} />
 					</div>
 					<div className="flex shrink-0 items-center gap-0.5">
 						{canTranslate && (
-							<Tooltip content={held ?? (shownTranslation ? `Hide the ${readerLanguageName} translation` : `Translate to ${readerLanguageName}`)} side="bottom" asChild>
+							<Tooltip content={shownTranslation ? `Hide the ${readerLanguageName} translation` : `Translate to ${readerLanguageName}`} side="bottom" asChild>
 								<Button
 									variant="ghost"
 									size="sm"
@@ -243,6 +240,7 @@ export default function ThreadMessage({
 					{failure}
 					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} email={email} sender={email.sender} onReported={onReported} />}
 					<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} onActivate={onActivate} linksOff={unsafe} onSized={onSized} />
+					{held && <p role="status" className="mt-3 text-xs text-ai">{held}</p>}
 					{/* The translation sits under the message as written; the original never leaves the screen. */}
 					{shownTranslation !== null && (
 						<section aria-label={`${readerLanguageName} translation`} className="mt-3 rounded-lg border border-ai/25 bg-ai/5 px-3 py-2.5">

@@ -11,6 +11,7 @@ const split = read("./MailboxSplitView.tsx");
 const keyboard = read("./MailShortcutGuide.tsx");
 const outbox = read("./OutboundDeliveryActions.tsx");
 const compose = read("./ComposeEmail.tsx");
+const composeSurface = read("../lib/compose-surface.ts");
 const attachments = read("./ComposeAttachments.tsx");
 const editor = read("./RichTextEditor.tsx");
 const css = read("../index.css");
@@ -40,7 +41,8 @@ test("outbox and composer expose live errors, touch targets, and named editors",
 	assert.match(outbox, /role="status"/);
 	assert.match(compose, /role="alert"/);
 	assert.match(compose, /aria-live="polite"/);
-	assert.match(compose, /100dvh/);
+	assert.match(compose, /className=\{COMPOSE_WINDOW\}/);
+	assert.match(composeSurface, /COMPOSE_WINDOW = "[^"]*100dvh/);
 	assert.match(attachments, /aria-label="Choose files to attach"/);
 	assert.match(attachments, /motion-reduce:animate-none/);
 	assert.match(editor, /"aria-label": "Message body"/);

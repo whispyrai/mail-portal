@@ -46,7 +46,6 @@ function getSourceHeaders(msg: Email): { key: string; value: string }[] {
 	if (msg.email_references) {
 		headers.push({ key: "References", value: msg.email_references });
 	}
-	if (msg.thread_id) headers.push({ key: "X-Thread-ID", value: msg.thread_id });
 	return headers;
 }
 

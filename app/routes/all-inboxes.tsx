@@ -3,7 +3,7 @@ import { CaretDownIcon, CheckIcon } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useState, type ReactNode } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { MailListPage } from "~/components/global/MailPage";
+import { MailListPage, MoreRows } from "~/components/global/MailPage";
 import { useListState } from "~/components/global/list-memory";
 import { CrossMailboxRow, useOpenConversation } from "~/components/global/CrossMailboxRow";
 import { useCrossList } from "~/components/global/cross-list";
@@ -26,7 +26,7 @@ import { mailApi } from "../../shared/mail-api";
 import type { CrossMailboxRow as Row } from "../../shared/conversation";
 import type { SenderLine as Line } from "../../shared/lists";
 import { Folders } from "../../shared/folders";
-import { InboxZero } from "./inbox-zero";
+import { InboxZero } from "~/components/InboxZero";
 import { BidiText } from "~/components/ui/BidiText";
 
 const bulk = new Set(actionsFor("inbox"));
@@ -103,11 +103,11 @@ export default function Inbox() {
 			: <>
 				{needs.length > 0 && <Section title="Needs You" count={needsList.total}>
 					{needsRows.map((hit) => row(hit))}
-					<More list={needsList} shown={needs.length} label="Loading more of Needs You" />
+					<More list={needsList} label="Loading more of Needs You" />
 				</Section>}
 				{waiting.length > 0 && <Section title="Waiting on Them" count={waitingList.total} quiet>
 					{waiting.map((hit) => row(hit))}
-					<More list={waitingList} shown={waiting.length} label="Loading more of Waiting on Them" />
+					<More list={waitingList} label="Loading more of Waiting on Them" />
 				</Section>}
 				{(newList.hits.length > 0 || senderLines.length > 0) && <Section title="Everything Else">
 					{newList.hits.length > 0 && <NewSenders list={newList} row={row} open={newSendersOpen} onToggle={() => setNewSendersOpen(!newSendersOpen)} onDecided={() => void cache.invalidateQueries({ queryKey: ["lists"] })} />}
@@ -120,9 +120,7 @@ export default function Inbox() {
 					})}
 					{moreSenders && (senders.isFetching ? <SkeletonRows count={3} label="Loading more senders" />
 						: senders.isError ? <ErrorState title="More Senders Could Not Load" onRetry={() => void senders.fetchNextPage()} />
-						: <div role="listitem"><button type="button" onClick={() => void senders.fetchNextPage()} className="w-full px-3 py-2 text-start text-sm text-kumo-link hover:bg-kumo-tint md:px-4">
-							More senders
-						</button></div>)}
+						: <MoreRows enabled load={() => void senders.fetchNextPage()} />)}
 				</Section>}
 			</>}
 		{rows.dialogs}
@@ -131,14 +129,12 @@ export default function Inbox() {
 
 type List = ReturnType<typeof useList>;
 
-/** The rest of a section, a page at a time: how many more it holds, loading in place, or the error with Retry. */
-function More({ list, shown, label }: { list: List; shown: number; label: string }) {
+/** The rest of a section, loaded as the person scrolls to its end (law 7.3), or the error with Retry. */
+function More({ list, label }: { list: List; label: string }) {
 	if (!list.hasMore) return null;
 	if (list.loadingMore) return <SkeletonRows count={3} label={label} />;
 	if (list.moreError) return <ErrorState title="More Conversations Could Not Load" onRetry={list.loadMore} />;
-	return <div role="listitem"><button type="button" onClick={list.loadMore} className="w-full px-3 py-2 text-start text-sm text-kumo-link hover:bg-kumo-tint md:px-4">
-		{Math.max(list.total - shown, 1)} more
-	</button></div>;
+	return <MoreRows enabled load={list.loadMore} />;
 }
 
 function Section({ title, count, quiet, children }: { title: string; count?: number; quiet?: boolean; children: ReactNode }) {
@@ -215,7 +211,7 @@ function SenderRows({ line, mailbox, row, onRows }: { line: Line; mailbox: strin
 	if (list.error) return <ErrorState title="Mail Could Not Load" onRetry={list.retry} />;
 	return <div role="list" aria-label={`Mail from ${line.name}`} className="border-t border-kumo-line ps-4">
 		{list.hits.map((hit) => row(hit))}
-		<More list={list} shown={list.hits.length} label={`Loading more mail from ${line.name}`} />
+		<More list={list} label={`Loading more mail from ${line.name}`} />
 	</div>;
 }
 

@@ -133,7 +133,7 @@ export const mergeFieldHtml = ({ key, label }: BulkField) =>
  * opens with one, else at the very top. A person without a line gets the message as written (shared/bulk-template.ts).
  */
 export function withFirstLine(html: string) {
-	const paragraph = `<p>${mergeFieldHtml({ key: FIRST_LINE_KEY, label: "First line" })}</p><p></p>`;
+	const paragraph = `<p>${mergeFieldHtml({ key: FIRST_LINE_KEY, label: "Opening line" })}</p><p></p>`;
 	const opening = /^\s*<p\b[^>]*>([\s\S]*?)<\/p>(?:<p\b[^>]*>\s*(?:<br\s*\/?>)?\s*<\/p>)?/.exec(html);
 	const words = opening?.[1]?.replace(/<[^>]*>/g, "").trim() ?? "";
 	return opening && words.length <= 40 && /[,،:!]$/.test(words)

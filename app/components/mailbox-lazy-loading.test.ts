@@ -41,7 +41,7 @@ test("conversation detail is loaded only after a message is selected", () => {
 	assert.match(split, /aria-label="Opening conversation"/);
 	assert.match(split, /EmailPanelLoadingFallback onBack=\{closePanel\}/);
 	assert.match(split, /EmailPanelLoadError onBack=\{closePanel\}/);
-	assert.match(split, /Back to messages/);
+	assert.match(split, /\{BACK_TO_LIST\}/);
 });
 
 test("deferred feature failures stay inside a resettable local boundary", () => {

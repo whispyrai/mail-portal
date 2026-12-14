@@ -1,13 +1,14 @@
-import { Tooltip, useKumoToastManager } from "@cloudflare/kumo";
+import { Button, useKumoToastManager } from "@cloudflare/kumo";
 import { ArrowClockwiseIcon, XCircleIcon } from "@phosphor-icons/react";
 import type { Operation } from "../../shared/operation.ts";
 import { useConfirm } from "~/components/ui/Confirm";
 import { failureReason } from "~/components/ui/notice";
 import { sendFailure, sendStateLabel } from "~/lib/operation-copy";
 import { useCancelOperation, useRetryOperation } from "~/queries/operations";
+import { Hint } from "~/components/ui/Hint";
 
 /**
- * A send still in the Outbox, said from its operation: where it is, why it failed, and the one thing to do (cancel
+ * A send still sending, said from its operation: where it is, why it failed, and the one thing to do (cancel
  * while it waits, retry a failure, retry an unclear send only once the person accepts it may arrive twice).
  */
 export default function OutboundDeliveryActions({ operation, compact = false }: { operation: Operation; compact?: boolean }) {
@@ -53,23 +54,24 @@ export default function OutboundDeliveryActions({ operation, compact = false }: 
 		>
 			<div className={`min-w-0 ${compact ? "max-w-40 text-end" : "flex-1"}`}>
 				{failed ? (
-					<Tooltip content={failed.reason} asChild>
+					<Hint content={failed.reason}>
 						<p role="status" className={`truncate text-kumo-danger ${compact ? "text-xs" : "text-sm font-medium"}`}>{failed.reason}</p>
-					</Tooltip>
+					</Hint>
 				) : (
 					<p role="status" className={compact ? "truncate text-xs text-kumo-subtle" : "text-sm font-medium text-kumo-default"}>{sendStateLabel(operation)}</p>
 				)}
 			</div>
 			{action && (
-				<button
-					type="button"
+				<Button
+					variant="secondary"
+					size="sm"
+					className="shrink-0"
 					onClick={perform}
-					disabled={pending}
-					className="inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-kumo-line bg-kumo-elevated px-3 text-xs font-semibold text-kumo-default shadow-sm transition-colors hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-brand disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
+					loading={pending}
+					icon={action === "cancel" ? <XCircleIcon size={15} /> : <ArrowClockwiseIcon size={15} />}
 				>
-					{action === "cancel" ? <XCircleIcon size={15} /> : <ArrowClockwiseIcon size={15} />}
-					{pending ? (action === "cancel" ? "Cancelling…" : "Retrying…") : action === "cancel" && !compact ? "Cancel send" : label}
-				</button>
+					{action === "cancel" && !compact ? "Cancel send" : label}
+				</Button>
 			)}
 		</div>
 	);

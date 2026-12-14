@@ -14,6 +14,7 @@ import { TemplateText } from "~/components/ui/TemplateText";
 import { messagePath } from "~/lib/mail-path";
 import { bulkSend } from "~/services/bulk-send";
 import type { Email } from "~/types";
+import { NO_SUBJECT } from "~/lib/concepts";
 
 const PAGE = 25;
 
@@ -64,12 +65,12 @@ export default function CampaignPanel({ mailboxId, jobId, subject, onClose }: { 
 				<div className={`flex items-start gap-1 ${phone ? "py-1 ps-1 pe-4" : "px-4 pt-3 pb-2 md:px-6"}`}>
 					{phone && <BackButton onClick={onClose} />}
 					<div className={`min-w-0 flex-1 ${phone ? "py-1" : ""}`}>
-						<h2 className="text-lg font-semibold text-kumo-default">{subject ? <TemplateText text={subject} /> : "(no subject)"}</h2>
+						<h2 className="text-lg font-semibold text-kumo-default">{subject ? <TemplateText text={subject} /> : NO_SUBJECT}</h2>
 						{/* The line keeps its room while the counts load, so the list under it never moves. */}
 						<p className="mt-1 flex min-h-5 flex-wrap items-center gap-x-1.5 text-sm text-kumo-subtle">
 							{summary.map((part, index) => <span key={part} className="whitespace-nowrap">{index > 0 && <span aria-hidden="true">· </span>}{part}</span>)}
 							{operation && canStop(operation) && (
-								<Button variant="secondary" size="xs" className="ms-1" loading={stop.isPending} onClick={() => stop.mutate(operation)}>Stop Sending</Button>
+								<Button variant="secondary" size="xs" className="ms-1" loading={stop.isPending} onClick={() => stop.mutate(operation)}>Stop sending</Button>
 							)}
 							{operation && failed > 0 && !inFlight(operation) && operation.state !== "cancelled" && (
 								<Button variant="secondary" size="xs" className="ms-1" loading={retry.isPending} onClick={() => retry.mutate({ operation })}>Retry {failed.toLocaleString()}</Button>

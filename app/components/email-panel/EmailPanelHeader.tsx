@@ -6,6 +6,7 @@ import { BidiText } from "~/components/ui/BidiText";
 import { Moment } from "~/components/ui/Moment";
 import { BackButton } from "./EmailPanelToolbar";
 import type { TeammateLine } from "./conversation-facts";
+import { NO_SUBJECT } from "~/lib/concepts";
 
 /**
  * The subject, and on a shared mailbox what teammates are doing in it (writing, reading, a draft, when they opened it)
@@ -28,7 +29,7 @@ export default function EmailPanelHeader({ subject, onBack, presence, lastReply,
 		<div className={`flex shrink-0 items-start gap-1 ${onBack ? "py-1 ps-1 pe-4" : "px-4 pt-3 pb-1 md:px-6"}`}>
 			{onBack && <BackButton onClick={onBack} />}
 			<div className={`min-w-0 flex-1 ${onBack ? "py-1" : ""} ${pinned ? "[&>:not(h2)]:hidden" : ""}`}>
-				<BidiText as="h2" text={subject || "(no subject)"} className={`text-start text-lg font-semibold text-kumo-default ${pinned ? "truncate text-base" : ""}`} />
+				<BidiText as="h2" text={subject || NO_SUBJECT} className={`text-start text-lg font-semibold text-kumo-default ${pinned ? "truncate text-base" : ""}`} />
 				{!handled && reservesLine && <p aria-hidden="true" className="mt-1 h-4" />}
 				{handled && (
 					<p aria-live="polite" className="mt-1 flex h-4 flex-wrap items-center gap-x-1.5 overflow-hidden whitespace-nowrap text-xs text-kumo-subtle">

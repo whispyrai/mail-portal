@@ -60,6 +60,7 @@ import api from "~/services/api";
 import { ApiError } from "~/services/api-request";
 import type { Email, Mailbox } from "~/types";
 import { ToastSlot } from "~/components/ui/ToastSlot";
+import { BACK_TO_LIST, NO_SUBJECT } from "~/lib/concepts";
 
 /** How long a reply that left keeps its quiet "Sent" beside its time. */
 const JUST_SENT_MS = 60 * 60_000;
@@ -141,7 +142,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	const selfAddress = normalizedAddress(currentMailbox?.email ?? mailboxId ?? "");
 	const isSelf = (message: Email) => selfAddress !== "" && normalizedAddress(message.sender) === selfAddress;
 
-	// Messages that can be answered: part of the conversation, not a draft, not still in the Outbox.
+	// Messages that can be answered: part of the conversation, not a draft, not still sending.
 	const answerable = useMemo(
 		() => allMessages.filter((message) => !draftMessageIds.has(message.id) && message.folder_id !== Folders.OUTBOX),
 		[allMessages, draftMessageIds],
@@ -317,7 +318,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 	}, [sendsHere.filter(inFlight).map((send) => send.emailId).join()]);
 
 	const conversationId = email ? (email.conversation_id ?? email.thread_id ?? email.id) : undefined;
-	useEffect(() => { if (email) document.title = email.subject || "(no subject)"; }, [email?.subject, emailId]);
+	useEffect(() => { if (email) document.title = email.subject || NO_SUBJECT; }, [email?.subject, emailId]);
 	// The conversation shows once it is laid out whole: whether it has a Brief is known (its room is kept, or there is
 	// none), and every open message's body has its final height. Until then it is drawn out of sight, so nothing that
 	// lands later can move what the reader is about to press.
@@ -356,16 +357,16 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 				<PanelFrame onClose={closePanel}>
 					<EmptyState
 						icon={<FolderSimpleIcon size={20} />}
-						title="This Conversation Was Deleted"
+						title="This Conversation Moved"
 						description="It may be in Trash, or someone on your team moved it."
-						action={<Button variant="secondary" onClick={closePanel}>Back to the list</Button>}
+						action={<Button variant="secondary" onClick={closePanel}>{BACK_TO_LIST}</Button>}
 					/>
 				</PanelFrame>
 			);
 		}
 		return (
 			<PanelFrame onClose={closePanel}>
-				<ErrorState title="Couldn't Open This Conversation" onRetry={() => void emailQuery.refetch()} retrying={emailQuery.isFetching} />
+				<ErrorState title="Conversation Could Not Load" onRetry={() => void emailQuery.refetch()} retrying={emailQuery.isFetching} />
 			</PanelFrame>
 		);
 	}
@@ -461,7 +462,7 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 					cc: toEmailListValue(recipients.cc),
 					bcc: toEmailListValue(recipients.bcc),
 					from,
-					subject: draft.subject || "(no subject)",
+					subject: draft.subject,
 					html: draft.body || "",
 					attachments: attachmentPolicy.refs,
 				};
@@ -522,7 +523,8 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 		else if (command === "forward" && canForwardLatest) answer(latest, "forward");
 	} : null;
 
-	const hasThread = allMessages.length > 1;
+	// The reply being written is the composer, not a message: its autosaved draft never turns a lone message into a thread.
+	const hasThread = shownMessages.length > 1;
 	// A long conversation shows its first message and its last three; the ones between fold into one row until asked for.
 	const folded = new Set(
 		unfolded
@@ -594,7 +596,6 @@ export default function EmailPanel({ emailId, folderId: listFolder }: { emailId:
 							setUnfolded(true);
 							setExpandedMessages((current) => new Set(current).add(messageId));
 						}}
-						onNextStep={() => { if (!latestTrust.unsafe) replyTo(latest, "reply", "reply"); }}
 					/>
 				)}
 				<div className={`mt-2 border-t border-kumo-line ${holdsThread ? "invisible h-0 overflow-hidden" : ""}`}>

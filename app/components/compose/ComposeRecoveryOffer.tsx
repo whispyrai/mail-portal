@@ -1,6 +1,7 @@
 import { useKumoToastManager } from "@cloudflare/kumo";
 import { useEffect } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
+import { listPath } from "~/lib/mail-path";
 import { useUIStore } from "~/hooks/useUIStore";
 import { clearComposeRecovery, readStoredComposeRecovery, writeComposeRecovery } from "~/lib/compose-recovery";
 import api from "~/services/api";
@@ -12,7 +13,6 @@ const STORAGE_KEY = "mail-portal.compose-recovery";
 export default function ComposeRecoveryOffer() {
 	const toastManager = useKumoToastManager();
 	const navigate = useNavigate();
-	const { pathname } = useLocation();
 	const startCompose = useUIStore((state) => state.startCompose);
 
 	// Offered once per page load, wherever it lands.
@@ -47,8 +47,7 @@ export default function ComposeRecoveryOffer() {
 							startCompose({ mode: "new", originalEmail: null });
 							// Opening a composer clears the kept copy; put it back so the composer starts from it.
 							writeComposeRecovery(kept);
-							const home = `/mailbox/${encodeURIComponent(kept.mailboxId)}`;
-							if (!pathname.startsWith(home)) navigate(`${home}/emails/inbox`);
+							navigate(listPath("inbox", kept.mailboxId));
 						},
 					},
 				],

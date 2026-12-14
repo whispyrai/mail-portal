@@ -36,7 +36,7 @@ export interface Email {
 	/** Stable grouping key returned by threaded folder lists. */
 	conversation_id?: string | null;
 	thread_id?: string | null;
-	/** The message's kind: inbox (received), sent, draft or outbox. Where its conversation is, is `place`. */
+	/** The message's kind: inbox (received), sent, draft or still sending (outbox). Where its conversation is, is `place`. */
 	folder_id?: string | null;
 	/** The conversation's state with the sequence it was read at (list rows and the open conversation). */
 	place?: Place | null;

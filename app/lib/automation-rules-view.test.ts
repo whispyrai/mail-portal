@@ -5,7 +5,8 @@ import {
 	describeAutomationDefinition,
 	paramsWithAutomationRule,
 	paramsWithAutomationTab,
-	relativeAutomationTime,
+	automationRunFailure,
+	automationRunOutcomeLabel,
 } from "./automation-rules-view.ts";
 
 test("automation tabs are URL-owned and invalid values safely select Rules", () => {
@@ -33,9 +34,8 @@ test("plain-language definitions read as the one action rules have", () => {
 	assert.equal(description, "When Sender domain is any of “vendor.test”, mark the Inbox conversation Done.");
 });
 
-test("relative time is bounded and handles absent or invalid values", () => {
-	const now = Date.parse("2026-07-12T12:00:00.000Z");
-	assert.equal(relativeAutomationTime(null, now), "Never");
-	assert.equal(relativeAutomationTime("bad", now), "Unavailable");
-	assert.equal(relativeAutomationTime("2026-07-12T11:45:00.000Z", now), "15m ago");
+test("run outcomes and failures read as sentences, never as their codes", () => {
+	assert.equal(automationRunOutcomeLabel("stopped"), "Skipped because an earlier rule stops later rules");
+	assert.equal(automationRunFailure("attempts_exhausted"), "It stopped after several tries.");
+	assert.equal(automationRunFailure("constructor"), "It could not finish.");
 });

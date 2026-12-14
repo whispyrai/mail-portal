@@ -27,7 +27,7 @@ export function SignatureSettingsCard({ mailboxId }: { mailboxId: string }) {
 	return <>
 	<GreetingSetting mailboxId={mailboxId} />
 	<Section heading="Sign-Off" description="Added to emails from this mailbox, including replies drafted by AI.">
-		{query.isError ? <ErrorState title="Sign-off Could Not Load" onRetry={() => void query.refetch()} /> : !query.data ? <SkeletonRows count={2} /> : editing ? <>
+		{query.isError ? <ErrorState title="Sign-Off Could Not Load" onRetry={() => void query.refetch()} /> : !query.data ? <SkeletonRows lines count={2} /> : editing ? <>
 			<SubmitForm cancel={() => setEditing(false)} saved="Sign-off saved" submit={async (form) => {
 				await update.mutateAsync({ mailboxId, signature: { enabled: true, text: String(form.get("signature")).trim() } });
 				setEditing(false);
@@ -53,7 +53,7 @@ function GreetingSetting({ mailboxId }: { mailboxId: string }) {
 	const [editing, setEditing] = useState(false);
 	return <Section heading="Draft Greeting" description="The opening your AI replies use when it fits the conversation.">
 		{query.isError ? <ErrorState title="Greeting Could Not Load" onRetry={() => void query.refetch()} /> :
-			!query.data ? <SkeletonRows count={1} /> : editing ?
+			!query.data ? <SkeletonRows lines count={1} /> : editing ?
 				<SubmitForm cancel={() => setEditing(false)} saved="Greeting saved" submit={async (form) => {
 					const next = await apiRequest<Greeting>("PUT", path, { greeting: String(form.get("greeting")).trim() });
 					cache.setQueryData(key, next);
@@ -63,7 +63,8 @@ function GreetingSetting({ mailboxId }: { mailboxId: string }) {
 					<p className="text-sm text-kumo-subtle">Leave this blank to follow your sent replies.</p>
 				</SubmitForm> : <>
 					<BidiText as="p" text={query.data.greeting || "Follow sent replies"} className="text-sm" />
-					{query.data.canManage && <div><Button variant="secondary" onClick={() => setEditing(true)}>Edit greeting</Button></div>}
+					{query.data.canManage ? <div><Button variant="secondary" onClick={() => setEditing(true)}>Edit greeting</Button></div> :
+						<p className="text-sm text-kumo-subtle">An administrator can edit this shared greeting.</p>}
 				</>}
 	</Section>;
 }

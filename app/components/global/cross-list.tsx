@@ -88,9 +88,9 @@ export function useListSelection(list: string) {
 const folderOf = (hit: Hit) => (hit.email.place && hit.email.place !== "inbox" ? listOfPlace(hit.email.place) : hit.email.folder_id ?? Folders.INBOX);
 
 /**
- * Selection, bulk actions and the keyboard for a list across mailboxes (All Inboxes, search, Later), the
+ * Selection, bulk actions and the keyboard for a list across mailboxes (Inbox, search, Later), the
  * same as in one mailbox: tick boxes with shift for a range, j/k to move, Enter to open, e, #, u, s, h and r on the row
- * under the cursor or the open one. Archiving the open conversation opens the next.
+ * under the cursor or the open one. Marking the open conversation Done opens the next.
  */
 export function useCrossList(hits: Hit[], { bulk, open, loadAll, sentIsWaiting = false }: {
 	/** The actions the list's bulk bar and keys offer (actionsFor its place); each row still takes only its own. */

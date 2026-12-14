@@ -30,3 +30,10 @@ test("old links land on today's form in one step", () => {
 	assert.equal(canonicalPath("/inbox/hello%40example.invalid/inbox/c1", "?sel=t1"), "/inbox/hello%40example.invalid/c1?sel=t1");
 	assert.equal(canonicalPath("/inbox", ""), null);
 });
+
+test("quiz links have one current path, including legacy take and result links", () => {
+	assert.equal(canonicalPath("/quizzes/weekly/take"), "/quizzes/weekly");
+	assert.equal(canonicalPath("/quizzes/weekly/result"), "/quizzes/weekly");
+	assert.equal(canonicalPath("/team/quizzes"), null);
+	assert.equal(canonicalPath("/team/quizzes/weekly/person"), null);
+});

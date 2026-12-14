@@ -162,7 +162,7 @@ export function useComposeSend({ currentMailbox, composeMailboxId, threadMailbox
       if (enqueuePlan.action !== "finish") {
         const message = enqueuePlan.action === "block"
           ? enqueuePlan.message
-          : "A prior delivery still owns this draft revision. Review it before sending again.";
+          : "This message could not be sent yet. Try again in a moment.";
         setError(message);
         toastManager.add({ title: message, variant: "error" });
         return;

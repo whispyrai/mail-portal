@@ -28,7 +28,7 @@ export type FeedEvents = {
 };
 
 /**
- * Apply one feed answer to this tab: refresh what changed, keep presence and Outbox current.
+ * Apply one feed answer to this tab: refresh what changed, keep presence and Sending current.
  * Every tab applies the leader's answers, so a follower makes requests only for lists that really changed.
  */
 export function applyFeedResult(queryClient: QueryClient, result: FeedResult, previous: FeedResult | null, selfEmail: string | null) {

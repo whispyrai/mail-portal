@@ -8,7 +8,7 @@ import { useOperation, useRetryOperation, useSendsByEmail } from "~/queries/oper
 import type { Email } from "~/types";
 
 /**
- * A sent message that did not arrive, said on the message from its send's operation, with its fix (J21). Once it was
+ * A sent message that did not arrive, said on the message from its send's operation, with its fix. Once it was
  * fixed and sent again, it says how that resend went instead, and the fix lives on the resend. Renders nothing for a
  * message that arrived (law 8.7).
  */

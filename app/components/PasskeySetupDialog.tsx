@@ -41,10 +41,10 @@ export default function PasskeySetupDialog({ open, onOpenChange }: { open: boole
 		<Dialog.Root open={open} onOpenChange={(next) => { if (!next) setFailed(false); onOpenChange(next); }}>
 			<Dialog size="sm" className="w-[calc(100vw-1rem)] p-5 sm:w-auto sm:p-6">
 				<Dialog.Title className="text-base font-semibold text-kumo-default">
-					Sign in faster next time
+					Sign In Faster with a Passkey
 				</Dialog.Title>
 				<Dialog.Description className="mt-2 text-sm text-kumo-subtle">
-					Use Face ID or your fingerprint on this device instead of typing your
+					Sign in with your face, fingerprint, or device PIN instead of typing your
 					password.
 				</Dialog.Description>
 				{failed && (
@@ -67,7 +67,7 @@ export default function PasskeySetupDialog({ open, onOpenChange }: { open: boole
 						onClick={turnOn}
 						disabled={waiting}
 					>
-						{waiting ? "Waiting for your device…" : "Turn it on"}
+						{waiting ? "Waiting for your device…" : "Add passkey"}
 					</Button>
 				</div>
 			</Dialog>

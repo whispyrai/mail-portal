@@ -280,6 +280,8 @@
 }
 
 :root[data-mode="dark"][data-brand="wiser"] {
+  --color-kumo-brand: hsl(70 28% 36%);
+  --color-kumo-brand-hover: hsl(70 28% 42%);
   --color-kumo-ring: hsl(70 35% 68% / 0.45);
   --text-color-kumo-brand: hsl(70 35% 70%);
   --text-color-kumo-link: hsl(70 35% 70%);
@@ -293,6 +295,8 @@
 }
 
 :root[data-mode="dark"][data-brand="1997visuals"] {
+  --color-kumo-brand: #0b3db7;
+  --color-kumo-brand-hover: #2452c9;
   --color-kumo-ring: rgba(143, 176, 255, 0.45);
   --text-color-kumo-brand: #8fb0ff;
   --text-color-kumo-link: #8fb0ff;

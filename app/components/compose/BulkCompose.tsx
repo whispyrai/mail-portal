@@ -1,4 +1,4 @@
-import { Banner, Button, Dialog, Input, inputVariants, Switch, Textarea } from "@cloudflare/kumo";
+import { Banner, Button, Dialog, Input, inputVariants, Pagination, Switch, Textarea } from "@cloudflare/kumo";
 import { SparkleIcon, XIcon } from "@phosphor-icons/react";
 import Document from "@tiptap/extension-document";
 import Paragraph from "@tiptap/extension-paragraph";
@@ -75,7 +75,7 @@ export function useBulkCompose({ mailboxId, subject, body, attachments }: {
 		try {
 			await Promise.all([worker(), worker(), worker()]);
 		} catch (error) {
-			if (run.current === id) setLinesError(error instanceof Error ? error.message : "First lines could not be written.");
+			if (run.current === id) setLinesError(error instanceof Error ? error.message : "Opening lines could not be written.");
 		} finally {
 			if (run.current === id) setWriting(null);
 		}
@@ -219,21 +219,21 @@ export function BulkRecipients({ bulk, editor, onOnePerson, disabled }: {
 			{bulk.ready.length > 0 && (
 				<div className="grid gap-0.5 rounded-md border border-ai/30 px-3 py-2">
 					<Switch
-						label="Personal first line"
+						label="Opening line"
 						checked={bulk.firstLinesOn}
 						disabled={disabled || (!bulk.firstLinesOn && !hasMessage)}
 						onCheckedChange={bulk.setFirstLines}
 					/>
 					<p className="text-xs text-kumo-subtle">
 						{!hasMessage && !bulk.firstLinesOn
-							? "Write the message first. AI then adds one opening line for each person you have written with before."
+							? "Write the message first. AI then adds a short opening line, such as a thank-you, for each person you have written with before."
 							: bulk.writing
-								? `Writing first lines · ${bulk.writing.done.toLocaleString()} of ${bulk.writing.total.toLocaleString()}`
+								? `Writing opening lines · ${bulk.writing.done.toLocaleString()} of ${bulk.writing.total.toLocaleString()}`
 								: bulk.firstLinesOn
 									? firstLineCount(bulk) > 0
-										? `${plural(firstLineCount(bulk), "person", "people")} get a first line from your past mail with them. You see each one before sending.`
-										: "No first line came from your past mail with these people, so everyone gets the message as written."
-									: "AI adds one opening line for each person you have written with before, from that mail only."}
+										? `${plural(firstLineCount(bulk), "person", "people")} get a short opening line. You see each one before sending.`
+										: "You have not written with these people before, so everyone gets the message as written."
+									: "AI adds a short opening line, such as a thank-you, for each person you have written with before."}
 					</p>
 					{bulk.linesError && <p role="alert" className="text-xs text-kumo-danger">{bulk.linesError}</p>}
 				</div>
@@ -368,21 +368,19 @@ export function BulkReview({ bulk, open, onOpenChange, fromLabel, onQueued }: {
 						))}
 					</section>
 					{bulk.withLines.length > 0 && (
-						<section aria-label="First lines" className="grid gap-2">
-							<h3 className="flex items-center gap-1.5 text-sm font-semibold text-ai"><SparkleIcon size={14} weight="fill" aria-hidden="true" />First Lines ({bulk.withLines.length.toLocaleString()})</h3>
+						<section aria-label="Opening lines" className="grid gap-2">
+							<h3 className="flex items-center gap-1.5 text-sm font-semibold text-ai"><SparkleIcon size={14} weight="fill" aria-hidden="true" />Opening Lines ({bulk.withLines.length.toLocaleString()})</h3>
 							{linePage.map((row) => (
 								<div key={row.recipient.email} className="grid gap-1 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] sm:items-center sm:gap-2">
 									<bdi dir="ltr" className="truncate text-xs text-kumo-subtle">{row.recipient.email}</bdi>
-									<Input aria-label={`First line for ${row.recipient.email}`} dir="auto" size="sm" className="text-base sm:text-sm"
+									<Input aria-label={`Opening line for ${row.recipient.email}`} dir="auto" size="sm" className="text-base sm:text-sm"
 										value={bulk.lines[row.recipient.email!] ?? ""} onChange={(event) => bulk.editLine(row.recipient.email!, event.target.value)} />
 								</div>
 							))}
 							{bulk.withLines.length > 10 && (
-								<div className="flex items-center gap-2 text-xs text-kumo-subtle tabular-nums">
-									<span className="flex-1">{page * 10 + 1}–{Math.min(bulk.withLines.length, page * 10 + 10)} of {bulk.withLines.length.toLocaleString()}</span>
-									<Button type="button" variant="ghost" size="xs" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>
-									<Button type="button" variant="ghost" size="xs" disabled={(page + 1) * 10 >= bulk.withLines.length} onClick={() => setPage(page + 1)}>Next</Button>
-								</div>
+								<Pagination className="flex flex-wrap gap-2" page={page + 1} setPage={(next) => setPage(next - 1)} perPage={10} totalCount={bulk.withLines.length}>
+									<Pagination.Info /><Pagination.Controls controls="simple" />
+								</Pagination>
 							)}
 							<p className="text-xs text-kumo-subtle">Clear a line to send that person the message as written.</p>
 						</section>

@@ -150,7 +150,7 @@ export function PushNotificationsSection({ mailboxId, email }: { mailboxId: stri
 	const on = enabled && !blocked;
 	return <>
 		<Section heading="Notifications">
-			<Switch label="Notify me about new mail from people" checked={on} disabled={busy} onCheckedChange={(next) => void change(next)} className={on ? undefined : "border-kumo-subtle bg-kumo-fill"} />
+			<Switch label="Notify me about new mail from people" checked={on} disabled={busy} onCheckedChange={(next) => void change(next)} />
 			<p role="status" className={`text-sm ${blocked ? "text-kumo-warning" : "text-kumo-subtle"}`}>{busy ? status.checking : blocked ? unblock(platform ?? "unknown", browser ?? "other") : on ? status[readiness] : "Notifications are off on this device."}</p>
 			{/* Allowed in the browser's settings, the person comes back here and tries again. */}
 			{blocked && !busy && <div><Button variant="secondary" onClick={() => void change(true)}>Try again</Button></div>}

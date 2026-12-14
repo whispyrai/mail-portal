@@ -26,7 +26,7 @@ export default function OpenMessageRoute() {
 	if (query.isError) {
 		const error = query.error;
 		if ((error instanceof ApiError || error instanceof MailboxMessageLocationApiError) && [403, 404].includes(error.status)) return <NotFound />;
-		return <ErrorState title="Conversation Could Not Open" onRetry={() => void query.refetch()} retrying={query.isFetching} />;
+		return <ErrorState title="Conversation Could Not Load" onRetry={() => void query.refetch()} retrying={query.isFetching} />;
 	}
 	return <Navigate to={query.data} replace />;
 }

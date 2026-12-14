@@ -1,4 +1,4 @@
-import { Button, Loader } from "@cloudflare/kumo";
+import { Button } from "@cloudflare/kumo";
 import { WarningCircleIcon } from "@phosphor-icons/react";
 import { useEffect } from "react";
 import { Folders } from "shared/folders";
@@ -69,20 +69,16 @@ export default function EmailMessageBody({
 						aria-label={`Retry loading complete message from ${senderLabel}`}
 						className="shrink-0 self-start sm:self-center"
 					>
-						Retry
+						Try again
 					</Button>
 				</div>
 			);
 		}
 
 		return (
-			<div
-				className="flex min-h-28 items-center gap-3 py-5 text-sm text-kumo-subtle"
-				role="status"
-				aria-live="polite"
-			>
-				<Loader size="sm" />
-				<span className="break-words">Loading complete message from {senderLabel}…</span>
+			<div className="grid min-h-28 content-center gap-3 py-5" role="status" aria-live="polite">
+				<span className="sr-only">Loading complete message from {senderLabel}…</span>
+				{["92%", "84%", "61%"].map((width) => <span key={width} aria-hidden="true" className="h-3 animate-pulse rounded bg-kumo-fill" style={{ width }} />)}
 			</div>
 		);
 	}

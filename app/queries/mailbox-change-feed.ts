@@ -110,7 +110,6 @@ function removeCursor(storage: MailboxChangeFeedStorage, mailboxId: string): voi
 export function evictRevokedMailbox(
 	queryClient: QueryClient,
 	mailboxId: string,
-	options: { preserveGlobalToday?: boolean } = {},
 ): void {
 	queryClient.removeQueries({
 		predicate: (query) => query.queryKey[1] === mailboxId,
@@ -119,10 +118,6 @@ export function evictRevokedMailbox(
 		queryKey: ["mailboxes"],
 		exact: true,
 	});
-	if (!options.preserveGlobalToday) {
-		queryClient.removeQueries({ queryKey: ["global-today"] });
-	}
-	queryClient.removeQueries({ queryKey: ["global-today-brief"] });
 	const ui = useUIStore.getState();
 	ui.closeCompose(false);
 	ui.closePanel();

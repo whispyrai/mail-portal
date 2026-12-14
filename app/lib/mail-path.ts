@@ -22,12 +22,13 @@ export const LIST_NAMES: Record<List, string> = {
 };
 
 export const SETTINGS_TABS = ["you", "notifications", "rules"] as const;
-export const TEAM_TABS = ["people", "company-notes", "health"] as const;
+export const TEAM_TABS = ["people", "company-notes", "health", "quizzes"] as const;
 
 export type MailView =
 	| { view: List | "search"; mailbox: string | null; open: { mailbox: string; id: string } | null; query: string }
 	| { view: "settings"; tab: (typeof SETTINGS_TABS)[number]; mailbox: string | null }
-	| { view: "team"; tab: (typeof TEAM_TABS)[number] };
+	| { view: "team"; tab: (typeof TEAM_TABS)[number]; quiz?: string; person?: string }
+	| { view: "quizzes"; quiz?: string };
 
 /** The list a message opens in: a place is its own list; a draft opens in Drafts and a send on its way in Sent. */
 export function listOfFolder(folderId: string | null | undefined): List {
@@ -45,7 +46,8 @@ const withQuery = (path: string, params: Record<string, string | null | undefine
 /** The one URL of a view. */
 export function pathOf(state: MailView): string {
 	if (state.view === "settings") return withQuery(`/settings/${state.tab}`, { mailbox: state.mailbox });
-	if (state.view === "team") return `/team/${state.tab}`;
+	if (state.view === "team") return `/team/${state.tab}${state.quiz ? `/${segment(state.quiz)}${state.person ? `/${segment(state.person)}` : ""}` : ""}`;
+	if (state.view === "quizzes") return state.quiz ? `/quizzes/${segment(state.quiz)}` : "/quizzes";
 	const open = state.open ? `/${segment(state.open.mailbox)}/${segment(state.open.id)}` : "";
 	return withQuery(`/${state.view}${open}`, { q: state.view === "search" ? state.query.trim() : null, mailbox: state.mailbox });
 }
@@ -58,6 +60,10 @@ export function viewOf(pathname: string, search: string | URLSearchParams = ""):
 	const [view, ...rest] = parts;
 	const mailbox = params.get("mailbox") || null;
 	if (view === "settings") return rest.length === 1 && (SETTINGS_TABS as readonly string[]).includes(rest[0]) ? { view, tab: rest[0] as (typeof SETTINGS_TABS)[number], mailbox } : null;
+	if (view === "quizzes" && rest.length <= 1) return rest.length ? { view, quiz: rest[0] } : { view };
+	if (view === "team" && rest[0] === "quizzes" && rest.length >= 2 && rest.length <= 3) {
+		return { view, tab: "quizzes", quiz: rest[1], ...(rest[2] ? { person: rest[2] } : {}) };
+	}
 	if (view === "team") return rest.length === 1 && (TEAM_TABS as readonly string[]).includes(rest[0]) ? { view, tab: rest[0] as (typeof TEAM_TABS)[number] } : null;
 	if (!isList(view) && view !== "search") return null;
 	if (rest.length !== 0 && rest.length !== 2) return null;
@@ -74,6 +80,9 @@ export const conversationPath = (list: List | "search", mailboxId: string, id: s
 
 /** A search, kept to the mailbox it was started in when there is one. */
 export const searchPath = (query: string, mailbox?: string | null) => pathOf({ view: "search", mailbox: mailbox ?? null, open: null, query });
+
+export const quizPath = (quiz?: string) => pathOf({ view: "quizzes", quiz });
+export const teamQuizPath = (quiz?: string, person?: string) => pathOf({ view: "team", tab: "quizzes", quiz, person });
 
 /** A link to one message: it lands on the message's conversation wherever that is now. */
 export const messagePath = (mailboxId: string, emailId: string) => `/mailbox/${segment(mailboxId)}/open/${segment(emailId)}`;
@@ -118,6 +127,7 @@ export function canonicalPath(pathname: string, search: string | URLSearchParams
 	};
 	const [first, ...rest] = parts;
 	if (!first) return keep("/inbox");
+	if (first === "quizzes" && rest.length === 2 && ["take", "result"].includes(rest[1])) return keep(quizPath(rest[0]));
 	if (first === "settings") return rest.length <= 1 ? keep("/settings/you") : null;
 	if (first === "team") return rest.length <= 1 ? keep(`/team/${OLD_TEAM[rest[0] ?? ""] ?? "people"}`) : null;
 	// /mailbox/:id[/emails/:folder | /:folder[/:conversation]]: a mailbox was once its own tree of folders.

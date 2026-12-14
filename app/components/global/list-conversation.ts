@@ -6,7 +6,8 @@ export const listPath = (pathname: string) => pathname.split("/").slice(0, 2).jo
 export function listKey(pathname: string, search: string) {
 	const params = new URLSearchParams(search);
 	params.delete("sel");
-	return `${listPath(pathname)}?${params}`;
+	const path = pathname.startsWith("/quizzes/") || pathname.startsWith("/team/quizzes/") ? pathname : listPath(pathname);
+	return `${path}?${params}`;
 }
 
 export function useListConversation() {
