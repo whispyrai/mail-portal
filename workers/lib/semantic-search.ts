@@ -58,10 +58,8 @@ function normalizedText(value: string, maximum: number): string {
  * The list a message reads in: its own kind while its conversation is in the Inbox, else the list of the conversation's
  * place (Done, Later, Junk, Trash). Mail in Junk or Trash is never evidence.
  */
-export const semanticFolderSql = (email: string) => `CASE COALESCE((SELECT place.place FROM conversation_state place
-	WHERE place.conversation_id = COALESCE(${email}.thread_id, ${email}.id)), 'inbox')
-	WHEN 'done' THEN '${Folders.ARCHIVE}' WHEN 'later' THEN '${Folders.SNOOZED}' WHEN 'junk' THEN '${Folders.JUNK}'
-	WHEN 'trash' THEN '${Folders.TRASH}' ELSE ${email}.folder_id END`;
+export const semanticFolderSql = (email: string) => `COALESCE(NULLIF((SELECT place.place FROM conversation_state place
+	WHERE place.conversation_id = COALESCE(${email}.thread_id, ${email}.id)), '${Folders.INBOX}'), ${email}.folder_id)`;
 
 export function semanticMessageEligible(folderId: string): boolean {
 	return Boolean(folderId) && !isInternalFolderId(folderId) && !EXCLUDED_FOLDERS.has(folderId);

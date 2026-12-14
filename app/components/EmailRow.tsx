@@ -1,21 +1,16 @@
 import { readMessageClassification } from "../../shared/message-classification.ts";
 import { Button, Checkbox, DropdownMenu, Tooltip } from "@cloudflare/kumo";
 import {
-	ArrowCounterClockwiseIcon,
 	CheckIcon,
 	ClockIcon,
 	DotsThreeIcon,
-	EnvelopeOpenIcon,
-	EnvelopeSimpleIcon,
 	PaperclipIcon,
 	ShieldCheckIcon,
 	ShieldWarningIcon,
-	TrashIcon,
-	TrayIcon,
 	WarningCircleIcon,
 	WarningOctagonIcon,
 } from "@phosphor-icons/react";
-import { lazy, Suspense, Fragment, type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { lazy, Suspense, Fragment, type PointerEvent, type TransitionEvent, type ReactNode, useRef, useState } from "react";
 import { Folders, getFolderDisplayName, placeOfList } from "shared/folders";
 import { senderDomain, useReportPhishing } from "~/components/email-panel/MessageTrust";
 import { Moment } from "~/components/ui/Moment";
@@ -25,13 +20,15 @@ import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import { formatSenderLabel, recipientOf } from "~/lib/mail-participants";
 import { formatListDate, getSnippetText } from "~/lib/utils";
 import { formatRelative } from "~/lib/zoned-time";
-import { splitArabicRuns, splitSubjectPrefix, subjectDir } from "~/lib/bidi";
+import { BidiText } from "~/components/ui/BidiText";
 import { useRun } from "~/queries/conversations";
 import { useConversationActivity, useConversationPresence } from "~/queries/presence";
 import { teammateLines } from "~/components/email-panel/conversation-facts";
 import type { PresenceEntry, TeammateActivity } from "shared/mailbox-change-feed";
 import type { Email } from "~/types";
 import { laterDone, laterPresets } from "~/lib/later-time";
+import { ACTIONS, actionsFor, commandOf, whereOf } from "~/lib/conversation-actions";
+import { ActionIcon } from "~/components/ActionIcon";
 
 const LaterDialog = lazy(() => import("~/components/LaterDialog"));
 
@@ -40,27 +37,13 @@ const SWIPE_COMMIT = 0.3;
 const SWIPE_OUT_MS = 150;
 /** Short text in a row aligns with the column whatever its own direction; long text still truncates at its own end. */
 const OWN_DIRECTION = "[text-align:match-parent]";
+/** A mark on line one (Urgent, Verified, phishing): its words show from a medium row up; narrower, its icon says it. */
+const MARK = "flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-px text-2xs";
+const MARK_WORDS = "hidden @md:inline";
 /** A click on one of these is its own; anywhere else on the row opens the conversation. */
 const OWN_CLICK = "button:not([data-row-open]):not([data-row-passive]), a, input, label, [role=checkbox], [role=menuitem]";
 
 export const isUnread = (email: Email) => (email.thread_unread_count !== undefined ? email.thread_unread_count > 0 : !email.read);
-
-/** Which triage actions a row in this folder offers; a folder that cannot take one leaves it out (law 2.9). */
-/** A row's actions follow where its conversation is, whichever list shows it; drafts and mail on its way out have their own. */
-function rowActions(email: Email, folderId: string, waiting: boolean) {
-	const plain = folderId !== Folders.OUTBOX && folderId !== Folders.DRAFT;
-	const ours = folderId === Folders.SENT;
-	const place = email.place ?? placeOfList(folderId) ?? "inbox";
-	return {
-		archive: waiting || (plain && !ours && place === "inbox"),
-		toInbox: place === "done" || place === "junk",
-		later: plain && place !== "trash" && place !== "later",
-		read: plain && !ours,
-		trash: plain && place !== "trash",
-		restore: place === "trash",
-		phishing: plain && !ours && place !== "trash" && place !== "junk",
-	};
-}
 
 /**
  * The one conversation row, used by every list of mail (a mailbox folder, All Inboxes, Waiting on them, Later, search).
@@ -125,7 +108,10 @@ export default function EmailRow({
 	const [menuOpen, setMenuOpen] = useState(false);
 	const presence = useConversationPresence(shared ? mailboxId : undefined, email.conversation_id ?? email.thread_id ?? email.id);
 	const activity = useConversationActivity(shared ? mailboxId : undefined, email.conversation_id ?? email.thread_id ?? email.id);
-	const actions = rowActions(email, folderId, waiting);
+	// The row's actions follow where its conversation is, whichever list shows it (the one action set).
+	const kind = folderId === Folders.DRAFT || folderId === Folders.OUTBOX || folderId === Folders.SENT ? folderId : email.folder_id;
+	const rowWhere = whereOf({ place: email.place ?? placeOfList(folderId), folder_id: kind }, waiting);
+	const can = new Set(actionsFor(rowWhere));
 	const unread = isUnread(email);
 	const sentTo = correspondent ?? (folderId === Folders.OUTBOX || folderId === Folders.SENT || email.folder_id === Folders.SENT ? recipientOf(email.recipient) : undefined);
 	const sender = sentTo ? { text: sentTo.name } : formatSenderLabel(email);
@@ -135,7 +121,7 @@ export default function EmailRow({
 	const company = correspondent ? correspondent.company ?? null : sentTo ? null : readMessageClassification(email.classification)?.company ?? null;
 	const companyLabel = company && !sender.text.toLowerCase().includes(company.toLowerCase()) ? company : null;
 	const nameParts = participants.length > 1 ? participants.map((name, index) => <Fragment key={index}>
-		{index > 0 && ", "}<bdi dir="auto">{name}</bdi>
+		{index > 0 && ", "}<BidiText text={name} />
 	</Fragment>) : undefined;
 	const count = email.thread_count ?? 1;
 	// The Brief's line says what is open in a conversation; one message says it in its own words, and the snippet
@@ -147,7 +133,7 @@ export default function EmailRow({
 	const back = folderId === Folders.SENT ? "Back in Waiting on Them" : `Moved back to ${getFolderDisplayName(folderId)}`;
 
 	const archive = () => {
-		run({ command: { kind: "place", place: "done" }, rows, done: "Done", undone: back });
+		run({ command: commandOf("done"), rows, done: ACTIONS.done.done, undone: back });
 		onLeave?.();
 	};
 	const laterTomorrow = () => {
@@ -156,32 +142,32 @@ export default function EmailRow({
 		onLeave?.();
 	};
 	const trash = () => {
-		run({ command: { kind: "place", place: "trash" }, rows, done: "Moved to Trash", undone: back });
+		run({ command: commandOf("trash"), rows, done: ACTIONS.trash.done, undone: back });
 		onLeave?.();
 	};
-	const toInbox = (done: string) => {
-		run({ command: { kind: "place", place: "inbox" }, rows, done, undone: back });
+	const toInbox = () => {
+		run({ command: commandOf("inbox"), rows, done: ACTIONS.inbox.done, undone: back });
 		onLeave?.();
 	};
-	const toggleRead = () => run({ command: { kind: "read", read: unread }, rows });
+	const toggleRead = () => run({ command: commandOf(unread ? "read" : "unread"), rows });
 
-	const swipe = useSwipe({ enabled: phone && (actions.archive || actions.later), onStartToEnd: actions.archive ? archive : undefined, onEndToStart: actions.later ? laterTomorrow : undefined });
+	const swipe = useSwipe({ enabled: phone && (can.has("done") || can.has("later")), onStartToEnd: can.has("done") ? archive : undefined, onEndToStart: can.has("later") ? laterTomorrow : undefined });
 
 	const handled = shared ? handledLine(email, presence, activity) : null;
+	const read = unread ? "read" : "unread";
 	const quick = [
-		actions.archive && { key: "archive", label: "Done", hint: "E", icon: <CheckIcon size={16} />, run: archive },
-		actions.later && { key: "later", label: "Later", hint: "H", icon: <ClockIcon size={16} />, run: () => setLaterOpen(true) },
-		actions.read && { key: "read", label: unread ? "Mark read" : "Mark unread", hint: "U", icon: unread ? <EnvelopeOpenIcon size={16} /> : <EnvelopeSimpleIcon size={16} />, run: toggleRead },
-		actions.trash && { key: "trash", label: "Move to Trash", hint: "#", icon: <TrashIcon size={16} />, run: trash },
-		actions.toInbox && { key: "inbox", label: "Move to Inbox", icon: <TrayIcon size={16} />, run: () => toInbox("Moved to Inbox") },
-		actions.restore && { key: "restore", label: "Restore", icon: <ArrowCounterClockwiseIcon size={16} />, run: () => toInbox("Restored to the Inbox") },
+		can.has("done") && { key: "done", label: ACTIONS.done.label, hint: "E", icon: <ActionIcon action="done" />, run: archive },
+		can.has("inbox") && { key: "inbox", label: ACTIONS.inbox.label, hint: "I", icon: <ActionIcon action="inbox" />, run: toInbox },
+		can.has("later") && { key: "later", label: ACTIONS.later.label, hint: "H", icon: <ActionIcon action="later" />, run: () => setLaterOpen(true) },
+		can.has(read) && { key: "read", label: ACTIONS[read].label, hint: "U", icon: <ActionIcon action={read} />, run: toggleRead },
+		can.has("trash") && { key: "trash", label: ACTIONS.trash.label, hint: "#", icon: <ActionIcon action="trash" />, run: trash },
 	].filter(Boolean) as RowAction[];
 	const menu = [
 		...quick,
 		...(menuExtra ?? []),
-		...(actions.phishing && !sentTo ? [{ key: "phishing", label: "Report phishing", icon: <WarningOctagonIcon size={16} />, run: reportPhishing }] : []),
+		...(can.has("read") && rowWhere !== "trash" && rowWhere !== "junk" && !sentTo ? [{ key: "phishing", label: "Report phishing", icon: <WarningOctagonIcon size={16} />, run: reportPhishing }] : []),
 	];
-	const hoverActions = trailing || phone ? [] : quick.filter(({ key }) => ["archive", "inbox", "later", "read"].includes(key));
+	const hoverActions = trailing || phone ? [] : quick.filter(({ key }) => ["done", "inbox", "later", "read"].includes(key));
 
 	return (
 		<div
@@ -217,33 +203,36 @@ export default function EmailRow({
 				)}
 				<Initials name={primaryName} className={unread ? "bg-kumo-brand/15 text-kumo-brand" : undefined} />
 				<div className="grid min-w-0 flex-1 gap-0.5">
-					<span className="flex w-full min-w-0 items-center gap-1.5">
+					{/* What gives way on a narrow row, first to last: the marks' words (each keeps its icon, its name on
+					    touch and hover), then the company, then the date's mailbox; the sender's name and the subject keep
+					    their room. Line one never wraps, so nothing that lands later (a teammate, a mark) adds a line. */}
+					<span data-row-line className="flex w-full min-w-0 items-center gap-1.5">
 						{(email.sender_trust === "suspected_phishing" || (email.sender_trust === "reported" && folderId === Folders.JUNK)) && (
-							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-danger-tint px-1.5 py-px text-2xs font-medium text-kumo-danger"><ShieldWarningIcon size={12} aria-hidden="true" />{email.sender_trust === "reported" ? "Reported phishing" : "Suspected phishing"}</span>
+							<span data-row-mark aria-label={email.sender_trust === "reported" ? "Reported phishing" : "Suspected phishing"} className={`${MARK} bg-kumo-danger-tint font-medium text-kumo-danger`}><ShieldWarningIcon size={12} aria-hidden="true" /><span className={MARK_WORDS}>{email.sender_trust === "reported" ? "Reported phishing" : "Suspected phishing"}</span></span>
 						)}
 						{email.urgent && (
 							<Tooltip content="An account notice that needs you now, from its verified sender" asChild>
-								<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-danger-tint px-1.5 py-px text-2xs font-semibold text-kumo-danger"><WarningCircleIcon size={12} aria-hidden="true" />Urgent</span>
+								<span data-row-mark aria-label="Urgent" className={`${MARK} bg-kumo-danger-tint font-semibold text-kumo-danger`}><WarningCircleIcon size={12} aria-hidden="true" /><span className={MARK_WORDS}>Urgent</span></span>
 							</Tooltip>
 						)}
-						{/* Account, billing and security mail says it is genuine; beside Urgent, on a narrow row, the shield alone says it. */}
+						{/* Account, billing and security mail says it is genuine; beside Urgent, below the widest rows, the shield alone says it. */}
 						{(email.sender_trust === "verified_meta" || email.sender_trust === "verified" || (email.sender_trust === "verified_meta_policy" && email.urgent)) && (
 							<Tooltip content={email.sender_trust === "verified" ? `Sent by ${senderDomain(email.sender)}, checked against its own signature` : "Sent by Meta, checked against Meta's own signature"} asChild>
-								<span aria-label="Verified" className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-success/10 px-1.5 py-px text-2xs font-medium text-kumo-success"><ShieldCheckIcon size={12} aria-hidden="true" /><span className={email.urgent ? "hidden @xl:inline" : undefined}>Verified</span></span>
+								<span data-row-mark aria-label="Verified" className={`${MARK} bg-kumo-success/10 font-medium text-kumo-success`}><ShieldCheckIcon size={12} aria-hidden="true" /><span className={email.urgent ? "hidden @xl:inline" : MARK_WORDS}>Verified</span></span>
 							</Tooltip>
 						)}
 						{email.sender_trust === "verified_meta_policy" && !email.urgent && (
-							<span className="flex shrink-0 items-center gap-1 rounded-sm bg-kumo-warning-tint px-1.5 py-px text-2xs font-semibold text-kumo-warning"><ShieldCheckIcon size={12} aria-hidden="true" />Verified policy notice</span>
+							<span data-row-mark aria-label="Verified policy notice" className={`${MARK} bg-kumo-warning-tint font-semibold text-kumo-warning`}><ShieldCheckIcon size={12} aria-hidden="true" /><span className={MARK_WORDS}>Verified policy notice</span></span>
 						)}
 						{sentTo && !correspondent && <span className="shrink-0 text-sm text-kumo-subtle">To</span>}
 						{senderAddress && folderId !== Folders.OUTBOX
-							? <PersonChip passive name={primaryName} displayName={nameParts} address={senderAddress} mailboxId={mailboxId} withInitials={false} className={`text-sm ${unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} />
-							: <span dir="auto" className="truncate text-sm text-kumo-strong">{highlight(sender.text)}</span>}
+							? <span data-row-name className="flex min-w-0"><PersonChip passive name={primaryName} displayName={nameParts} address={senderAddress} mailboxId={mailboxId} withInitials={false} className={`text-sm ${unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} /></span>
+							: <span data-row-name className="truncate text-sm text-kumo-strong"><BidiText text={sender.text} highlight={highlight} /></span>}
 						{count > 1 && <span aria-label={`${count} messages`} className="shrink-0 text-xs text-kumo-subtle">{count}</span>}
 						{/* Company and who handled it get only the room the name leaves, and each shows whole or not at all: one
 						    that doesn't fit wraps onto a hidden second line (the empty, full-height first item holds line one). */}
 						<span className="flex h-5 min-w-0 flex-[1_1_0] flex-wrap items-center gap-x-1.5 overflow-hidden whitespace-nowrap text-sm before:-me-1.5 before:h-full before:w-0 before:content-['']">
-							{companyLabel && <span dir="auto" className="text-kumo-subtle">· {companyLabel}</span>}
+							{companyLabel && <span className="text-kumo-subtle">· <BidiText text={companyLabel} /></span>}
 							{handled && <span className={`hidden text-xs @xl:inline ${handled.live ? "font-medium text-kumo-default" : "text-kumo-subtle"}`}>· {handled.live && <LiveDot />}{handled.text}</span>}
 						</span>
 						{/* Where the conversation lives gives its room up before the sender's name does; a narrow row says it
@@ -259,13 +248,15 @@ export default function EmailRow({
 					className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-sm text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-kumo-ring"
 				>
 					<span className="flex w-full min-w-0 items-baseline gap-1.5 text-sm">
-						<span dir={subjectDir(email.subject ?? "")} className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "@xl:max-w-[60%]" : ""}`}>
-							{email.subject ? <SubjectText subject={email.subject} highlight={highlight} /> : "No subject"}
-						</span>
+						<BidiText as="span" text={email.subject || "No subject"} highlight={highlight} className={`min-w-0 max-w-full shrink-0 truncate ${OWN_DIRECTION} ${unread ? "font-medium text-kumo-default" : "text-kumo-strong"} ${snippet ? "@xl:max-w-[60%]" : ""}`} />
 						{snippet && <SnippetLine text={snippet} highlight={highlight} className="hidden flex-1 text-kumo-subtle @xl:flex" />}
 					</span>
-					{snippet && <SnippetLine text={snippet} highlight={highlight} className="flex text-xs text-kumo-subtle @xl:hidden" />}
-					{handled && <span dir="auto" className={`truncate text-xs @xl:hidden ${handled.live ? "font-medium text-kumo-default" : "text-kumo-subtle"}`}>{handled.live && <LiveDot />}{handled.text}</span>}
+					{/* A narrow row's last line: who on the team is in it, then the snippet. A shared mailbox's row keeps the
+					    line, so a teammate arriving takes room in it rather than adding one. */}
+					{(snippet || shared) && <span className="flex h-4 min-w-0 items-baseline gap-1 text-xs @xl:hidden">
+						{handled && <span className={`max-w-[70%] shrink-0 truncate ${handled.live ? "font-medium text-kumo-default" : "text-kumo-subtle"}`}>{handled.live && <LiveDot />}<BidiText text={handled.text} />{snippet && " ·"}</span>}
+						{snippet && <SnippetLine text={snippet} highlight={highlight} className="flex min-w-0 flex-1 text-kumo-subtle" />}
+					</span>}
 					{note}
 				</button>
 				{action}
@@ -369,6 +360,7 @@ function useSwipe({ enabled, onStartToEnd, onEndToStart }: { enabled: boolean; o
 	const [leaving, setLeaving] = useState(false);
 	const start = useRef<{ x: number; y: number; width: number; horizontal: boolean | null } | null>(null);
 	const swipedRef = useRef(false);
+	const leave = useRef<(() => void) | undefined>(undefined);
 	const swiped = () => {
 		const was = swipedRef.current;
 		swipedRef.current = false;
@@ -401,13 +393,9 @@ function useSwipe({ enabled, onStartToEnd, onEndToStart }: { enabled: boolean; o
 				swipedRef.current = Boolean(from?.horizontal);
 				if (from && Math.abs(offset) > from.width * SWIPE_COMMIT) {
 					const run = offset * sign() > 0 ? onStartToEnd : onEndToStart;
+					leave.current = run;
 					setLeaving(true);
 					setOffset(Math.sign(offset) * from.width);
-					setTimeout(() => {
-						run?.();
-						setLeaving(false);
-						setOffset(0);
-					}, SWIPE_OUT_MS);
 					return;
 				}
 				setOffset(0);
@@ -416,17 +404,15 @@ function useSwipe({ enabled, onStartToEnd, onEndToStart }: { enabled: boolean; o
 				start.current = null;
 				setOffset(0);
 			},
+			// The command runs once the row has slid out, as the slide ends.
+			onTransitionEnd: (event: TransitionEvent<HTMLDivElement>) => {
+				if (event.target !== event.currentTarget || event.propertyName !== "transform" || !leaving) return;
+				leave.current?.();
+				leave.current = undefined;
+				setLeaving(false);
+				setOffset(0);
+			},
 		},
 	};
 }
 
-/**
- * A subject with its "Re:" isolated. Its line reads in the prefix's direction (`subjectDir`), and each Arabic run
- * after it is isolated right to left, so "Re: متابعة عرض Whispyr" keeps the order it was written in.
- */
-export function SubjectText({ subject, highlight = (text) => text }: { subject: string; highlight?: (text: string) => ReactNode }) {
-	const [prefix, rest] = splitSubjectPrefix(subject);
-	if (!prefix) return highlight(rest);
-	return <><bdi>{prefix}</bdi> {splitArabicRuns(rest).map((run, index) =>
-		index % 2 ? <bdi key={index} dir="rtl">{highlight(run)}</bdi> : <Fragment key={index}>{highlight(run)}</Fragment>)}</>;
-}

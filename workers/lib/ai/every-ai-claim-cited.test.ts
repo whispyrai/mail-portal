@@ -131,3 +131,69 @@ test("a late first model settles usage without replacing the retry that reached 
 	assert.equal(f.calls(), 2);
 	assert.equal(f.database.prepare("SELECT count(*) AS n FROM ai_usage_events WHERE state = 'completed'").get()?.n, 2);
 });
+
+test("conversational kinds cannot smuggle factual claims or promises", () => {
+	const options = { language: "English" as const, following: false, policy: "Offer a quick walkthrough." };
+	const render = (kind: string, text: string) => renderDraftLines([{ kind, text }], [], options)[0];
+	assert.equal(render("question", "Could you share your timeline and budget?")?.source, "shell");
+	assert.equal(render("acknowledgement", "Thanks for sharing the details.")?.source, "shell");
+	assert.equal(render("next_step", "We'd be happy to set up a quick call.")?.source, "shell");
+	assert.equal(render("pleasantry", "Hope you're doing well.")?.source, "shell");
+	for (const [kind, text] of [
+		["question", "Could you share your budget for the 15 seats?"],
+		["question", "Could you confirm the call is on Friday?"],
+		["question", "Could you tell Omar the integration is live?"],
+		["question", "Could you confirm the platform syncs incoming calls?"],
+		["acknowledgement", "Thanks for confirming our plan is free."],
+		["acknowledgement", "Thanks for sending the company profile and showreel."],
+		["acknowledgement", "Thanks for your email. Your contract was approved."],
+		["next_step", "We will set up a quick call tomorrow."],
+		["next_step", "We can continue on WhatsApp."],
+		["pleasantry", "Looking forward to giving you the $50 discount."],
+		["commitment", "We will send the deck."],
+	]) assert.equal(render(kind!, text!)?.source, kind === "commitment" ? "owner" : undefined, text);
+	const arabic = { ...options, language: "Arabic" as const };
+	assert.equal(renderDraftLines([{ kind: "question", text: "ممكن تبعت تفاصيل أكتر؟" }], [], arabic)[0]?.source, "shell");
+	assert.equal(renderDraftLines([{ kind: "acknowledgement", text: "شكراً على تأكيد السعر ١٠٠ جنيه." }], [], arabic)[0]?.source, undefined);
+});
+
+test("commitments need an exact open promise from our side and a bulk opener cannot echo", () => {
+	const text = "We will send the brief.";
+	const evidence: Evidence[] = [
+		{ id: "1", kind: "commitment", side: "us", status: "open", text, messageId: "ours" },
+		{ id: "2", kind: "commitment", side: "them", status: "open", text, messageId: "theirs" },
+		{ id: "3", kind: "commitment", side: "us", status: "fulfilled", text, messageId: "ours" },
+		{ id: "4", kind: "body", side: "them", text: "Could you share the details?", messageId: "theirs" },
+		{ id: "5", kind: "commitment", side: "us", status: "open", text: "Karim will send the brief.", messageId: "ours" },
+	];
+	const options = { language: "English" as const, following: false };
+	const render = (kind: string, cites: string[]) => renderDraftLines([{ kind, text, cites }], evidence, options)[0];
+	assert.equal(render("commitment", ["1"])?.source, "evidence");
+	assert.equal(render("commitment", ["2"])?.source, "owner");
+	assert.equal(render("commitment", ["3"])?.source, "owner");
+	assert.equal(render("claim", ["1"])?.source, "owner");
+	assert.equal(renderDraftLines([{ kind: "commitment", text: evidence[4]!.text, cites: ["5"] }], evidence, options)[0]?.source, "owner");
+	assert.equal(renderDraftLines([{ kind: "question", text: evidence[3]!.text }], evidence, { ...options, bulk: true })[0]?.source, undefined);
+});
+
+test("relevant Sent capabilities are citable while historical prices and unrelated prose stay out", async () => {
+	const reply = { ...thread[0]!, subject: "Lead assignment", body: "How do you assign incoming leads?" };
+	const f = fixture([{ lines: [{ kind: "claim", text: "You can assign incoming leads to agents.", cites: ["sent-0"] }] }]);
+	const draft = await makeDraft(f.env, { ...draftInput, thread: [reply], examples: [
+		{ id: "a", subject: reply.subject, recipients: "other@example.com", body: "You can assign incoming leads to agents. You can assign 10 incoming leads for $50." },
+		{ id: "b", subject: "Invoicing", recipients: "other@example.com", body: "You can export invoices." },
+	] });
+	assert.match(draft.text, /You can assign incoming leads to agents\./u);
+	assert.equal(draft.claims[0]?.citations[0]?.messageId, "a");
+	assert.deepEqual(draft.parts.body, [{ kind: "text", text: "You can assign incoming leads to agents." }]);
+});
+
+test("typed parts carry the greeting and stable owner blank IDs", async () => {
+	const f = fixture([{ lines: [{ kind: "action", action: "thanks" }, { kind: "owner", slot: "times" }] }]);
+	const draft = await makeDraft(f.env, { ...draftInput, thread });
+	assert.equal(draft.parts.greeting, "Hello,");
+	assert.deepEqual(draft.parts.body, [
+		{ kind: "text", text: "Thanks for your email.\n" },
+		{ kind: "blank", id: "two times that suit you:0", label: "two times that suit you" },
+	]);
+});

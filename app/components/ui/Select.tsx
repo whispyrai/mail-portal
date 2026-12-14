@@ -28,7 +28,8 @@ export function Select<V extends string>(props: SelectProps<V>) {
 	const phone = useIsPhone();
 	const { label, "aria-label": ariaLabel, className } = props;
 	return (
-		<div className={`min-w-0 ${className ?? ""}`}>
+		// Kumo keeps a text row for even a hidden label; with no visible one the label leaves the flow.
+		<div className={`min-w-0 ${label ? "" : "[&>div>label]:sr-only"} ${className ?? ""}`}>
 			{phone ? <PhoneSelect {...props} /> : <DesktopSelect {...props} label={label} />}
 		</div>
 	);

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { Folders } from "shared/folders";
-import { listPath } from "~/lib/mail-path";
+import { commandById } from "~/lib/commands";
+import { listPath, scopeOf } from "~/lib/mail-path";
 import {
 	activatesFocusedControl,
 	isMailShortcutProtectedTarget,
@@ -30,11 +30,17 @@ export default function MailKeyboardController() {
 	const prefixTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const { startCompose, isComposing, selectedEmailId, closePanel } = useUIStore();
 
-	// The command palette publishes onto the same bus as list-level keyboard
-	// actions. Keep global commands here so every input surface has one owner.
+	// The command bar publishes onto the same bus as the keys. Global commands live here; a list and the open
+	// conversation answer the ones about mail.
 	useEffect(() => {
 		const onMailCommand = (event: Event) => {
 			const command = (event as CustomEvent<MailCommand>).detail;
+			const does = commandById(command)?.does;
+			if (does && "go" in does) {
+				// A list keeps the mailbox the screen is narrowed to.
+				navigate(listPath(does.go, scopeOf(window.location.search)));
+				return;
+			}
 			switch (command) {
 				case "compose":
 					startCompose();
@@ -45,15 +51,6 @@ export default function MailKeyboardController() {
 				case "show-shortcuts":
 					setShowShortcuts(true);
 					return;
-				case "go-inbox":
-				case "go-sent":
-				case "go-drafts":
-				case "go-done": {
-					const folder = { "go-inbox": Folders.INBOX, "go-sent": Folders.SENT, "go-drafts": Folders.DRAFT, "go-done": Folders.ARCHIVE }[command];
-					// Every list spans the person's mailboxes; one narrowed to a mailbox stays narrowed.
-					navigate(listPath(folder, new URLSearchParams(window.location.search).get("mailbox")));
-					return;
-				}
 				default:
 					return;
 			}

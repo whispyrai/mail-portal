@@ -1,4 +1,4 @@
-import { renderBulkTemplate } from "../../shared/bulk-template.ts";
+import { FIRST_LINE_KEY, MERGE_FIELD_ATTRIBUTE, MERGE_FIELD_LABEL_ATTRIBUTE, renderBulkTemplate } from "../../shared/bulk-template.ts";
 import { isValidRecipientAddress, parseRecipientText } from "../../shared/recipient-addresses.ts";
 import { escapeHtml } from "./html-text.ts";
 
@@ -124,20 +124,16 @@ export function csvBulkList(csv: ReturnType<typeof parseBulkCsv>): BulkList {
 	return { fields: csv.headers.map((label, index) => ({ label, key: index === at ? "email" : `column-${index + 1}` })), rows };
 }
 
-/** The writer's {{Column name}} becomes the key the server fills it from. */
-export function bulkTemplate(value: string, fields: BulkField[]) {
-	return value.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (original, name: string) => fields.find(({ label }) => label === name)
-		? `{{${fields.find(({ label }) => label === name)!.key}}}` : original);
-}
-
-export const FIRST_LINE_KEY = "first_line";
+/** A field as the composer writes it into the message: the typed node's HTML (shared/bulk-template.ts). */
+export const mergeFieldHtml = ({ key, label }: BulkField) =>
+	`<span ${MERGE_FIELD_ATTRIBUTE}="${escapeHtml(key)}" ${MERGE_FIELD_LABEL_ATTRIBUTE}="${escapeHtml(label)}">{{${escapeHtml(key)}}}</span>`;
 
 /**
  * Where each person's first line goes: right after a short greeting paragraph ("Hi Sara,", "مرحباً،") when the message
  * opens with one, else at the very top. A person without a line gets the message as written (shared/bulk-template.ts).
  */
 export function withFirstLine(html: string) {
-	const paragraph = `<p>{{${FIRST_LINE_KEY}}}</p><p></p>`;
+	const paragraph = `<p>${mergeFieldHtml({ key: FIRST_LINE_KEY, label: "First line" })}</p><p></p>`;
 	const opening = /^\s*<p\b[^>]*>([\s\S]*?)<\/p>(?:<p\b[^>]*>\s*(?:<br\s*\/?>)?\s*<\/p>)?/.exec(html);
 	const words = opening?.[1]?.replace(/<[^>]*>/g, "").trim() ?? "";
 	return opening && words.length <= 40 && /[,،:!]$/.test(words)

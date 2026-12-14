@@ -100,8 +100,9 @@ export async function inlineComposerGeometry(page) {
 			activeElement: document.activeElement?.getAttribute("aria-label")
 				?? document.activeElement?.tagName ?? null,
 			editorHtml: editor?.innerHTML ?? "",
+			// What is written: the sign-off, the signature and any history are the message's parts, not its writing.
 			editorText: [...(editor?.childNodes ?? [])].filter((node) =>
-				!(node instanceof Element && node.hasAttribute("data-mail-signature")),
+				!(node instanceof Element && (node.hasAttribute("data-mail-part") || node.hasAttribute("data-signature-view"))),
 			).map((node) => node.textContent).join(""),
 			hostTop: hostBox.top,
 			hostWidth: hostBox.width,

@@ -1,3 +1,4 @@
+import { Folders } from "../../../shared/folders.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { classifyMessage } from "../classify-message.ts";
@@ -33,7 +34,7 @@ test("a Brief for automation or junk incurs no provider call", async () => {
 	const f = fixture([]);
 	const latest = { ...thread[0]!, classification: classifyMessage({ sender: "no-reply@example.com", subject: "Update" }) };
 	assert.equal(await conversationBrief(f.env, mailboxId, "updates", [latest]), null);
-	assert.equal(await conversationBrief(f.env, mailboxId, "junk", [...messages, { ...latest, folderId: "spam" }]), null);
+	assert.equal(await conversationBrief(f.env, mailboxId, "junk", [...messages, { ...latest, folderId: Folders.JUNK }]), null);
 	assert.equal(f.calls(), 0);
 });
 

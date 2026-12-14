@@ -40,7 +40,7 @@ test("mailbox, folder, page, and search changes produce a new selection context"
 		searchQuery: "",
 	});
 	assert.notEqual(base, batchSelectionContextKey({ mailboxId: "other@example.com", folderId: "inbox", page: 1, searchQuery: "" }));
-	assert.notEqual(base, batchSelectionContextKey({ mailboxId: "team@example.com", folderId: "archive", page: 1, searchQuery: "" }));
+	assert.notEqual(base, batchSelectionContextKey({ mailboxId: "team@example.com", folderId: "done", page: 1, searchQuery: "" }));
 	assert.notEqual(base, batchSelectionContextKey({ mailboxId: "team@example.com", folderId: "inbox", page: 2, searchQuery: "" }));
 	assert.notEqual(base, batchSelectionContextKey({ mailboxId: "team@example.com", folderId: "inbox", page: 1, searchQuery: "proposal" }));
 });

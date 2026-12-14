@@ -5,10 +5,6 @@ import test from "node:test";
 
 const appDirectory = fileURLToPath(new URL("../", import.meta.url));
 const indexStyleSheet = readFileSync(`${appDirectory}/index.css`, "utf8");
-const emailListRoute = readFileSync(
-	`${appDirectory}/routes/email-list.tsx`,
-	"utf8",
-);
 
 test("every large portal dialog can shrink inside a mobile viewport", () => {
 	const violations: string[] = [];
@@ -34,10 +30,10 @@ test("every large portal dialog can shrink inside a mobile viewport", () => {
 	);
 });
 
-test("dialog portals render above application chrome", () => {
+test("every portal renders above application chrome, in one layer", () => {
 	assert.match(
 		indexStyleSheet,
-		/body > \[data-base-ui-portal\]:has\(> \[role="dialog"\]\)[^{]*\{[^}]*position:\s*relative;[^}]*z-index:\s*60;/s,
+		/body > \[data-base-ui-portal\] \{[^}]*position:\s*relative;[^}]*z-index:\s*60;/s,
 	);
 });
 

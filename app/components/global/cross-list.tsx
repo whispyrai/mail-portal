@@ -2,7 +2,8 @@ import { UsersIcon } from "@phosphor-icons/react";
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { Folders, getFolderDisplayName, listOfPlace } from "shared/folders";
-import type { BulkAction } from "~/components/BatchTriageToolbar";
+import { ACTIONS, actionsFor, commandOf, whereOf, type ActionId } from "~/lib/conversation-actions";
+import { actionOfCommand } from "~/lib/commands";
 import { isUnread, type RowAction } from "~/components/EmailRow";
 import { MAIL_COMMAND_EVENT } from "~/components/MailKeyboardController";
 import { useUIStore } from "~/hooks/useUIStore";
@@ -85,20 +86,18 @@ export function useListSelection(list: string) {
 
 /** The list a row reads in: its conversation's place, or in the Inbox its own kind (our message waits in Sent). */
 const folderOf = (hit: Hit) => (hit.email.place && hit.email.place !== "inbox" ? listOfPlace(hit.email.place) : hit.email.folder_id ?? Folders.INBOX);
-const canArchive = (folder: string) => ![Folders.ARCHIVE, Folders.SENT, Folders.SNOOZED, Folders.TRASH, Folders.DRAFT, Folders.OUTBOX].includes(folder as never);
-const canTrash = (folder: string) => ![Folders.TRASH, Folders.DRAFT, Folders.OUTBOX].includes(folder as never);
 
 /**
  * Selection, bulk actions and the keyboard for a list across mailboxes (All Inboxes, search, Later), the
  * same as in one mailbox: tick boxes with shift for a range, j/k to move, Enter to open, e, #, u, s, h and r on the row
  * under the cursor or the open one. Archiving the open conversation opens the next.
  */
-export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sentIsWaiting = false }: {
-	bulk: ReadonlySet<BulkAction>;
+export function useCrossList(hits: Hit[], { bulk, open, loadAll, sentIsWaiting = false }: {
+	/** The actions the list's bulk bar and keys offer (actionsFor its place); each row still takes only its own. */
+	bulk: ReadonlySet<ActionId>;
 	/** The list's own sent mail is Waiting on Them, and Done takes it off. */
 	sentIsWaiting?: boolean;
 	open(hit: Hit): void;
-	onRefresh?(): void;
 	/** Loads the rows not loaded yet, so selecting all takes every row the count names. */
 	loadAll?(): Promise<unknown>;
 }) {
@@ -145,32 +144,49 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sent
 		else navigate({ pathname: pathname.split("/").slice(0, 2).join("/"), search }, { replace: true });
 	};
 
-	/** Archive or Delete rows under one Undo; Undo puts the selection back too. */
-	const remove = (rows: Hit[], kind: "archive" | "trash") => {
-		const movable = rows.filter((hit) => kind === "archive" ? canArchive(folderOf(hit)) || (sentIsWaiting && folderOf(hit) === Folders.SENT) : canTrash(folderOf(hit)));
+	/** What a row can take: the one action set, by where its conversation is. In the Inbox our own message waits on them. */
+	const takes = (hit: Hit, action: ActionId) => bulk.has(action) &&
+		actionsFor(whereOf(hit.email, sentIsWaiting && hit.email.folder_id === Folders.SENT && (hit.email.place ?? "inbox") === "inbox")).includes(action);
+
+	/** Move rows to a place under one Undo; Undo puts the selection back too. */
+	const move = (rows: Hit[], action: "done" | "inbox" | "trash") => {
+		const movable = rows.filter((hit) => takes(hit, action));
 		if (!movable.length) return;
 		const before = selection;
 		const gone = new Set(movable.map(hitKey));
 		leave(gone);
 		const from = folderOf(movable[0]);
 		run({
-			command: { kind: "place", place: kind === "archive" ? "done" : "trash" },
+			command: commandOf(action),
 			rows: movable.map((hit) => ({ mailboxId: hit.mailboxId, row: hit.email })),
-			done: `${kind === "archive" ? "Done" : "Moved to Trash"}${movable.length > 1 ? `: ${movable.length} conversations` : ""}`,
+			done: `${ACTIONS[action].done}${movable.length > 1 ? `: ${movable.length} conversations` : ""}`,
 			undone: from === Folders.SENT ? "Back in Waiting on Them" : `Moved back to ${getFolderDisplayName(from)}`,
 			onRestore: () => restoreSelection(before),
 		});
 		setSelection(new Set([...selection].filter((key) => !gone.has(key))));
 	};
 
-	const markRead = (rows: Hit[], read: boolean) =>
-		run({ command: { kind: "read", read }, rows: rows.filter((hit) => folderOf(hit) !== Folders.SENT).map((hit) => ({ mailboxId: hit.mailboxId, row: hit.email })) });
-
-	const runBulk = (action: BulkAction) => {
-		if (action === "archive" || action === "trash") remove(picked, action);
-		else if (action === "read" || action === "unread") markRead(picked, action === "read");
-		else if (action === "later" && picked.length) setLaterFor(picked);
+	const markRead = (rows: Hit[], read: boolean) => {
+		const marked = rows.filter((hit) => takes(hit, read ? "read" : "unread"));
+		if (marked.length) run({ command: commandOf(read ? "read" : "unread"), rows: marked.map((hit) => ({ mailboxId: hit.mailboxId, row: hit.email })) });
 	};
+
+	const act = (rows: Hit[], action: ActionId) => {
+		if (action === "read" || action === "unread") markRead(rows, action === "read");
+		else if (action === "later") {
+			const later = rows.filter((hit) => takes(hit, "later"));
+			const at = takePickedLater();
+			if (!later.length) return;
+			if (!at) return setLaterFor(later);
+			run({ command: commandOf("later", at), rows: later.map((hit) => ({ mailboxId: hit.mailboxId, row: hit.email })), done: laterDone(at), undone: "Later canceled" });
+			// Later takes the conversation off the list the way Done does; sent mail stays in its place.
+			const gone = new Set(later.filter((hit) => folderOf(hit) !== Folders.SENT).map(hitKey));
+			leave(gone);
+			setSelection(new Set([...selection].filter((key) => !gone.has(key))));
+		} else move(rows, action);
+	};
+
+	const runBulk = (action: ActionId) => act(picked, action);
 
 	// A rule acts in one mailbox: offered when the selection is all from one, matching every sender in it.
 	const ruleBox = picked.length && picked.every((hit) => hit.mailboxId === picked[0].mailboxId) ? picked[0].mailboxId : null;
@@ -185,22 +201,19 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sent
 		if (value) setSelection(new Set([...selection, ...hits.filter((each) => each.mailboxId === hit.mailboxId && key(each.email) === value).map(hitKey)]));
 	};
 
-	const calls = useRef({ remove, leave, markRead, open, check });
-	calls.current = { remove, leave, markRead, open, check };
+	const calls = useRef({ act, open, check });
+	calls.current = { act, open, check };
 	useEffect(() => {
 		const onCommand = (event: Event) => {
 			const command = (event as CustomEvent<MailCommand>).detail;
-			if (command === "refresh") return onRefresh?.();
 			if (command === "close-surface") {
 				if (selection.size) setSelection(new Set());
 				return;
 			}
 			if (!hits.length) return;
-			// With rows ticked and nothing open, e and # act on the ticked rows.
-			if ((command === "archive" || command === "trash") && picked.length && !openKey) {
-				if (bulk.has(command)) calls.current.remove(picked, command);
-				return;
-			}
+			const action = actionOfCommand(command);
+			// With rows ticked and nothing open, an action takes the ticked rows.
+			if (action && picked.length && !openKey) return calls.current.act(picked, action === "read" ? (picked.some((hit) => isUnread(hit.email)) ? "read" : "unread") : action);
 			// The focused row is the cursor the person sees; state can trail it by a render when keys come fast.
 			const row = document.activeElement?.closest("[data-email-id]");
 			const focused = row ? hits.find((hit) => hit.email.id === row.getAttribute("data-email-id")) : undefined;
@@ -230,25 +243,10 @@ export function useCrossList(hits: Hit[], { bulk, open, onRefresh, loadAll, sent
 						requestThreadAction({ emailId: hit.email.id, action: command });
 					}
 					return;
-				case "archive":
-				case "trash":
-					if (!bulk.has(command)) return;
-					setCursor(keys[index + 1] ?? keys[index - 1] ?? null);
-					calls.current.remove([hit], command);
-					return;
-				case "toggle-unread":
-					if (bulk.has("read")) calls.current.markRead([hit], isUnread(hit.email));
-					return;
-				case "later": {
-					if (!bulk.has("later")) return;
-					const at = takePickedLater();
-					if (!at) return setLaterFor([hit]);
-					run({ command: { kind: "later", until: at.toISOString() }, rows: [{ mailboxId: hit.mailboxId, row: hit.email }], done: laterDone(at), undone: "Later canceled" });
-					// Later takes the conversation off the list the way Done does; sent mail stays in its place.
-					if (folderOf(hit) !== Folders.SENT) calls.current.leave(new Set([hitKey(hit)]));
-					return;
-				}
 				default:
+					if (!action) return;
+					if (action !== "read" && action !== "later" && takes(hit, action)) setCursor(keys[index + 1] ?? keys[index - 1] ?? null);
+					calls.current.act([hit], action === "read" ? (isUnread(hit.email) ? "read" : "unread") : action);
 			}
 		};
 		window.addEventListener(MAIL_COMMAND_EVENT, onCommand);

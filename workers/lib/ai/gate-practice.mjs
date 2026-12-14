@@ -77,7 +77,7 @@ export async function practice(ctx, gate, fn, { brands = BRANDS, port = gate ===
 					'export { foldArabicSql } from "./shared/arabic-search.ts";',
 					'export { emailAddress as parseAddress } from "./workers/lib/ai/replyable-mail.ts";',
 					'export { attachmentNames } from "./workers/lib/ai/thread.ts";',
-					'export { insertComposeSignature, renderComposeSignature } from "./app/lib/compose-signature.ts";',
+					'export { htmlToParts, partsToHtml, signatureParts } from "./shared/message-parts.ts";',
 					'export { COMPANY_NOTES } from "./workers/lib/prompts.ts";',
 					'export { normalizeEffectiveSignature, identitySignOff, learnMailboxSignature, signatureSamplesSql } from "./workers/lib/mailbox-signature-settings.ts";',
 					'export { createSemanticEmbeddingRunner, createSemanticIndexProvider } from "./workers/lib/semantic-provider.ts";',

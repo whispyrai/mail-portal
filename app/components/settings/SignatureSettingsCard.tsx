@@ -3,14 +3,19 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, mailboxPath } from "../../../shared/api-request.ts";
 import { MAILBOX_SIGNATURE_LIMITS, type MailboxSignature } from "../../../shared/mailbox-signature-settings.ts";
+import { splitSignatureSetting } from "../../../shared/message-parts.ts";
 import { useMailboxSignatureSettings, useUpdateMailboxSignature } from "../../queries/mailbox-signature-settings.ts";
 import { Section, SubmitForm } from "./SettingsFields";
 import { ErrorState } from "../ui/ErrorState";
 import { SkeletonRows } from "../ui/SkeletonRows";
+import { BidiText } from "~/components/ui/BidiText";
 
+/** The setting as a message carries it: the closing line (the sign-off) above the signature block. */
 function SignOff({ signature }: { signature: MailboxSignature }) {
+	const { closing, block } = splitSignatureSetting(signature.text);
 	return <div className="space-y-2 rounded-md border border-kumo-line bg-kumo-recessed px-3 py-2 text-sm">
-		<p dir="auto" className="whitespace-pre-wrap break-words">{signature.text}</p>
+		{closing && <BidiText as="p" text={closing} />}
+		{block && <BidiText block text={block} className="break-words" />}
 		{signature.logo && <img width={48} height={48} src={signature.logo.url} alt={signature.logo.alt} />}
 	</div>;
 }
@@ -57,7 +62,7 @@ function GreetingSetting({ mailboxId }: { mailboxId: string }) {
 					<Input name="greeting" label="Greeting" dir="auto" defaultValue={query.data.greeting} placeholder="Hi" maxLength={80} />
 					<p className="text-sm text-kumo-subtle">Leave this blank to follow your sent replies.</p>
 				</SubmitForm> : <>
-					<p dir="auto" className="text-sm">{query.data.greeting || "Follow sent replies"}</p>
+					<BidiText as="p" text={query.data.greeting || "Follow sent replies"} className="text-sm" />
 					{query.data.canManage && <div><Button variant="secondary" onClick={() => setEditing(true)}>Edit greeting</Button></div>}
 				</>}
 	</Section>;

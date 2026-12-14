@@ -19,7 +19,7 @@ const definition = {
 		operator: "is_any_of" as const,
 		values: ["vendor.test"],
 	}],
-	actions: [{ kind: "move_to_folder" as const, folderId: "archive" as const }],
+	actions: [{ kind: "move_to_folder" as const, folderId: "done" as const }],
 	stopProcessing: false,
 };
 const rule = {
@@ -236,7 +236,7 @@ test("Run history resolves current links without copying mail bodies or action t
 				triggerMessageId: "message-1",
 				message: {
 					emailId: "message-1",
-					folderId: "archive",
+					folderId: "done",
 					conversationId: "thread-1",
 					sender: "sender@example.com",
 					subject: "Invoice",

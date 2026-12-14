@@ -3,18 +3,17 @@ import { ArrowCounterClockwiseIcon, SparkleIcon } from "@phosphor-icons/react";
 import type { Editor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { isolateLtrRuns } from "~/lib/bidi";
-import { hasAiAuthoredContent, renderComposeSignature } from "~/lib/compose-signature";
-import { replaceEditorBody } from "~/components/RichTextEditor";
+import type { Node as ProseNode } from "@tiptap/pm/model";
+import { docHasWriting, draftNodes, PREVIEW_META, PARTS_META, replaceDraft, restoreDocument } from "~/lib/compose-document";
+import { BidiText } from "~/components/ui/BidiText";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
+import type { AiDraftParts } from "../../../shared/ai-draft-parts.ts";
 import { type AiDraft, type AiDraftAsk, type AiRefineAction, useAiDraft, usePreparedReply } from "~/queries/ai";
-import { useMailboxSignatureSettings } from "~/queries/mailbox-signature-settings";
 import { useConversationOperation } from "~/queries/operations";
 import { useCurrentActor } from "~/queries/shell";
 import { ComposeOwnerBlank } from "./ComposeOwnerBlank";
 import { ApiError } from "../../../shared/api-request.ts";
 import { inFlight } from "../../../shared/operation.ts";
-import { OWNER_BLANK_ATTRIBUTE } from "../../../shared/owner-blanks.ts";
 
 const REWRITES: { action: AiRefineAction; label: string }[] = [
 	{ action: "shorter", label: "Shorter" },
@@ -23,17 +22,6 @@ const REWRITES: { action: AiRefineAction; label: string }[] = [
 	{ action: "arabic", label: "Translate to Arabic" },
 	{ action: "english", label: "Translate to English" },
 ];
-
-function draftWithIsolatedNumbers(result: AiDraft) {
-	if (!/\p{Script=Arabic}/u.test(result.text)) return result.body;
-	const template = document.createElement("template");
-	template.innerHTML = result.body;
-	const text = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
-	for (let node = text.nextNode(); node; node = text.nextNode()) {
-		if (!node.parentElement?.hasAttribute(OWNER_BLANK_ATTRIBUTE)) node.textContent = isolateLtrRuns(node.textContent ?? "");
-	}
-	return template.innerHTML;
-}
 
 const purple = "text-ai hover:bg-ai/10 focus-visible:ring-2 focus-visible:ring-ai/40";
 
@@ -47,33 +35,25 @@ export default function ComposeAi({
 	mailboxId,
 	request,
 	editor,
-	body,
-	setBody,
-	applyDraft,
 	subject,
 	setSubject,
 	autoStart,
 	resumeSaved,
-	setDraftPreview,
+	setStreaming,
 }: {
 	mailboxId: string;
 	/** What a full draft asks for; null for a composer that only rewrites (a forward). */
 	request: ((prompt: string) => AiDraftAsk) | null;
 	editor: Editor | null;
-	body: string;
-	setBody(next: string): void;
-	applyDraft(html: string): string;
 	subject?: string;
 	setSubject?(subject: string): void;
 	autoStart: boolean;
 	resumeSaved: boolean;
-	setDraftPreview(text: string | null): void;
+	/** A draft is streaming into the message: Send waits for it. */
+	setStreaming(streaming: boolean): void;
 }) {
 	const phone = useIsPhone();
 	const draft = useAiDraft();
-	const signature = useMailboxSignatureSettings(mailboxId).data?.signature;
-	const logo = useRef(signature?.logo);
-	logo.current = signature?.logo;
 	const [selection, setSelection] = useState<Selection | null>(null);
 	const [asking, setAsking] = useState(false);
 	const [notes, setNotes] = useState<AiDraft["notes"]>([]);
@@ -86,7 +66,9 @@ export default function ComposeAi({
 	const held = status.state === "held" || status.state === "failed" ? status.message : null;
 	const paused = status.state === "held" && status.paused;
 	const [menuOpen, setMenuOpen] = useState(false);
-	const [undo, setUndo] = useState<{ before: string; beforeSubject?: string } | null>(null);
+	const [undo, setUndo] = useState<{ before: ProseNode; beforeSubject?: string } | null>(null);
+	// The message as it was when a draft started streaming in: what a cancelled or failed draft goes back to.
+	const streamedOver = useRef<ProseNode | null>(null);
 	const pending = useRef<AbortController | null>(null);
 	const controls = useRef<HTMLDivElement>(null);
 	const started = useRef(false);
@@ -105,23 +87,37 @@ export default function ComposeAi({
 	const writingEarlier = Boolean(earlier && inFlight(earlier) && earlier.actor.id === actor?.id && earlier.createdAt < openedAt);
 	const prepared = usePreparedReply(mailboxId, readPrepared ? fullRequest.conversationId : undefined, readPrepared ? fullRequest.messageId : undefined);
 
+	/** The draft's greeting and body go into the message as parts; the sign-off, signature and history stay. */
 	const insertDraft = (result: AiDraft) => {
 		if (!editor || editor.isDestroyed) return false;
-		const body = draftWithIsolatedNumbers(result);
-		const html = result.signOff ? body + renderComposeSignature(result.signOff, logo.current) : body;
-		const before = editor.getHTML();
-		const changed = applyDraft(html) !== before;
+		const before = editor.state.doc;
+		editor.view.dispatch(replaceDraft(editor.state, result.parts));
 		if (result.subject) setSubject?.(result.subject);
-		return changed;
+		return !editor.state.doc.eq(before);
+	};
+	/** What the stream has so far, shown in the message (never saved) while the editor waits for the whole draft. */
+	const showStreamed = (parts: AiDraftParts) => {
+		if (!editor || editor.isDestroyed) return;
+		streamedOver.current ??= editor.state.doc;
+		editor.setEditable(false, false);
+		editor.view.dispatch(replaceDraft(editor.state, parts, false).setMeta(PREVIEW_META, true));
+	};
+	/** The message back as it was before the stream (the finished draft, if any, then goes on as one change). */
+	const endStream = () => {
+		const before = streamedOver.current;
+		streamedOver.current = null;
+		if (!editor || editor.isDestroyed) return;
+		if (before) editor.view.dispatch(restoreDocument(editor.state, before, false).setMeta(PREVIEW_META, true));
+		editor.setEditable(true, false);
 	};
 
 	useEffect(() => {
 		const result = prepared.data;
 		if (!result || !prepared.isFetchedAfterMount || prepared.isFetching || !editor || started.current) return;
 		const fill = () => {
-			if (editor.isDestroyed || started.current || userEdited.current || hasAiAuthoredContent(editor.getHTML())) return;
+			if (editor.isDestroyed || started.current || userEdited.current || docHasWriting(editor.state.doc)) return;
 			started.current = true;
-			const before = editor.getHTML();
+			const before = editor.state.doc;
 			applying.current = true;
 			try {
 				if (insertDraft(result)) setUndo({ before });
@@ -158,7 +154,8 @@ export default function ComposeAi({
 		pending.current = null;
 		controller.abort();
 		setStatus(IDLE);
-		setDraftPreview(null);
+		endStream();
+		setStreaming(false);
 	};
 
 	useEffect(() => {
@@ -170,11 +167,15 @@ export default function ComposeAi({
 			cancel();
 			setUndo(null);
 		};
-		editor.on("update", edited);
+		// A draft streaming in updates the message too; only the writer's own change stops it.
+		const updated = ({ transaction }: { transaction: { getMeta(key: string): unknown } }) => {
+			if (!transaction.getMeta(PREVIEW_META)) edited();
+		};
+		editor.on("update", updated);
 		form?.addEventListener("submit", cancel, true);
 		form?.addEventListener("input", edited, true);
 		return () => {
-			editor.off("update", edited);
+			editor.off("update", updated);
 			form?.removeEventListener("submit", cancel, true);
 			form?.removeEventListener("input", edited, true);
 			if (pending.current) {
@@ -192,20 +193,21 @@ export default function ComposeAi({
 		const beforeSubject = subjectField instanceof HTMLInputElement ? subjectField.value : subject;
 		const live = () => pending.current === controller && !editor.isDestroyed;
 		setStatus({ state: "streaming" });
-		if (input.kind !== "refine") setDraftPreview("");
+		if (input.kind !== "refine") setStreaming(true);
 		try {
 			const result = await draft.mutateAsync({
 				mailboxId, request: "conversationId" in input ? input : { ...input, composeId }, signal: controller.signal,
-				progress: (text) => {
-					if (input.kind !== "refine" && live()) setDraftPreview(text);
+				progress: (_text, parts) => {
+					if (input.kind !== "refine" && live()) showStreamed(parts);
 				},
 			});
 			if (!live()) return;
+			endStream();
 			if (result.state !== "ready") {
 				setStatus({ state: "held", message: result.message, paused: result.state === "budget_paused" });
 				return;
 			}
-			const before = editor.getHTML();
+			const before = editor.state.doc;
 			applying.current = true;
 			try {
 				if (apply(result)) setUndo({ before, beforeSubject: result.subject ? beforeSubject : undefined });
@@ -217,12 +219,13 @@ export default function ComposeAi({
 			}
 		} catch (error) {
 			if (!live()) return;
+			endStream();
 			setStatus({ state: "failed", message: error instanceof ApiError ? error.message : "Lost the connection. Try again." });
 		} finally {
 			if (pending.current === controller) {
 				pending.current = null;
 				setStatus((current) => (current.state === "streaming" ? IDLE : current));
-				setDraftPreview(null);
+				setStreaming(false);
 			}
 		}
 	};
@@ -244,14 +247,20 @@ export default function ComposeAi({
 		const target = selection;
 		setMenuOpen(false);
 		if (!target || !editor) return;
-		void run({ kind: "refine", action, text: target.text }, ({ body: html }) =>
-			editor.chain().focus().insertContentAt({ from: target.from, to: target.to }, html, { parseOptions: { preserveWhitespace: true } }).run());
+		// A rewrite of words inside one line stays in that line; a rewrite into several lines becomes paragraphs.
+		void run({ kind: "refine", action, text: target.text }, ({ parts }) => {
+			const { body: paragraphs } = draftNodes(editor.state.schema, { greeting: "", body: parts.body });
+			const content = paragraphs.length === 1 ? paragraphs[0]!.content : paragraphs;
+			editor.view.dispatch(editor.state.tr.replaceWith(target.from, target.to, content).scrollIntoView());
+			editor.view.focus();
+			return true;
+		});
 	};
 
 	useEffect(() => {
-		if (!autoStart || started.current || userEdited.current || !request || !editor || hasAiAuthoredContent(body)) return;
+		if (!autoStart || started.current || userEdited.current || !request || !editor || docHasWriting(editor.state.doc)) return;
 		const start = () => {
-			if (editor.isDestroyed || started.current || userEdited.current || hasAiAuthoredContent(editor.getHTML())) return;
+			if (editor.isDestroyed || started.current || userEdited.current || docHasWriting(editor.state.doc)) return;
 			draftWhole("");
 		};
 		if (editor.isInitialized) start();
@@ -331,9 +340,13 @@ export default function ComposeAi({
 					icon={<ArrowCounterClockwiseIcon size={16} />}
 					onClick={() => {
 						if (editor && !editor.isDestroyed) {
-							replaceEditorBody(editor, undo.before);
+							applying.current = true;
+							try {
+								editor.view.dispatch(restoreDocument(editor.state, undo.before));
+							} finally {
+								applying.current = false;
+							}
 						}
-						setBody(undo.before);
 						if (undo.beforeSubject !== undefined) setSubject?.(undo.beforeSubject);
 						setUndo(null);
 						setNotes([]);
@@ -349,16 +362,16 @@ export default function ComposeAi({
 					<dl className="grid gap-3 p-2">{notes.map(({ label, value }) =>
 						<div key={label} className="min-w-0">
 							<dt className="text-xs font-semibold">{label}</dt>
-							<dd dir="auto" className="whitespace-pre-wrap break-words text-sm text-kumo-strong">{value}</dd>
+							<BidiText as="dd" block text={value} className="break-words text-sm text-kumo-strong" />
 						</div>)}</dl>
 					{/* An admin changes them where they live; everyone else reads what this draft followed. */}
-					{admin && <div className="p-2"><Link to="/team/company?edit=1" className={buttonVariants({ variant: "secondary", size: "sm" })}>Edit company notes</Link></div>}
+					{admin && <div className="p-2"><Link to="/team/company-notes?edit=1" className={buttonVariants({ variant: "secondary", size: "sm" })}>Edit company notes</Link></div>}
 				</Sheet>
 			</>}
 
 			{held && (
-				<p role="status" dir="auto" className="order-last min-w-0 basis-full text-xs text-ai">
-					{held}
+				<p role="status" className="order-last min-w-0 basis-full text-xs text-ai">
+					<BidiText text={held} />
 				</p>
 			)}
 			{asking && (

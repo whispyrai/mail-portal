@@ -36,7 +36,7 @@ function projection(overrides: Partial<Extract<RelationshipBriefEvidenceProjecti
 			{
 				id: "message-other",
 				conversationId: "conversation-2",
-				folderId: "archive",
+				folderId: "done",
 				direction: "received" as const,
 				role: "from" as const,
 				sentAt: "2026-07-12T11:00:00.000Z",

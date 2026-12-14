@@ -1,12 +1,14 @@
 import { Button, useKumoToastManager } from "@cloudflare/kumo";
-import { CaretDownIcon, CheckIcon, XIcon } from "@phosphor-icons/react";
+import { CaretDownIcon, CheckIcon } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useState, type ReactNode } from "react";
-import { redirect, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { MailListPage } from "~/components/global/MailPage";
+import { useListState } from "~/components/global/list-memory";
 import { CrossMailboxRow, useOpenConversation } from "~/components/global/CrossMailboxRow";
 import { useCrossList } from "~/components/global/cross-list";
-import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
+import BatchTriageToolbar from "~/components/BatchTriageToolbar";
+import { actionsFor } from "~/lib/conversation-actions";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { Moment } from "~/components/ui/Moment";
@@ -19,25 +21,15 @@ import { prefetchConversation } from "~/queries/emails";
 import { useIsPhone } from "~/components/ui/Sheet";
 import { useWarmBriefs } from "~/queries/ai";
 import { formatListDate } from "~/lib/utils";
-import { mailboxPath } from "~/lib/mail-path";
 import { useWaitingRow } from "~/components/global/WaitingActions";
 import { mailApi } from "../../shared/mail-api";
 import type { CrossMailboxRow as Row } from "../../shared/conversation";
 import type { SenderLine as Line } from "../../shared/lists";
 import { Folders } from "../../shared/folders";
 import { InboxZero } from "./inbox-zero";
+import { BidiText } from "~/components/ui/BidiText";
 
-const bulk = new Set<BulkAction>(["archive", "read", "unread", "trash"]);
-const keys = new Set<BulkAction>([...bulk, "later"]);
-
-export function loader({ params, request }: LoaderFunctionArgs) {
-	if (params.mailboxId && !params.conversationId) {
-		const url = new URL(request.url);
-		if (!params.folder || params.folder === Folders.INBOX) return redirect(`/inbox?${new URLSearchParams({ mailbox: params.mailboxId })}`);
-		return redirect(mailboxPath(params.mailboxId, params.folder) + url.search);
-	}
-	return null;
-}
+const bulk = new Set(actionsFor("inbox"));
 
 /**
  * The Inbox: one list over the person's mailboxes (or the one `?mailbox=` names). What they owe whom comes first,
@@ -45,7 +37,7 @@ export function loader({ params, request }: LoaderFunctionArgs) {
  * Every section is a list of the one list engine: its first page comes with the Inbox, the rest a page at a time.
  */
 export default function Inbox() {
-	const [params, setParams] = useSearchParams();
+	const [params] = useSearchParams();
 	const mailbox = params.get("mailbox");
 	const { mailboxId: openMailbox, conversationId } = useParams();
 	const cache = useQueryClient();
@@ -74,23 +66,20 @@ export default function Inbox() {
 	const waitingRows = new Map(waitingList.hits.map((hit) => [hitKey(hit), hit.email as unknown as Row]));
 	// The rows of the sender lines open now, each reported by its line, so selection and the keyboard reach them.
 	const [opened, setOpened] = useState<Record<string, Opened>>({});
-	const [openLines, setOpenLines] = useState<ReadonlySet<string>>(new Set());
-	const toggleLine = useCallback((key: string) => setOpenLines((current) => {
-		const next = new Set(current);
-		if (!next.delete(key)) next.add(key);
-		return next;
-	}), []);
+	// Which lines are open is the list's own state: Back from a conversation finds them open.
+	const [openLineKeys, setOpenLines] = useListState<readonly string[]>("open-lines", []);
+	const openLines = new Set(openLineKeys);
+	const toggleLine = useCallback((key: string) => setOpenLines((current) => current.includes(key) ? current.filter((each) => each !== key) : [...current, key]), [setOpenLines]);
 	const report = useCallback((key: string, lineRows: Opened | null) => setOpened((current) => {
 		const { [key]: _, ...rest } = current;
 		return lineRows ? { ...rest, [key]: lineRows } : rest;
 	}), []);
-	const [newSendersOpen, setNewSendersOpen] = useState(false);
+	const [newSendersOpen, setNewSendersOpen] = useListState("new-senders-open", false);
 	const hits = [...needsRows, ...waiting, ...(newSendersOpen ? newList.hits : []), ...Object.values(opened).flatMap((line) => line.hits)];
 	const openConversation = useOpenConversation();
 	const rows = useCrossList(hits, {
-		bulk: keys,
+		bulk,
 		open: (hit) => openConversation(hit.mailboxId, hit.email.folder_id ?? Folders.INBOX, hit.email),
-		onRefresh: () => void cache.invalidateQueries({ queryKey: ["lists"] }),
 		sentIsWaiting: true,
 	});
 	const waitingRow = useWaitingRow(Boolean(conversationId));
@@ -107,16 +96,11 @@ export default function Inbox() {
 	const senderLines = [...data?.senders.items ?? [], ...senders.data?.pages.flatMap((page) => page.items) ?? []];
 	const moreSenders = senders.data ? senders.hasNextPage : Boolean(data?.senders.nextCursor);
 	const empty = data && !needs.length && !waiting.length && !newList.hits.length && !senderLines.length;
-	const filter = mailbox && <span className="inline-flex items-center gap-1 rounded-full bg-kumo-tint py-0.5 ps-2.5 pe-1 text-sm text-kumo-strong">
-		<bdi dir="ltr">{mailbox}</bdi>
-		<Button variant="ghost" shape="square" size="xs" icon={<XIcon size={12} />} aria-label="Show every mailbox" onClick={() => setParams({})} />
-	</span>;
-	return <MailListPage title="Inbox" titleExtra={filter || undefined}>
+	return <MailListPage title="Inbox" selection={!listHidden && rows.picked.length > 0 && <BatchTriageToolbar loadedCount={hits.length} totalCount={hits.length} selectedCount={rows.picked.length} selecting={rows.selecting} allowed={bulk}
+		onToggleAll={rows.toggleAll} onClear={rows.clear} onAction={rows.runBulk} onMakeRule={rows.makeRule} />}>
 		{listHidden ? null : !data && !pages.isError ? <SkeletonRows /> : pages.isError && !data ? <ErrorState title="Inbox Could Not Load" onRetry={() => void pages.refetch()} retrying={pages.isFetching} /> : empty
 			? <InboxZero handled={handledToday()} />
 			: <>
-				{rows.picked.length > 0 && <BatchTriageToolbar loadedCount={hits.length} totalCount={hits.length} selectedCount={rows.picked.length} selecting={rows.selecting} allowed={bulk}
-					onToggleAll={rows.toggleAll} onClear={rows.clear} onAction={rows.runBulk} onMakeRule={rows.makeRule} />}
 				{needs.length > 0 && <Section title="Needs You" count={needsList.total}>
 					{needsRows.map((hit) => row(hit))}
 					<More list={needsList} shown={needs.length} label="Loading more of Needs You" />
@@ -204,10 +188,10 @@ const SenderLine = memo(function SenderLine({ line, mailbox, open, count, gone, 
 				{/* The latest subject: beside the name where there is room, under it on a phone. */}
 				<span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-2.5">
 					<span className="flex min-w-0 items-center gap-2.5 sm:max-w-[45%] sm:shrink-0">
-						<span dir="auto" className={`min-w-0 truncate ${line.unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`}>{line.name}</span>
+						<BidiText as="span" text={line.name} className={`min-w-0 truncate ${line.unread ? "font-semibold text-kumo-default" : "text-kumo-strong"}`} />
 						<span className="shrink-0 text-xs text-kumo-subtle tabular-nums">· {count}</span>
 					</span>
-					{line.subject && <span dir="auto" className="min-w-0 truncate text-kumo-subtle sm:flex-1">{line.subject}</span>}
+					{line.subject && <BidiText as="span" text={line.subject} className="min-w-0 truncate text-kumo-subtle sm:flex-1" />}
 				</span>
 				<CaretDownIcon size={12} aria-hidden="true" className={`ms-auto shrink-0 text-kumo-subtle transition-transform ${open ? "rotate-180" : ""}`} />
 			</button>
@@ -275,7 +259,7 @@ function NewSenders({ list, row, open, onToggle, onDecided }: { list: List; row(
 		<button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full min-w-0 items-center gap-2.5 py-2 ps-2 pe-3 text-start text-sm hover:bg-kumo-tint @xl:ps-3">
 			<span className="shrink-0 font-medium text-kumo-default">New Senders</span>
 			<span className="shrink-0 text-xs text-kumo-subtle tabular-nums">· {names.length}</span>
-			<span dir="auto" className="min-w-0 flex-1 truncate text-kumo-subtle">{names.join(", ")}</span>
+			<BidiText as="span" text={names.join(", ")} className="min-w-0 flex-1 truncate text-kumo-subtle" />
 			<CaretDownIcon size={12} aria-hidden="true" className={`shrink-0 text-kumo-subtle transition-transform ${open ? "rotate-180" : ""}`} />
 		</button>
 		{open && <div className="border-t border-kumo-line ps-4">

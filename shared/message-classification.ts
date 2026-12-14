@@ -24,6 +24,6 @@ export function messageTrust(row: { classification?: string | null; place?: stri
 	if (row.folder_id === "sent" || row.folder_id === "draft" || row.folder_id === "outbox") return null;
 	const classification = readMessageClassification(row.classification);
 	if (classification?.authenticity === "lookalike") return "suspected_phishing";
-	if (row.place === "junk" || row.folder_id === "spam") return "reported";
+	if (row.place === "junk") return "reported";
 	return classification?.badge ?? null;
 }

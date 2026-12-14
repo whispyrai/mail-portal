@@ -15,7 +15,7 @@ const definition = {
 	name: "Invoices",
 	match: "all" as const,
 	conditions: [{ kind: "sender_domain" as const, operator: "is_any_of" as const, values: ["vendor.test"] }],
-	actions: [{ kind: "move_to_folder" as const, folderId: "archive" as const }],
+	actions: [{ kind: "move_to_folder" as const, folderId: "done" as const }],
 	stopProcessing: false,
 };
 

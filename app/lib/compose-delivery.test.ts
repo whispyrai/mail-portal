@@ -54,19 +54,12 @@ test("delivery persistence identity is exact to draft revision and schedule", ()
 });
 
 
-test("highlighted owner slots can be saved but cannot be sent unfinished", () => {
-	const snapshot = { to: "person@example.com", cc: "", bcc: "", subject: "Reply", attachments: [] };
-	assert.deepEqual(planComposeSend({ snapshot: { ...snapshot, body: '<p>I’m available <mark data-color="#f8d477">[time]</mark>.</p>' } }),
-		{ action: "error", message: "1 blank left. Fill it or delete it." });
-	assert.equal(planComposeSend({ snapshot: { ...snapshot, body: '<p>I’m available Tuesday.</p>' } }).action, "send");
-});
-
-
 test("structured blanks hold sending, while filled text and literal brackets can go out", () => {
 	const reply = { ...snapshot, subject: "Re: Review" };
 	const html = '<p>A reply by <span data-mail-owner-blank="date">date</span>.</p>';
 	assert.deepEqual(planComposeSend({ snapshot: { ...reply, body: html } }),
 		{ action: "error", message: "1 blank left. Fill it or delete it." });
 	assert.equal(planComposeSend({ snapshot: { ...reply, body: "<p>A reply by Thursday [Cairo time].</p>" } }).action, "send");
-	assert.equal(planComposeSend({ snapshot: { ...reply, body: '<p>FYI.</p><blockquote data-mail-quoted-reply="v1">' + html + '</blockquote>' } }).action, "send");
+	// A blank inside the forwarded history is someone else's words, not one of ours to fill.
+	assert.equal(planComposeSend({ snapshot: { ...reply, body: '<p>FYI.</p><div data-mail-part="quoted" data-mail-quoted="forward">' + html + '</div>' } }).action, "send");
 });

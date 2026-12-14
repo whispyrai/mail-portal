@@ -16,8 +16,8 @@ import { RECIPIENT_MEMORY_LIMITS } from "../../shared/recipient-suggestions.ts";
 import { ATTACHMENT_LIMITS } from "../../shared/attachments.ts";
 import { decodeBase64Url } from "../../shared/base64url.ts";
 import { isSesAttachmentContentId } from "./ses-attachment.ts";
-import { ownerBlankCount, ownerBlankMessage } from "../../shared/owner-blanks.ts";
-import { composedHtml, composedText } from "../../shared/html-text.ts";
+import { ownerBlankMessage } from "../../shared/owner-blanks.ts";
+import { htmlToParts, messageMime, partsBlankCount } from "../../shared/message-parts.ts";
 
 // ── TypeScript Interfaces ──────────────────────────────────────────
 
@@ -204,15 +204,11 @@ export const SendEmailRequestSchema = z
 		},
 	)
 	.superRefine(({ html }, context) => {
-		const blanks = ownerBlankCount(html ?? "");
+		const blanks = partsBlankCount(htmlToParts(html ?? ""));
 		if (blanks) context.addIssue({ code: "custom", path: ["html"], message: ownerBlankMessage(blanks) });
 	})
-	.transform((data) => ({
-		...data,
-		html: data.html === undefined ? undefined : composedHtml(data.html),
-		// The plain part is read from the HTML that goes out, so the two always say the same thing.
-		text: data.html ? composedText(data.html) : data.text,
-	}));
+	// What goes out is rendered from the message's parts: the HTML and its plain part always say the same thing.
+	.transform((data) => data.html ? { ...data, ...messageMime(data.html) } : data);
 
 export const SendEmailResponseSchema = z.object({
 	deliveryId: z.string(),

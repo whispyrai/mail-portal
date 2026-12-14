@@ -1,4 +1,5 @@
 import { Tooltip } from "@cloudflare/kumo";
+import { Popover } from "@cloudflare/kumo/primitives/popover";
 import { XIcon } from "@phosphor-icons/react";
 import {
 	useEffect,
@@ -30,6 +31,7 @@ import {
 	splitFinishedRecipients,
 } from "../lib/recipient-input.ts";
 import { useRecipientSuggestions } from "../queries/recipient-suggestions.ts";
+import { BidiText } from "~/components/ui/BidiText";
 
 const FIELD_LABELS: Record<RecipientField, string> = {
 	to: "To",
@@ -88,6 +90,7 @@ export default function RecipientCombobox({
 	const statusId = `${id}-${generatedId}-status`;
 	const problemId = `${id}-${generatedId}-problem`;
 	const inputRef = useRef<HTMLInputElement>(null);
+	const fieldRef = useRef<HTMLDivElement>(null);
 	const chips = useMemo(() => parseRecipientText(value), [value]);
 	const marked = highlight ? normalizedAddress(highlight) : null;
 	const invalidChips = chips.filter((address) => !isValidRecipientAddress(address) || normalizedAddress(address) === marked);
@@ -371,6 +374,7 @@ export default function RecipientCombobox({
 	return (
 		<div className={`relative min-w-0 ${className}`}>
 			<div
+				ref={fieldRef}
 				onMouseDown={(event) => {
 					if (event.target !== event.currentTarget) return;
 					event.preventDefault();
@@ -410,7 +414,7 @@ export default function RecipientCombobox({
 									{invalid && <span className="sr-only">Fix this address: </span>}
 									{name ? (
 										<>
-											<span dir="auto" className="font-medium">{name}</span>{" "}
+											<BidiText as="span" text={name} className="font-medium" />{" "}
 											<span dir="ltr" className="text-kumo-subtle">{address}</span>
 										</>
 									) : (
@@ -489,41 +493,47 @@ export default function RecipientCombobox({
 				</p>
 			)}
 
-			{/* The list opens below its field without shifting the subject or the draft. */}
-			{expanded && (
-				<div
-					id={listboxId}
-					role="listbox"
-					aria-label={`${label} suggestions`}
-					className="absolute inset-x-0 top-full z-20 mt-1 max-h-44 overflow-y-auto rounded-lg border border-kumo-line bg-kumo-elevated p-1 shadow-sm"
-				>
-					{suggestions.map((suggestion, index) => (
-						<button
-							key={suggestion.address}
-							id={`${listboxId}-option-${index}`}
-							type="button"
-							role="option"
-							aria-selected={index === activeIndex}
-							tabIndex={-1}
-							onMouseDown={(event) => {
-								keepInputFocus(event);
-								pickArmedRef.current = Date.now() - shownAtRef.current > 350;
-							}}
-							onMouseMove={() => setActiveIndex(index)}
-							onClick={() => {
-								if (pickArmedRef.current) addRecipients(suggestion.address);
-								pickArmedRef.current = false;
-							}}
-							className={`flex w-full min-w-0 flex-col items-start rounded-md px-3 py-1.5 text-start text-sm text-kumo-default ${index === activeIndex ? "bg-kumo-fill" : "hover:bg-kumo-tint"}`}
+			{/* The list floats in the overlay layer under its field: nothing below it moves, and focus stays in the field. Open follows the field alone. */}
+			<Popover.Root open={expanded} modal={false}>
+				<Popover.Portal>
+					<Popover.Positioner anchor={fieldRef} side="bottom" align="start" sideOffset={4} className="w-(--anchor-width)">
+						<Popover.Popup
+							id={listboxId}
+							role="listbox"
+							aria-label={`${label} suggestions`}
+							initialFocus={false}
+							finalFocus={false}
+							className="max-h-44 overflow-y-auto rounded-lg border border-kumo-line bg-kumo-elevated p-1 shadow-sm"
 						>
-							{recipientName(suggestion.address) && (
-								<span dir="auto" className="max-w-full truncate font-medium">{recipientName(suggestion.address)}</span>
-							)}
-							<span dir="ltr" className={`max-w-full truncate ${recipientName(suggestion.address) ? "text-xs text-kumo-subtle" : "font-medium"}`}>{suggestion.address}</span>
-						</button>
-					))}
-				</div>
-			)}
+							{suggestions.map((suggestion, index) => (
+								<button
+									key={suggestion.address}
+									id={`${listboxId}-option-${index}`}
+									type="button"
+									role="option"
+									aria-selected={index === activeIndex}
+									tabIndex={-1}
+									onMouseDown={(event) => {
+										keepInputFocus(event);
+										pickArmedRef.current = Date.now() - shownAtRef.current > 350;
+									}}
+									onMouseMove={() => setActiveIndex(index)}
+									onClick={() => {
+										if (pickArmedRef.current) addRecipients(suggestion.address);
+										pickArmedRef.current = false;
+									}}
+									className={`flex w-full min-w-0 flex-col items-start rounded-md px-3 py-1.5 text-start text-sm text-kumo-default ${index === activeIndex ? "bg-kumo-fill" : "hover:bg-kumo-tint"}`}
+								>
+									{recipientName(suggestion.address) && (
+										<BidiText as="span" text={recipientName(suggestion.address)!} className="max-w-full truncate font-medium" />
+									)}
+									<span dir="ltr" className={`max-w-full truncate ${recipientName(suggestion.address) ? "text-xs text-kumo-subtle" : "font-medium"}`}>{suggestion.address}</span>
+								</button>
+							))}
+						</Popover.Popup>
+					</Popover.Positioner>
+				</Popover.Portal>
+			</Popover.Root>
 			<p id={statusId} className="sr-only" role="status" aria-live="polite" aria-atomic="true">
 				{announcement}
 			</p>

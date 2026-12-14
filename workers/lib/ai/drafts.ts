@@ -1,22 +1,25 @@
 import { z } from "zod";
 import { parseRecipientText } from "../../../shared/recipient-addresses.ts";
+import { aiDraftParts, type AiDraftParts } from "../../../shared/ai-draft-parts.ts";
 import { parseOwnerBlanks } from "../../../shared/owner-blanks.ts";
 import { Folders } from "../../../shared/folders.ts";
 import { COMPANY_NOTE_FIELDS } from "../../../shared/company-notes.ts";
 import type { LedgerView } from "../../../shared/conversation-ledger.ts";
 import type { MessageClassification } from "../../../shared/message-classification.ts";
 import type { Env } from "../../types.ts";
-import { DRAFT_FRAME_PROMPT, type CompanyNotes } from "../prompts.ts";
+import { BULK_OPENING_PROMPT, DRAFT_FRAME_PROMPT, type CompanyNotes } from "../prompts.ts";
 import { arabicContactName, arabicSignedName, firstContactName, replyGreeting } from "./draft-format.ts";
 import { arabicText, draftLanguage, type DraftLanguage } from "./draft-language.ts";
 import { emailAddress, isReplyableDraftMail } from "./replyable-mail.ts";
 import { AiPaused } from "./usage.ts";
 import { QWEN } from "./model-rates.ts";
 import type { SentWriting } from "./writing.ts";
-import { buildEvidencePack, sentByMailbox, type Evidence } from "./evidence.ts";
+import { buildEvidencePack, sentByMailbox, sourceUnits, type Evidence } from "./evidence.ts";
 import { runAiFrame, streamedEntries } from "./frame.ts";
 import { quotableInDraft, renderDraftLines } from "./draft-lines.ts";
 import { companyDraftLines } from "./company-draft-policy.ts";
+import { promisesNextAction } from "./draft-prose.ts";
+import { sentAnswers } from "./sent-answers.ts";
 import { refineText } from "./refine.ts";
 
 export { draftEvidence, sentByMailbox } from "./evidence.ts";
@@ -33,7 +36,7 @@ export const draftSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("refine"), action: z.enum(["shorter", "warmer", "more-formal", "arabic", "english"]), text: z.string().trim().min(1).max(5000) }),
 ]);
 export type DraftRequest = z.infer<typeof draftSchema>;
-export type DraftProgress = (text: string) => Promise<void>;
+export type DraftProgress = (text: string, parts: AiDraftParts) => Promise<void>;
 type DraftInput = {
 	request: DraftRequest; mailboxId: string; actorUserId: string; shared: boolean; company: CompanyNotes;
 	examples: SentWriting[]; ledger?: LedgerView | null; cachedOnly?: boolean; onStart?: () => Promise<void>; greeting?: string; senderName?: string; thread: MailEvidence[];
@@ -114,6 +117,13 @@ export function draftContext(input: DraftInput) {
 		thread: thread.filter(({ folderId }) => folderId !== Folders.JUNK && folderId !== Folders.TRASH), mailboxId, targetId: target?.id, threadMailboxId: input.threadMailboxId, ledger: input.ledger,
 		company: input.company, voice, today, instruction,
 	});
+	const openAsks = pack.evidence.filter(({ kind, side, status }) => kind === "ask" && status === "open" &&
+		side === (following ? "us" : "them")).map(({ text }) => text);
+	const past = sentAnswers(input.examples, {
+		threadIds: new Set([...thread.map(({ id }) => id), ...("conversationId" in request ? [request.conversationId] : [])]),
+		subject: source?.subject, asks: [...openAsks, source?.body.slice(0, 1000) ?? "", instruction ?? ""], language,
+	});
+	pack.evidence.push(...past.evidence);
 	if (instruction && request.kind === "new" && !input.bulkOpening) {
 		pack.evidence.push(...instruction.split(/(?<=[.!?؟])\s+|\n+/u)
 			.map((text, index): Evidence => ({ id: `owner-${index}`, kind: "owner", text: text.trim() }))
@@ -124,16 +134,22 @@ export function draftContext(input: DraftInput) {
 	const budget = pack.evidence.some(({ kind, side, status, text }) =>
 		kind === "ask" && side === "us" && status === "open" && /\bbudget\b|الميزانية|الرينج/iu.test(text));
 	const demo = companyLines.some((entry) => "action" in entry && entry.action === "demo") ||
-		Boolean(target && /\b(?:demo|walkthrough)\b|ديمو|عرض توضيحي/iu.test(target.body));
+		Boolean(/\boffer\b[^.!?\n]{0,80}\b(?:walkthrough|demo)\b/iu.test(input.company.rulesForFirstReplies ?? "") &&
+			(target && /\b(?:demo|walkthrough)\b|ديمو|عرض توضيحي/iu.test(target.body)));
 	const supportResolved = Boolean(latest?.classification?.feedback && inbound && target === inbound && !isOurs(inbound));
+	const ourPendingAction = following && target && inbound && (input.ledger
+		? input.ledger.commitments.some(({ by, author, source, status, strength }) =>
+			by === "us" && Boolean(author.address) && status === "open" && strength === "firm" && source.messageId === target.id && promisesNextAction(source.text))
+		: sourceUnits(target.body).some(({ text }) => promisesNextAction(text)));
 	const fixed = companyLines.length ? companyLines :
+		ourPendingAction ? [{ kind: "action", action: "thanks" }, { kind: "owner", slot: "next_action" }] :
 		following && budget ? [{ kind: "action", action: "follow_up" }, { kind: "action", action: "budget" }] :
 		supportResolved ? [{ kind: "action", action: "support_thanks" }] : [];
 	const lastSentDate = following && target?.date ? new Date(target.date) : null;
 	const sentDate = lastSentDate && !Number.isNaN(lastSentDate.valueOf())
 		? new Intl.DateTimeFormat(arabic ? "ar-EG-u-nu-latn" : "en-GB", { timeZone: "Africa/Cairo", day: "numeric", month: "long" }).format(lastSentDate)
 		: undefined;
-	return { target, outbound, following, language, salutation, pack, budget, demo, sentDate, fixed, typicalWords: lengths[Math.floor(lengths.length / 2)] ?? 45 };
+	return { target, outbound, following, language, salutation, pack, openAsks, pastOffers: past.offers, budget, demo, sentDate, fixed, typicalWords: lengths[Math.floor(lengths.length / 2)] ?? 45 };
 }
 
 const draftOutput = z.object({ lines: z.array(z.unknown()).max(12) });
@@ -156,7 +172,7 @@ export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResul
 				throw new UnsupportedDraft(undefined, "A rewrite needs the original meaning");
 			});
 		if (!rewritten) throw new UnsupportedDraft(undefined, "A rewrite needs the original meaning");
-		return { ...parseOwnerBlanks(rewritten.text), claims: [], notes: [], language: rewritten.language };
+		return { ...parseOwnerBlanks(rewritten.text), parts: aiDraftParts("", rewritten.text), claims: [], notes: [], language: rewritten.language };
 	}
 	const background = input.mode === "background" || (request.kind === "reply" && request.automatic);
 	const ctx = draftContext(input);
@@ -170,16 +186,20 @@ export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResul
 		throw new NothingToAnswer("There’s no open ask in their message.");
 	}
 	const feature = input.bulkOpening ? "bulk_first_line" : "writing_draft";
+	const citationOptions = { bulk: input.bulkOpening, targetId: ctx.target?.id,
+		sameMailbox: !input.threadMailboxId || input.threadMailboxId.toLowerCase() === mailboxId.toLowerCase() };
 	const render = (lines: unknown[]) => renderDraftLines(lines, ctx.pack.evidence, {
-		language: ctx.language, targetId: ctx.target?.id, following: ctx.following, bulk: input.bulkOpening,
+		...citationOptions, language: ctx.language, following: ctx.following, policy: input.company.rulesForFirstReplies, pastOffers: ctx.pastOffers,
 		shared: input.shared, sentDate: ctx.sentDate, budget: ctx.budget, demo: ctx.demo,
 	});
-	const join = (lines: ReturnType<typeof render>) => [ctx.salutation, lines.map(({ text }) => text).join("\n")].filter(Boolean).join("\n\n");
+	const bodyText = (lines: ReturnType<typeof render>) => lines.map(({ text }) => text).join("\n");
+	const assemble = (body: string) => parseOwnerBlanks([ctx.salutation, body].filter(Boolean).join("\n\n"));
 	let preview = "";
 	input.signal?.throwIfAborted();
 	const result = ctx.fixed.length ? render(ctx.fixed) : await runAiFrame(env, { feature, mailboxId, actorUserId }, {
-		prompt: DRAFT_FRAME_PROMPT,
-		pack: { ...ctx.pack, ...quotable(ctx.pack.evidence, { bulk: input.bulkOpening, targetId: ctx.target?.id }),
+		prompt: input.bulkOpening ? BULK_OPENING_PROMPT : DRAFT_FRAME_PROMPT,
+		pack: { ...ctx.pack, ...quotable(ctx.pack.evidence, citationOptions),
+			openAsks: ctx.openAsks, pastOffers: ctx.pastOffers,
 			kind: input.bulkOpening ? "opening" : ctx.following ? "follow-up" : request.kind,
 			writer: input.senderName || mailboxId, team: input.shared, language: ctx.language, typicalWords: ctx.typicalWords,
 			availableActions: { budget: ctx.budget, demo: ctx.demo } },
@@ -190,16 +210,19 @@ export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResul
 		progress: input.progress && (async (raw) => {
 			const entries = streamedEntries(raw, "lines").slice(0, 12);
 			if (!entries.length) return;
-			const text = parseOwnerBlanks(join(render(entries))).text;
+			const body = bodyText(render(entries));
+			const { text } = assemble(body);
 			if (text !== preview) {
 				preview = text;
-				await input.progress?.(text);
+				await input.progress?.(text, aiDraftParts(ctx.salutation, body));
 			}
 		}),
 		decode: (raw) => {
-			const lines = render(draftOutput.parse(raw).lines);
-			if (input.bulkOpening && (!lines.length || lines.some(({ source }) => source !== "evidence"))) {
-				throw new UnsupportedDraft(undefined, "A first line needs a source");
+			const proposal = draftOutput.parse(raw).lines;
+			const lines = render(proposal);
+			if (proposal.length && !lines.length) throw new UnsupportedDraft(undefined, "No checked sentence");
+			if (input.bulkOpening && (!lines.length || lines.some(({ source }) => source === "owner"))) {
+				throw new UnsupportedDraft(undefined, "A first line needs a checked sentence");
 			}
 			return lines;
 		},
@@ -208,20 +231,26 @@ export async function makeDraft(env: Env, input: DraftInput): Promise<DraftResul
 		return [];
 	});
 	if (!result) return null;
-	const proposal = input.bulkOpening && !result.length ? ctx.pack.evidence.find(({ kind, side }) =>
-		kind === "subject" && side === "them") : undefined;
-	const lines = result.length ? result : render(proposal
-		? [{ kind: "claim", text: proposal.text.trim(), cites: [proposal.id] }]
-		: [{ kind: "owner" }]);
+	if (!result.length && background) {
+		if (input.cachedOnly) return null;
+		throw new NothingToAnswer("This message doesn’t need a reply.");
+	}
+	const fallback = ctx.following
+		? [{ kind: "action", action: "follow_up" }, { kind: "owner" }]
+		: [{ kind: "owner" }];
+	const lines = result.length ? result : input.bulkOpening ? [] : render(fallback);
+
 	const notes = input.bulkOpening ? [] : COMPANY_NOTE_FIELDS.flatMap(([field, label]) => {
 		const value = input.company[field];
 		return value ? [{ label, value }] : [];
 	});
-	return { ...parseOwnerBlanks(join(lines)), claims: lines, notes, language: ctx.language };
+	const body = bodyText(lines);
+	return { ...assemble(body), parts: aiDraftParts(ctx.salutation, body), claims: lines, notes, language: ctx.language };
 }
 
 type DraftResult = {
 	text: string;
+	parts: AiDraftParts;
 	language: DraftLanguage;
 	ownerBlanks: ReturnType<typeof parseOwnerBlanks>["ownerBlanks"];
 	claims: ReturnType<typeof renderDraftLines>;

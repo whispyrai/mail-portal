@@ -11,7 +11,7 @@ import { SearchQueryError } from "../../../shared/mail-search.ts";
 import { conversationSubject, runAiOperation, type AiSubject } from "./operation.ts";
 import { writingBody } from "./thread.ts";
 import { prepareMailboxDraft, readDraftGreeting, readDraftThread, readPreparedReply, readyDraft, writeDraftGreeting } from "./prepare-draft.ts";
-import { conversationBrief, translateMessage } from "./conversation.ts";
+import { conversationBrief, qualifiesForBrief, translateMessage } from "./conversation.ts";
 import { draftSchema, NothingToAnswer, UnsupportedDraft, type DraftProgress } from "./drafts.ts";
 import { readAiUsage } from "./projection.ts";
 import { AiPaused, AiTimedOut } from "./usage.ts";
@@ -149,7 +149,7 @@ mailboxRoutes.post("/draft", async (c) => {
 			hasExactLiveMailboxAccess(c.env, mailboxId, session.sub, session.sessionVersion)));
 		let lastUpdate = 0;
 		try {
-			const result = await runAiOperation(getMailboxStub(c.env, id), { kind: "user", id: session.sub }, "draft", subject, signal, (writing) => generate(signal, writing, async (text) => {
+			const result = await runAiOperation(getMailboxStub(c.env, id), { kind: "user", id: session.sub }, "draft", subject, signal, (writing) => generate(signal, writing, async (text, parts) => {
 				signal.throwIfAborted();
 				if (text && Date.now() - lastUpdate < 150) return;
 				if (!(await authorize()).every(Boolean)) {
@@ -158,7 +158,7 @@ mailboxRoutes.post("/draft", async (c) => {
 					throw error;
 				}
 				lastUpdate = Date.now();
-				await output.writeln(JSON.stringify({ state: "writing", text }));
+				await output.writeln(JSON.stringify({ state: "writing", text, parts }));
 			}));
 			if (!signal.aborted) await output.writeln(JSON.stringify(readyDraft(result)));
 		} catch (error) {
@@ -172,8 +172,12 @@ mailboxRoutes.post("/draft", async (c) => {
 
 const brief = (fresh: boolean) => async (c: AiContext) => {
 	const id = c.req.param("id")!;
+	// `?cached=1` answers at once, without the model: whether this conversation gets a Brief, and the Brief when it is
+	// already written. The pane reserves the Brief's room (or none) before it shows the conversation.
+	const peek = !fresh && c.req.query("cached") === "1";
 	const result = await mailbox(c, async (scope) => {
 		const [thread, ledger] = await Promise.all([threadFrom(scope.stub, id, c.env), scope.stub.getConversationLedger(id)]);
+		if (peek) return qualifiesForBrief(thread, ledger) ? await conversationBrief(c.env, scope.id, id, thread, undefined, true, false, ledger) ?? "writing" : null;
 		return runAiOperation(scope.stub, { kind: "user", id: scope.actor }, "brief", conversationSubject(id), c.req.raw.signal, async (writing) => {
 			const value = await conversationBrief(c.env, scope.id, id, thread, (work) => c.executionCtx.waitUntil(work.catch(() => undefined)), false, fresh, ledger,
 				{ signal: c.req.raw.signal, onStart: async () => writing() });
@@ -181,7 +185,7 @@ const brief = (fresh: boolean) => async (c: AiContext) => {
 			return value;
 		}, true);
 	});
-	return c.json(result ? { state: "ready", brief: result } : { state: "not_needed" });
+	return c.json(result === "writing" ? { state: "writing" } : result ? { state: "ready", brief: result } : { state: "not_needed" });
 };
 mailboxRoutes.get("/conversations/:id/brief", brief(false));
 // "Not right": write the Brief again from the mail.

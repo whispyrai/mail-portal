@@ -6,6 +6,7 @@ import { Button, Dialog } from "@cloudflare/kumo";
 import { XIcon } from "@phosphor-icons/react";
 import { decodeWords } from "postal-mime";
 import type { Email } from "~/types";
+import { BidiText } from "~/components/ui/BidiText";
 
 interface EmailPanelDialogsProps {
 	sourceViewEmail: Email | null;
@@ -73,8 +74,8 @@ export default function EmailPanelDialogs({
 							Message Source
 						</Dialog.Title>
 						{sourceViewEmail?.subject && (
-							<Dialog.Description dir="auto" className="mt-0.5 text-sm text-kumo-subtle [overflow-wrap:anywhere]">
-								{sourceViewEmail.subject}
+							<Dialog.Description className="mt-0.5 text-sm text-kumo-subtle [overflow-wrap:anywhere]">
+								<BidiText text={sourceViewEmail.subject ?? ""} />
 							</Dialog.Description>
 						)}
 					</div>
@@ -88,9 +89,7 @@ export default function EmailPanelDialogs({
 					{sourceHeaders.map((header, idx) => (
 						<div key={`${header.key}-${idx}`} className="grid gap-x-4 gap-y-0.5 py-2.5 sm:grid-cols-[10rem_1fr]">
 							<dt className="text-xs font-semibold text-kumo-default [overflow-wrap:anywhere] sm:text-sm">{header.key.replace(/(^|-)[a-z]/g, (start) => start.toUpperCase())}</dt>
-							<dd dir="auto" className="whitespace-pre-wrap text-sm text-kumo-strong [overflow-wrap:anywhere]">
-								{decodeWords(header.value)}
-							</dd>
+							<BidiText as="dd" block text={decodeWords(header.value)} className="text-sm text-kumo-strong [overflow-wrap:anywhere]" />
 						</div>
 					))}
 				</dl>

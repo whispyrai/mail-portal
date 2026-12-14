@@ -38,7 +38,7 @@ test("People replay removes Trash evidence before the relationship brief project
 		);
 		INSERT INTO folders VALUES
 			('inbox','Inbox'),('sent','Sent'),('archive','Archive'),('snoozed','Snoozed'),
-			('draft','Drafts'),('outbox','Outbox'),('spam','Spam'),('trash','Trash'),
+			('draft','Drafts'),('outbox','Outbox'),('junk','Junk'),('trash','Trash'),
 			('_cancelled_outbound','Retired');
 	`);
 	const migration = mailboxMigrations.find((item) => item.name === "24_add_mail_people_projection");
@@ -64,7 +64,7 @@ test("People replay removes Trash evidence before the relationship brief project
 	for (const [id, folder, origin] of [
 		["draft-message", "draft", "live_inbound"],
 		["outbox-message", "outbox", "accepted_outbound"],
-		["spam-message", "spam", "live_inbound"],
+		["junk-message", "junk", "live_inbound"],
 		["trash-message", "trash", "live_inbound"],
 		["legacy-message", "inbox", null],
 	] as const) {

@@ -27,10 +27,10 @@ test("plain-language definitions read as the one action rules have", () => {
 		name: "Invoices",
 		match: "all",
 		conditions: [{ kind: "sender_domain", operator: "is_any_of", values: ["vendor.test"] }],
-		actions: [{ kind: "move_to_folder", folderId: "archive" }],
+		actions: [{ kind: "move_to_folder", folderId: "done" }],
 		stopProcessing: false,
 	});
-	assert.equal(description, "When Sender domain is any of “vendor.test”, move the Inbox conversation to Archive.");
+	assert.equal(description, "When Sender domain is any of “vendor.test”, mark the Inbox conversation Done.");
 });
 
 test("relative time is bounded and handles absent or invalid values", () => {

@@ -11,7 +11,7 @@ const STATES = [
 		await page.keyboard.press("/");
 		await page.keyboard.type(QUERY);
 		await page.keyboard.press("Enter");
-	}, shown: (page) => new URL(page.url()).pathname === "/search" && page.getByRole("combobox", { name: "Search mail or run an action" }).inputValue().then((value) => value === QUERY) },
+	}, shown: (page) => new URL(page.url()).pathname === "/search" && page.getByRole("combobox", { name: "Search mail or run a command" }).inputValue().then((value) => value === QUERY) },
 	{ name: "selection", enter: (page) => page.getByRole("checkbox", { name: /^Select / }).first().check(), shown: (page) => page.getByText(/\d+ selected/).first().isVisible() },
 ];
 
@@ -34,7 +34,7 @@ export default {
 				const entered = await state.shown(page);
 				const url = page.url();
 				const address = new URL(url);
-				const inUrl = state.name === "thread" ? address.pathname.split("/").length === 5 && !address.searchParams.has("c") :
+				const inUrl = state.name === "thread" ? /^\/inbox\/[^/]+\/[^/]+$/.test(address.pathname) && !address.searchParams.has("c") :
 					state.name === "folder" ? address.pathname === "/done" :
 					state.name === "search" ? address.pathname === "/search" && address.searchParams.get("q") === QUERY :
 					Boolean(address.searchParams.get("sel"));

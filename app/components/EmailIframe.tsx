@@ -25,6 +25,8 @@ interface EmailIframeProps {
 	onActivate?: () => void;
 	/** Suspected or reported phishing: the body shows without working links. */
 	linksOff?: boolean;
+	/** The body has its final height: words fitted and every picture in (or given up). Called once per body. */
+	onSized?: () => void;
 }
 
 // Past the first paint and any late image, so a "settled" report states the final outcome. A reader who leaves
@@ -32,8 +34,6 @@ interface EmailIframeProps {
 const MESSAGE_VIEWER_REPORT_MS = 3_000;
 const LEFT_REPORT_AFTER_MS = 700;
 
-/** Each body's last height at each width, so a conversation opened again draws at full height instead of growing. */
-const measuredHeights = new Map<string, number>();
 const appMode = () => document.documentElement.dataset.mode;
 
 /**
@@ -54,6 +54,7 @@ export default function EmailIframe({
 	received = false,
 	onActivate,
 	linksOff = false,
+	onSized,
 }: EmailIframeProps) {
 	const iframeRef = useRef<HTMLIFrameElement>(null);
 	const [height, setHeight] = useState(0);
@@ -63,6 +64,8 @@ export default function EmailIframe({
 	const previewing = previewingId === null ? undefined : inlineAttachments?.find((attachment) => attachment.id === previewingId);
 	const onActivateRef = useRef(onActivate);
 	onActivateRef.current = onActivate;
+	const onSizedRef = useRef(onSized);
+	onSizedRef.current = onSized;
 	const quotesOpenRef = useRef(quotesOpen);
 	quotesOpenRef.current = quotesOpen;
 
@@ -72,6 +75,9 @@ export default function EmailIframe({
 	);
 	const srcDoc = useMemo(() => (prepared ? mailDocument(prepared, appMode()) : undefined), [prepared]);
 	const nothingToShow = prepared !== null && prepared.textLength === 0 && !prepared.hasImages;
+	useEffect(() => {
+		if (nothingToShow) onSizedRef.current?.();
+	}, [nothingToShow]);
 
 	useEffect(() => {
 		const iframe = iframeRef.current;
@@ -81,8 +87,7 @@ export default function EmailIframe({
 		let loadedAt: number | null = null;
 		let reportedHeight: number | null = null;
 		let detachFrame = () => {};
-		const cached = measuredHeights.get(`${messageId}@${iframe.clientWidth}`);
-		if (cached) setHeight(cached);
+		let sized = false;
 		setMissingPictures(0);
 
 		const attach = () => {
@@ -99,7 +104,6 @@ export default function EmailIframe({
 			const measure = () => {
 				const next = fitMail(doc);
 				reportedHeight = next;
-				measuredHeights.set(`${messageId}@${iframe.clientWidth}`, next);
 				setHeight(next);
 			};
 			// The content changes size as pictures arrive and quotes open; the frame changes width with the window. Fitting
@@ -117,13 +121,17 @@ export default function EmailIframe({
 			modeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-mode"] });
 			measure();
 			showImages(doc);
-			// WebKit sends no resize observations out of a frame without scripts while its pictures arrive, so until they
-			// are all in, the page checks the height itself once per frame.
+			// WebKit sends no resize observations (and runs no listeners) out of a frame without scripts while its pictures
+			// arrive, so until they are all in, the page measures once per frame. The last measure is the body's height.
 			let watching = 0;
 			const watchPictures = () => {
 				setMissingPictures(replaceMissingPictures(doc));
 				if (Math.ceil(root.getBoundingClientRect().top + root.scrollHeight) !== reportedHeight) measure();
 				watching = [...doc.images].some((image) => !image.complete) ? requestAnimationFrame(watchPictures) : 0;
+				if (!watching && !sized) {
+					sized = true;
+					onSizedRef.current?.();
+				}
 			};
 			watchPictures();
 

@@ -17,7 +17,6 @@ import {
 	Outlet,
 	Link as RouterLink,
 	Scripts,
-	ScrollRestoration,
 	useLoaderData,
 } from "react-router";
 import { useBrand } from "~/hooks/useBrand";
@@ -143,7 +142,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
 			</head>
 			<body className="bg-kumo-recessed text-kumo-default antialiased">
 				{children}
-				<ScrollRestoration />
 				<Scripts />
 			</body>
 		</html>
@@ -194,7 +192,7 @@ export function ErrorBoundary({ error }: { error: unknown }) {
 	if (isRouteErrorResponse(error)) {
 		if (error.status === 404) {
 			title = "Page Not Found";
-			description = "This page has moved. Start again from your inbox.";
+			description = "This page has moved. Start again from your Inbox.";
 		} else {
 			title = `Error ${error.status}`;
 			description = error.statusText || description;

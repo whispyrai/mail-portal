@@ -21,6 +21,14 @@
   --spacing-control-sm: 1.625rem;
   --spacing-control: 2.25rem;
 
+  /* A skeleton for what usually lands within a frame or two (a conversation opened again): it shows only if the
+     wait lasts, so a quick return never flashes one (law 8.1). */
+  --animate-skeleton-late: skeleton-late 0s linear 160ms both;
+  @keyframes skeleton-late {
+    from { visibility: hidden; }
+    to { visibility: visible; }
+  }
+
   /* The one bottom-inset token (law 10.7): what the home indicator really
      covers (about 16px of iOS's 34px inset; Android's whole bar), and
      nothing while the keyboard is up. Use pb-safe, never local maths. */
@@ -121,9 +129,8 @@ body:has([data-mail-shell]) {
   background-color: var(--color-kumo-base);
 }
 
-/* Kumo leaves dialog portals unlayered. Give the whole portal a stacking context above sticky app chrome. */
-body > [data-base-ui-portal]:has(> [role="dialog"]),
-body > [data-base-ui-portal]:has(> [role="alertdialog"]) {
+/* The one overlay layer: every portal (dialog, sheet, menu, popover, listbox, tooltip) stacks above the app's chrome, and a later one above an earlier one, by document order. */
+body > [data-base-ui-portal] {
   position: relative;
   z-index: 60;
 }
@@ -143,10 +150,9 @@ body > [data-base-ui-portal]:has(> [role="alertdialog"]) {
   margin-bottom: 0.5em;
 }
 
-/* Each line reads in the direction of what is typed in it and aligns to its own start, as the reader shows it:
-   an Arabic line sits on the right as it is typed. The sign-off carries its own alignment. */
+/* Each line aligns to its own start: its direction is set by the composer from the one rule (shared/bidi.ts), so
+   an Arabic line sits on the right as it is typed. */
 .ProseMirror > * {
-  unicode-bidi: plaintext;
   text-align: start;
 }
 

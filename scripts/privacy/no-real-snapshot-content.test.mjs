@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
-import { digestOf, idTokens, isPersonAddress } from "./real-snapshot-guard.mjs";
+import { digestOf, domainTokens, idTokens, isPersonAddress } from "./real-snapshot-guard.mjs";
 
 /** Generated and installed trees the repo ignores; every other file is read, committed or not, in a checkout or a copy. */
 const SKIP = new Set(["node_modules", ".git", "build", "dist", ".wrangler", ".react-router", ".vite", ".agents", "script-logs", "graft"]);
@@ -20,14 +20,18 @@ function* filesUnder(dir) {
  * and scripts use synthetic mail. The real ids are known here only by digest (real-snapshot-digests.mjs writes them).
  */
 test("no file in the repo holds an identifier from the real mail snapshots", () => {
-	const real = new Set(readFileSync(new URL("./real-snapshot-ids.txt", import.meta.url), "utf8").split("\n").filter(Boolean));
+	const readDigests = (name) => new Set(readFileSync(new URL(name, import.meta.url), "utf8").trim().split("\n"));
+	const real = readDigests("./real-snapshot-ids.txt");
+	const domains = readDigests("./real-snapshot-domains.txt");
 	assert.ok(real.size > 1000, "the digests of the real snapshots are present");
+	assert.ok(domains.size > 1, "the digests of the customer domains are present");
 	const root = join(import.meta.dirname, "../..");
 	const found = [];
 	for (const path of filesUnder(root)) {
-		if (path.endsWith("real-snapshot-ids.txt") || /\.(?:png|jpe?g|gif|webp|ico|pdf|zst|woff2?|ttf|lockb|tsbuildinfo|tgz)$/i.test(path)) continue;
+		if (/real-snapshot-(?:ids|domains)\.txt$/u.test(path) || /\.(?:png|jpe?g|gif|webp|ico|pdf|zst|woff2?|ttf|lockb|tsbuildinfo|tgz)$/i.test(path)) continue;
 		const text = readFileSync(path, "utf8");
 		for (const token of new Set(idTokens(text))) if (real.has(digestOf(token))) found.push(`${relative(root, path)}: ${token.slice(0, 6)}…`);
+		for (const token of new Set(domainTokens(text))) if (domains.has(digestOf(token))) found.push(`${relative(root, path)}: domain ${token.slice(0, 6)}…`);
 	}
 	assert.deepEqual(found, []);
 });
@@ -43,4 +47,8 @@ test("a correspondent's address is guarded; our own mailboxes and role senders a
 	assert.equal(isPersonAddress("someone@wiserchat.ai"), false);
 	assert.equal(isPersonAddress("firebase-noreply@google.com"), false);
 	assert.equal(isPersonAddress("owner@gmail.com", new Set(["owner@gmail.com"])), false);
+});
+
+test("the guard sees customer domains in bare literals, addresses and subdomains", () => {
+	assert.deepEqual(new Set(domainTokens('"Client.Example" a@host.client.example')), new Set(["client.example", "host.client.example"]));
 });

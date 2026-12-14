@@ -8,7 +8,7 @@ import type { Email } from "~/types";
 import ComposeRecoveryOffer from "~/components/compose/ComposeRecoveryOffer";
 import { failureReason } from "~/components/ui/notice";
 import { useUIStore } from "~/hooks/useUIStore";
-import { mailboxPath } from "~/lib/mail-path";
+import { messagePath } from "~/lib/mail-path";
 import { nextToastTick, operationToast } from "~/lib/operation-copy";
 import { operationsKey, useCancelOperation, useOperations, useRetryOperation } from "~/queries/operations";
 import { useCurrentActor } from "~/queries/shell";
@@ -122,7 +122,7 @@ function OperationToast({ operation, onClosed }: { operation: Operation; onClose
 			: action === "stop" ? () => cancel.mutate(operation, { onError: (error) => toastManager.add({ title: failureReason(error), variant: "error" }) })
 			: () => {
 				close();
-				navigate(mailboxPath(operation.mailboxId, "open", operation.emailId!));
+				navigate(messagePath(operation.mailboxId, operation.emailId!));
 			};
 		const label = action === "undo" ? "Undo" : action === "retry" ? `Retry ${operation.progress?.failed.toLocaleString() ?? ""}`.trim()
 			: action === "stop" ? "Stop Sending" : "Open Message";

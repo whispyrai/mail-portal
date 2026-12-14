@@ -4,6 +4,8 @@ import { briefClaim, type Evidence } from "./evidence.ts";
 import { whispyrQuarterlyQuote } from "./whispyr-pricing.ts";
 
 const pricingAsk = /\b(?:pric\w*|cost|quot\w*|rates?|bill\w*|plans?)\b|(?:السعر|الاسعار|الأسعار|التكلفة)/iu;
+const demoRequest = /(?:\b(?:could|can|may) (?:i|we) (?:see|try|book|schedule)\b[^.!?\n]{0,80}\b(?:demo|walkthrough)\b|(?:ينفع|ممكن) (?:نشوف|أشوف|اشوف|شوف)[^.!?؟\n]{0,85}(?:ديمو|عرض توضيحي))/iu;
+const datedFollowUp = /\b(?:can|could|would) you (?:follow up|come back to (?:us|me)|get back to (?:us|me)|reach out)\b[^.!?\n]{0,40}\b(?:today|tomorrow|next week|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/iu;
 const demoFirst = /\b(?:lead|start|begin|open) with (?:a |the )?(?:quick |short )?(?:demo|walkthrough)\b|\b(?:demo|walkthrough) first\b/iu;
 
 export function companyDraftLines(company: CompanyNotes, target: MailEvidence | undefined, arabic: boolean, evidence: Evidence[]) {
@@ -17,7 +19,14 @@ export function companyDraftLines(company: CompanyNotes, target: MailEvidence | 
 	const notes = company.rulesForFirstReplies ?? "";
 	const action = (name: string) => ({ kind: "action", action: name });
 	const topic = `${subject} ${body}`;
+	if (!arabic && !pricingAsk.test(topic) && datedFollowUp.test(body) &&
+		/\b(?:offer a walkthrough time|offer a quick walkthrough)\b/iu.test(notes)) {
+		return [action("update_thanks"), { kind: "owner", slot: "follow_up_time" }];
+	}
 	if (pricingAsk.test(topic) && demoFirst.test(notes)) return [action("demo")];
+	if (!pricingAsk.test(topic) && demoRequest.test(body) && /\boffer\b[^.!?\n]{0,80}\b(?:walkthrough|demo)\b/iu.test(notes)) {
+		return [action("thanks"), action("demo")];
+	}
 	if (company.facts === COMPANY_NOTES.whispyr.facts && notes === COMPANY_NOTES.whispyr.rulesForFirstReplies) {
 		const quote = whispyrQuarterlyQuote(company.facts, topic, arabic);
 		if (quote) {

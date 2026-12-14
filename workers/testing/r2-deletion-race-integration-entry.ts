@@ -211,7 +211,7 @@ export class R2DeletionRaceTestMailboxDO extends MailboxDO {
     rawSha256?: string;
   }): Promise<unknown> {
     return this.createImportedEmail(
-      Folders.ARCHIVE,
+      Folders.DONE,
       {
         id: input.emailId,
         subject: "Imported Message",

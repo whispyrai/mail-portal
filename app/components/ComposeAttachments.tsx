@@ -16,6 +16,7 @@ import { useConfirm } from "~/components/ui/Confirm";
 import { formatBytes } from "~/lib/utils";
 import type { ComposeAttachment } from "~/hooks/useAttachments";
 import { bodyReferencesInlineAttachment } from "~/lib/compose-attachment-policy";
+import { BidiText } from "~/components/ui/BidiText";
 
 interface ComposeAttachmentsProps {
 	attachments: ComposeAttachment[];
@@ -108,12 +109,11 @@ export default function ComposeAttachments({
 								<Tooltip content={a.filename} asChild>
 								{/* A name uses the room it has; only a name wider than the composer is cut. */}
 								<span
-									dir="auto"
 									className={`min-w-0 truncate font-medium ${
 										hasIssue ? "text-kumo-danger" : "text-kumo-default"
 									}`}
 								>
-									{a.filename}
+									<BidiText text={a.filename} />
 								</span>
 								</Tooltip>
 								<span

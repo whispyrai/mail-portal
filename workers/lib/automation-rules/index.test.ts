@@ -73,7 +73,7 @@ function definition(
 		name,
 		match: "all",
 		conditions: [{ kind: "every_incoming" }],
-		actions: [{ kind: "move_to_folder", folderId: "archive" }],
+		actions: [{ kind: "move_to_folder", folderId: "done" }],
 		stopProcessing: false,
 		...input,
 	};
@@ -135,7 +135,7 @@ test("planner preserves stable order and stop behavior, and the first archive wi
 	];
 	const plan = planAutomationRun(rules, planningContext());
 	assert.equal(plan.state, "applied");
-	assert.deepEqual(plan.move, { folderId: "archive", ruleId: "rule-first", ruleVersion: 1 });
+	assert.deepEqual(plan.move, { folderId: "done", ruleId: "rule-first", ruleVersion: 1 });
 	assert.equal(plan.appliedCount, 1);
 	assert.equal(plan.results[0]?.outcome, "applied");
 	assert.equal(plan.results[1]?.outcome, "already_satisfied");
@@ -610,7 +610,7 @@ test("captured versions survive edits; leases retry safely and finalize actions 
 	let appliedInsideTransaction = false;
 	assert.equal(module.finalizeClaim(retryClaim, plan, (actionPlan) => {
 		appliedInsideTransaction = database.isTransaction;
-		assert.equal(actionPlan.move?.folderId, "archive");
+		assert.equal(actionPlan.move?.folderId, "done");
 	}), true);
 	assert.equal(appliedInsideTransaction, true);
 	assert.equal(database.prepare("SELECT state FROM automation_runs WHERE id = ?").get(retryClaim.id)?.state, "applied");
@@ -828,7 +828,7 @@ test("maximum live rules compile, capture, and plan inside a bounded Worker budg
 			operator: "contains" as const,
 			value: "invoice",
 		})),
-		actions: [{ kind: "move_to_folder", folderId: "archive" }],
+		actions: [{ kind: "move_to_folder", folderId: "done" }],
 		stopProcessing: false,
 	});
 	const enabledSnapshots: AutomationRuleVersionSnapshot[] = [];

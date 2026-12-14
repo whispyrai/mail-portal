@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { escapeHtml } from "./html-text.ts";
+import { bidiLine } from "../../shared/bidi.ts";
 
 /** A body with no markup at all is a plain-text message: its line breaks are its layout. */
 export function isPlainTextBody(body: string): boolean {
@@ -49,6 +50,8 @@ export function rtlClause(line: string): { start: number; end: number } | null {
 	const match = [...line.matchAll(RTL_RUN)].find((run) => isClause(run[0]));
 	return match ? { start: match.index!, end: match.index! + match[0].length } : null;
 }
+/** The one direction rule (shared/bidi.ts): most of the line's words, "Re:" and figures not voting. */
+const dirOf = (line: string) => bidiLine(line).dir ?? "auto";
 const lineHtml = (line: string) => linkPieces(line)
 	.map((piece) => (piece.href ? `<a href="${escapeHtml(piece.href)}">${escapeHtml(piece.text)}</a>` : escapeHtml(piece.text)))
 	.join("");
@@ -68,11 +71,11 @@ export function plainTextToHtml(text: string): string {
 			let rest = line;
 			for (let clause = rtlClause(rest); clause; clause = rtlClause(rest)) {
 				const before = rest.slice(0, clause.start).trim();
-				if (before) blocks.push(`<div dir="auto">${lineHtml(before)}</div>`);
+				if (before) blocks.push(`<div dir="${dirOf(before)}">${lineHtml(before)}</div>`);
 				blocks.push(`<div dir="rtl">${lineHtml(rest.slice(clause.start, clause.end))}</div>`);
 				rest = rest.slice(clause.end).trim();
 			}
-			if (rest) blocks.push(`<div dir="auto">${lineHtml(rest)}</div>`);
+			if (rest) blocks.push(`<div dir="${dirOf(rest)}">${lineHtml(rest)}</div>`);
 			return blocks.join("");
 		})
 		.join("");

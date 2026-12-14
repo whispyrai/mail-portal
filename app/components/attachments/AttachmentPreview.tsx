@@ -14,6 +14,7 @@ import { attachmentsApi } from "~/services/attachments-api";
 import { useAttachmentDownload } from "./attachment-download.ts";
 import { fileTypeLabel, previewTypeForAttachment } from "./attachment-preview.ts";
 import { DOCX_PREVIEW_LIMIT, readDocxParagraphs } from "./docx-preview";
+import { BidiText } from "~/components/ui/BidiText";
 
 const PdfPages = lazy(() => import("./PdfPages"));
 
@@ -178,7 +179,7 @@ function DocxView({ url, onFail }: { url: string; onFail: () => void }) {
 	return <div className="size-full min-h-0 overflow-y-auto">
 		{paragraphs ? <article className="mx-auto max-w-prose space-y-3 px-5 py-5 text-sm text-kumo-strong">
 			<p className="border-b border-kumo-line pb-2 text-xs text-kumo-subtle">Text preview. Download for the original formatting.</p>
-			{paragraphs.map((text, index) => <p key={index} dir="auto" className="break-words">{text || <br />}</p>)}
+			{paragraphs.map((text, index) => <BidiText key={index} as="p" block text={text} className="break-words" />)}
 		</article> : <p role="status" className="p-5 text-sm text-kumo-subtle">Opening document…</p>}
 	</div>;
 }
@@ -225,7 +226,7 @@ function FileSummary({
 			<span className={`mx-auto grid size-12 place-items-center rounded-lg ${failed ? "bg-kumo-danger-tint text-kumo-danger" : "bg-kumo-fill text-kumo-strong"}`}>
 				{failed ? <WarningCircleIcon size={24} aria-hidden="true" /> : <AttachmentIcon attachment={attachment} size={24} />}
 			</span>
-			<div dir="auto" className="mt-4 text-sm font-semibold text-kumo-default [overflow-wrap:anywhere]">{title ?? attachment.filename}</div>
+			<div className="mt-4 text-sm font-semibold text-kumo-default [overflow-wrap:anywhere]">{title ?? <BidiText text={attachment.filename} />}</div>
 			<p className="mt-1 text-xs text-kumo-subtle">{attachmentFacts(attachment)}</p>
 			<p className="mt-3 text-sm text-kumo-strong">{sentence}</p>
 			<div className="mt-5 flex flex-wrap justify-center gap-2">{children}</div>

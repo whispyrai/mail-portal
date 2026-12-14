@@ -1,7 +1,7 @@
 import { Node } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
-import { LEGACY_BLANK_COLOR, OWNER_BLANK_ATTRIBUTE } from "../../../shared/owner-blanks";
+import { OWNER_BLANK_ATTRIBUTE } from "../../../shared/owner-blanks.ts";
 
 function focusBlank(view: EditorView, position: number, backwards: boolean, wrap: boolean) {
 	const blanks: number[] = [];
@@ -17,6 +17,7 @@ function focusBlank(view: EditorView, position: number, backwards: boolean, wrap
 	return Boolean(field);
 }
 
+/** An owner blank: what the writer still has to say, inline in the sentence; it holds Send until it is filled or deleted. */
 export const ComposeOwnerBlank = Node.create({
 	name: "composeOwnerBlank",
 	group: "inline",
@@ -33,14 +34,6 @@ export const ComposeOwnerBlank = Node.create({
 			{
 				tag: `span[${OWNER_BLANK_ATTRIBUTE}]`,
 				getAttrs: (element) => ({ label: element.getAttribute(OWNER_BLANK_ATTRIBUTE) }),
-			},
-			{
-				tag: `mark[data-color="${LEGACY_BLANK_COLOR}"]`,
-				priority: 60,
-				getAttrs: (element) => {
-					const label = /^\[([^\[\]]+)\]$/u.exec(element.textContent.trim())?.[1];
-					return label ? { label } : false;
-				},
 			},
 		];
 	},

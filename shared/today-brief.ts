@@ -29,8 +29,8 @@ export const TODAY_BRIEF_LIMITS = {
 export const TODAY_BRIEF_ELIGIBLE_FOLDERS = [
 	Folders.INBOX,
 	Folders.SENT,
-	Folders.ARCHIVE,
-	Folders.SNOOZED,
+	Folders.DONE,
+	Folders.LATER,
 ] as const satisfies readonly FolderId[];
 
 export type TodayBriefEligibleFolder =

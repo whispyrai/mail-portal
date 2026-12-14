@@ -1,9 +1,15 @@
 import { openInbox } from "../lib/browser.mjs";
+import { LIMIT_PX, runLayoutContract } from "../lib/layout-contract.mjs";
 
 /** Layout shift a person did not cause in the last 500 ms (the browser's own `hadRecentInput` rule), summed per moment. */
 const LIMIT = 0.01;
 const SETTLE_MS = 7_000;
-const DRAFT = { state: "ready", body: "<p>Hi,</p><p>Thanks for the note. Sunday works for us, and I will send the revised quote today.</p><p>Best,</p>", text: "Hi,\n\nThanks for the note. Sunday works for us, and I will send the revised quote today.\n\nBest,", notes: [] };
+const DRAFT = {
+	state: "ready",
+	text: "Hi,\n\nThanks for the note. Sunday works for us, and I will send the revised quote today.",
+	parts: { greeting: "Hi,", body: [{ kind: "text", text: "Thanks for the note. Sunday works for us, and I will send the revised quote today." }] },
+	notes: [],
+};
 
 function watchShifts() {
 	window.__shifts = [];
@@ -134,7 +140,7 @@ const MOMENTS = [
 
 export default {
 	title: "Interaction stability",
-	threshold: `archive, swipe, send, a draft arriving, a send toast leaving under a new reply and mail landing above an open menu each move the layout by at most ${LIMIT} (summed layout shift outside the 500 ms after an input), and the controls they name by at most 1 px`,
+	threshold: `archive, swipe, send, a draft arriving, a send toast leaving under a new reply and mail landing above an open menu each move the layout by at most ${LIMIT} (summed layout shift outside the 500 ms after an input), and the controls they name by at most 1 px; and in Chromium and WebKit, desktop and phone, no interaction target moves more than ${LIMIT_PX} px while a Brief, a draft, a teammate, pictures, toasts or a selection land (the layout contract)`,
 	async run(ctx) {
 		const app = await ctx.app();
 		const outcomes = [];
@@ -154,10 +160,23 @@ export default {
 				await context.close();
 			}
 		}
+		// The layout contract on the world's mail (real-v3 under --state): every interaction target holds while late
+		// content lands, in both engines, on a desktop and a phone.
+		const world = await ctx.world();
+		outcomes.push(...await runLayoutContract({
+			app: world,
+			engines: ["chromium", "webkit"],
+			log: ctx.log,
+			newContext: async (engine, options) => {
+				const { page, context } = await ctx.page(world, { engine, ...options });
+				await page.close();
+				return context;
+			},
+		}));
 		const passed = outcomes.filter((outcome) => outcome.ok).length;
 		return {
-			status: passed === MOMENTS.length ? "pass" : "fail",
-			value: `${passed}/${MOMENTS.length}`,
+			status: passed === outcomes.length ? "pass" : "fail",
+			value: `${passed}/${outcomes.length}`,
 			detail: outcomes.map((outcome) => `${outcome.name} ${outcome.ok ? "ok" : "FAIL"}: shift ${outcome.why}`).join("; "),
 		};
 	},

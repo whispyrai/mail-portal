@@ -18,7 +18,7 @@ export function screens(app) {
 		{ name: "search", path: "/search?q=newsletter" },
 		{ name: "files", path: "/search?q=pdf&tab=files" },
 		...["you", "notifications", "rules"].map((tab) => ({ name: `settings ${tab}`, path: `/settings/${tab}` })),
-		...["people", "company", "health"].map((tab) => ({ name: `team ${tab}`, path: `/team/${tab}` })),
+		...["people", "company-notes", "health"].map((tab) => ({ name: `team ${tab}`, path: `/team/${tab}` })),
 		{ name: "open message (English)", path: `${mailbox}/open/${englishId}` },
 		{ name: "open message (Arabic)", path: `${mailbox}/open/${arabicId}` },
 		{ name: "not found", path: "/no-such-page" },

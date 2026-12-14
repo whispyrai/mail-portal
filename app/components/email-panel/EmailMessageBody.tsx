@@ -1,8 +1,9 @@
 import { Button, Loader } from "@cloudflare/kumo";
 import { WarningCircleIcon } from "@phosphor-icons/react";
+import { useEffect } from "react";
 import { Folders } from "shared/folders";
 import EmailIframe from "~/components/EmailIframe";
-import { composedHtml } from "../../../shared/html-text.ts";
+import { messageMime } from "../../../shared/message-parts.ts";
 import type { Email } from "~/types";
 
 export type EmailBodyLoadState = {
@@ -18,6 +19,8 @@ type EmailMessageBodyProps = {
 	senderLabel: string;
 	onActivate?: () => void;
 	linksOff?: boolean;
+	/** The body has its room: its words are fitted, or it is still on its way and its notice holds a fixed room. */
+	onSized?: () => void;
 };
 
 export default function EmailMessageBody({
@@ -27,8 +30,14 @@ export default function EmailMessageBody({
 	senderLabel,
 	onActivate,
 	linksOff,
+	onSized,
 }: EmailMessageBodyProps) {
 	const authoritativeBody = email.body_external ? bodyState?.data : email.body ?? "";
+	// A body still being fetched (or that failed) shows a notice in a fixed room: the thread is not held for the network.
+	const notYet = Boolean(email.body_external) && authoritativeBody === undefined;
+	useEffect(() => {
+		if (notYet) onSized?.();
+	}, [notYet]);
 
 	if (email.body_external && authoritativeBody === undefined) {
 		if (bodyState?.isError) {
@@ -82,7 +91,7 @@ export default function EmailMessageBody({
 		<EmailIframe
 			messageId={email.id}
 			// A draft reads as it will be sent.
-			body={email.folder_id === Folders.DRAFT ? composedHtml(authoritativeBody ?? "") : authoritativeBody ?? ""}
+			body={email.folder_id === Folders.DRAFT ? messageMime(authoritativeBody ?? "").html : authoritativeBody ?? ""}
 			mailboxId={mailboxId}
 			folderId={email.folder_id}
 			bodyExternal={email.body_external ?? false}
@@ -91,6 +100,7 @@ export default function EmailMessageBody({
 				!(mailboxId && email.sender?.toLowerCase() === mailboxId.toLowerCase())}
 			onActivate={onActivate}
 			linksOff={linksOff}
+			onSized={onSized}
 		/>
 	);
 }

@@ -2,6 +2,7 @@ import { firstName } from "~/components/email-panel/conversation-facts";
 import { prefixedSubject } from "~/lib/compose-initialization";
 import type { Email } from "~/types";
 import { htmlToSnippet } from "../../../shared/html-text.ts";
+import { BidiText } from "~/components/ui/BidiText";
 
 /**
  * A reply under its conversation says what it answers: whose message and its first words, and the subject it goes out
@@ -15,7 +16,7 @@ export function ReplyingTo({ original, own, subject, shownSubject }: { original:
 			<p className="flex min-w-0 items-baseline gap-1">
 				<span className="shrink-0">Replying to</span>
 				<bdi className="shrink-0 font-medium text-kumo-default">{own ? "your message" : firstName(original.sender_name || original.sender)}</bdi>
-				{words && <span dir="auto" className="min-w-0 truncate">“{words}”</span>}
+				{words && <BidiText as="span" text={`“${words}”`} className="min-w-0 truncate" />}
 			</p>
 			{differs && <p className="min-w-0 truncate">Subject <bdi className="text-kumo-default">{subject}</bdi></p>}
 		</div>

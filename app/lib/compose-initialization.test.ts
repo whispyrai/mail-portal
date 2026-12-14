@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { htmlToParts } from "../../shared/message-parts.ts";
 import { buildInitialComposeFields } from "./compose-initialization.ts";
 
 const original = {
@@ -54,7 +55,7 @@ test("a People compose action seeds only the observed address", () => {
 
 	assert.equal(fields.to, "contact@example.com");
 	assert.equal(fields.subject, "");
-	assert.match(fields.body, /data-mail-signature="v1"/);
+	assert.equal(htmlToParts(fields.body).signature?.text, "Team");
 });
 
 test("draft and reply modes never accept a People recipient seed", () => {
@@ -86,8 +87,8 @@ test("reply-all excludes the mailbox and inserts one marked signature", () => {
 	assert.equal(fields.to, "sender@example.com, colleague@example.com");
 	assert.equal(fields.cc, "copy@example.com");
 	assert.equal(fields.subject, "Re: Quarterly <update>");
-	assert.match(fields.body, /data-mail-signature="v1"/);
-	assert.equal(fields.body.match(/data-mail-signature="v1"/g)?.length, 1);
+	assert.equal(htmlToParts(fields.body).signature?.text, "Team\nSupport");
+	assert.equal(fields.body.match(/data-mail-part="signature"/g)?.length, 1);
 });
 
 test("forward escapes original metadata and keeps the signature before the forwarded tail", () => {
@@ -97,7 +98,10 @@ test("forward escapes original metadata and keeps the signature before the forwa
 	});
 
 	assert.equal(fields.subject, "Fwd: Quarterly <update>");
-	assert.ok(fields.body.indexOf('data-mail-signature="v1"') < fields.body.indexOf('data-mail-forwarded-message="v1"'));
+	const parts = htmlToParts(fields.body);
+	assert.equal(parts.signature?.text, "Regards");
+	assert.equal(parts.quoted?.kind, "forward");
+	assert.ok(fields.body.indexOf('data-mail-part="signature"') < fields.body.indexOf('data-mail-part="quoted"'));
 	assert.match(fields.body, /Quarterly &lt;update&gt;/);
 	assert.doesNotMatch(fields.body, /<strong>team<\/strong>/);
 });
@@ -147,9 +151,7 @@ test("a reply quotes nothing: the thread above the composer already holds it", (
 		composeOptions: { mode: "reply", originalEmail: original },
 	});
 
-	assert.equal(fields.body, "");
-	assert.doesNotMatch(fields.body, /blockquote/);
-	assert.doesNotMatch(fields.body, /data-mail-quoted-reply/);
+	assert.equal(fields.body, "<p></p>");
 	assert.doesNotMatch(fields.body, /wrote:/);
 	// Recipient and subject are still derived from the original.
 	assert.equal(fields.to, "sender@example.com");
@@ -162,7 +164,7 @@ test("reply-all quotes nothing either and keeps every other recipient", () => {
 		mailboxEmail: "team@example.com",
 	});
 
-	assert.doesNotMatch(fields.body, /data-mail-quoted-reply/);
+	assert.equal(htmlToParts(fields.body).quoted, null);
 	assert.equal(fields.to, "sender@example.com, colleague@example.com");
 	assert.equal(fields.cc, "copy@example.com");
 });
@@ -175,7 +177,7 @@ test("a reply seeds the same clean writing space as a new mail", () => {
 		});
 		assert.equal(
 			fields.body,
-			'<p><br></p><div data-mail-signature="v1" dir="auto" style="margin-top:1em;text-align:start">Hesham</div>',
+			'<p></p><div data-mail-part="signature" dir="ltr"><div dir="ltr">Hesham</div></div>',
 			`${mode} must open on an empty paragraph above the signature`,
 		);
 	}
@@ -186,7 +188,7 @@ test("an original with no body still yields an empty reply", () => {
 		composeOptions: { mode: "reply", originalEmail: { ...original, body: "" } },
 	});
 
-	assert.equal(fields.body, "");
+	assert.equal(fields.body, "<p></p>");
 });
 
 test("reply and forward prefixes are absorbed instead of stacked", () => {
@@ -242,4 +244,13 @@ test("forward keeps table cells apart and plain-text spacing intact", () => {
 		},
 	});
 	assert.match(plain.body, /Item\u00a0\u00a0\u00a0\u00a0Qty<br>\u00a0\u00a0- apples\u00a0\u00a0\u00a03/);
+});
+
+test("a saved draft opens exactly as it was saved: the mailbox signature is never added again", () => {
+	const body = '<p>Hi</p><div data-mail-part="signature"><div>Old team line</div></div>';
+	const fields = buildInitialComposeFields({
+		composeOptions: { mode: "new", draftEmail: { ...original, body } },
+		signature: { enabled: true, text: "Best regards,\nNew team line" },
+	});
+	assert.equal(fields.body, body);
 });

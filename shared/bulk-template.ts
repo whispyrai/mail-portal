@@ -1,6 +1,27 @@
 const FIELD = /\{\{\s*([\w.-]+)\s*\}\}/g;
 // The field's paragraph and the blank one after it, which the composer writes as an empty paragraph.
-const FIELD_PARAGRAPH = /<p\b[^>]*>\s*\{\{\s*([\w.-]+)\s*\}\}\s*<\/p>(?:<p\b[^>]*>\s*(?:<br\s*\/?>)?\s*<\/p>)?/g;
+const FIELD_PARAGRAPH = /<p\b[^>]*>\s*(?:<span\b[^>]*>)?\s*\{\{\s*([\w.-]+)\s*\}\}\s*(?:<\/span>)?\s*<\/p>(?:<p\b[^>]*>\s*(?:<br\s*\/?>)?\s*<\/p>)?/g;
+
+/**
+ * A merge field is a typed node in the message, never words the code looks for: in HTML a span carrying the key the
+ * template fills (`{{key}}` inside, which is also what its plain text reads) and the label the writer sees on its chip.
+ */
+export const MERGE_FIELD_ATTRIBUTE = "data-mail-field";
+export const MERGE_FIELD_LABEL_ATTRIBUTE = "data-mail-field-label";
+export const FIRST_LINE_KEY = "first_line";
+/** A field as one piece of HTML: nothing inside it is words the direction pass may split. */
+export const MERGE_FIELD_HTML = new RegExp(`<span\\b[^>]*\\s${MERGE_FIELD_ATTRIBUTE}=[^>]*>[^<]*<\\/span>`, "giu");
+
+/** A template's own words, without its fields: what sets its direction, as each copy is filled with another person's values. */
+export const withoutFields = (template: string) => template.replace(FIELD, "");
+
+/** A template's fields shown by their labels ("Quick idea for {{Company}}"), for a subject listed with the Sent row. */
+export function labelledTemplate(template: string, fields: readonly { key: string; label: string }[]): string {
+	return template.replace(FIELD, (whole, key: string) => {
+		const field = fields.find((candidate) => candidate.key === key);
+		return field ? `{{${field.label}}}` : whole;
+	});
+}
 const FIELD_LINE = /^[ \t]*\{\{\s*([\w.-]+)\s*\}\}[ \t]*(?:\r?\n){0,2}/gm;
 
 /**
@@ -14,7 +35,8 @@ export function renderBulkTemplate(
 	escape?: (value: string) => string,
 ): string {
 	const empty = (key: string) => !(recipient[key] ?? "").trim();
-	return template
+	// A copy carries the person's value as their words, not the composer's field markup around it.
+	return (escape ? template.replace(MERGE_FIELD_HTML, (span) => span.replace(/<[^>]*>/gu, "")) : template)
 		.replace(escape ? FIELD_PARAGRAPH : FIELD_LINE, (whole, key: string) => (empty(key) ? "" : whole))
 		.replace(FIELD, (_full, key: string) => {
 			const value = recipient[key] ?? "";

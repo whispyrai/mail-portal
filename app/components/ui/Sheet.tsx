@@ -4,18 +4,21 @@ import { useSyncExternalStore, type ReactNode } from "react";
 
 const PHONE = "(max-width: 639px)";
 
-/** True on a phone-width screen, where pickers and menus become bottom sheets (law 7.7). */
-export function useIsPhone(): boolean {
+/** Whether the screen matches a media query now (false while rendering on the server). */
+export function useMedia(query: string): boolean {
 	return useSyncExternalStore(
 		(onChange) => {
-			const media = matchMedia(PHONE);
+			const media = matchMedia(query);
 			media.addEventListener("change", onChange);
 			return () => media.removeEventListener("change", onChange);
 		},
-		() => matchMedia(PHONE).matches,
+		() => matchMedia(query).matches,
 		() => false,
 	);
 }
+
+/** True on a phone-width screen, where pickers and menus become bottom sheets (law 7.7). */
+export const useIsPhone = () => useMedia(PHONE);
 
 /**
  * A picker, a menu or a short panel: on a phone a sheet from the bottom edge that leaves the page visible above it, and

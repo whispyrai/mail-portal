@@ -10,12 +10,18 @@ import type { SenderTrust } from "../../../shared/conversation";
 const trustKey = (mailboxId: string, messageId: string) => ["ai", mailboxId, "trust", messageId] as const;
 const mailboxAiPath = (mailboxId: string) => `${mailboxPath(mailboxId)}/ai`;
 
-/** The sender trust of one received message; `unsafe` when it is suspected or reported phishing, `checked` once known. */
-export function useMessageTrust(mailboxId: string, messageId: string, enabled = true) {
+/**
+ * The sender trust of one received message; `unsafe` when it is suspected or reported phishing, `checked` once known.
+ * The message row carries it, so it is known on the first paint and its line never lands late; reporting updates it here.
+ */
+export function useMessageTrust(mailboxId: string, message: { id: string; sender_trust?: Email["sender_trust"] } | undefined, enabled = true) {
+	const messageId = message?.id ?? "";
 	const asks = enabled && mailboxId !== "" && messageId !== "";
+	const carried = message?.sender_trust !== undefined ? { trust: message.sender_trust ?? null } : undefined;
 	const { data, isFetched } = useQuery({
 		queryKey: trustKey(mailboxId, messageId),
 		queryFn: () => apiRequest<{ trust: SenderTrust }>("GET", `${mailboxAiPath(mailboxId)}/messages/${encodeURIComponent(messageId)}/trust`),
+		initialData: carried,
 		staleTime: Infinity,
 		retry: false,
 		enabled: asks,
@@ -23,7 +29,7 @@ export function useMessageTrust(mailboxId: string, messageId: string, enabled = 
 	return {
 		trust: data?.trust,
 		unsafe: data?.trust === "suspected_phishing" || data?.trust === "reported",
-		checked: !asks || isFetched,
+		checked: !asks || isFetched || data !== undefined,
 	};
 }
 
@@ -59,7 +65,7 @@ export default function MessageTrust({ mailboxId, email, sender, onReported }: {
 	sender: string;
 	onReported?(): void;
 }) {
-	const { trust } = useMessageTrust(mailboxId, email.id);
+	const { trust } = useMessageTrust(mailboxId, email);
 	const report = useReportPhishing(mailboxId, email, onReported);
 	if (trust === "reported") return <p className="flex items-center gap-1.5 text-xs text-kumo-subtle">
 		<WarningCircleIcon size={16} aria-hidden="true" /> Reported as phishing

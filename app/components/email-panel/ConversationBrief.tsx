@@ -3,22 +3,15 @@ import { ArrowRightIcon } from "@phosphor-icons/react";
 import { Fragment, useState } from "react";
 import { AiSurface } from "~/components/ui/AiSurface";
 import { useNotice } from "~/components/ui/notice";
-import { isolateLtrRuns } from "~/lib/bidi";
+import { BidiText } from "~/components/ui/BidiText";
 import { useConversationBrief, useRegenerateBrief, type BriefLine } from "~/queries/ai";
 import { firstName } from "./conversation-facts";
+import { textDirection } from "../../../shared/bidi.ts";
 
 type Cited = { id: string; sender: string };
 
-/**
- * A Brief line reads in the page's direction, unless it has no Latin letters at all; each sentence is isolated so an
- * Arabic quote inside an English line (or the reverse) keeps its own order, and the source links stay at the end.
- */
-const lineDir = (text: string) => {
-	const arabic = text.match(/\p{Script=Arabic}/gu)?.length ?? 0;
-	return arabic > (text.match(/\p{L}/gu)?.length ?? 0) / 2 ? "rtl" : "auto";
-};
-const sentences = (text: string) => text.split(/(?<=[.!?؟])\s+/u).map((sentence, index) =>
-	<Fragment key={index}>{index > 0 && " "}<bdi>{isolateLtrRuns(sentence)}</bdi></Fragment>);
+/** A Brief line reads in its own direction; a run in the other one (an Arabic quote, a name, a number) keeps its order. */
+const lineDir = (text: string) => textDirection(text) ?? "auto";
 
 export default function ConversationBrief({ mailboxId, conversationId, latestMessageId, messages, onCite, onNextStep }: {
 	mailboxId: string;
@@ -38,16 +31,19 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 			onError: (error) => notice.failed("Couldn't write the Brief again", error),
 		})}>Not right</Button>;
 	const retry = <Button type="button" variant="ghost" size="sm" onClick={() => void refetch()}>Retry Brief</Button>;
-	if (data?.state === "not_needed") return null;
+	// Folded, the Brief is three lines tall in every state (being written, failed, held, written), so nothing under it
+	// moves when it lands. Show all is the reader's own doing.
+	const folded = "line-clamp-3 h-15 leading-5";
 	if (!data && !isError) return <AiSurface title="Brief" className={card}>
-		<div aria-hidden="true" className="grid min-h-10 content-center gap-2">
+		<div aria-hidden="true" className="grid h-15 content-center gap-2">
 			<div className="h-3 w-2/3 animate-pulse rounded bg-ai/15 motion-reduce:animate-none" />
 			<div className="h-3 w-1/2 animate-pulse rounded bg-ai/15 motion-reduce:animate-none" />
 		</div>
 		<span className="sr-only">Writing the Brief…</span>
 	</AiSurface>;
+	// Asked for and then not written (no lines and nothing open) is a Brief that failed: its room stays, with Retry.
 	if (data?.state !== "ready") return <AiSurface title="Brief" className={card}>
-		{isError ? retry : data?.message}
+		<div className={folded}>{isError || data?.state === "not_needed" ? retry : data?.message}</div>
 	</AiSurface>;
 	const { about, context = [], owedByUs, owedByThem, next, commitments } = data.brief;
 	const ourItems = [...(owedByUs ? [owedByUs] : []), ...(commitments?.us ?? [])];
@@ -70,7 +66,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 		return [...groups].map(([sender, group]) => {
 			const name = firstName(sender);
 			return <span key={sender} className="ms-1 inline-block whitespace-nowrap text-xs font-medium text-ai">
-				<bdi dir="auto">{name}</bdi>
+				<BidiText text={name} />
 				{/* One name, then its messages: "Rawan · 6, 3", so no number reads as a source without a name. */}
 				<bdi dir="ltr">{group.map(({ id, index }, at) => {
 					const cite = <button
@@ -85,7 +81,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 			</span>;
 		});
 	};
-	const line = (entry: BriefLine) => <p dir={lineDir(entry.text)} className="min-w-0 break-words">{sentences(entry.text)}{citations(entry)}</p>;
+	const line = (entry: BriefLine) => <p dir={lineDir(entry.text)} className="min-w-0 break-words"><BidiText text={entry.text} />{citations(entry)}</p>;
 	return (
 		<AiSurface
 			title="Brief"
@@ -97,7 +93,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 				{notRight}
 			</>}
 		>
-			{!expanded ? <div className="min-h-10 leading-5">
+			{!expanded ? <div className={folded}>
 				{line(about)}
 				{newestCommitment && line(newestCommitment)}
 			</div> : <div className="grid gap-2 pb-1">
@@ -114,7 +110,7 @@ export default function ConversationBrief({ mailboxId, conversationId, latestMes
 				</dl>}
 				{next && <p dir={lineDir(next.text)} className="min-w-0 break-words">
 					<button type="button" onClick={onNextStep} className="rounded-sm text-start font-medium text-ai hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
-						{sentences(next.text)} <ArrowRightIcon size={12} aria-hidden="true" className="inline rtl:-scale-x-100" />
+						<BidiText text={next.text} /> <ArrowRightIcon size={12} aria-hidden="true" className="inline rtl:-scale-x-100" />
 					</button>
 					{citations(next)}
 				</p>}

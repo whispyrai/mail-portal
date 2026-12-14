@@ -1,3 +1,4 @@
+import { Folders } from "../../../shared/folders.ts";
 import { storedMail } from "./writing-fixture.test.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,7 +9,7 @@ const person = storedMail({ id: "one", sender: "prospect@example.com", recipient
 test("only external people pass the draft gate", () => {
 	assert.equal(isReplyableDraftMail(person, person.recipient), true);
 	assert.equal(isReplyableDraftMail({ ...person, sender: "teammate@our.example" }, person.recipient), false);
-	for (const folderId of ["suspicious", "junk", "spam", "trash"]) {
+	for (const folderId of [Folders.JUNK, Folders.TRASH]) {
 		assert.equal(isReplyableDraftMail({ ...person, folderId }), false, folderId);
 	}
 	for (const [key, value] of [

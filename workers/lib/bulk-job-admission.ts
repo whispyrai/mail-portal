@@ -1,4 +1,5 @@
-import { ownerBlankCount, ownerBlankMessage } from "../../shared/owner-blanks.ts";
+import { ownerBlankMessage } from "../../shared/owner-blanks.ts";
+import { htmlToParts, partsBlankCount } from "../../shared/message-parts.ts";
 import { validateInlineImageMappings } from "../../shared/inline-image-mappings.ts";
 import { escapeHtml } from "./email-helpers.ts";
 import { InlineImageMappingError } from "./inline-image-authority.ts";
@@ -94,7 +95,7 @@ export class BulkRecipientAttachmentUnavailableError extends Error {
 
 export function bulkHtmlValidationError(html: string | undefined): string | null {
 	if (html === undefined) return null;
-	const blanks = ownerBlankCount(html);
+	const blanks = partsBlankCount(htmlToParts(html));
 	if (blanks) return ownerBlankMessage(blanks);
 	const result = validateInlineImageMappings(html, []);
 	return result.ok ? null : result.error;

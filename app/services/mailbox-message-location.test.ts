@@ -17,11 +17,11 @@ test("message resolver encodes mailbox and message IDs and validates identity", 
 	const location = await fetchMailboxMessageLocation("team@example.test", "m/1", {
 		fetcher: async (input) => {
 			requested = String(input);
-			return response({ emailId: "m/1", folderId: "archive", conversationId: "c-1" });
+			return response({ emailId: "m/1", folderId: "done", conversationId: "c-1" });
 		},
 	});
 	assert.equal(requested, "/api/v1/mailboxes/team%40example.test/emails/m%2F1/location");
-	assert.deepEqual(location, { emailId: "m/1", folderId: "archive", conversationId: "c-1" });
+	assert.deepEqual(location, { emailId: "m/1", folderId: "done", conversationId: "c-1" });
 });
 
 test("message resolver preserves direct 403 for immediate Mailbox exit", async () => {

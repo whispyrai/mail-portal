@@ -24,7 +24,7 @@ import { Address } from "~/components/ui/Address";
 import { useNotice } from "~/components/ui/notice";
 import { Initials, PersonChip } from "~/components/ui/PersonChip";
 import { SnippetLine } from "~/components/SnippetLine";
-import { isolateLtrRuns } from "~/lib/bidi";
+import { BidiText } from "~/components/ui/BidiText";
 import { toIsoDate } from "~/lib/utils";
 import { isAiHeld, useTranslation } from "~/queries/ai";
 import type { Email } from "~/types";
@@ -63,6 +63,8 @@ interface ThreadMessageProps {
 	bodyState?: EmailBodyLoadState;
 	/** A reply this person just sent has left: said quietly beside its time. */
 	sent?: boolean;
+	/** The open body has its final height. */
+	onSized?: () => void;
 }
 
 function Avatar({ isDraft, sender }: { isDraft?: boolean; sender: string }) {
@@ -99,6 +101,7 @@ export default function ThreadMessage({
 	onFixDelivery,
 	bodyState,
 	sent,
+	onSized,
 }: ThreadMessageProps) {
 	const [translated, setTranslated] = useState(false);
 	const reader = readerLanguage();
@@ -108,7 +111,7 @@ export default function ThreadMessage({
 	// Suspicious mail says so above its body; any other message can still be reported from its menu.
 	const reportPhishing = useReportPhishing(mailboxId ?? "", email, onReported);
 	// Phishing can't be answered or followed: no reply actions, no working links.
-	const { unsafe } = useMessageTrust(mailboxId ?? "", email.id, !isDraft && !isSelf);
+	const { unsafe } = useMessageTrust(mailboxId ?? "", email, !isDraft && !isSelf);
 	useEffect(() => {
 		if (!translation.isError) return;
 		notice.failed("Couldn't translate this message", translation.error);
@@ -142,8 +145,8 @@ export default function ThreadMessage({
 						className={`flex min-w-0 flex-1 items-center gap-3 py-2.5 ps-4 text-start after:absolute after:inset-0 md:ps-6 ${FOCUS_RING}`}
 					>
 						<Avatar isDraft={isDraft} sender={senderLabel} />
-						<span dir="auto" className="w-40 shrink-0 truncate text-sm font-medium text-kumo-default max-sm:w-auto max-sm:max-w-[45%]">{senderLabel}</span>
-						<SnippetLine text={text} highlight={isolateLtrRuns} className="flex flex-1 text-sm text-kumo-subtle" />
+						<BidiText text={senderLabel} className="w-40 shrink-0 truncate text-sm font-medium text-kumo-default max-sm:w-auto max-sm:max-w-[45%]" />
+						<SnippetLine text={text} highlight={(part) => <BidiText text={part} />} className="flex flex-1 text-sm text-kumo-subtle" />
 					</button>
 					<span className="relative flex shrink-0 items-center gap-2"><MessageTime date={email.date} sent={sent} /></span>
 				</div>
@@ -239,12 +242,12 @@ export default function ThreadMessage({
 				<div className="md:ms-10.5">
 					{failure}
 					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} email={email} sender={email.sender} onReported={onReported} />}
-					<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} onActivate={onActivate} linksOff={unsafe} />
+					<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} onActivate={onActivate} linksOff={unsafe} onSized={onSized} />
 					{/* The translation sits under the message as written; the original never leaves the screen. */}
 					{shownTranslation !== null && (
 						<section aria-label={`${readerLanguageName} translation`} className="mt-3 rounded-lg border border-ai/25 bg-ai/5 px-3 py-2.5">
 							<p className="mb-1 text-xs font-medium text-ai">Translated to {readerLanguageName}</p>
-							<p dir="auto" className="whitespace-pre-wrap text-sm text-kumo-default">{isolateLtrRuns(shownTranslation)}</p>
+							<BidiText block as="p" text={shownTranslation} className="text-sm text-kumo-default" />
 						</section>
 					)}
 				</div>
@@ -283,7 +286,7 @@ function Sender({ label, address, mailboxId, showAddress, isSelf, isDraft }: { l
 			{address && !isSelf ? (
 				<PersonChip name={label} address={address} mailboxId={mailboxId} withInitials={false} className="text-sm font-medium text-kumo-default" />
 			) : (
-				<span dir="auto" className="truncate text-sm font-medium text-kumo-default">{label}</span>
+				<BidiText as="span" text={label} className="truncate text-sm font-medium text-kumo-default" />
 			)}
 			{/* Shown whole: the domain is what tells a lookalike apart, so it is never cut. A phone gives it its own "From" line below. */}
 			{showAddress && address && <Address address={address} className="min-w-0 max-w-full text-xs text-kumo-subtle max-sm:hidden" />}

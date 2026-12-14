@@ -30,7 +30,7 @@ export async function writeOpeningLine(env: Env, input: {
 			mailboxId: input.mailboxId, actorUserId: input.actorUserId, thread, shared: input.shared,
 			company: input.company, examples: input.examples, ledger, bulkOpening: true,
 		});
-		if (text.length > 300 || /[\[\]\r\n]/u.test(text)) return { abstain: true };
+		if (!text.trim() || text.length > 300 || /[\[\]\r\n]/u.test(text)) return { abstain: true };
 		return { line: text };
 	} catch (error) {
 		if (error instanceof UnsupportedDraft || error instanceof AiTimedOut) return { abstain: true };

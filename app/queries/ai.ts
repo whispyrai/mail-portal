@@ -1,4 +1,4 @@
-import type { OwnerBlank } from "../../shared/owner-blanks.ts";
+import type { AiDraftParts } from "../../shared/ai-draft-parts.ts";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ApiError, apiRequest, mailboxPath } from "../../shared/api-request.ts";
@@ -7,7 +7,7 @@ import { ApiError, apiRequest, mailboxPath } from "../../shared/api-request.ts";
 export type AiHeld = { state: "budget_paused" | "unsupported"; message: string };
 export type DraftHold = AiHeld | { state: "nothing_to_answer"; message: string; canWriteAnyway: boolean };
 
-export type AiDraft = { state: "ready"; body: string; text: string; ownerBlanks: OwnerBlank[]; subject?: string; signOff?: string; notes: { label: string; value: string }[] };
+export type AiDraft = { state: "ready"; parts: AiDraftParts; text: string; language: string; subject?: string; notes: { label: string; value: string }[] };
 type Regeneration = { regeneration?: { id: string } };
 /** What a composer asks for. A new message or a rewrite answers no conversation: its operation is about the composer's draft. */
 export type AiDraftAsk =
@@ -27,7 +27,7 @@ export type AiTranslation = { state: "ready"; language: string; text: string; tr
 const aiPath = (mailboxId: string) => `${mailboxPath(mailboxId)}/ai`;
 
 export const aiApi = {
-	async draft(mailboxId: string, input: AiDraftRequest, signal?: AbortSignal, progress?: (text: string) => void): Promise<AiDraft | DraftHold> {
+	async draft(mailboxId: string, input: AiDraftRequest, signal?: AbortSignal, progress?: (text: string, parts: AiDraftParts) => void): Promise<AiDraft | DraftHold> {
 		const response = await fetch(`${aiPath(mailboxId)}/draft`, {
 			method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", accept: "application/x-ndjson" },
 			body: JSON.stringify(input), signal,
@@ -51,7 +51,7 @@ export const aiApi = {
 				pending = lines.pop()!;
 				for (const line of lines) {
 					if (!line) continue;
-					const event = JSON.parse(line) as AiDraft | DraftHold | { state: "writing"; text: string } | { status: number; error: string };
+					const event = JSON.parse(line) as AiDraft | DraftHold | { state: "writing"; text: string; parts: AiDraftParts } | { status: number; error: string };
 					if ("status" in event) {
 						finished = true;
 						throw new ApiError(event.status, event.error);
@@ -60,7 +60,7 @@ export const aiApi = {
 						finished = true;
 						return event;
 					}
-					progress?.(event.text);
+					progress?.(event.text, event.parts);
 				}
 			}
 		} finally {
@@ -91,6 +91,27 @@ export function useConversationBrief(mailboxId: string | undefined, conversation
 		staleTime: Number.POSITIVE_INFINITY,
 		// New mail in the same conversation keeps the Brief on screen while it is rewritten, so nothing blinks out and back.
 		placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === mailboxId && previousQuery?.queryKey[3] === conversationId ? previous : undefined,
+		retry: false,
+	});
+}
+
+/**
+ * Whether this conversation shows a Brief, answered at once without the model ("none" or "shown"). A Brief already
+ * written comes with the answer and fills the Brief's own query, so it shows with the conversation.
+ */
+export function useBriefSlot(mailboxId: string | undefined, conversationId: string | undefined, latestMessageId: string | undefined) {
+	const queryClient = useQueryClient();
+	return useQuery({
+		queryKey: [...aiKeys.brief(mailboxId ?? "", conversationId ?? ""), latestMessageId ?? "", "slot"],
+		queryFn: async ({ signal }) => {
+			const answer = await apiRequest<AiBrief | { state: "writing" }>("GET", `${aiPath(mailboxId!)}/conversations/${encodeURIComponent(conversationId!)}/brief?cached=1`, undefined, signal)
+				// Not knowing is not "no Brief": its room is kept and the Brief's own read says what happened.
+				.catch((): { state: "writing" } => ({ state: "writing" }));
+			if (answer.state !== "writing") queryClient.setQueryData([...aiKeys.brief(mailboxId!, conversationId!), latestMessageId ?? ""], answer);
+			return answer.state === "not_needed" ? "none" as const : "shown" as const;
+		},
+		enabled: Boolean(mailboxId && conversationId),
+		staleTime: Number.POSITIVE_INFINITY,
 		retry: false,
 	});
 }
@@ -161,7 +182,7 @@ export function usePreparedReply(mailboxId: string, conversationId?: string, mes
 export function useAiDraft() {
 	return useMutation({
 		mutationFn: ({ mailboxId, request, signal, progress }: {
-			mailboxId: string; request: AiDraftRequest; signal?: AbortSignal; progress?: (text: string) => void;
+			mailboxId: string; request: AiDraftRequest; signal?: AbortSignal; progress?: (text: string, parts: AiDraftParts) => void;
 		}) => aiApi.draft(mailboxId, request, signal, progress),
 	});
 }

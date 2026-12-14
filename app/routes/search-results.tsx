@@ -4,7 +4,8 @@ import { lazy, Suspense, useState } from "react";
 import type { MailboxAttachmentItem } from "~/types";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
-import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
+import BatchTriageToolbar from "~/components/BatchTriageToolbar";
+import { ACTIONS, type ActionId } from "~/lib/conversation-actions";
 import { conversationIdOf, useConversationState } from "~/queries/conversations";
 import { useNavigate, useParams } from "react-router";
 import { CrossMailboxRow, useOpenConversation } from "~/components/global/CrossMailboxRow";
@@ -13,7 +14,6 @@ import { hitKey } from "~/queries/lists";
 import { useListConversation } from "~/components/global/list-conversation";
 import { MailListPage, MoreRows } from "~/components/global/MailPage";
 import { EmptyState } from "~/components/ui/EmptyState";
-import { Select } from "~/components/ui/Select";
 import type { Email } from "~/types";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
@@ -22,11 +22,13 @@ import { mailApi } from "../../shared/mail-api";
 import type { SearchPage } from "../../shared/lists";
 import { useMailboxes } from "~/queries/mailboxes";
 import { formatBytes } from "~/lib/utils";
+import { BidiText } from "~/components/ui/BidiText";
 
 const AttachmentPreviewDialog = lazy(() => import("~/components/attachments/AttachmentPreviewDialog"));
 
 const tabs = [{ label: "Conversations", value: "conversations" }, { label: "Files", value: "files" }];
-const bulkActions = new Set<BulkAction>(["archive", "trash", "read", "unread"]);
+/** A search finds mail in every place: the bar offers the whole set and each row takes only what applies to it. */
+const bulkActions = new Set(Object.keys(ACTIONS) as ActionId[]);
 
 // The operators the search parser reads; "Re:" in a pasted subject is text, not a filter.
 const FILTER_TOKEN = /^(?:from|to|subject|filename|in|is|has|after|before):/i;
@@ -97,39 +99,36 @@ export default function Search() {
 		else next.delete("mailbox");
 		setParams(next);
 	};
-	const scope = mailboxes.data && mailboxes.data.length > 1 && <Select aria-label="Mailbox to search" size="sm" className="[&_label]:absolute" value={scoped?.id ?? ""} onChange={scopeTo}
-		options={[{ value: "", label: "All mailboxes" }, ...mailboxes.data.map((box) => ({ value: box.id, label: box.email }))]} />;
 	return <MailListPage title="Search" tabs={tabs} active={tab} onTab={changeTab}>
 		{q && chips.length > 0 && <div className="flex flex-wrap items-center gap-1.5 border-b border-kumo-line px-4 py-2 md:px-6">
-			{chips.map((chip, index) => <Button key={`${chip}:${index}`} variant="secondary" size="sm" onClick={() => apply(tokens.filter((value) => value !== chip).join(" "))} aria-label={`Remove filter ${chip}`}><span dir="auto" className="max-w-44 truncate">{chip}</span><XIcon size={12} /></Button>)}
+			{chips.map((chip, index) => <Button key={`${chip}:${index}`} variant="secondary" size="sm" onClick={() => apply(tokens.filter((value) => value !== chip).join(" "))} aria-label={`Remove filter ${chip}`}><BidiText as="span" text={chip} className="max-w-44 truncate" /><XIcon size={12} /></Button>)}
 			<Button variant="ghost" size="sm" onClick={() => apply(filters ? "" : tokens.filter((token) => !chips.includes(token)).join(" "))}>Clear filters</Button>
 		</div>}
 		{!q ? <EmptyState title="Search Your Mail" description="Try a name, a subject, or a filename." icon={<MagnifyingGlassIcon size={20} />} /> :
 			mailboxes.isError ? <ErrorState title="Mailboxes Could Not Load" onRetry={() => void mailboxes.refetch()} /> :
 			active.isError && !active.data ? <ErrorState title="Search Could Not Load" onRetry={() => void active.refetch()} retrying={active.isFetching} /> :
 			active.isPending ? <SkeletonRows /> :
-			!activeCount ? <EmptyState title={`No matching ${tab}`} description={otherCount > 0 ? `Matches are in ${tab === "files" ? "Conversations" : "Files"}.` : scoped ? `Searched ${scoped.email} only.` : undefined} icon={<MagnifyingGlassIcon size={20} />}
+			!activeCount ? <EmptyState title={`No Matching ${tab === "files" ? "Files" : "Conversations"}`} description={otherCount > 0 ? `Matches are in ${tab === "files" ? "Conversations" : "Files"}.` : scoped ? `Searched ${scoped.email} only.` : undefined} icon={<MagnifyingGlassIcon size={20} />}
 				onClear={chips.length ? () => apply("") : undefined}
 				action={scoped && <Button variant="secondary" onClick={() => scopeTo("")}>Search all mailboxes</Button>} /> :
 			<>
 				{tab === "files" && <div className="flex min-h-10 items-center gap-2 border-b border-kumo-line px-4 py-1 md:px-6">
 					<p aria-live="polite" className="text-sm text-kumo-strong">{activeCount} {activeCount === 1 ? "file" : "files"}</p>
-					{scope && <div className="ms-auto min-w-0">{scope}</div>}
 				</div>}
 				{tab === "conversations" ? <>
 					<BatchTriageToolbar loadedCount={hits.length} totalCount={total} selectedCount={rows.picked.length} selecting={rows.selecting} allowed={bulkActions}
 						onToggleAll={rows.toggleAll} onClear={rows.clear} onAction={rows.runBulk}
-						onMakeRule={rows.makeRule} scope={scope} />
+						onMakeRule={rows.makeRule} />
 					<div role="list" aria-label="Matching conversations">
 					{hits.map((hit) => <CrossMailboxRow key={hitKey(hit)} email={hit.email} showMailbox mailboxId={hit.mailboxId} folderId={hit.email.folder_id ?? "inbox"}
 						checked={rows.selection.has(hitKey(hit))} onCheck={(range) => rows.check(hit, range)} keyboardTarget={rows.cursor === hitKey(hit) && opened.conversationId !== conversationIdOf(hit.email)}
-						menuExtra={[rows.similarAction(hit)]} note={hit.reason && <span dir="auto" className="w-full truncate text-xs text-kumo-subtle">{hit.reason}</span>} />)}
+						menuExtra={[rows.similarAction(hit)]} note={hit.reason && <BidiText as="span" text={hit.reason} className="w-full truncate text-xs text-kumo-subtle" />} />)}
 					</div>
 				</> : <ul>{fileRows.map(({ mailboxId: id, item }) => <li key={`${id}/${item.id}`} className={`flex items-center border-b border-kumo-line ${opened.mailboxId === id && opened.conversationId === item.emailId ? "bg-kumo-tint" : ""}`}>
 					<button type="button" onClick={() => setPreview({ id, item })} className="flex w-full min-w-0 items-center gap-3 px-4 py-2 text-start hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:px-6">
-						<FileIcon size={19} className="shrink-0 text-kumo-subtle" /><span className="min-w-0 flex-1"><span dir="auto" className="block truncate text-sm font-medium">{item.filename}</span><span dir="auto" className="block truncate text-xs text-kumo-subtle">{item.message.subject}</span></span><span className="shrink-0 text-xs text-kumo-subtle">{formatBytes(item.size)}</span>
+						<FileIcon size={19} className="shrink-0 text-kumo-subtle" /><span className="min-w-0 flex-1"><BidiText as="span" text={item.filename} className="block truncate text-sm font-medium" /><BidiText as="span" text={item.message.subject ?? ""} className="block truncate text-xs text-kumo-subtle" /></span><span className="shrink-0 text-xs text-kumo-subtle">{formatBytes(item.size)}</span>
 					</button>
-					<Button variant="ghost" size="sm" className="me-2 shrink-0" onClick={() => conversation.open(id, item.message.folderId, item.emailId)}>Open mail</Button>
+					<Button variant="ghost" size="sm" className="me-2 shrink-0" onClick={() => conversation.open(id, item.emailId)}>Open mail</Button>
 				</li>)}</ul>}
 				{rows.dialogs}
 				{preview && <Suspense><AttachmentPreviewDialog mailboxId={preview.id} attachment={preview.item} onClose={() => setPreview(null)} /></Suspense>}

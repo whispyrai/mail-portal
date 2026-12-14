@@ -37,7 +37,7 @@ function before() {
 	rule.count = 0;
 	rule("file-clients", [{ kind: "move_to_folder", folderId: "clients" }, { kind: "apply_labels", labelIds: ["vip"] }], ["clients"], ["vip"]);
 	rule("star-only", [{ kind: "star" }], [], []);
-	rule("archive", [{ kind: "move_to_folder", folderId: "archive" }], ["archive"], []);
+	rule("archive", [{ kind: "move_to_folder", folderId: "done" }], ["archive"], []);
 	return db;
 }
 
@@ -76,8 +76,8 @@ test("54_one_list keeps rules that archive, turns filing into archiving, and dro
 	applySqliteMigrations(db, THROUGH_V15);
 	assert.deepEqual(all<{ id: string }>(db, "SELECT id FROM automation_rules ORDER BY id").map((row) => row.id), ["archive", "file-clients"]);
 	const actions = (id: string) => JSON.parse(one<{ definition_json: string }>(db, "SELECT definition_json FROM automation_rule_versions WHERE rule_id = ?", id).definition_json).actions;
-	assert.deepEqual(actions("file-clients"), [{ kind: "move_to_folder", folderId: "archive" }]);
-	assert.deepEqual(actions("archive"), [{ kind: "move_to_folder", folderId: "archive" }]);
+	assert.deepEqual(actions("file-clients"), [{ kind: "move_to_folder", folderId: "done" }]);
+	assert.deepEqual(actions("archive"), [{ kind: "move_to_folder", folderId: "done" }]);
 	assert.equal(all(db, "SELECT name FROM sqlite_master WHERE name LIKE 'automation_%_refs'").length, 0);
 	db.close();
 });

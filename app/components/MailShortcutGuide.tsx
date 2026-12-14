@@ -1,8 +1,8 @@
 import { Button, Dialog } from "@cloudflare/kumo";
 import { KeyboardIcon, XIcon } from "@phosphor-icons/react";
-import { SHORTCUT_GROUPS } from "~/lib/mail-shortcuts";
+import { shortcutGuide } from "~/lib/commands";
 
-/** The keyboard shortcuts guide, opened with "?". */
+/** The keyboard shortcuts guide, opened with "?": drawn from the one command map, so it lists exactly the keys that work. */
 export default function MailShortcutGuide({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) {
 	return (
 		<Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -14,7 +14,7 @@ export default function MailShortcutGuide({ open, onOpenChange }: { open: boolea
 						</div>
 						<div className="min-w-0">
 							<Dialog.Title className="text-base font-semibold text-kumo-default">
-								Keyboard shortcuts
+								Keyboard Shortcuts
 							</Dialog.Title>
 							<p className="mt-0.5 text-sm text-kumo-subtle">
 								Move through mail without leaving the keyboard.
@@ -33,15 +33,15 @@ export default function MailShortcutGuide({ open, onOpenChange }: { open: boolea
 						)}
 					/>
 				</div>
-				<div className="grid gap-6 px-4 py-5 sm:grid-cols-3 sm:px-6">
-					{SHORTCUT_GROUPS.map((group) => (
-						<section key={group.label}>
-							<h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-kumo-subtle">
-								{group.label}
+				<div className="grid gap-6 px-4 py-5 sm:grid-cols-2 sm:px-6">
+					{shortcutGuide().map((section) => (
+						<section key={section.group}>
+							<h2 className="mb-3 text-xs font-semibold text-kumo-subtle">
+								{section.group}
 							</h2>
-							<dl className="space-y-2.5">
-								{group.items.map(({ keys, label }) => (
-									<div key={keys} className="flex items-center justify-between gap-3">
+							<dl data-shortcut-group={section.group} className="space-y-2.5">
+								{section.items.map(({ id, keys, label }) => (
+									<div key={id} data-shortcut={id} className="flex items-center justify-between gap-3">
 										<dt className="text-sm text-kumo-strong">{label}</dt>
 										<dd>
 											<kbd className="whitespace-nowrap rounded border border-kumo-line bg-kumo-recessed px-1.5 py-0.5 text-2xs font-semibold text-kumo-default shadow-sm">

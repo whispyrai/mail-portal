@@ -97,7 +97,7 @@ test("read and eligible-folder changes preserve current evidence without vector 
 	move(state.database, "message-1", "done");
 	await state.index.prepare();
 	assert.equal(state.database.prepare("SELECT vector_id FROM semantic_chunks").get()?.vector_id, vectorId);
-	assert.equal(state.index.resolveCandidates([{ vectorId, score: 0.8 }])[0]?.folderId, "archive");
+	assert.equal(state.index.resolveCandidates([{ vectorId, score: 0.8 }])[0]?.folderId, "done");
 	state.database.close();
 });
 

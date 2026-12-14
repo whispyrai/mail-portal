@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { rtlClause } from "~/lib/mail-body";
+import { BidiText } from "~/components/ui/BidiText";
 
 // The opening words never give way; the clause gives way only once the words after it, which take what is left, are gone.
 const PART = ["max-w-full shrink-0", "min-w-0", "min-w-0 flex-1"];
@@ -15,7 +16,7 @@ export function SnippetLine({ text, highlight = (part) => part, className }: { t
 		return (
 			<span className={`min-w-0 overflow-hidden ${className}`}>
 				{/* Only as wide as its words, so an Arabic preview sits right after the subject instead of across the row. */}
-				<span dir="auto" className="min-w-0 truncate">{highlight(text)}</span>
+				<BidiText as="span" text={text} highlight={highlight} className="min-w-0 truncate" />
 			</span>
 		);
 	}

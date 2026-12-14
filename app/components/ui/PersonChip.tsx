@@ -2,6 +2,7 @@ import { Popover } from "@cloudflare/kumo";
 import { EnvelopeSimpleIcon } from "@phosphor-icons/react";
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { SkeletonRows } from "./SkeletonRows";
+import { BidiText } from "~/components/ui/BidiText";
 
 const PersonCardDetails = lazy(() => import("~/components/people/PersonCardDetails"));
 
@@ -41,14 +42,14 @@ export function PersonChip({ name, address, withInitials = true, className, mail
 			>
 				<button type="button" tabIndex={passive ? -1 : undefined} data-row-passive={passive ? "" : undefined} className={`inline-flex min-w-0 items-center gap-2 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring ${passive ? "" : "hover:underline"} ${className ?? ""}`}>
 					{withInitials && <Initials name={name} />}
-					<span dir={displayName ? "ltr" : "auto"} className="truncate">{displayName ?? name}</span>
+					{displayName ? <span dir="ltr" className="truncate">{displayName}</span> : <BidiText as="span" text={name} className="truncate" />}
 				</button>
 			</Popover.Trigger>
 			<Popover.Content align="start" className="grid w-72 gap-3 p-3">
 				<div className="flex items-center gap-2.5">
 					<Initials name={name} className="size-9 text-sm" />
 					<div className="grid min-w-0 gap-0.5">
-						<p dir="auto" className="truncate text-start text-sm leading-normal font-semibold text-kumo-default">{name}</p>
+						<BidiText as="p" text={name} className="truncate text-start text-sm leading-normal font-semibold text-kumo-default" />
 						<a href={`mailto:${address}`} dir="ltr" className="flex min-w-0 items-center justify-self-start gap-1 truncate text-xs leading-normal text-kumo-link hover:underline">
 							<EnvelopeSimpleIcon size={12} aria-hidden="true" />
 							{address}

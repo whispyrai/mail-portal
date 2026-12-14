@@ -42,7 +42,7 @@ function database() {
 		);
 		INSERT INTO folders VALUES
 			('inbox', 'Inbox'), ('sent', 'Sent'), ('archive', 'Archive'),
-			('draft', 'Drafts'), ('outbox', 'Outbox'), ('spam', 'Spam'),
+			('draft', 'Drafts'), ('outbox', 'Outbox'), ('junk', 'Junk'),
 			('trash', 'Trash'), ('snoozed', 'Snoozed'),
 			('_cancelled_outbound', 'Retired'), ('custom', 'Customers');
 	`);
@@ -268,7 +268,7 @@ test("projection includes only explicitly authoritative mail in eligible folders
 		{ id: "draft", folder: "draft", origin: "live_inbound", eligible: false },
 		{ id: "outbox", folder: "outbox", origin: "accepted_outbound", eligible: false },
 		{ id: "retired", folder: "_cancelled_outbound", origin: "accepted_outbound", eligible: false },
-		{ id: "spam", folder: "spam", origin: "live_inbound", eligible: false },
+		{ id: "junk", folder: "junk", origin: "live_inbound", eligible: false },
 		{ id: "trash", folder: "trash", origin: "live_inbound", eligible: false },
 		{ id: "failed", folder: "sent", origin: null, eligible: false },
 		{ id: "unknown", folder: "inbox", origin: null, eligible: false },

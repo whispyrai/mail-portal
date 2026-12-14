@@ -8,11 +8,11 @@ import {
 test("Message location accepts only the exact content-free coordinate", () => {
 	assert.deepEqual(validateMailboxMessageLocation({
 		emailId: "message-1",
-		folderId: "archive",
+		folderId: "done",
 		conversationId: "thread-1",
 	}, "message-1"), {
 		emailId: "message-1",
-		folderId: "archive",
+		folderId: "done",
 		conversationId: "thread-1",
 	});
 	for (const value of [

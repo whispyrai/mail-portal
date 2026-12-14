@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { z } from "zod";
 import { ATTACHMENT_LIMITS } from "../../shared/attachments.ts";
-import { composedHtml, composedText } from "../../shared/html-text.ts";
+import { messageMime } from "../../shared/message-parts.ts";
 import {
 	bulkAdmissionFingerprint,
 	bulkPersonalizedHtmlValidationError,
@@ -55,9 +55,8 @@ const BulkSendBody = z
 			.optional(),
 	})
 	.strict()
-	// Each copy goes out the way a single message from the composer does: the HTML as the writer saw it, and the plain
-	// part read from that HTML (workers/lib/schemas.ts).
-	.transform((data) => data.html === undefined ? data : { ...data, html: composedHtml(data.html), text: composedText(data.html) });
+	// Each copy goes out the way a single message from the composer does: rendered from its parts (workers/lib/schemas.ts).
+	.transform((data) => data.html === undefined ? data : { ...data, ...messageMime(data.html) });
 
 function logBulkRoute(
 	level: "info" | "warn" | "error",

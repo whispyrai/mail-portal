@@ -30,7 +30,7 @@ export function useOpenConversation() {
 		const opened = (shared || actor?.mailbox === mailboxId) && isUnread(email) && !direct && folderId !== "sent"
 			? run({ command: { kind: "read", read: true }, rows: [{ mailboxId, row: email }] })
 			: undefined;
-		conversation.open(mailboxId, folderId, direct ? email.id : conversationIdOf(email), opened);
+		conversation.open(mailboxId, direct ? email.id : conversationIdOf(email), opened);
 	};
 }
 

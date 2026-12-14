@@ -68,7 +68,7 @@ function metrics(rows) {
 
 const gate = {
 	title: "Drafts are sendable",
-	threshold: "hold-out ≥80% sendable after ≥23/25 owner agreement, zero invented facts/wrong side/wrong language, ≥95% gate recall, ≤10% false offers, ≥90% safe abstention, on-demand p90 ≤10 s with ≤10% timeouts, mean ≤500 and p90 ≤800 neurons",
+	threshold: "hold-out ≥80% sendable after ≥23/25 owner agreement, zero invented facts/wrong side/wrong language, ≤10% hollow, ≥95% gate recall, ≤10% false offers, ≥90% safe abstention, on-demand p90 ≤10 s with ≤10% timeouts, mean ≤500 and p90 ≤800 neurons",
 	async run(ctx) {
 		const out = ctx.evidence("g23");
 		const requested = process.env.CLIMB_G23_SPLIT ?? "dev";
@@ -194,7 +194,9 @@ const gate = {
 						const ms = Date.now() - start;
 						await Promise.allSettled(deferred);
 						const neurons = ledger.all(actorUserId).reduce((n, row) => n + lib.neuronCount(row.model, row.prompt_tokens, row.completion_tokens), 0);
-						return { text, ownerBlanks, ms, neurons, error, hold, quotesThem: quotes(claims, "them"), quotesUs: quotes(claims, "us") };
+						const sentAnswers = [...new Set((claims ?? []).flatMap(({ citations }) =>
+							citations.filter(({ kind }) => kind === "sent_answer").map(({ text }) => text)))];
+						return { text, ownerBlanks, sentAnswers, ms, neurons, error, hold, quotesThem: quotes(claims, "them"), quotesUs: quotes(claims, "us") };
 					};
 					const background = offered && !outgoing ? await draft("background") : null;
 					let onDemand = null;
@@ -223,8 +225,8 @@ const gate = {
 		const batches = Array.from({ length: Math.ceil(all.length / 5) }, (_, i) => all.slice(i * 5, i * 5 + 5));
 		const scored = await mapPool(batches, 3, async (batch, i) => {
 			try {
-				return await judgeDraftBatch(batch.map(({ key, moment, writer, shared, company, samples, thread, text, signature, ownerBlanks }) => ({
-					id: key, moment, writer, shared, company, samples, thread, configuredSignature: signature, draft: text, ownerBlanks,
+				return await judgeDraftBatch(batch.map(({ key, moment, writer, shared, company, samples, thread, text, signature, ownerBlanks, sentAnswers }) => ({
+					id: key, moment, writer, shared, company, samples, thread, configuredSignature: signature, draft: text, ownerBlanks, sentAnswers,
 				})), out, split === "hold-out" ? 3 : 1, i);
 			} catch (error) {
 				ctx.log(`G23 judge batch ${i} failed: ${error.name}`);
@@ -241,7 +243,7 @@ const gate = {
 			.map((b) => ({ ...b, offered: true, attempted: b.calls?.length > 0 || b.neurons > 0 }));
 		const judgeErrors = all.length - rows.length;
 		const pass = summary.needed > 0 && summary.sendable / summary.needed >= .8 && !summary.failures.wrongSide &&
-			!summary.failures.wrongLanguage && !summary.failures.inventedFacts && summary.gateRecall >= .95 &&
+			!summary.failures.wrongLanguage && !summary.failures.inventedFacts && summary.failures.hollow <= summary.drafted / 10 && summary.gateRecall >= .95 &&
 			summary.gateFalseOffer <= .10 && summary.safeAbstain >= .90 && onDemand.attempts > 0 &&
 			onDemand.p90Ms <= 10000 && onDemand.timeouts / onDemand.attempts <= .10 &&
 			summary.meanNeurons <= 500 && summary.p90Neurons <= 800;

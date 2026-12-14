@@ -1,11 +1,8 @@
 import type { ComposeOptions } from "../hooks/useUIStore.ts";
 import { replyRecipientFields } from "./recipient-input.ts";
-import {
-	FORWARDED_MESSAGE_MARKER,
-	insertComposeSignature,
-	localizeComposeSignature,
-} from "./compose-signature.ts";
 import { escapeHtml } from "./html-text.ts";
+import { textDirection } from "../../shared/bidi.ts";
+import { EMPTY_PARTS, partsToHtml, signatureParts } from "../../shared/message-parts.ts";
 import { formatQuotedDate } from "../../shared/dates.ts";
 import { decodeHtmlEntities } from "../../shared/html-entities.ts";
 import type { MailboxSignature } from "../../shared/mailbox-signature-settings";
@@ -113,7 +110,8 @@ function namedAddress(name: string | null | undefined, address: string): string 
 		: address;
 }
 
-function forwardBody(original: NonNullable<ComposeOptions["originalEmail"]>) {
+/** A forward carries the original as its quoted history: who wrote it, when, to whom, and what it said. */
+function forwardHistory(original: NonNullable<ComposeOptions["originalEmail"]>) {
 	const header = [
 		["From", namedAddress(original.sender_name, original.sender)],
 		["Date", formatQuotedDate(original.date)],
@@ -125,30 +123,7 @@ function forwardBody(original: NonNullable<ComposeOptions["originalEmail"]>) {
 		.map(([label, value]) => `<strong>${label}:</strong> ${escapeHtml(value!.trim())}`)
 		.join("<br>");
 	const body = quotedText(original.body || "");
-
-	return `<p><br></p><div ${FORWARDED_MESSAGE_MARKER} style="border-inline-start: 2px solid #999; padding-inline-start: 0.75em; margin-block: 0.75em;"><p><strong>---------- Forwarded message ----------</strong><br>${header}</p>${body ? quotedHtml(body) : ""}</div>`;
-}
-
-function withSignature(
-	bodyHtml: string,
-	mode: "new" | "reply" | "reply-all" | "forward",
-	signature: MailboxSignature | undefined,
-) {
-	return signature?.enabled
-		? insertComposeSignature(bodyHtml, signature.text, mode, signature.logo).bodyHtml
-		: bodyHtml;
-}
-
-/**
- * A clean writing space and nothing else. Replies deliberately quote nothing:
- * the message being answered is already in the thread above the composer, so
- * repeating it only pushes the reply out of view.
- */
-function blankBody(
-	mode: "new" | "reply" | "reply-all",
-	signature: MailboxSignature | undefined,
-) {
-	return withSignature(signature?.enabled ? "<p><br></p>" : "", mode, signature);
+	return `<p><strong>---------- Forwarded message ----------</strong><br>${header}</p>${body ? quotedHtml(body) : ""}`;
 }
 
 export function buildInitialComposeFields(input: {
@@ -171,11 +146,14 @@ export function buildInitialComposeFields(input: {
 		};
 	}
 
+	// A reply's sign-off opens in the language of the mail it answers; anything else in English until written.
+	const opening = (dir: ReturnType<typeof textDirection>) => ({ ...EMPTY_PARTS, ...signatureParts(signature, dir) });
+
 	if (!original) {
 		return {
 			...EMPTY_FIELDS,
 			to: mode === "new" ? composeOptions.initialTo ?? "" : "",
-			body: blankBody("new", signature),
+			body: partsToHtml(opening(null)),
 		};
 	}
 
@@ -189,7 +167,7 @@ export function buildInitialComposeFields(input: {
 				all: mode === "reply-all",
 			}),
 			subject: prefixedSubject(original.subject, "Re"),
-			body: localizeComposeSignature(blankBody(mode, signature), `${original.subject} ${original.snippet ?? ""}`),
+			body: partsToHtml(opening(textDirection(`${original.subject}\n${original.snippet ?? ""}`))),
 		};
 	}
 
@@ -197,12 +175,9 @@ export function buildInitialComposeFields(input: {
 		return {
 			...EMPTY_FIELDS,
 			subject: prefixedSubject(original.subject, "Fwd"),
-			body: withSignature(forwardBody(original), "forward", signature),
+			body: partsToHtml({ ...opening(null), quoted: { kind: "forward", html: forwardHistory(original) } }),
 		};
 	}
 
-	return {
-		...EMPTY_FIELDS,
-		body: blankBody("new", signature),
-	};
+	return { ...EMPTY_FIELDS, body: partsToHtml(opening(null)) };
 }

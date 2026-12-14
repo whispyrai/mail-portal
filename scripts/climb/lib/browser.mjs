@@ -1,6 +1,6 @@
 /** Shared browser steps for the gates. */
 
-const LIST_OF_FOLDER = { inbox: "inbox", snoozed: "later", archive: "done", trash: "trash", spam: "junk", sent: "sent", outbox: "sent", draft: "drafts" };
+const LIST_OF_FOLDER = { inbox: "inbox", later: "later", done: "done", trash: "trash", junk: "junk", sent: "sent", outbox: "sent", draft: "drafts" };
 
 /** A folder's list narrowed to the fixture mailbox, by the URL the app links it with. */
 export const inboxPath = (app, folder = "inbox") => `/${LIST_OF_FOLDER[folder]}?${new URLSearchParams({ mailbox: app.mailbox })}`;

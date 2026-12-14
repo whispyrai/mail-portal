@@ -17,7 +17,7 @@ export function freshDir(prefix) {
 
 async function emailIdsByMessageId(baseUrl, cookie) {
 	const map = {};
-	for (const folder of ["inbox", "archive"]) {
+	for (const folder of ["inbox", "done"]) {
 		for (let page = 1; ; page++) {
 			const { emails } = await api(baseUrl, cookie, `/api/v1/mailboxes/${enc(mailbox)}/emails?folder=${folder}&limit=100&page=${page}`);
 			for (const row of emails) {
@@ -141,5 +141,6 @@ export async function snapshotState(snapshotDir, brand = runtimeBrand) {
 	const root = existsSync(join(dir, "v3")) ? dir : join(dir, readdirSync(dir)[0]);
 	// A deploy applies the D1 migrations added since the seed was cut; so does a restore.
 	await migrate(root);
-	return { dir: root, mailbox: account.mailbox ?? account.email, account: { email: account.email, password: account.password }, ids: {} };
+	// Sessions are signed with the secret the snapshot was cut with; without it every sign-in is refused.
+	return { dir: root, mailbox: account.mailbox ?? account.email, account: { email: account.email, password: account.password }, ids: {}, jwtSecret: manifest.runtime?.secrets?.JWT_SECRET };
 }

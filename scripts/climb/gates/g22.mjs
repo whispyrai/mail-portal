@@ -212,11 +212,11 @@ export default {
 				await mapPool(cases, 10, async ({ batch, input, brand, expected, writers, index, order, explicitSettings }) => {
 					try {
 						const { text: draft } = await lib.makeDraft(brand.env, { ...input, defer: (work) => deferred.push(work) });
-						const authored = lib.textToHtml(draft);
-						const signOff = input.signature ? lib.renderComposeSignature(input.signature) : "";
-						const composed = input.signature ? lib.insertComposeSignature(authored, input.signature, "reply").bodyHtml : authored;
+						// The composer's parts: the draft is the body, the sign-off and signature come from the mailbox setting.
+						const expectedParts = input.signature ? lib.signatureParts({ enabled: true, text: input.signature }, null) : null;
+						const composed = lib.htmlToParts(lib.partsToHtml({ greeting: "", body: lib.textToHtml(draft), signOff: null, signature: null, quoted: null, ...expectedParts }));
 						const signatureOk = !input.signature || (!draft.includes(input.signature) &&
-							composed.endsWith(signOff) && composed.indexOf(signOff) === composed.length - signOff.length);
+							composed.signature?.text === expectedParts.signature?.text && composed.signOff?.text === expectedParts.signOff?.text);
 						const thread = lib.draftEvidence(input.thread, input.mailboxId, input.request.messageId);
 						batch.entries[index] = {
 							expected, signatureOk, id: String(index), draft: order.length ? anonymize(draft, order) : draft,

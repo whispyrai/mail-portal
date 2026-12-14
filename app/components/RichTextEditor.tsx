@@ -24,9 +24,8 @@ import { Color } from "@tiptap/extension-color";
 import Highlight from "@tiptap/extension-highlight";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
-import { Plugin, TextSelection } from "@tiptap/pm/state";
-import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { EditorContent, Extension, useEditor, type Editor } from "@tiptap/react";
+import { TextSelection } from "@tiptap/pm/state";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { consumeComposeEditorFileTransfer } from "~/lib/compose-file-transfer";
@@ -35,14 +34,36 @@ import {
 	type InlineImageInsertion,
 } from "~/lib/compose-inline-images";
 import { InlineImagePreviewRegistry } from "~/lib/inline-image-preview-registry";
-import { extractAiAuthoredContent, MAIL_SIGNATURE_ATTRIBUTE } from "~/lib/compose-signature";
+import {
+	locateParts,
+	MessageDirection,
+	MessageDocument,
+	MessageGreeting,
+	MessageParagraph,
+	MessageParts,
+	MessageQuoted,
+	MessageSignature,
+	MessageSignOff,
+	messageDirection,
+	PARTS_META,
+	writingEnd,
+	PREVIEW_META,
+	QUIET_META,
+} from "~/lib/compose-document";
+import { htmlToParts } from "../../shared/message-parts.ts";
 import { ComposeOwnerBlank } from "./compose/ComposeOwnerBlank";
-import { MailMarkedBlock } from "./MailMarkedBlock";
+import { MergeField } from "./compose/MergeField";
+import { signatureNodeView } from "./compose/SignatureBlockView";
 import { ManagedInlineImage } from "./ManagedInlineImage";
 
 interface RichTextEditorProps {
 	value: string;
+	/** What the writer changed (typing, a draft they asked for, a From change). */
 	onChange: (value: string) => void;
+	/** What changed without the writer (the signature arriving with the mailbox settings). */
+	onQuietChange?: (value: string) => void;
+	/** The From mailbox's closing line, which a code-written sign-off follows into the language of the message. */
+	closing?: string;
 	onFiles?: (files: File[]) => void;
 	onInlineImages?: (files: File[]) => InlineImageInsertion[];
 	inlineImagePreviews?: Readonly<Record<string, string>>;
@@ -55,50 +76,13 @@ interface RichTextEditorProps {
 	onEditor?: (editor: Editor) => void;
 }
 
+/** The space between the parts is the parts' own (never blank lines), the same as the sent mail's (message-parts). */
+const PART_SPACING = "[&_[data-mail-part=greeting]]:mb-[1em] [&_[data-mail-part=sign-off]]:mt-[1em] [&_.node-messageSignature]:mt-[1em] [&_[data-mail-part=sign-off]+.node-messageSignature]:mt-0";
+
 /** An empty reply says what it is for; ProseMirror renders an empty document as one paragraph holding one break. */
 const EMPTY_REPLY_PROMPT =
 	"[&>p:only-child:has(>br:only-child)]:before:float-start [&>p:only-child:has(>br:only-child)]:before:h-0 [&>p:only-child:has(>br:only-child)]:before:pointer-events-none [&>p:only-child:has(>br:only-child)]:before:text-kumo-subtle [&>p:only-child:has(>br:only-child)]:before:content-['Write_a_reply']";
 
-const RTL_LETTER = /[\p{Script=Arabic}\p{Script=Hebrew}]/u;
-const lineDirection = (text: string) => {
-	const letter = text.match(/\p{L}/u)?.[0];
-	return letter ? RTL_LETTER.test(letter) ? "rtl" : "ltr" : null;
-};
-
-/**
- * A line with words takes its own direction (`dir="auto"`); a blank line takes the direction of the line above it, so in
- * an Arabic message the caret on an empty line sits where the Arabic starts, never on the far side. View-only: the
- * message's HTML is unchanged.
- */
-const BlankLineDirection = Extension.create({
-	name: "blankLineDirection",
-	addProseMirrorPlugins() {
-		return [new Plugin({
-			props: {
-				decorations: ({ doc }) => {
-					let above = lineDirection(doc.textContent);
-					const blanks: Decoration[] = [];
-					doc.descendants((node, position) => {
-						if (node.type.name !== "paragraph") return true;
-						const own = lineDirection(node.textContent);
-						if (own) above = own;
-						else if (above) blanks.push(Decoration.node(position, position + node.nodeSize, { dir: above }));
-						return false;
-					});
-					return DecorationSet.create(doc, blanks);
-				},
-			},
-		})];
-	},
-});
-
-function authoredEnd(doc: Editor["state"]["doc"]) {
-	let end = 0;
-	doc.forEach((node, offset) => {
-		if (end === offset && node.type.name !== "mailMarkedBlock") end += node.nodeSize;
-	});
-	return TextSelection.between(doc.resolve(end), doc.resolve(end), -1);
-}
 
 const focusAtAuthoredEnd = new WeakSet<Editor>();
 
@@ -107,10 +91,11 @@ export function replaceEditorBody(editor: Editor, html: string, preserveSelectio
 	if (!preserveSelection && !editor.view.hasFocus()) focusAtAuthoredEnd.add(editor);
 	editor.chain().setContent(html, { emitUpdate: false, parseOptions: { preserveWhitespace: true } })
 		.command(({ tr }) => {
+			tr.setMeta(PARTS_META, true);
 			const { doc } = tr;
 			const selection = preserveSelection && Math.max(anchor, head) <= doc.content.size
 				? TextSelection.between(doc.resolve(anchor), doc.resolve(head))
-				: authoredEnd(doc);
+				: writingEnd(doc);
 			tr.setSelection(selection).setMeta("addToHistory", false);
 			return true;
 		}).run();
@@ -119,6 +104,8 @@ export function replaceEditorBody(editor: Editor, html: string, preserveSelectio
 export default function RichTextEditor({
 	value,
 	onChange,
+	onQuietChange,
+	closing = "",
 	onFiles,
 	onInlineImages,
 	inlineImagePreviews = {},
@@ -134,6 +121,8 @@ export default function RichTextEditor({
 	const fileTransfersDisabledRef = useRef(fileTransfersDisabled);
 	fileTransfersDisabledRef.current = fileTransfersDisabled;
 	const editorRef = useRef<Editor | null>(null);
+	const closingRef = useRef(closing);
+	closingRef.current = closing;
 	// The last body this editor reported. When it comes back as `value` it is an echo, not a change from outside:
 	// the writer may already have typed past it, and putting it back would move their cursor.
 	const emittedRef = useRef(value);
@@ -190,10 +179,18 @@ export default function RichTextEditor({
 		},
 		extensions: [
 			// StarterKit brings Underline and Link; registering them again makes TipTap warn and doubles their shortcuts.
-			StarterKit.configure({ link: { openOnClick: false }, paragraph: { HTMLAttributes: { dir: "auto", style: "margin-block:0" } }, heading: { HTMLAttributes: { dir: "auto" } } }),
-			MailMarkedBlock,
+			// The document and its paragraphs are the message's parts (compose-document).
+			StarterKit.configure({ link: { openOnClick: false }, document: false, paragraph: false }),
+			MessageDocument,
+			MessageParagraph.configure({ HTMLAttributes: { style: "margin-block:0" } }),
+			MessageGreeting,
+			MessageSignOff,
+			MessageSignature.extend({ addNodeView: () => signatureNodeView }),
+			MessageQuoted,
+			MessageParts.configure({ closing: () => closingRef.current }),
+			MessageDirection,
 			ComposeOwnerBlank,
-			BlankLineDirection,
+			MergeField,
 			TextAlign.configure({ types: ["heading", "paragraph"] }),
 				ManagedInlineImage.configure({
 					inline: true,
@@ -222,7 +219,7 @@ export default function RichTextEditor({
 						// dispatches its own selection), so the caret moves once that command is done.
 						queueMicrotask(() => {
 							if (current.isDestroyed) return;
-							view.dispatch(view.state.tr.setSelection(authoredEnd(view.state.doc)));
+							view.dispatch(view.state.tr.setSelection(writingEnd(view.state.doc)));
 							view.focus();
 						});
 					}
@@ -232,7 +229,7 @@ export default function RichTextEditor({
 					const first = view.state.doc.firstChild;
 					if (event.button !== 0 || first?.type.name !== "paragraph" ||
 						first.content.content.some((node) => node.type.name !== "hardBreak") ||
-						!view.dom.querySelector(`[${MAIL_SIGNATURE_ATTRIBUTE}]`)) return false;
+						!locateParts(view.state.doc).signature) return false;
 					// Blank space belongs to the empty writing line, not the footer.
 					event.preventDefault();
 					view.dispatch(view.state.tr.setSelection(TextSelection.atStart(view.state.doc)));
@@ -251,17 +248,18 @@ export default function RichTextEditor({
 				return consumeEditorFiles(event, position);
 			},
 			attributes: ({ doc }) => {
-				const authored = doc.content.content.filter((node) => node.type.name !== "mailMarkedBlock");
 				return {
 					"aria-label": "Message body",
-					dir: lineDirection(authored.map((node) => node.textContent).join("")) ?? "auto",
-					class: `prose prose-sm max-w-none whitespace-pre-wrap focus:outline-none break-words text-base leading-[1.6] sm:text-sm ${compact ? `px-1 py-1 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm`,
+					dir: messageDirection(doc) ?? "auto",
+					class: `prose prose-sm max-w-none whitespace-pre-wrap focus:outline-none break-words text-base leading-[1.6] sm:text-sm ${compact ? `px-1 py-1 ${EMPTY_REPLY_PROMPT}` : "min-h-[180px] p-3"}  [&_blockquote]:border-s-2 [&_blockquote]:border-kumo-line [&_blockquote]:ps-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-e-sm ${PART_SPACING}`,
 				};
 			},
 		},
-		onUpdate: ({ editor }) => {
+		onUpdate: ({ editor, transaction }) => {
+			// A draft still streaming in is shown, never saved: the finished draft is the change.
+			if (transaction.getMeta(PREVIEW_META)) return;
 			emittedRef.current = editor.getHTML();
-			onChange(emittedRef.current);
+			(transaction.getMeta(QUIET_META) ? onQuietChange ?? onChange : onChange)(emittedRef.current);
 		},
 	});
 	editorRef.current = editor;
@@ -278,8 +276,11 @@ export default function RichTextEditor({
 	useLayoutEffect(() => {
 		if (!editor || editor.isDestroyed) return;
 		if (value !== emittedRef.current && value !== editor.getHTML()) {
-			const sameBody = extractAiAuthoredContent(value) === extractAiAuthoredContent(editor.getHTML());
-			replaceEditorBody(editor, value, sameBody);
+			const written = (html: string) => {
+				const { greeting, body } = htmlToParts(html);
+				return `${greeting}\n${body}`;
+			};
+			replaceEditorBody(editor, value, written(value) === written(editor.getHTML()));
 		}
 		emittedRef.current = value;
 	}, [value, editor]);

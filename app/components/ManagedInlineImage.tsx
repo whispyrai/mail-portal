@@ -11,7 +11,6 @@ import {
 	inlineImageContentIdFromSource,
 	managedInlineImageContentId,
 } from "~/lib/compose-inline-images";
-import { isSignatureLogoUrl } from "../../shared/mailbox-signature-settings";
 import { InlineImagePreviewRegistry } from "~/lib/inline-image-preview-registry";
 
 interface ManagedInlineImageOptions extends ImageOptions {
@@ -78,7 +77,6 @@ export const ManagedInlineImage = TiptapImage.extend<ManagedInlineImageOptions>(
 	addAttributes() {
 		return {
 			...(this.parent?.() ?? {}),
-			signatureLogo: { default: false, rendered: false, parseHTML: (element) => element.getAttribute("data-mail-signature-logo") === "v1" },
 			managed: {
 				default: null,
 				parseHTML: (element) =>
@@ -92,10 +90,6 @@ export const ManagedInlineImage = TiptapImage.extend<ManagedInlineImageOptions>(
 	},
 	parseHTML() {
 		return [
-			{
-				tag: 'img[data-mail-signature-logo="v1"]',
-				getAttrs: (element) => isSignatureLogoUrl(element.getAttribute("src")) ? {} : false,
-			},
 			{
 				tag: `img[${MANAGED_INLINE_IMAGE_ATTRIBUTE}]`,
 				getAttrs: (element) =>
@@ -123,13 +117,7 @@ export const ManagedInlineImage = TiptapImage.extend<ManagedInlineImageOptions>(
 			},
 		];
 	},
-	renderHTML({ HTMLAttributes, node }) {
-		if (node.attrs.signatureLogo && isSignatureLogoUrl(node.attrs.src)) {
-			return ["img", {
-				"data-mail-signature-logo": "v1", src: node.attrs.src, alt: node.attrs.alt ?? "",
-				width: 48, height: 48, style: "display:inline-block;width:48px;height:48px;border:0",
-			}];
-		}
+	renderHTML({ HTMLAttributes }) {
 		const contentId = managedInlineImageContentId(
 			HTMLAttributes.src,
 			HTMLAttributes[MANAGED_INLINE_IMAGE_ATTRIBUTE],
@@ -145,19 +133,6 @@ export const ManagedInlineImage = TiptapImage.extend<ManagedInlineImageOptions>(
 		return [];
 	},
 	addNodeView() {
-		const managedPreview = ReactNodeViewRenderer(ManagedInlineImagePreview);
-		return (props) => {
-			const { node } = props;
-			if (!node.attrs.signatureLogo || !isSignatureLogoUrl(node.attrs.src)) return managedPreview(props);
-
-			const dom = document.createElement("img");
-			dom.src = node.attrs.src;
-			dom.alt = node.attrs.alt ?? "";
-			dom.width = 48;
-			dom.height = 48;
-			dom.draggable = false;
-			dom.className = "my-2 inline-block max-w-full rounded-md";
-			return { dom };
-		};
+		return ReactNodeViewRenderer(ManagedInlineImagePreview);
 	},
 });

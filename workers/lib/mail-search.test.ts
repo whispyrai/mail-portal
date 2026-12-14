@@ -114,7 +114,7 @@ test("mail search treats repeated structured values as OR and different filters 
 	fileConversations(db, { t2: "done" });
 	const result = run(db, {
 		from: ["alice", "bob"],
-		folder: ["inbox", "archive"],
+		folder: ["inbox", "done"],
 		subject: ["renewal"],
 	});
 	assert.deepEqual(result.rows.map((row) => row.id), ["alice", "bob"]);
@@ -345,6 +345,6 @@ test("conversation search prefers a subject with more matching words and keeps q
 	fileConversations(db, { t3: "junk" });
 	const search = { query: "Vendor support payment method", groupByConversation: true, excludeSpam: true };
 	assert.deepEqual(run(db, search).rows.map(({ id }) => id), ["support", "receipt"]);
-	assert.deepEqual(run(db, { ...search, folder: ["spam"] }).rows.map(({ id }) => id), ["fake"]);
+	assert.deepEqual(run(db, { ...search, folder: ["junk"] }).rows.map(({ id }) => id), ["fake"]);
 	db.close();
 });

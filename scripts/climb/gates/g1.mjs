@@ -1,11 +1,11 @@
 import { api } from "../lib/runtime.mjs";
 import { corpus } from "../lib/corpus.mjs";
 
-const FOLDERS = ["inbox", "archive"];
+const FOLDERS = ["inbox", "done"];
 
 /**
  * What every count should be, computed from the fixture definitions rather than from the database. A conversation is
- * in one place: Done ("archive") when every message of it was filed there, else the Inbox. A folder's badge counts its
+ * in one place: Done when every message of it was imported from an Archive folder, else the Inbox. A folder's badge counts its
  * unread conversations, as its list shows them.
  */
 function reference(messages) {
@@ -17,7 +17,7 @@ function reference(messages) {
 		if (!message.read) entry.unread += 1;
 		conversations.set(key, entry);
 	}
-	const placeOf = (entry) => (entry.messages.every((message) => message.folder === "archive") ? "archive" : "inbox");
+	const placeOf = (entry) => (entry.messages.every((message) => message.folder === "archive") ? "done" : "inbox");
 	const folders = Object.fromEntries(FOLDERS.map((folder) => [folder, {
 		conversations: [...conversations].filter(([, entry]) => placeOf(entry) === folder).map(([key]) => key),
 		unread: [...conversations].filter(([, entry]) => placeOf(entry) === folder && entry.unread > 0).map(([key]) => key),
@@ -26,7 +26,7 @@ function reference(messages) {
 }
 
 /** The lists a place reads in: the Inbox is its four sections, Done is one list. */
-const LISTS = { inbox: ["needs-you", "waiting", "new-senders", "everything-else"], archive: ["done"] };
+const LISTS = { inbox: ["needs-you", "waiting", "new-senders", "everything-else"], done: ["done"] };
 
 /** Every row of a place, through every keyset page of each of its lists, and the totals the lists report. */
 async function listAll(app, folder) {

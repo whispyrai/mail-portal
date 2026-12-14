@@ -37,8 +37,8 @@ test("missing-attachment intent is strong, bounded, and excludes non-authored co
 	}
 
 	const ignored = [
-		'<div data-mail-signature="v1">Please find attached</div>',
-		'<div data-mail-forwarded-message="v1">I\'ve attached the report</div>',
+		'<p></p><div data-mail-part="signature"><div>Please find attached</div></div>',
+		'<p></p><div data-mail-part="quoted" data-mail-quoted="forward">I\'ve attached the report</div>',
 		"<blockquote>See the attachment</blockquote>",
 	];
 	for (const bodyHtml of ignored) {
@@ -123,8 +123,8 @@ test("quote exclusion is structural even when its closing tag crosses the visibl
 
 test("signature and forwarded content stay excluded across raw HTML boundaries", () => {
 	const bodies = [
-		`<div data-mail-signature="v1"><p>I am attaching the report.</p>${"signature ".repeat(2_500)}</div><p>No claim.</p>`,
-		`<p>No claim.</p><div data-mail-forwarded-message="v1">${"forwarded ".repeat(2_500)}<p>I have included the invoice.</p></div>`,
+		`<p>No claim.</p><div data-mail-part="signature"><div>I am attaching the report.</div>${"<div>signature</div>".repeat(2_500)}</div>`,
+		`<p>No claim.</p><div data-mail-part="quoted" data-mail-quoted="forward">${"forwarded ".repeat(2_500)}<p>I have included the invoice.</p></div>`,
 	];
 	for (const bodyHtml of bodies) {
 		assert.equal(
@@ -140,9 +140,8 @@ test("signature and forwarded content stay excluded across raw HTML boundaries",
 
 test("marker-like text inside another attribute value is still authored content", () => {
 	for (const bodyHtml of [
-		`<div title='data-mail-signature="v1"'><p>Please find attached</p></div>`,
-		`<div aria-label='data-mail-forwarded-message="v1"'><p>Please find attached</p></div>`,
-		`<div data-note='data-mail-quoted="v1"'><p>Please find attached</p></div>`,
+		`<div title='data-mail-part="signature"'><p>Please find attached</p></div>`,
+		`<div aria-label='data-mail-part="quoted"'><p>Please find attached</p></div>`,
 	]) {
 		assert.equal(
 			shouldWarnMissingAttachment({
@@ -155,9 +154,8 @@ test("marker-like text inside another attribute value is still authored content"
 	}
 
 	for (const bodyHtml of [
-		`<div class="copy" DATA-MAIL-SIGNATURE = 'V1'>Please find attached</div>`,
-		`<div data-kind="quote" data-mail-forwarded-message='v1'>Please find attached</div>`,
-		`<div aria-label="quote" data-mail-quoted = "v1">Please find attached</div>`,
+		`<p>Hi</p><div class="copy" data-mail-part='signature'><div>Please find attached</div></div>`,
+		`<p>Hi</p><div data-kind="quote" data-mail-part="quoted" data-mail-quoted="forward">Please find attached</div>`,
 	]) {
 		assert.equal(
 			shouldWarnMissingAttachment({

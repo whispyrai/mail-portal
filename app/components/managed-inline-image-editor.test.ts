@@ -11,7 +11,6 @@ test("managed image node views render only registry previews while serialization
 	assert.match(extension, /managedInlineImageContentId/);
 	assert.match(extension, /previewRegistry\.get/);
 	assert.match(extension, /<img[\s\S]*?src=\{previewUrl\}/);
-	assert.match(extension, /node\.attrs\.signatureLogo && isSignatureLogoUrl/);
 	assert.match(extension, /src: `cid:\$\{contentId\}`/);
 	assert.match(extension, /MANAGED_INLINE_IMAGE_ATTRIBUTE/);
 	assert.match(extension, /getAttrs:[\s\S]*?managedInlineImageContentId[\s\S]*?false/);

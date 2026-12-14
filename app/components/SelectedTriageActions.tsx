@@ -1,44 +1,29 @@
 import { Button, Tooltip } from "@cloudflare/kumo";
-import {
-	CheckIcon,
-	ClockIcon,
-	DotsThreeIcon,
-	EnvelopeOpenIcon,
-	EnvelopeSimpleIcon,
-	FlowArrowIcon,
-	TrashIcon,
-	XIcon,
-} from "@phosphor-icons/react";
-import { useState, type ReactNode } from "react";
+import { DotsThreeIcon, FlowArrowIcon, XIcon } from "@phosphor-icons/react";
+import { useState } from "react";
 import { Sheet } from "~/components/ui/Sheet";
-
-import type { BulkAction } from "./BatchTriageToolbar";
-
-const ACTIONS: { action: BulkAction; label: string; icon: ReactNode }[] = [
-	{ action: "archive", label: "Done", icon: <CheckIcon size={16} /> },
-	{ action: "later", label: "Later", icon: <ClockIcon size={16} /> },
-	{ action: "read", label: "Mark read", icon: <EnvelopeOpenIcon size={16} /> },
-	{ action: "unread", label: "Mark unread", icon: <EnvelopeSimpleIcon size={16} /> },
-	{ action: "trash", label: "Move to Trash", icon: <TrashIcon size={16} /> },
-];
+import { ACTIONS, type ActionId } from "~/lib/conversation-actions";
+import { ActionIcon } from "./ActionIcon";
 
 export default function SelectedTriageActions({ allowed, onClear, onAction, onMakeRule }: {
-	allowed: ReadonlySet<BulkAction>;
+	allowed: ReadonlySet<ActionId>;
 	onClear(): void;
-	onAction(action: BulkAction): void;
+	onAction(action: ActionId): void;
 	onMakeRule?: () => void;
 }) {
 	const [moreOpen, setMoreOpen] = useState(false);
-	const actions = ACTIONS.filter((entry) => allowed.has(entry.action));
+	// The list's actions in the set's order; on a phone the first stands alone under the thumb and the rest open in a sheet.
+	const actions = (Object.keys(ACTIONS) as ActionId[]).filter((action) => allowed.has(action)).map((action) => ({ action, label: ACTIONS[action].label, icon: <ActionIcon action={action} /> }));
+	const [first, ...rest] = actions;
 	return (<>
 			{/* On a phone the actions take the Compose bar's place at the foot, where the thumb is. */}
 			<div className="ms-auto flex items-center gap-1 lg:hidden max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:justify-end max-md:border-t max-md:border-kumo-line max-md:bg-kumo-base max-md:px-3 max-md:pt-2 max-md:pb-safe">
-				{allowed.has("archive") && <Button variant="ghost" icon={<CheckIcon size={16} />} onClick={() => onAction("archive")}>Done</Button>}
-				<Button variant="ghost" icon={<DotsThreeIcon size={18} />} aria-label="More bulk actions" onClick={() => setMoreOpen(true)}>More</Button>
+				{first && <Button variant="ghost" icon={first.icon} onClick={() => onAction(first.action)}>{first.label}</Button>}
+				{(rest.length > 0 || onMakeRule) && <Button variant="ghost" icon={<DotsThreeIcon size={18} />} onClick={() => setMoreOpen(true)}>Actions</Button>}
 				<Button variant="ghost" shape="square" icon={<XIcon size={16} />} aria-label="Clear selection" onClick={onClear} />
-				<Sheet open={moreOpen} onOpenChange={setMoreOpen} title="Bulk Actions">
+				<Sheet open={moreOpen} onOpenChange={setMoreOpen} title="Actions">
 					<div className="grid gap-1">
-						{actions.filter(({ action }) => action !== "archive").map(({ action, icon, label }) => <Button key={action} variant="ghost" icon={icon} className="justify-start" onClick={() => { setMoreOpen(false); onAction(action); }}>{label}</Button>)}
+						{rest.map(({ action, icon, label }) => <Button key={action} variant="ghost" icon={icon} className="justify-start" onClick={() => { setMoreOpen(false); onAction(action); }}>{label}</Button>)}
 						{onMakeRule && <Button variant="ghost" icon={<FlowArrowIcon size={16} />} className="justify-start" onClick={() => { setMoreOpen(false); onMakeRule(); }}>Make a rule from this…</Button>}
 					</div>
 				</Sheet>

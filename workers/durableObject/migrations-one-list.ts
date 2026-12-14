@@ -58,7 +58,7 @@ export const oneListMigrations: Migration[] = [{
 		for (const row of versions) {
 			const definition = JSON.parse(row.definition_json) as { actions: RuleAction[] };
 			const archives = definition.actions.some((action) => action.kind === "move_to_folder");
-			const kept = archives ? [{ kind: "move_to_folder", folderId: "archive" }] : [];
+			const kept = archives ? [{ kind: "move_to_folder", folderId: "done" }] : [];
 			if (JSON.stringify(kept) === JSON.stringify(definition.actions)) continue;
 			if (!kept.length) {
 				emptied.add(row.rule_id);

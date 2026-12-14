@@ -113,7 +113,8 @@ try {
 				await new Promise((resolve) => setTimeout(resolve, 600));
 				const paragraphs = call === 1 ? [first.greeting, first.body] : [first.greeting, ...Array(16).fill(first.body), note];
 				await request.fulfill({ json: call === 3 ? { state: "unsupported", message: "Couldn’t write this one. Try again." } : {
-					state: "ready", text: paragraphs.join("\n\n"), body: paragraphs.map((p) => `<p>${p}</p>`).join("<p>&nbsp;</p>"),
+					state: "ready", text: paragraphs.join("\n\n"),
+					parts: { greeting: paragraphs[0], body: [{ kind: "text", text: paragraphs.slice(1).join("\n\n") }] },
 					notes: [],
 				} });
 			});

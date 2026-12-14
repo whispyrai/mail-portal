@@ -8,6 +8,7 @@ import { isSemanticSearchEnabled } from "./features.ts";
 import { resolveBrand } from "../routes/brand.ts";
 import type { MailSearchOptions } from "./mail-search.ts";
 import { mergeSearchRanks } from "./semantic-merge.ts";
+import { Folders } from "../../shared/folders.ts";
 import { identityHashes } from "../../shared/message-identity.ts";
 
 type SearchRow = { id: string; thread_id?: string | null; folder_id?: string | null; identity?: string };
@@ -86,7 +87,7 @@ export async function rankMailboxSearchPage<S extends { mailboxId: string; messa
 			const identityOf = new Map((await search.messageIdentities(verified.map((result) => result.messageId))).map((row) => [row.id, row.identity]));
 			return (await Promise.all(verified.map(async (result) => {
 				const row = await search.getEmail(result.messageId);
-				return row && (!options.excludeSpam || options.folder?.length || (row.folder_id !== "spam" && row.folder_id !== "suspicious" && row.folder_id !== "draft"))
+				return row && (!options.excludeSpam || options.folder?.length || (row.folder_id !== Folders.JUNK && row.folder_id !== Folders.DRAFT))
 					? { ...result, conversationId: row.thread_id ?? row.id, identity: identityOf.get(result.messageId) } : null;
 			}))).filter((r) => r !== null);
 		} catch {

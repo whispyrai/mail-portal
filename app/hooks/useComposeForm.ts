@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { useKumoToastManager } from "@cloudflare/kumo";
+import type { Editor } from "@tiptap/react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
@@ -69,7 +70,7 @@ interface ComposeClosePrompt {
 /** Every change reaches the server draft this soon; edits made while a save runs follow as soon as it returns. */
 const AUTOSAVE_MS = 150;
 
-export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk = false }: { bulk?: boolean } = {}) {
+export function useComposeForm(routeMailboxId?: string, { bulk = false, editor = null }: { bulk?: boolean; editor?: Editor | null } = {}) {
   // The mailbox the composer opened in. Closing the conversation behind a reply changes the route, never this.
   const [openedIn] = useState(routeMailboxId);
   const mailboxId = openedIn ?? routeMailboxId;
@@ -134,9 +135,6 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
   const observedFingerprintRef = useRef<string | null>(null);
   const initializationFingerprintRef = useRef<string | null>(null);
   const initializationSequenceRef = useRef(0);
-  const bodyUserDirtyRef = useRef(Boolean(recoveryAtMountRef.current));
-  // What a fresh reply opened with; null for a draft or a recovery, which hold the writer's own words.
-  const openedBodyRef = useRef<string | null>(null);
   const recoveryAutosaveNeededRef = useRef(Boolean(recoveryAtMountRef.current));
   const sendIdentityRef = useRef(new LogicalSendIdentity());
   const closeCompletionRef = useRef<(() => void) | null>(null);
@@ -196,7 +194,6 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
   );
 
   const handleBodyChange = useCallback((nextBody: string) => {
-    bodyUserDirtyRef.current = true;
     setBodyState(nextBody);
   }, []);
 
@@ -237,12 +234,10 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     composeMailboxId,
     composeOptions,
     initializedOptionsRef: lastInitializedOptionsRef,
-    bodyRef: snapshotRef,
-    bodyUserDirtyRef,
-    openedBodyRef,
-    fingerprint: renderFingerprint,
-    setBody: setBodyState,
-    setBodyProgrammatically,
+    editor,
+    body,
+    setBody: handleBodyChange,
+    setBodyQuietly: setBodyProgrammatically,
   });
 
   const formTitle = useMemo(() => {
@@ -293,9 +288,6 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     setBcc(initialFields.bcc);
     setSubject(initialFields.subject);
     setBodyState(initialFields.body);
-    openedBodyRef.current = recovery || composeOptions.draftEmail ? null : initialFields.body;
-    bodyUserDirtyRef.current = Boolean(recovery || composeOptions.draftEmail);
-    signature.withdrawOffer();
     setDraftIdentity(initialIdentity);
     draftIdentityRef.current = initialIdentity;
     const initialAttachmentPolicy = initialIdentity
@@ -718,11 +710,9 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     toastManager,
   ]);
 
-  const replyIsUnwritten = useCallback(() => {
-    const opened = openedBodyRef.current;
-    return !composeOptions.draftEmail && (composeOptions.mode === "reply" || composeOptions.mode === "reply-all") && opened !== null &&
-      composeReplyIsUnwritten(snapshotRef.current, opened);
-  }, [composeOptions.draftEmail, composeOptions.mode]);
+  const replyIsUnwritten = useCallback(() =>
+    !composeOptions.draftEmail && (composeOptions.mode === "reply" || composeOptions.mode === "reply-all") &&
+      composeReplyIsUnwritten(snapshotRef.current), [composeOptions.draftEmail, composeOptions.mode]);
 
   const requestClose = useCallback(async (onClosed?: () => void, saveBeforeLeaving = false) => {
     if (isSending || isResolvingClose) return;
@@ -865,7 +855,8 @@ export function useComposeForm(routeMailboxId?: string, _folder?: string, { bulk
     body,
     setBody: handleBodyChange,
     handleBodyChange,
-    applyAiBody: signature.applyAiBody,
+    handleQuietBodyChange: setBodyProgrammatically,
+    closing: signature.closing,
     canInsertSignature: signature.canInsertSignature,
     insertSignature: signature.insertSignature,
     error,

@@ -2,7 +2,7 @@ import { Button, Dialog, DropdownMenu, Input, Meter, Tooltip, useKumoToastManage
 import { BellIcon, DotsThreeIcon, UsersIcon } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { data, Link, Navigate, redirect, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { COMPANY_NOTE_FIELDS } from "../../shared/company-notes";
 import { teamApi } from "../../shared/team-api";
 import type { AdminAlert } from "../../shared/admin-alerts";
@@ -17,12 +17,12 @@ import { Initials } from "~/components/ui/PersonChip";
 import { RecordTable } from "~/components/ui/RecordTable";
 import { Select } from "~/components/ui/Select";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
-import { mailboxPath } from "~/lib/mail-path";
+import { listPath, messagePath } from "~/lib/mail-path";
 import { useCurrentActor } from "~/queries/shell";
 import { teamSettings } from "~/queries/team-settings";
-import NotFound from "./not-found";
+import { BidiText } from "~/components/ui/BidiText";
 
-const tabs = [{ value: "people", label: "People" }, { value: "company", label: "Company" }, { value: "health", label: "Health" }];
+const tabs = [{ value: "people", label: "People" }, { value: "company-notes", label: "Company Notes" }, { value: "health", label: "Health" }];
 
 const peopleKey = ["team", "people"] as const;
 const boxesKey = ["team", "mailboxes"] as const;
@@ -81,7 +81,7 @@ function People({ actorEmail }: { actorEmail: string }) {
 	};
 	const rows = people.data?.people ?? [];
 	// The sidebar records the visit when the mailbox opens, however the admin got there.
-	const openMail = (row: Person) => navigate(mailboxPath(row.mailboxAddress));
+	const openMail = (row: Person) => navigate(listPath("inbox", row.mailboxAddress));
 	const toggleAccess = (row: Person) => ask({
 		title: row.isActive ? "Deactivate Teammate?" : "Reactivate Teammate?",
 		description: row.isActive ? `${row.name || row.email} will be signed out on every device and stop receiving mail notifications. Their mailbox will keep receiving mail. Admins can read it.` : `${row.name || row.email} can sign in again with their password.`,
@@ -97,9 +97,9 @@ function People({ actorEmail }: { actorEmail: string }) {
 	const openButton = (row: Person) => <Button variant="ghost" size="sm" onClick={() => openMail(row)}>Open mail</Button>;
 	const columns: { label: string; width?: string; render(row: Person): ReactNode }[] = [
 		{ label: "Teammate", render: (row) => <div className="flex min-w-0 items-center gap-2.5"><Initials name={row.name || row.email} /><span className="min-w-0 flex-1">{row.name && (row.email === actorEmail
-			? <span dir="auto" className="block truncate font-medium">{row.name}</span>
+			? <BidiText as="span" text={row.name} className="block truncate font-medium" />
 			// A teammate's name opens their mailbox, like Open mail.
-			: <Link dir="auto" to={mailboxPath(row.mailboxAddress)} className="block truncate rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">{row.name}</Link>)}<TeamAddress address={row.email} className="block text-start text-xs text-kumo-subtle" /></span></div> },
+			: <Link to={listPath("inbox", row.mailboxAddress)} className="block truncate rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"><BidiText text={row.name} /></Link>)}<TeamAddress address={row.email} className="block text-start text-xs text-kumo-subtle" /></span></div> },
 		{ label: "Role", width: "w-[14%]", render: (row) => row.role === "ADMIN" ? "Admin" : "Member" },
 		{ label: "Status", width: "w-[26%]", render: (row) => row.isActive ? "Active" : <><span className="block">Deactivated</span><span className="block truncate text-xs text-kumo-subtle">Signed out · Notifications off</span></> },
 		{ label: "Actions", width: "w-36", render: (row) => row.email !== actorEmail && <div className="flex items-center gap-1">
@@ -132,7 +132,7 @@ function People({ actorEmail }: { actorEmail: string }) {
 			</div>} />}
 		{add && <AddPerson close={() => setAdd(false)} added={() => { refresh(); toast.add({ title: "Teammate added" }); }} />}
 		{password && <AdminDialog title="Set Password">
-			<p dir="auto" className="mb-3 text-sm text-kumo-subtle">{password.name || <TeamAddress address={password.email} />}</p>
+			<p className="mb-3 text-sm text-kumo-subtle">{password.name ? <BidiText text={password.name} /> : <TeamAddress address={password.email} />}</p>
 			<SubmitForm label="Set password" saved="Password changed" cancel={() => setPassword(null)} submit={async (data) => { await teamApi.setPassword(password.id, String(data.get("password"))); setPassword(null); }}>
 				<Input name="password" label="New password" type="password" minLength={8} required autoComplete="new-password" />
 			</SubmitForm>
@@ -225,7 +225,7 @@ function Company() {
 			cache.setQueryData(key, await teamSettings.saveCompany({ ...fieldsFrom(data, COMPANY_NOTE_FIELDS), neverSay: "" }));
 			setEdit(false);
 		}}><TextFields fields={COMPANY_NOTE_FIELDS} values={notes} /></SubmitForm></AdminDialog> :
-			<><dl className="grid gap-4">{COMPANY_NOTE_FIELDS.map(([name, label]) => notes[name] && <div key={name}><dt className="text-sm font-semibold">{label}</dt><dd dir="auto" className="mt-1 whitespace-pre-wrap break-words text-sm text-kumo-strong">{notes[name]}</dd></div>)}</dl>
+			<><dl className="grid gap-4">{COMPANY_NOTE_FIELDS.map(([name, label]) => notes[name] && <div key={name}><dt className="text-sm font-semibold">{label}</dt><BidiText as="dd" block text={notes[name]} className="mt-1 break-words text-sm text-kumo-strong" /></div>)}</dl>
 				<div><Button variant="secondary" onClick={() => setEdit(true)}>Edit company notes</Button></div></>}
 	</Section>;
 }
@@ -274,8 +274,8 @@ function Events() {
 		{!rows.length ? <EmptyState title="All Clear" icon={<BellIcon size={20} />} /> :
 			<RecordTable label="Alerts and activity" rows={rows} rowKey={(row) => row.id} columns={[
 				{ label: "What happened", render: ({ alert, activity }) => alert
-					? <><p dir="auto" className="font-semibold">{alert.title}</p><p dir="auto" className="mt-1 text-sm text-kumo-subtle">{alert.detail}{alert.occurrences > 1 && ` · Seen ${alert.occurrences} times`}</p></>
-					: activity && <><p>{activity.action}</p>{activity.message && <Link className="text-sm text-kumo-brand hover:underline" to={mailboxPath(activity.mailbox, "open", activity.message.id)}><bdi dir="auto">{activity.message.subject}</bdi></Link>}</> },
+					? <><BidiText as="p" text={alert.title} className="font-semibold" /><BidiText as="p" text={`${alert.detail}${alert.occurrences > 1 ? ` · Seen ${alert.occurrences} times` : ""}`} className="mt-1 text-sm text-kumo-subtle" /></>
+					: activity && <><p>{activity.action}</p>{activity.message && <Link className="text-sm text-kumo-brand hover:underline" to={messagePath(activity.mailbox, activity.message.id)}><BidiText text={activity.message.subject} /></Link>}</> },
 				{ label: "Who", width: "w-[28%]", render: ({ activity }) => activity && <><TeamAddress address={activity.actorEmail} className="block" /><span className="block text-xs text-kumo-subtle">in <TeamAddress address={activity.mailbox} /></span></> },
 				{ label: "When", width: "w-[18%]", render: (row) => <Moment date={new Date(row.at)} /> },
 				...(alerts.data.alerts.length ? [{ label: "Actions", width: "w-28", render: ({ alert }: HealthRow) => alert && <Button variant="ghost" size="sm" onClick={() => resolve(alert)}>Resolve</Button> }] : []),
@@ -283,28 +283,16 @@ function Events() {
 	</Section>;
 }
 
-const legacyTabs = new Map([["shared-mailboxes", "people"], ["ai-usage", "health"], ["alerts", "health"], ["activity", "health"]]);
-
-export function loader({ params }: LoaderFunctionArgs) {
-	const moved = params.tab && legacyTabs.get(params.tab);
-	if (moved) return redirect(`/team/${moved}`);
-	return params.tab && !tabs.some((item) => item.value === params.tab)
-		? data(null, { status: 404 })
-		: null;
-}
-
 export default function Team() {
 	const actor = useCurrentActor();
 	const { tab } = useParams();
 	const navigate = useNavigate();
-	if (!tab) return <Navigate to="/team/people" replace />;
-	if (!tabs.some((item) => item.value === tab)) return <MailPage title="Team"><NotFound /></MailPage>;
 	return <MailPage title="Team" tabs={actor.data?.role === "ADMIN" ? tabs : undefined} active={tab} onTab={(next) => navigate(`/team/${next}`)}>
 		<div className="mx-auto w-full max-w-5xl px-4 py-4 md:px-6">
 			{actor.isPending ? <SkeletonRows count={4} /> : actor.isError ? <ErrorState title="Team Could Not Load" onRetry={() => void actor.refetch()} /> :
-				actor.data.role !== "ADMIN" ? <EmptyState title="Admins Only" description="Team settings are available to mailbox admins." icon={<UsersIcon size={20} />} action={<Link to={mailboxPath(actor.data.mailbox)} className="text-sm font-medium text-kumo-brand hover:underline">Back to Inbox</Link>} /> :
+				actor.data.role !== "ADMIN" ? <EmptyState title="Admins Only" description="Team settings are available to mailbox admins." icon={<UsersIcon size={20} />} action={<Link to="/inbox" className="text-sm font-medium text-kumo-brand hover:underline">Back to Inbox</Link>} /> :
 				tab === "people" ? <><People actorEmail={actor.data.email} /><SharedMailboxes /></> :
-				tab === "company" ? <Company /> : <><Spend /><Events /></>}
+				tab === "company-notes" ? <Company /> : <><Spend /><Events /></>}
 		</div>
 	</MailPage>;
 }

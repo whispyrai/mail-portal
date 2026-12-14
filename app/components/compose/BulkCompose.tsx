@@ -1,15 +1,15 @@
-import { Banner, Button, Dialog, Input, Switch, Textarea } from "@cloudflare/kumo";
+import { Banner, Button, Dialog, Input, inputVariants, Switch, Textarea } from "@cloudflare/kumo";
 import { SparkleIcon, XIcon } from "@phosphor-icons/react";
-import type { Editor } from "@tiptap/react";
+import Document from "@tiptap/extension-document";
+import Paragraph from "@tiptap/extension-paragraph";
+import Text from "@tiptap/extension-text";
+import { EditorContent, useEditor, type Editor, type JSONContent } from "@tiptap/react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import EmailIframe from "~/components/EmailIframe";
 import { FilePicker } from "~/components/ui/FilePicker";
 import type { ComposeAttachment } from "~/hooks/useAttachments";
 import {
-	bulkTemplate,
 	csvBulkList,
-	FIRST_LINE_KEY,
 	parseBulkCsvFile,
 	personalHtml,
 	personalText,
@@ -18,7 +18,11 @@ import {
 	type BulkList,
 } from "~/lib/bulk-recipients";
 import { bulkSend } from "~/services/bulk-send";
-import { composedHtml } from "../../../shared/html-text";
+import { messageMime } from "../../../shared/message-parts.ts";
+import { FIRST_LINE_KEY, labelledTemplate, withoutFields } from "../../../shared/bulk-template.ts";
+import { textDirection } from "../../../shared/bidi.ts";
+import { BidiText } from "~/components/ui/BidiText";
+import { MergeField } from "./MergeField";
 
 /** Everything Bulk mode knows: who it goes to, the first line each person gets, and how it goes out. */
 export function useBulkCompose({ mailboxId, subject, body, attachments }: {
@@ -84,12 +88,13 @@ export function useBulkCompose({ mailboxId, subject, body, attachments }: {
 	}
 
 	const withLines = firstLinesOn ? ready.filter((row) => written.has(row.recipient.email!)) : [];
-	const html = bulkTemplate(firstLinesOn ? withFirstLine(body) : body, list.fields);
+	const html = firstLinesOn ? withFirstLine(body) : body;
+	const [subjectEditor, setSubjectEditor] = useState<Editor | null>(null);
 	const recipients = ready.map((row) => firstLinesOn ? { ...row.recipient, [FIRST_LINE_KEY]: lines[row.recipient.email!] ?? "" } : row.recipient);
 	const notUploaded = attachments.filter((file) => file.status === "ready" && !file.uploadId);
 
 	return {
-		mailboxId, subject, pasted, csv, csvError, list, ready, skipped, firstLinesOn, lines, writing, linesError, withLines, html, recipients, notUploaded,
+		mailboxId, subject, subjectEditor, setSubjectEditor, pasted, csv, csvError, list, ready, skipped, firstLinesOn, lines, writing, linesError, withLines, html, recipients, notUploaded,
 		setPasted(value: string) {
 			setPasted(value);
 			setCsv(null);
@@ -108,8 +113,8 @@ export function useBulkCompose({ mailboxId, subject, body, attachments }: {
 		request(operationId: string) {
 			return {
 				operationId,
-				subject: bulkTemplate(subject, list.fields).trim(),
-				displaySubject: subject.trim(),
+				subject: subject.trim(),
+				displaySubject: labelledTemplate(subject, list.fields).trim(),
 				html,
 				recipients,
 				attachmentUploadIds: attachments.flatMap((file) => file.uploadId ? [file.uploadId] : []),
@@ -130,33 +135,27 @@ function reasons(bulk: BulkCompose) {
 }
 
 /** The To of a message to many people: paste addresses or choose a CSV, see who it goes to, and add first lines. */
-export function BulkRecipients({ bulk, editor, setSubject, onOnePerson, disabled }: {
+export function BulkRecipients({ bulk, editor, onOnePerson, disabled }: {
 	bulk: BulkCompose;
 	editor: Editor | null;
-	setSubject(subject: string): void;
 	onOnePerson(): void;
 	disabled: boolean;
 }) {
 	const [showSkipped, setShowSkipped] = useState(false);
 	// A field goes where the cursor was last, the subject or the message; both keep their cursor while a button is pressed.
-	const subjectField = useRef<HTMLInputElement | null>(null);
+	const lastFocused = useRef<Editor | null>(null);
 	useEffect(() => {
 		const track = ({ target }: FocusEvent) => {
-			const form = editor?.view.dom.closest("form");
-			if (target instanceof HTMLInputElement && target.name === "subject" && target.form === form) subjectField.current = target;
-			else if (target instanceof Node && editor?.view.dom.contains(target)) subjectField.current = null;
+			if (!(target instanceof Node)) return;
+			if (bulk.subjectEditor?.view.dom.contains(target)) lastFocused.current = bulk.subjectEditor;
+			else if (editor?.view.dom.contains(target)) lastFocused.current = editor;
 		};
 		document.addEventListener("focusin", track);
 		return () => document.removeEventListener("focusin", track);
-	}, [editor]);
-	const insertField = (token: string) => {
-		const subject = subjectField.current;
-		if (!subject?.isConnected) return editor?.chain().focus().insertContent(token).run();
-		const start = subject.selectionStart ?? subject.value.length;
-		const end = subject.selectionEnd ?? start;
-		flushSync(() => setSubject(subject.value.slice(0, start) + token + subject.value.slice(end)));
-		subject.focus();
-		subject.setSelectionRange(start + token.length, start + token.length);
+	}, [editor, bulk.subjectEditor]);
+	const insertField = (field: BulkList["fields"][number]) => {
+		const target = lastFocused.current && !lastFocused.current.isDestroyed ? lastFocused.current : editor;
+		target?.chain().focus().insertContent({ type: MergeField.name, attrs: { key: field.key, label: field.label } }).run();
 	};
 	const hasMessage = Boolean(new DOMParser().parseFromString(bulk.html, "text/html").body.textContent?.trim());
 	return (
@@ -168,7 +167,7 @@ export function BulkRecipients({ bulk, editor, setSubject, onOnePerson, disabled
 			</div>
 			{bulk.csv ? (
 				<div className="flex min-w-0 items-center gap-2 rounded-md border border-kumo-line px-3 py-2 text-sm">
-					<bdi dir="auto" className="min-w-0 flex-1 truncate">{bulk.csv.name}</bdi>
+					<BidiText text={bulk.csv.name} className="min-w-0 flex-1 truncate" />
 					<Button type="button" variant="ghost" shape="square" size="xs" icon={<XIcon size={14} />} aria-label={`Remove ${bulk.csv.name}`} onClick={bulk.clearCsv} disabled={disabled} />
 				</div>
 			) : (
@@ -211,8 +210,8 @@ export function BulkRecipients({ bulk, editor, setSubject, onOnePerson, disabled
 					<span className="me-1 text-sm text-kumo-subtle">Insert where you are typing</span>
 					{bulk.list.fields.map((field) => (
 						<Button key={field.key} type="button" size="xs" variant="secondary" disabled={disabled}
-							onClick={() => insertField(`{{${field.label}}}`)}>
-							<bdi dir="auto" className="max-w-40 truncate">{field.label}</bdi>
+							onClick={() => insertField(field)}>
+							<BidiText text={field.label} className="max-w-40 truncate" />
 						</Button>
 					))}
 				</div>
@@ -239,6 +238,59 @@ export function BulkRecipients({ bulk, editor, setSubject, onOnePerson, disabled
 					{bulk.linesError && <p role="alert" className="text-xs text-kumo-danger">{bulk.linesError}</p>}
 				</div>
 			)}
+		</div>
+	);
+}
+
+const SubjectDocument = Document.extend({ content: "paragraph" });
+const FIELD = /\{\{\s*([\w.-]+)\s*\}\}/gu;
+
+/** A subject's text with each {{key}} as its field node, named by the list's column when the list has it. */
+function subjectContent(subject: string, fields: BulkList["fields"]): JSONContent {
+	const content = subject.split(FIELD).flatMap((piece, index): JSONContent[] => index % 2
+		? [{ type: MergeField.name, attrs: { key: piece, label: fields.find(({ key }) => key === piece)?.label ?? piece } }]
+		: piece ? [{ type: "text", text: piece }] : []);
+	return { type: "doc", content: [{ type: "paragraph", content }] };
+}
+
+/** The subject of a message to many people: one line of words and field chips; its value carries each field's key. */
+export function BulkSubject({ bulk, value, onChange, onEnter, disabled }: {
+	bulk: BulkCompose;
+	value: string;
+	onChange(subject: string): void;
+	onEnter(): void;
+	disabled: boolean;
+}) {
+	const { setSubjectEditor } = bulk;
+	const editor = useEditor({
+		extensions: [SubjectDocument, Paragraph, Text, MergeField],
+		content: subjectContent(value, bulk.list.fields),
+		editable: !disabled,
+		onUpdate: ({ editor: current }) => onChange(current.getText()),
+		editorProps: {
+			attributes: { role: "textbox", "aria-label": "Subject", "aria-multiline": "false", class: "min-w-0 flex-1 whitespace-nowrap outline-none [&_p]:m-0" },
+			// Enter moves on to the message; only Send sends.
+			handleKeyDown: (_view, event) => {
+				if (event.key !== "Enter" || event.isComposing) return false;
+				event.preventDefault();
+				onEnter();
+				return true;
+			},
+		},
+	});
+	useEffect(() => {
+		setSubjectEditor(editor);
+		return () => setSubjectEditor(null);
+	}, [editor, setSubjectEditor]);
+	useEffect(() => editor?.setEditable(!disabled), [editor, disabled]);
+	// A subject set from outside (a draft loading) is drawn again; what is typed here is already the editor's.
+	useEffect(() => {
+		if (editor && !editor.isDestroyed && editor.getText() !== value) editor.commands.setContent(subjectContent(value, bulk.list.fields), { emitUpdate: false });
+	}, [editor, value, bulk.list.fields]);
+	return (
+		<div dir={textDirection(withoutFields(value)) ?? undefined} className={`relative flex items-center overflow-x-auto text-base sm:text-sm ${inputVariants({ parentFocusIndicator: true })}`}>
+			<EditorContent editor={editor} className="flex min-w-0 flex-1" />
+			{!value && <span aria-hidden="true" className="pointer-events-none absolute start-3 text-kumo-subtle">What’s this about?</span>}
 		</div>
 	);
 }
@@ -295,7 +347,7 @@ export function BulkReview({ bulk, open, onOpenChange, fromLabel, onQueued }: {
 				</div>
 				<div className="grid min-h-0 gap-4 overflow-y-auto px-4 py-3">
 					<Dialog.Description className="text-sm text-kumo-subtle">
-						Each person gets their own copy from <bdi dir="auto" className="font-medium text-kumo-default">{fromLabel}</bdi>. Replies come back to you as normal conversations.
+						Each person gets their own copy from <BidiText text={fromLabel} className="font-medium text-kumo-default" />. Replies come back to you as normal conversations.
 						{bulk.skipped.length > 0 && ` ${plural(bulk.skipped.length, "entry", "entries")} skipped: ${reasons(bulk)}.`}
 					</Dialog.Description>
 					{bulk.notUploaded.length > 0 && (
@@ -309,9 +361,9 @@ export function BulkReview({ bulk, open, onOpenChange, fromLabel, onQueued }: {
 						{previews.map((recipient) => (
 							<article key={recipient.email} className="grid gap-1 rounded-md border border-kumo-line px-3 py-2">
 								<p className="text-xs text-kumo-subtle">To <bdi dir="ltr" className="text-kumo-default">{recipient.email}</bdi></p>
-								<p dir="auto" className="text-sm font-semibold text-kumo-default">{personalText(bulk.request("").subject, recipient)}</p>
+								<BidiText as="p" text={personalText(bulk.request("").subject, recipient)} className="text-sm font-semibold text-kumo-default" />
 								{/* The real mail viewer, with the HTML each copy goes out with (workers/routes/bulk-api.ts). */}
-								<EmailIframe messageId={`bulk-preview-${recipient.email}`} body={personalHtml(composedHtml(bulk.html), recipient)} mailboxId={bulk.mailboxId} linksOff />
+								<EmailIframe messageId={`bulk-preview-${recipient.email}`} body={personalHtml(messageMime(bulk.html).html, recipient)} mailboxId={bulk.mailboxId} linksOff />
 							</article>
 						))}
 					</section>

@@ -8,7 +8,8 @@ import type { ReactNode } from "react";
 import { useIsPhone } from "~/components/ui/Sheet";
 import PanelMenu, { PHONE_TOOL, type PanelMenuItem } from "./PanelMenu";
 
-export type ToolbarAction = { key: string; label: string; keyName?: string; icon: ReactNode; onClick(): void };
+/** `waiting`: in its place from the first paint, pressable once what it acts on has loaded, so the bar never re-lays out. */
+export type ToolbarAction = { key: string; label: string; keyName?: string; icon: ReactNode; onClick(): void; waiting?: boolean };
 
 const withKey = (label: string, keyName?: string) =>
 	keyName ? <span>{label} <kbd className="ms-1 rounded-sm bg-kumo-fill px-1 text-xs">{keyName}</kbd></span> : label;
@@ -37,7 +38,7 @@ export default function EmailPanelToolbar({ onClose, label, actions = [], more =
 		return (
 			<div className="order-last flex shrink-0 items-center border-t border-kumo-line px-2 py-1 pb-safe">
 				{actions.map((action) => (
-					<Button key={action.key} variant="ghost" onClick={action.onClick} className={PHONE_TOOL}>{action.icon}<span>{action.label}</span></Button>
+					<Button key={action.key} variant="ghost" onClick={action.onClick} disabled={action.waiting} className={PHONE_TOOL}>{action.icon}<span>{action.label}</span></Button>
 				))}
 				{menu}
 			</div>
@@ -48,7 +49,7 @@ export default function EmailPanelToolbar({ onClose, label, actions = [], more =
 			{label && <span className="px-2 text-sm font-medium text-kumo-subtle">{label}</span>}
 			{actions.map((action) => (
 				<Tooltip key={action.key} content={withKey(action.label, action.keyName)} side="bottom" asChild>
-					<Button variant="ghost" size="sm" icon={action.icon} onClick={action.onClick} aria-keyshortcuts={action.keyName}>{action.label}</Button>
+					<Button variant="ghost" size="sm" icon={action.icon} onClick={action.onClick} disabled={action.waiting} aria-keyshortcuts={action.keyName}>{action.label}</Button>
 				</Tooltip>
 			))}
 			{menu}

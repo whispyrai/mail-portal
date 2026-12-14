@@ -223,7 +223,7 @@ export async function verifyQuotedBlocks(page, baseUrl, name) {
 	const observed = [];
 	try {
 		for (const scenario of [
-			{ action: "Forward", marker: "data-mail-forwarded-message", tag: "div", expect: "kept" },
+			{ action: "Forward", marker: 'data-mail-part="quoted"', tag: "div", expect: "kept" },
 			{ action: "Reply", marker: "data-mail-quoted-reply", tag: null, expect: "absent" },
 		]) {
 			await openThread(page, baseUrl);
@@ -241,7 +241,6 @@ export async function verifyQuotedBlocks(page, baseUrl, name) {
 				return {
 					found: Boolean(block),
 					tag: block?.tagName.toLowerCase() ?? null,
-					version: block?.getAttribute(marker) ?? null,
 					styled: Boolean(block?.getAttribute("style")),
 					quotesAnyone: /wrote:|MESSAGE FOUR NEWEST/i.test(body?.textContent ?? ""),
 					typedThrough: (body?.textContent ?? "").includes("Confirming the date."),
@@ -269,9 +268,6 @@ export async function verifyQuotedBlocks(page, baseUrl, name) {
 					`${scenario.action}: ${scenario.marker} was dropped once the user typed; body starts "${state.html}"`,
 				);
 			} else {
-				if (state.version !== "v1") {
-					problems.push(`${scenario.action}: marker value is "${state.version}", expected "v1"`);
-				}
 				if (state.tag !== scenario.tag) {
 					problems.push(`${scenario.action}: marker landed on <${state.tag}>, expected <${scenario.tag}>`);
 				}
@@ -305,9 +301,9 @@ export async function verifyQuotedBlocks(page, baseUrl, name) {
 					);
 				}
 
-				// ...but an explicit select-all still removes it, so the block is
+				// ...but Select All inside it, then Delete, takes it out: the history is
 				// protected, not permanent.
-				await page.locator("[aria-label='Message body']").first().click();
+				await page.locator(`[aria-label='Message body'] [${scenario.marker}] p`).first().click();
 				await page.keyboard.press("ControlOrMeta+a");
 				await page.keyboard.press("Delete");
 				await delay(500);
@@ -323,7 +319,7 @@ export async function verifyQuotedBlocks(page, baseUrl, name) {
 		}
 
 		record(item, name, problems.length === 0 ? "PASS" : "FAIL", problems.length === 0
-			? `after a real edit the forward keeps <div data-mail-forwarded-message="v1" style> and the reply body stays clean of any quote: ${JSON.stringify(observed)}`
+			? `after a real edit the forward keeps its quoted history <div data-mail-part="quoted" style> and the reply body stays clean of any quote: ${JSON.stringify(observed)}`
 			: problems.join(" | "), shots);
 	} catch (error) {
 		const failShot = shot(name, item, "error");

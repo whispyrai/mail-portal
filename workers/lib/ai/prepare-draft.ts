@@ -1,16 +1,12 @@
 import { Folders } from "../../../shared/folders.ts";
 import type { MailboxDO } from "../../durableObject/index.ts";
 import type { Env } from "../../types.ts";
-import { draftBodyHtml, getMailboxStub } from "../email-helpers.ts";
-import { arabicSignOffName, identitySignOff, resolveMailboxSignature } from "../mailbox-signature-settings.ts";
+import { getMailboxStub } from "../email-helpers.ts";
 import { makeDraft, sentByMailbox, UnsupportedDraft, type DraftRequest, type DraftProgress } from "./drafts.ts";
 import { emailAddress, isReplyableDraftMail } from "./replyable-mail.ts";
 import { threadEvidence, writingBody, type MailEvidenceRow } from "./thread.ts";
 import { personalHistory } from "./voice-history.ts";
 import { isPracticeWriting, mailWritingText, readCompanyNotes, type SentWriting } from "./writing.ts";
-import { arabicSentSignOff, shortSentSignOff } from "./draft-format.ts";
-import { arabicText } from "./draft-language.ts";
-import { resolveBrand } from "../../routes/brand.ts";
 import { conversationSubject, runAiOperation } from "./operation.ts";
 import type { CompanyNotes } from "../prompts.ts";
 
@@ -85,30 +81,17 @@ async function writeMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequ
 	const source = threadMailboxId && threadMailboxId !== id ? getMailboxStub(env, threadMailboxId) : stub;
 	const [examples, settings, ledger, greeting] = await Promise.all([
 		request.kind === "refine" ? [] : readDraftVoice(env, stub, box),
-		env.BUCKET.get(`mailboxes/${id}.json`).then((o) => o?.json<{ signature?: unknown; fromName?: string }>()),
+		env.BUCKET.get(`mailboxes/${id}.json`).then((o) => o?.json<{ fromName?: string }>()),
 		"conversationId" in request ? source.getConversationLedger(request.conversationId) : null,
 		request.kind === "refine" ? null : readDraftGreeting(env, id),
 	]);
-	const fallback = resolveMailboxSignature(settings?.signature, { enabled: true, text: identitySignOff(id) ?? "" }).text;
 	const sent = [...thread].reverse().filter((mail) => sentByMailbox(mail, id) && emailAddress(mail.sender) === id);
 	const senderName = settings?.fromName?.trim() || (ledger?.mailbox === id ? ledger.persona : null) || sent.find((m) => m.senderName)?.senderName;
-	const brandName = resolveBrand(env.BRAND).name;
-	const signature = fallback || (shared ? `The ${brandName} team`
-		: shortSentSignOff(examples, id, sent.map((mail) => mail.body)) || ["Best regards,", senderName || id, brandName].join("\n"));
 	const input = {
 		request, mailboxId: id, actorUserId: shared ? id : owner ?? id, shared, company, senderName, examples, greeting: greeting ?? undefined,
 		thread, threadMailboxId, signal, alreadyNeedsReply, progress, onStart, ledger, defer,
 	};
-	const result = cachedOnly ? await makeDraft(env, { ...input, cachedOnly: true }) : await makeDraft(env, input);
-	if (!result) return null;
-	const { language } = result;
-	const arabicName = [senderName, ...sent.map((mail) => mail.senderName)].find((name) => name && arabicText(name)) ?? arabicSignOffName(id);
-	const signOff = !shared && request.kind !== "refine" && language === "Arabic"
-		? arabicSentSignOff([...sent.map((mail) => ({ ...mail, recipients: mail.recipient ?? "" })), ...examples], arabicName)
-			|| (arabicText(signature) ? signature : arabicName)
-		: undefined;
-	const finalSignOff = signOff || signature;
-	return { ...result, ...(request.kind === "refine" ? {} : { signOff: finalSignOff }) };
+	return cachedOnly ? makeDraft(env, { ...input, cachedOnly: true }) : makeDraft(env, input);
 }
 
 export async function prepareMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequest,
@@ -121,7 +104,8 @@ export async function prepareMailboxDraft(env: Env, box: DraftMailbox, request: 
 type MailboxDraft = NonNullable<Awaited<ReturnType<typeof writeMailboxDraft>>>;
 
 export function readyDraft(draft: MailboxDraft) {
-	return { state: "ready" as const, ...draft, body: draftBodyHtml(draft.text, draft.ownerBlanks) };
+	const { parts, text, language, subject, notes } = draft;
+	return { state: "ready" as const, parts, text, language, subject, notes };
 }
 
 export async function readPreparedReply(env: Env, mailboxId: string, conversationId: string, messageId: string) {

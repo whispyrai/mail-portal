@@ -33,9 +33,9 @@ export function firstName(nameOrAddress: string): string {
 export type TeammateLine = { key: string; text: string; live: boolean; at?: Date };
 
 /**
- * What teammates are doing or did in a conversation, one line per person, the most pressing first: writing a reply,
- * reading it now, a draft they have not sent, that they replied ("Ibrahem replied", with its time), when they last
- * opened it ("Ibrahem opened this", with its time).
+ * What teammates are doing or did in a conversation, one line per person, each person's most pressing fact: writing a
+ * reply, reading it now, a draft they have not sent, that they replied ("Ibrahem replied", with its time), when they
+ * last opened it ("Ibrahem opened this", with its time). What they did comes first, who is here now after it.
  */
 export function teammateLines(presence: PresenceEntry[], activity: TeammateActivity[], nameOf: (email: string) => string): TeammateLine[] {
 	const lines: TeammateLine[] = [];
@@ -48,5 +48,6 @@ export function teammateLines(presence: PresenceEntry[], activity: TeammateActiv
 	for (const entry of activity) if (entry.kind === "draft") add(entry.email, { text: `${firstName(entry.name)} has a draft`, live: false });
 	for (const entry of activity) if (entry.kind === "replied") add(entry.email, { text: `${firstName(entry.name)} replied`, live: false, at: new Date(entry.at) });
 	for (const entry of activity) if (entry.kind === "opened") add(entry.email, { text: `${firstName(entry.name)} opened this`, live: false, at: new Date(entry.at) });
-	return lines;
+	// Who is here now arrives while the line is already read, so it lands at the line's end and moves nothing on it.
+	return [...lines.filter((line) => !line.live), ...lines.filter((line) => line.live)];
 }

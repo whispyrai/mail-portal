@@ -1,9 +1,9 @@
 import { Checkbox } from "@cloudflare/kumo";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense } from "react";
+
+import type { ActionId } from "~/lib/conversation-actions";
 
 const SelectedTriageActions = lazy(() => import("./SelectedTriageActions"));
-
-export type BulkAction = "archive" | "later" | "read" | "unread" | "trash";
 
 /**
  * The bar over a list: select every conversation it counts, loaded or not, then act on the whole selection at once.
@@ -19,7 +19,6 @@ export default function BatchTriageToolbar({
 	onClear,
 	onAction,
 	onMakeRule,
-	scope,
 }: {
 	loadedCount: number;
 	/** Every conversation in the list, loaded or not. */
@@ -27,14 +26,12 @@ export default function BatchTriageToolbar({
 	selectedCount: number;
 	/** The selection is still growing (mail from a sender that is not loaded yet); actions wait for it. */
 	selecting?: boolean;
-	allowed: ReadonlySet<BulkAction>;
+	allowed: ReadonlySet<ActionId>;
 	onToggleAll(): void;
 	onClear(): void;
-	onAction(action: BulkAction): void;
+	onAction(action: ActionId): void;
 	/** Present when the selection is all from one sender. */
 	onMakeRule?: () => void;
-	/** A control that narrows the list (which mailbox a search covers), at the bar's end while nothing is selected. */
-	scope?: ReactNode;
 }) {
 	const allSelected = loadedCount > 0 && selectedCount >= loadedCount;
 	const some = selectedCount > 0 && !selecting;
@@ -53,7 +50,6 @@ export default function BatchTriageToolbar({
 				allowed={allowed} onClear={onClear} onAction={onAction}
 				onMakeRule={onMakeRule}
 			/></Suspense>}
-			{scope && !some && <div className="ms-auto min-w-0">{scope}</div>}
 		</div>
 	);
 }

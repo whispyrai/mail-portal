@@ -158,7 +158,7 @@ export async function verifyKeyboard(page, baseUrl, name) {
 		}
 
 		await page.keyboard.press("Control+k");
-		const search = page.getByRole("combobox", { name: "Search mail or run an action" });
+		const search = page.getByRole("combobox", { name: "Search mail or run a command" });
 		if (await search.evaluate((field) => field !== document.activeElement)) {
 			problems.push("Control+K did not focus Search mail");
 		}

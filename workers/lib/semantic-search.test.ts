@@ -27,7 +27,7 @@ function source(overrides: Partial<SemanticMessageSource> = {}): SemanticMessage
 }
 
 test("semantic eligibility includes active history and custom folders only", () => {
-	for (const folder of [Folders.INBOX, Folders.SENT, Folders.SNOOZED, Folders.ARCHIVE, "clients"]) {
+	for (const folder of [Folders.INBOX, Folders.SENT, Folders.LATER, Folders.DONE, "clients"]) {
 		assert.equal(semanticMessageEligible(folder), true, folder);
 	}
 	for (const folder of [Folders.DRAFT, Folders.OUTBOX, Folders.TRASH, Folders.JUNK, "_cancelled_outbound", ""]) {
@@ -62,7 +62,7 @@ test("semantic identities are opaque, scoped, and source-versioned", async () =>
 	assert.notEqual(wiser, whispyr);
 	assert.ok(wiser.length <= 64);
 	const original = await semanticSourceFingerprint(source());
-	const moved = await semanticSourceFingerprint(source({ folderId: Folders.ARCHIVE }));
+	const moved = await semanticSourceFingerprint(source({ folderId: Folders.DONE }));
 	const changed = await semanticSourceFingerprint(source({ body: "Different" }));
 	assert.equal(original, moved);
 	assert.notEqual(original, changed);

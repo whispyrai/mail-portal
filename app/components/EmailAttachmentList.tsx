@@ -10,6 +10,7 @@ import AttachmentPreviewDialog from "~/components/attachments/AttachmentPreviewD
 import { getNonInlineAttachments } from "~/lib/utils";
 import { attachmentsApi } from "~/services/attachments-api";
 import type { Attachment } from "~/types";
+import { BidiText } from "~/components/ui/BidiText";
 
 interface EmailAttachmentListProps {
 	mailboxId?: string;
@@ -53,9 +54,7 @@ export default function EmailAttachmentList({
 						>
 							<Thumbnail mailboxId={mailboxId} attachment={attachment} />
 							<span className="min-w-0 flex-1">
-								<span dir="auto" className="block text-sm font-medium text-kumo-default [overflow-wrap:anywhere]">
-									{attachment.filename}
-								</span>
+								<BidiText as="span" text={attachment.filename} className="block text-sm font-medium text-kumo-default [overflow-wrap:anywhere]" />
 								<span className="mt-0.5 block text-xs text-kumo-subtle">{attachmentFacts(attachment)}</span>
 							</span>
 						</button>

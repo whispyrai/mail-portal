@@ -4,20 +4,21 @@ import { isPlainTextBody, linkPieces, plainTextToHtml, withoutViewportHeights } 
 
 test("a plain-text message keeps every line, blank lines included, each with its own direction", () => {
 	const html = plainTextToHtml("Hi,\nI'll send it today.\n\nمنى");
-	assert.equal(html, `<div dir="auto">Hi,</div><div dir="auto">I&#39;ll send it today.</div><div><br></div><div dir="auto">منى</div>`);
+	assert.equal(html, `<div dir="ltr">Hi,</div><div dir="ltr">I&#39;ll send it today.</div><div><br></div><div dir="rtl">منى</div>`);
 });
 
 test("an Arabic sentence inside an English line is its own right-to-left line; a short phrase stays inline", () => {
 	assert.equal(
 		plainTextToHtml("Hi Laila, النسخة الجديدة ممتازة بس ممكن نراجع الألوان؟ I added comments."),
-		`<div dir="auto">Hi Laila,</div><div dir="rtl">النسخة الجديدة ممتازة بس ممكن نراجع الألوان؟</div><div dir="auto">I added comments.</div>`,
+		`<div dir="ltr">Hi Laila,</div><div dir="rtl">النسخة الجديدة ممتازة بس ممكن نراجع الألوان؟</div><div dir="ltr">I added comments.</div>`,
 	);
-	assert.equal(plainTextToHtml("Thanks, شكرا جزيلا"), `<div dir="auto">Thanks, شكرا جزيلا</div>`);
-	assert.equal(plainTextToHtml("النسخة الجديدة ممتازة draft بس"), `<div dir="auto">النسخة الجديدة ممتازة draft بس</div>`);
+	assert.equal(plainTextToHtml("Thanks, شكرا جزيلا"), `<div dir="rtl">Thanks, شكرا جزيلا</div>`);
+	assert.equal(plainTextToHtml("النسخة الجديدة ممتازة draft بس"), `<div dir="rtl">النسخة الجديدة ممتازة draft بس</div>`);
 });
 
 test("plain text is escaped, never parsed as markup", () => {
-	assert.equal(plainTextToHtml("a <b> & c"), `<div dir="auto">a &lt;b&gt; &amp; c</div>`);
+	assert.equal(plainTextToHtml("Re: موعد الاجتماع"), `<div dir="rtl">Re: موعد الاجتماع</div>`);
+	assert.equal(plainTextToHtml("a <b> & c"), `<div dir="ltr">a &lt;b&gt; &amp; c</div>`);
 });
 
 test("links written out in text open, without the sentence's closing punctuation", () => {

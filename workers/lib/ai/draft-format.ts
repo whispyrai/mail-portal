@@ -1,5 +1,5 @@
 import { arabicText } from "./draft-language.ts";
-import { extractSentSignature, type SentWriting } from "./writing.ts";
+import type { SentWriting } from "./writing.ts";
 
 const GREETING = /^(Hi|Hello|Dear|Hey|[أا]هل(?:اً|ًا|ا)|مرحب(?:اً|ًا|ا)|السلام عليكم|(?:يا )?[أا]ستاذ(?:ة)?|صباح (?:الخير|النور)|مساء (?:الخير|النور))(?=[\s،,!]|$)/iu;
 
@@ -51,39 +51,11 @@ export function replyGreeting(examples: SentWriting[], arabic: boolean, configur
 const ARABIC_CLOSING = /^(?:مع (?:أطيب|اطيب|خالص|فائق) (?:التحيات|التحية|التقدير|الاحترام)|مع التحية|أطيب التحيات|تحياتي(?: لكم)?|شكر[اًًا]+|جزاكم الله خيراً)[،,.!]*$/u;
 const ARABIC_NAME = /^[\p{Script=Arabic}\p{M}]+(?: +[\p{Script=Arabic}\p{M}]+){0,4}$/u;
 
-function arabicFooter(body: string) {
+export function arabicSignedName(body: string) {
 	const lines = body.trim().split(/\n+/).map((line) => line.trim()).reverse();
 	const close = lines.findIndex((line) => ARABIC_CLOSING.test(line));
 	const name = close > 0 ? lines[close - 1] : undefined;
-	return name && ARABIC_NAME.test(name) ? { name, closing: lines[close]! } : undefined;
-}
-
-export function arabicSignedName(body: string) {
-	return arabicFooter(body)?.name;
-}
-
-export function arabicSentSignOff(examples: SentWriting[], ownName?: string) {
-	for (const { body } of examples) {
-		const footer = arabicFooter(body);
-		if (footer) return `${footer.closing}\n${footer.name}`;
-		if (ownName && body.trim().endsWith(`\n\n${ownName}`)) return ownName;
-	}
-	return "";
-}
-
-export function shortSentSignOff(examples: SentWriting[], mailboxId: string, recentReplies: string[] = []) {
-	const firstName = mailboxId.split("@")[0]?.split(/[._-]/u)[0];
-	if (firstName && firstName.length > 2) {
-		const lastLine = (body: string) => body.trim().split("\n").at(-1)?.trim();
-		const sameName = (line: string | undefined) => line?.toLowerCase() === firstName;
-		const recent = recentReplies.map(lastLine).find(sameName);
-		if (recent) return recent;
-		const samples = new Map(examples.map(({ body, id, threadId }) => [threadId ?? id, lastLine(body)]));
-		const names = [...samples.values()].filter(sameName);
-		if (names.length >= 2 && names[0]) return names[0];
-	}
-	const signature = extractSentSignature(examples, mailboxId);
-	return signature && signature.split("\n").length <= 2 && signature.length <= 60 ? signature : "";
+	return name && ARABIC_NAME.test(name) ? name : undefined;
 }
 
 export function plainDraftText(text: string) {

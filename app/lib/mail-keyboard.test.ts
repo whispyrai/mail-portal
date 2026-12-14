@@ -62,7 +62,7 @@ test("maps primary mail navigation and triage shortcuts", () => {
 	assert.deepEqual(shortcut("r"), { command: "reply" });
 	assert.deepEqual(shortcut("a"), { command: "reply-all" });
 	assert.deepEqual(shortcut("f"), { command: "forward" });
-	assert.deepEqual(shortcut("e"), { command: "archive" });
+	assert.deepEqual(shortcut("e"), { command: "done" });
 	assert.deepEqual(shortcut("#"), { command: "trash" });
 	assert.deepEqual(shortcut("u"), { command: "toggle-unread" });
 	assert.deepEqual(shortcut("s"), {});

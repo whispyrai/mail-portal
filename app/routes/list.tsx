@@ -1,9 +1,9 @@
-import { Button } from "@cloudflare/kumo";
-import { CheckIcon, FileIcon, PaperPlaneTiltIcon, TrashIcon, XIcon } from "@phosphor-icons/react";
+import { CheckIcon, FileIcon, PaperPlaneTiltIcon, TrashIcon } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import BatchTriageToolbar, { type BulkAction } from "~/components/BatchTriageToolbar";
+import BatchTriageToolbar from "~/components/BatchTriageToolbar";
+import { actionsFor, type ActionId } from "~/lib/conversation-actions";
 import { CampaignRowStatus } from "~/components/CampaignPanel";
 import { CrossMailboxRow, useOpenConversation } from "~/components/global/CrossMailboxRow";
 import { useCrossList } from "~/components/global/cross-list";
@@ -26,11 +26,11 @@ const OutboundDeliveryActions = lazy(() => import("~/components/OutboundDelivery
 type Name = "done" | "trash" | "sent" | "drafts";
 
 /** Each of these lists: the folder its rows open in, what can be done to many at once, and what it says when empty. */
-const LISTS: Record<Name, { folder: string; bulk: BulkAction[]; icon: ReactNode; empty: string; description?: string }> = {
-	done: { folder: Folders.ARCHIVE, bulk: ["read", "unread", "later", "trash"], icon: <CheckIcon size={20} />, empty: "Conversations you mark Done are kept here. Move one to the Inbox to pick it up again." },
-	trash: { folder: Folders.TRASH, bulk: ["read", "unread"], icon: <TrashIcon size={20} />, empty: "Conversations you delete wait here, ready to restore." },
-	sent: { folder: Folders.SENT, bulk: ["later", "trash"], icon: <PaperPlaneTiltIcon size={20} />, empty: "Mail you send shows up here." },
-	drafts: { folder: Folders.DRAFT, bulk: [], icon: <FileIcon size={20} />, empty: "Mail you start and keep for later waits here." },
+const LISTS: Record<Name, { folder: string; bulk: readonly ActionId[]; icon: ReactNode; empty: string; description?: string }> = {
+	done: { folder: Folders.DONE, bulk: actionsFor("done"), icon: <CheckIcon size={20} />, empty: "Conversations you mark Done are kept here. Move one to the Inbox to pick it up again." },
+	trash: { folder: Folders.TRASH, bulk: actionsFor("trash"), icon: <TrashIcon size={20} />, empty: "Conversations you move to Trash wait here. Move one to the Inbox to keep it." },
+	sent: { folder: Folders.SENT, bulk: actionsFor("sent"), icon: <PaperPlaneTiltIcon size={20} />, empty: "Mail you send shows up here." },
+	drafts: { folder: Folders.DRAFT, bulk: actionsFor("draft"), icon: <FileIcon size={20} />, empty: "Mail you start and keep for later waits here." },
 };
 
 /**
@@ -41,7 +41,7 @@ export default function PlaceList() {
 	const { pathname } = useLocation();
 	const name = pathname.split("/")[1] as Name;
 	const config = LISTS[name];
-	const [params, setParams] = useSearchParams();
+	const [params] = useSearchParams();
 	const mailbox = params.get("mailbox");
 	const campaign = name === "sent" ? params.get("campaign") : null;
 	const campaignBox = name === "sent" ? params.get("campaignMailbox") : null;
@@ -73,13 +73,9 @@ export default function PlaceList() {
 	const open = (hit: Hit) => openConversation(hit.mailboxId, hit.email.folder_id === Folders.OUTBOX ? Folders.OUTBOX : config.folder, hit.email);
 	const cross = useCrossList(selectable, { bulk, open, loadAll: list.hasMore ? list.loadAll : undefined });
 	const label = LIST_LABELS[name];
-	const filter = mailbox && <span className="inline-flex items-center gap-1 rounded-full bg-kumo-tint py-0.5 ps-2.5 pe-1 text-sm text-kumo-strong">
-		<bdi dir="ltr">{mailbox}</bdi>
-		<Button variant="ghost" shape="square" size="xs" icon={<XIcon size={12} />} aria-label="Show every mailbox" onClick={() => setParams({})} />
-	</span>;
 	const campaignRow = campaign ? rows.find((hit) => hit.email.bulk_job_id === campaign) : undefined;
 	const closeCampaign = () => navigate({ pathname: `/${name}`, search: mailbox ? `?${new URLSearchParams({ mailbox })}` : "" }, { replace: true, preventScrollReset: true });
-	return <MailListPage title={label} titleExtra={filter || undefined}
+	return <MailListPage title={label}
 		panel={campaign && (campaignBox ?? campaignRow?.mailboxId) && <Suspense><CampaignPanel mailboxId={(campaignBox ?? campaignRow?.mailboxId)!} jobId={campaign} subject={campaignRow?.email.subject ?? ""} onClose={closeCampaign} /></Suspense>}>
 		{list.pending ? <SkeletonRows label="Loading conversations" /> : list.error ? <ErrorState title={`${label} Could Not Load`} onRetry={list.retry} />
 			: !rows.length ? <EmptyState icon={config.icon} title={label} description={config.empty} />
@@ -94,7 +90,7 @@ export default function PlaceList() {
 								className={`flex items-center gap-3 border-b border-kumo-line px-4 py-2.5 hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring ${campaign === email.bulk_job_id ? "bg-kumo-tint" : ""}`}>
 								<PaperPlaneTiltIcon size={16} className="shrink-0 text-kumo-subtle" aria-hidden="true" />
 								<span className="min-w-0 flex-1">
-									<span dir="auto" className="block truncate text-sm font-medium">{email.subject ? <TemplateText text={email.subject} /> : "Message to many people"}</span>
+									<span className="block truncate text-sm font-medium">{email.subject ? <TemplateText text={email.subject} /> : "Message to many people"}</span>
 									<span className="text-xs text-kumo-subtle tabular-nums"><CampaignRowStatus mailboxId={hit.mailboxId} email={email} /></span>
 								</span>
 							</Link>

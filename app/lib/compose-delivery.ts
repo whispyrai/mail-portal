@@ -1,4 +1,5 @@
-import { ownerBlankCount, ownerBlankMessage } from "../../shared/owner-blanks.ts";
+import { ownerBlankMessage } from "../../shared/owner-blanks.ts";
+import { htmlToParts, partsBlankCount } from "../../shared/message-parts.ts";
 import type { AttachmentRef } from "../types/index.ts";
 import {
 	evaluateComposeAttachments,
@@ -8,7 +9,6 @@ import {
 	composeMissingAttachmentFingerprint,
 	shouldWarnMissingAttachment,
 } from "./compose-missing-attachment.ts";
-import { extractAiAuthoredContent } from "./compose-signature.ts";
 import { recipientProblem } from "./recipient-input.ts";
 import { validateScheduledDate } from "./send-later.ts";
 
@@ -34,7 +34,7 @@ export function planComposeSend(input: {
 	const { snapshot, scheduledFor, confirmedMissingAttachmentFingerprint } = input;
 	const recipientError = recipientProblem(snapshot);
 	if (recipientError) return { action: "error", message: recipientError };
-	const blanks = ownerBlankCount(extractAiAuthoredContent(snapshot.body));
+	const blanks = partsBlankCount(htmlToParts(snapshot.body));
 	if (blanks) return { action: "error", message: ownerBlankMessage(blanks) };
 
 	const attachmentPolicy = evaluateComposeAttachments(

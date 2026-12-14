@@ -1,7 +1,7 @@
 import { Button, ClipboardText, Input, useKumoToastManager } from "@cloudflare/kumo";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { redirect, useLoaderData, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { useLoaderData, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { displaySignatureName } from "../../shared/mailbox-signature-settings";
 import { accountApi } from "../../shared/account-api";
 import { MailPage } from "~/components/global/MailPage";
@@ -12,18 +12,17 @@ import { PushNotificationsSection } from "~/components/settings/push-notificatio
 import { useConfirm } from "~/components/ui/Confirm";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { Moment } from "~/components/ui/Moment";
-import { Select } from "~/components/ui/Select";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
-import { useMailbox, useMailboxes, useUpdateMailbox } from "~/queries/mailboxes";
+import { useMailbox, useUpdateMailbox } from "~/queries/mailboxes";
+import { MailboxScope } from "~/components/global/MailboxScope";
+import { pathOf, scopeOf, SETTINGS_TABS } from "~/lib/mail-path";
 import { Address } from "~/components/ui/Address";
 import { accountKey, useAccount, useCurrentActor } from "~/queries/shell";
 import Rules from "./automations";
+import { BidiText } from "~/components/ui/BidiText";
 
-const tabs = [
-	{ value: "you", label: "You" },
-	{ value: "notifications", label: "Notifications" },
-	{ value: "rules", label: "Rules" },
-];
+const TAB_NAMES: Record<(typeof SETTINGS_TABS)[number], string> = { you: "You", notifications: "Notifications", rules: "Rules" };
+const tabs = SETTINGS_TABS.map((value) => ({ value, label: TAB_NAMES[value] }));
 
 function Account({ own, email, signedInAs }: { own: string; email: string; signedInAs?: string | null }) {
 	const account = useAccount();
@@ -42,7 +41,7 @@ function Account({ own, email, signedInAs }: { own: string; email: string; signe
 				void cache.invalidateQueries({ queryKey: ["mailbox-signature-settings", own] });
 				setEditing(null);
 			}}><Input name="name" label="Name on your email" defaultValue={name ? displaySignatureName(name) : ""} dir="auto" required maxLength={100} /></SubmitForm> :
-				<div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0">{name && <p dir="auto" className="font-medium">{name}</p>}<p className="text-start text-sm text-kumo-subtle"><Address address={email} /></p></div><Button variant="secondary" onClick={() => setEditing("name")}>Edit name</Button></div>}
+				<div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0">{name && <BidiText as="p" text={name} className="font-medium" />}<p className="text-start text-sm text-kumo-subtle"><Address address={email} /></p></div><Button variant="secondary" onClick={() => setEditing("name")}>Edit name</Button></div>}
 		</Section>
 		<Section heading="Password">
 			{editing === "password" ? <SubmitForm label="Change password" cancel={() => setEditing(null)} saved="Password changed" submit={async (data) => {
@@ -75,32 +74,29 @@ function Connections() {
 	</Section>;
 }
 
-// Any other tab, the old Account, Writing, Appearance and Connections included, lands on You.
-export function loader({ params, request }: LoaderFunctionArgs) {
-	const url = new URL(request.url);
-	if (params.tab && !tabs.some((item) => item.value === params.tab)) throw redirect(`/settings/you${url.search}`);
-	return { mcpUrl: `${url.origin}/mcp` };
+export function loader({ request }: LoaderFunctionArgs) {
+	return { mcpUrl: `${new URL(request.url).origin}/mcp` };
 }
 
 export default function Settings() {
-	const { tab = "you" } = useParams();
-	const [params, setParams] = useSearchParams();
+	const { tab } = useParams();
+	const [params] = useSearchParams();
 	const navigate = useNavigate();
 	const actor = useCurrentActor();
-	const boxes = useMailboxes();
-	const mailboxId = params.get("mailbox") ?? actor.data?.mailbox;
-	const picker = mailboxId && boxes.data && boxes.data.length > 1 && <Select label="Mailbox" className="max-w-sm" options={boxes.data.map((box) => ({ value: box.id, label: box.email }))} value={mailboxId} onChange={(value) => { const next = new URLSearchParams(params); next.set("mailbox", value); setParams(next); }} />;
-	return <MailPage title="Settings" tabs={tabs} active={tab} onTab={(next) => navigate(`/settings/${next}`)}>
+	// Signature and Rules are one mailbox's: the header says whose, the person's own unless they picked another.
+	const scope = scopeOf(params);
+	const mailboxId = scope ?? actor.data?.mailbox;
+	return <MailPage title="Settings" titleExtra={tab === "rules" ? <MailboxScope all={false} /> : undefined} tabs={tabs} active={tab} onTab={(next) => navigate(pathOf({ view: "settings", tab: next as "you", mailbox: scope }))}>
 		{actor.isError ? <ErrorState title="Settings Could Not Load" onRetry={() => void actor.refetch()} /> : !actor.data || !mailboxId ? <SkeletonRows count={5} /> : <>
 			{/* Rules brings its own edge padding, so every tab's content starts at the same left edge. */}
 			<div className={`mx-auto w-full max-w-3xl py-4 ${tab === "rules" ? "flex h-full min-h-0 flex-col" : "px-4 md:px-6"}`}>
 				{tab === "rules" && <>
-					{picker && <div className="shrink-0 px-4 sm:px-6">{picker}</div>}
 					<div className="min-h-0 flex-1"><Rules key={mailboxId} mailboxId={mailboxId} /></div>
 				</>}
 				{tab === "you" && <>
 					<Account own={actor.data.mailbox} email={actor.data.email} signedInAs={actor.data.name} />
-					{picker && <div className="pt-5">{picker}</div>}
+					{/* The signature is one mailbox's; which one is chosen right above it. */}
+					<MailboxScope all={false} label="Greeting and sign-off for" className="mt-5 max-w-sm" />
 					<SignatureSettingsCard key={mailboxId} mailboxId={mailboxId} />
 					{actor.data.role === "ADMIN" && <Connections />}
 				</>}

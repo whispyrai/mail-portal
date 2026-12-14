@@ -197,7 +197,7 @@ test("reply snapshots the message and source draft into the truthful outbox", as
 		from: mailboxId,
 		subject: "Re: Original",
 		// Each paragraph is a line with no gap, a blank one keeps its height, and the plain part says the same.
-		html: '<p style="margin:0">Reply</p><p style="margin:0">Second line</p><p style="margin:0"><br></p><p style="margin:0">After a blank</p>',
+		html: '<p style="margin:0" dir="ltr">Reply</p><p style="margin:0" dir="ltr">Second line</p><p style="margin:0" dir="ltr"><br></p><p style="margin:0" dir="ltr">After a blank</p>',
 		text: "Reply\nSecond line\n\nAfter a blank",
 		inReplyTo: "customer-message@example.com",
 		references: ["root@example.com", "customer-message@example.com"],

@@ -44,15 +44,15 @@ test("only canonical managed CID sources are eligible for editor preview or pers
 });
 
 test("removing an inline attachment deletes matching authored nodes but preserves the forwarded tail", () => {
-	const body = '<p>Before</p><img data-mail-inline-image="v1" alt="Chart" src="CID:chart@mail-portal.local"><p>After</p><div data-mail-forwarded-message="v1"><img src="cid:chart@mail-portal.local" data-mail-inline-image="v1"></div>';
+	const body = '<p>Before</p><img data-mail-inline-image="v1" alt="Chart" src="CID:chart@mail-portal.local"><p>After</p><div data-mail-part="quoted" data-mail-quoted="forward"><img src="cid:chart@mail-portal.local" data-mail-inline-image="v1"></div>';
 
 	assert.equal(
 		removeManagedInlineImageNodes(body, "CHART@MAIL-PORTAL.LOCAL"),
-		'<p>Before</p><p>After</p><div data-mail-forwarded-message="v1"><img src="cid:chart@mail-portal.local" data-mail-inline-image="v1"></div>',
+		'<p>Before</p><p>After</p><div data-mail-part="quoted" data-mail-quoted="forward"><img src="cid:chart@mail-portal.local" data-mail-inline-image="v1"></div>',
 	);
 	assert.equal(
 		authoredBodyReferencesInlineContentId(
-			'<div data-mail-forwarded-message="v1"><img src="cid:chart@mail-portal.local"></div>',
+			'<div data-mail-part="quoted" data-mail-quoted="forward"><img src="cid:chart@mail-portal.local"></div>',
 			"chart@mail-portal.local",
 		),
 		false,
@@ -61,7 +61,7 @@ test("removing an inline attachment deletes matching authored nodes but preserve
 
 test("mapping is case-safe and ignores managed images in the forwarded tail", () => {
 	const result = validateInlineImageMappings(
-		'<p>Authored</p><img src="CID:CHART@MAIL-PORTAL.LOCAL" alt="Chart" data-mail-inline-image="v1"><div data-mail-forwarded-message="v1"><img src="cid:old@sender.example" data-mail-inline-image="v1"></div>',
+		'<p>Authored</p><img src="CID:CHART@MAIL-PORTAL.LOCAL" alt="Chart" data-mail-inline-image="v1"><div data-mail-part="quoted" data-mail-quoted="forward"><img src="cid:old@sender.example" data-mail-inline-image="v1"></div>',
 		[
 			{
 				filename: "chart.png",
@@ -152,14 +152,14 @@ test("comments and raw script or style text cannot manufacture inline nodes", ()
 
 test("only a real root-level forward block excludes the tail", () => {
 	const nested = validateInlineImageMappings(
-		'<section><div data-mail-forwarded-message="v1"></div></section><img src="cid:missing@example.com">',
+		'<section><div data-mail-part="quoted" data-mail-quoted="forward"></div></section><img src="cid:missing@example.com">',
 		[],
 	);
 	assert.equal(nested.ok, false);
 	if (!nested.ok) assert.match(nested.error, /missing its attachment/);
 
 	const root = validateInlineImageMappings(
-		'<p>Authored</p><div data-mail-forwarded-message="v1"><img src="cid:missing@example.com"></div>',
+		'<p>Authored</p><div data-mail-part="quoted" data-mail-quoted="forward"><img src="cid:missing@example.com"></div>',
 		[],
 	);
 	assert.deepEqual(root, { ok: true, referencedContentIds: [] });

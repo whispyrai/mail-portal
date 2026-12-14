@@ -1,17 +1,20 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Outlet, useLocation, useNavigate, useParams } from "react-router";
+import { Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router";
 import { useIsFetching } from "@tanstack/react-query";
 import { PencilSimpleIcon } from "@phosphor-icons/react";
 import { Button, useKumoToastManager } from "@cloudflare/kumo";
+import { Dialog } from "@cloudflare/kumo/primitives/dialog";
 import { installMailApp, useCaptureInstallPrompt } from "~/components/settings/push-notifications/install-prompt";
 import Header from "~/components/Header";
 import Sidebar from "~/components/Sidebar";
 import MailKeyboardController from "~/components/MailKeyboardController";
+import { useMedia } from "~/components/ui/Sheet";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { ToastSlot } from "~/components/ui/ToastSlot";
 import { useUIStore } from "~/hooks/useUIStore";
 import { useAccount, useCurrentActor } from "~/queries/shell";
 import { setThemePreference } from "~/lib/theme";
+import { canonicalPath, listOfPath, scopeOf } from "~/lib/mail-path";
 
 const ShellBackground = lazy(() => import("./ShellBackground"));
 const ComposeEmail = lazy(() => import("~/components/ComposeEmail"));
@@ -82,16 +85,18 @@ function NewDeviceOffer({ email }: { email: string }) {
 export default function GlobalShell() {
 	useCaptureInstallPrompt();
 	const { pathname, search } = useLocation();
-	const { mailboxId, conversationId, folder } = useParams();
+	const { mailboxId, conversationId } = useParams();
 	const { data: actor } = useCurrentActor();
 	const settled = useFirstReadsSettled();
 	const { data: account } = useAccount(settled);
 	const open = useUIStore((store) => store.isSidebarOpen);
+	const narrow = useMedia("(width < 48rem)");
 	const close = useUIStore((store) => store.closeSidebar);
 	const composing = useUIStore((store) => store.isComposing);
 	const startCompose = useUIStore((store) => store.startCompose);
-	const phoneCompose = actor && !open && !composing && !conversationId &&
-		(/^(?:\/inbox|\/later|\/search)(?:\/|$)/.test(pathname) || Boolean(folder));
+	const phoneCompose = actor && !open && !composing && !conversationId && (Boolean(listOfPath(pathname)) || pathname.startsWith("/search"));
+	// New mail is written from the mailbox the screen is narrowed to, else the person's own.
+	const composeFrom = mailboxId ?? scopeOf(search) ?? actor?.mailbox;
 
 	const route = pathname + search;
 	const previousRoute = useRef(route);
@@ -103,13 +108,28 @@ export default function GlobalShell() {
 		if (account) setThemePreference(account.preferences.theme);
 	}, [account]);
 
+	// A link followed inside the app lands on today's form of it, like one opened cold (routes/global.tsx).
+	const canonical = canonicalPath(pathname, search);
+	if (canonical) return <Navigate to={canonical} replace />;
+
 	return (
 		<div data-mail-shell className="flex h-dvh min-w-0 overflow-hidden bg-kumo-base">
 			<MailKeyboardController />
-			{open && <button type="button" aria-label="Close mail menu" onClick={close} className="fixed inset-0 z-30 bg-kumo-contrast/30 md:hidden" />}
-			<div id="mail-navigation" className={`${open ? "flex" : "hidden"} fixed inset-y-0 start-0 z-40 w-64 max-w-[85vw] flex-col border-e border-kumo-line bg-kumo-recessed md:static md:z-auto md:flex md:shrink-0`}>
-				<Sidebar backgroundReady={settled} />
-			</div>
+			{/* Narrower than md the navigation is a drawer in the overlay layer (Escape, the backdrop and focus come with it). */}
+			{narrow ? (
+				<Dialog.Root open={open} onOpenChange={(next) => { if (!next) close(); }}>
+					<Dialog.Portal>
+						<Dialog.Backdrop className="fixed inset-0 bg-kumo-contrast/30" />
+						<Dialog.Popup id="mail-navigation" aria-label="Mail menu" className="fixed inset-y-0 start-0 flex w-64 max-w-[85vw] flex-col border-e border-kumo-line bg-kumo-recessed outline-none">
+							<Sidebar backgroundReady={settled} />
+						</Dialog.Popup>
+					</Dialog.Portal>
+				</Dialog.Root>
+			) : (
+				<div id="mail-navigation" className="hidden w-64 shrink-0 flex-col border-e border-kumo-line bg-kumo-recessed md:flex">
+					<Sidebar backgroundReady={settled} />
+				</div>
+			)}
 			<div className="flex min-w-0 flex-1 flex-col">
 				<Header />
 				{/* Offered over the list, never over a message someone came to read. */}
@@ -123,7 +143,7 @@ export default function GlobalShell() {
 					<Button variant="primary" icon={<PencilSimpleIcon size={17} />} onClick={() => startCompose()}>Compose</Button>
 				</div>}
 			</div>
-			{composing && <Suspense fallback={<div className="fixed inset-x-0 bottom-0 z-30 bg-kumo-base p-4 md:start-auto md:end-4 md:w-96"><SkeletonRows count={3} /></div>}><ComposeEmail mailboxId={mailboxId ?? actor?.mailbox} /></Suspense>}
+			{composing && <Suspense fallback={<div className="fixed inset-x-0 bottom-0 z-30 bg-kumo-base p-4 md:start-auto md:end-4 md:w-96"><SkeletonRows count={3} /></div>}><ComposeEmail mailboxId={composeFrom} /></Suspense>}
 		</div>
 	);
 }

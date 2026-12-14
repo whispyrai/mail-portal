@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bulkTemplate, parseBulkCsv, parseBulkCsvFile, personalHtml, personalText, readBulkList, withFirstLine } from "./bulk-recipients.ts";
+import { mergeFieldHtml, parseBulkCsv, parseBulkCsvFile, personalHtml, personalText, readBulkList, withFirstLine } from "./bulk-recipients.ts";
+import { labelledTemplate } from "../../shared/bulk-template.ts";
 
 test("pasted addresses: 80 in, 2 bad and 1 repeat skipped with their reason", () => {
 	const good = Array.from({ length: 77 }, (_, i) => `person${i}@partner.example`);
@@ -20,8 +21,11 @@ test("an Arabic CSV finds its email column and fills each person's fields", () =
 	const list = readBulkList(`﻿البريد,الاسم,التفاصيل\r\n"USER@example.co","ملك أحمد","سطر أول\nسطر ثان"\r\nsecond@example.co,"عبد الله, علي","قال ""مرحباً"""`);
 	assert.equal(list.rows[0]!.recipient.email, "user@example.co");
 	assert.equal(list.rows[0]!.recipient["column-3"], "سطر أول\nسطر ثان");
-	const subject = bulkTemplate("أهلاً {{الاسم}} {{البريد}}", list.fields);
+	// The subject's field chips carry their keys; the Sent row shows them by their column names.
+	const [email, name] = [list.fields[0]!, list.fields[1]!];
+	const subject = `أهلاً {{${name.key}}} {{${email.key}}}`;
 	assert.equal(personalText(subject, list.rows[1]!.recipient), "أهلاً عبد الله, علي second@example.co");
+	assert.equal(labelledTemplate(subject, list.fields), "أهلاً {{الاسم}} {{البريد}}");
 });
 
 test("a CSV without an email header uses the column that holds addresses", () => {
@@ -34,11 +38,14 @@ test("a CSV without an email header uses the column that holds addresses", () =>
 });
 
 test("the first line follows a greeting, or opens the message, with the blank line the writer keeps", () => {
-	const greeted = withFirstLine("<p>Hi {{Name}},</p><p></p><p>We launched.</p>");
-	assert.equal(greeted, "<p>Hi {{Name}},</p><p></p><p>{{first_line}}</p><p></p><p>We launched.</p>");
-	assert.equal(withFirstLine("<p>We launched a new plan for teams like yours.</p>"), "<p>{{first_line}}</p><p></p><p>We launched a new plan for teams like yours.</p>");
-	assert.equal(personalHtml(greeted, { Name: "Sara", first_line: "" }), "<p>Hi Sara,</p><p></p><p>We launched.</p>");
-	assert.equal(personalHtml(greeted, { Name: "Sara", first_line: "Saw your Cairo launch." }), "<p>Hi Sara,</p><p></p><p>Saw your Cairo launch.</p><p></p><p>We launched.</p>");
+	const name = mergeFieldHtml({ key: "column-2", label: "Name" });
+	const line = mergeFieldHtml({ key: "first_line", label: "First line" });
+	const greeted = withFirstLine(`<p>Hi ${name},</p><p></p><p>We launched.</p>`);
+	assert.equal(greeted, `<p>Hi ${name},</p><p></p><p>${line}</p><p></p><p>We launched.</p>`);
+	assert.equal(withFirstLine("<p>We launched a new plan for teams like yours.</p>"), `<p>${line}</p><p></p><p>We launched a new plan for teams like yours.</p>`);
+	const sara = (first_line: string) => personalHtml(greeted, { "column-2": "Sara", first_line }).replace(/<span\b[^>]*>|<\/span>/gu, "");
+	assert.equal(sara(""), "<p>Hi Sara,</p><p></p><p>We launched.</p>");
+	assert.equal(sara("Saw your Cairo launch."), "<p>Hi Sara,</p><p></p><p>Saw your Cairo launch.</p><p></p><p>We launched.</p>");
 });
 
 test("streams a 25,000-row file without a row or file-size cap", async () => {

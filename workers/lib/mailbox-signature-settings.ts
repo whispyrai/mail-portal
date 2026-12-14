@@ -162,6 +162,7 @@ export const signatureSamplesSql = `
 	FROM emails e
 	WHERE e.folder_id = 'sent' AND lower(trim(e.sender)) = ?1 AND e.body IS NOT NULL
 	  AND instr(lower(e.body), 'data-mail-signature=') = 0
+	  AND instr(lower(e.body), 'data-mail-part="signature"') = 0
 	  AND (
 	    e.recipient_memory_origin = 'admin_import'
 	    OR EXISTS (

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Navigate, useParams } from "react-router";
 import { ApiError } from "../../shared/api-request";
 import { Folders } from "shared/folders";
-import { mailboxPath } from "~/lib/mail-path";
+import { conversationPath, listOfFolder } from "~/lib/mail-path";
 import { fetchMailboxMessageLocation, MailboxMessageLocationApiError } from "~/services/mailbox-message-location";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
@@ -18,7 +18,7 @@ export default function OpenMessageRoute() {
 		queryKey: ["message-link", mailboxId, emailId],
 		queryFn: async ({ signal }) => {
 			const { folderId, conversationId } = await fetchMailboxMessageLocation(mailboxId, emailId, { signal });
-			return mailboxPath(mailboxId, folderId, BY_MESSAGE.has(folderId) ? emailId : conversationId);
+			return conversationPath(listOfFolder(folderId), mailboxId, BY_MESSAGE.has(folderId) ? emailId : conversationId);
 		},
 		retry: false,
 	});

@@ -3,121 +3,81 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 /**
- * The mailbox signature in the composer: signed by default when the settings arrive after the composer opened, kept
- * under an AI draft, and moved with the message when the writer picks another From.
+ * The From mailbox's sign-off and signature parts in the composer: on by default (also when the settings arrive after
+ * the composer opened), kept under an AI draft (a draft only takes the greeting and body), and replaced by the new
+ * mailbox's when the writer picks another From. They change as parts, never by editing the message's words.
  */
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import type { Editor } from "@tiptap/react";
+import { type RefObject, useCallback, useEffect, useRef } from "react";
 import { useMailboxSignatureSettings } from "~/queries/mailbox-signature-settings";
 import type { ComposeOptions } from "~/hooks/useUIStore";
-import {
-  insertComposeSignature,
-  insertComposeSignatureManually,
-  planDelayedComposeSignature,
-  localizeComposeSignature,
-  removeComposeSignatures,
-  replaceWithAiDraft,
-} from "~/lib/compose-signature";
-import type { MailboxSignature } from "../../shared/mailbox-signature-settings";
+import { QUIET_META, setSignature } from "~/lib/compose-document";
+import { textDirection } from "../../shared/bidi.ts";
+import { htmlToParts, mailboxSignature, partsToHtml, signatureParts } from "../../shared/message-parts.ts";
+import type { MailboxSignature } from "../../shared/mailbox-signature-settings.ts";
 
-export function useComposeSignature({ composeMailboxId, composeOptions, initializedOptionsRef, bodyRef, bodyUserDirtyRef, openedBodyRef, fingerprint, setBody, setBodyProgrammatically }: {
+export function useComposeSignature({ composeMailboxId, composeOptions, initializedOptionsRef, editor, body, setBody, setBodyQuietly }: {
   composeMailboxId: string | undefined;
   composeOptions: ComposeOptions;
   /** The compose options the form last initialized from; the signature waits until the form has. */
   initializedOptionsRef: RefObject<ComposeOptions | null>;
-  bodyRef: RefObject<{ body: string }>;
-  bodyUserDirtyRef: RefObject<boolean>;
-  openedBodyRef: RefObject<string | null>;
-  fingerprint: string;
+  editor: Editor | null;
+  body: string;
   setBody(body: string): void;
-  setBodyProgrammatically(body: string): void;
+  setBodyQuietly(body: string): void;
 }) {
-  const { data: signatureSettings } = useMailboxSignatureSettings(composeMailboxId);
-  const signatureSnapshotRef = useRef<MailboxSignature | undefined>(
-    signatureSettings?.signature ? { ...signatureSettings.signature } : undefined,
-  );
-  const signatureResolutionHandledRef = useRef(signatureSnapshotRef.current !== undefined);
-  const [canInsertSignature, setCanInsertSignature] = useState(false);
-  /** A form opening afresh offers no manual signature until the settings say so. */
-  const withdrawOffer = useCallback(() => setCanInsertSignature(false), []);
-  const signatureContext = composeOptions.originalEmail ? `${composeOptions.originalEmail.subject} ${composeOptions.originalEmail.snippet ?? ""}` : "";
-  const signatureMode = composeOptions.draftEmail ? "draft" : composeOptions.mode;
+  const { data } = useMailboxSignatureSettings(composeMailboxId);
+  const setting = data?.signature;
+  /** The setting a new form opens with when it is already known; the form's first body carries it. */
+  const signatureRef = useRef<MailboxSignature | undefined>(setting);
+  if (setting) signatureRef.current = setting;
+  const signature = mailboxSignature(setting);
+  const original = composeOptions.originalEmail;
+  const openingDir = original && composeOptions.mode !== "forward" ? textDirection(`${original.subject}\n${original.snippet ?? ""}`) : null;
 
-  useEffect(() => {
-    if (
-      signatureResolutionHandledRef.current ||
-      !signatureSettings?.signature ||
-      initializedOptionsRef.current !== composeOptions
-    ) {
+  const bodyRef = useRef(body);
+  bodyRef.current = body;
+  const apply = useCallback((next: MailboxSignature | undefined, quiet: boolean) => {
+    const parts = mailboxSignature(next);
+    if (editor && !editor.isDestroyed) {
+      const tr = setSignature(editor.state, parts?.block ?? null, parts?.closing ?? "", { dir: openingDir });
+      editor.view.dispatch(quiet ? tr.setMeta(QUIET_META, true) : tr);
       return;
     }
-    const signature = { ...signatureSettings.signature };
-    signatureSnapshotRef.current = signature;
-    signatureResolutionHandledRef.current = true;
-    const plan = planDelayedComposeSignature({
-      bodyHtml: bodyRef.current.body,
-      signatureText: signature.text,
-      logo: signature.logo,
-      enabled: signature.enabled,
-      mode: signatureMode,
-      pristine: !bodyUserDirtyRef.current || signatureMode === "reply" || signatureMode === "reply-all",
-    });
-    if (plan.action === "insert") {
-      const signedBody = localizeComposeSignature(plan.bodyHtml, signatureContext);
-      if (openedBodyRef.current === bodyRef.current.body) openedBodyRef.current = signedBody;
-      setBodyProgrammatically(signedBody);
-      setCanInsertSignature(false);
-    } else {
-      setCanInsertSignature(plan.action === "offer-manual");
-    }
-  }, [bodyRef, bodyUserDirtyRef, composeOptions, fingerprint, initializedOptionsRef, openedBodyRef, setBodyProgrammatically, signatureContext, signatureMode, signatureSettings?.signature]);
+    const current = htmlToParts(bodyRef.current);
+    const html = partsToHtml({ ...current, ...signatureParts(next, openingDir), ...(current.signOff?.edited ? { signOff: current.signOff } : {}) });
+    (quiet ? setBodyQuietly : setBody)(html);
+  }, [editor, openingDir, setBody, setBodyQuietly]);
 
-  const insertSignature = useCallback(() => {
-    const signature = signatureSnapshotRef.current;
-    if (!signature?.enabled) return;
-    const result = insertComposeSignatureManually(bodyRef.current.body, signature.text, signatureMode, signature.logo);
-    setCanInsertSignature(false);
-    if (!result.inserted) return;
-    bodyUserDirtyRef.current = true;
-    setBody(localizeComposeSignature(result.bodyHtml, signatureContext));
-  }, [bodyRef, bodyUserDirtyRef, setBody, signatureContext, signatureMode]);
+  // Settings that arrive after the form opened sign it then: the form opened without them.
+  const handledRef = useRef<ComposeOptions | null>(null);
+  useEffect(() => {
+    if (!data || initializedOptionsRef.current !== composeOptions || handledRef.current === composeOptions) return;
+    handledRef.current = composeOptions;
+    if (composeOptions.draftEmail || htmlToParts(bodyRef.current).signature || !mailboxSignature(data.signature)) return;
+    apply(data.signature, true);
+  }, [apply, body, composeOptions, data, initializedOptionsRef]);
 
-  /** An AI draft replaces the body above the signature. */
-  const applyAiBody = useCallback((nextAiBody: string) => {
-    bodyUserDirtyRef.current = true;
-    const signature = signatureSnapshotRef.current;
-    const body = replaceWithAiDraft(bodyRef.current.body, nextAiBody);
-    const next = localizeComposeSignature(signature?.enabled
-      ? insertComposeSignature(body, signature.text, "new", signature.logo).bodyHtml
-      : body);
-    setBody(next);
-    if (signature?.enabled) setCanInsertSignature(false);
-    return next;
-  }, [bodyRef, bodyUserDirtyRef, setBody]);
-
-  // Choosing another From takes this signature off; the new mailbox's goes on once its settings arrive.
+  // Choosing another From replaces the signature with the new mailbox's once its settings are known.
   const followsFromRef = useRef(false);
   const followFrom = useCallback(() => {
-    signatureSnapshotRef.current = undefined;
     followsFromRef.current = true;
-    setCanInsertSignature(false);
-    setBody(removeComposeSignatures(bodyRef.current.body));
-  }, [bodyRef, setBody]);
+  }, []);
   useEffect(() => {
-    const signature = signatureSettings?.signature;
-    if (!followsFromRef.current || !signature) return;
+    if (!followsFromRef.current || !data) return;
     followsFromRef.current = false;
-    signatureSnapshotRef.current = { ...signature };
-    if (!signature.enabled) return;
-    setBody(localizeComposeSignature(insertComposeSignature(bodyRef.current.body, signature.text, composeOptions.mode, signature.logo).bodyHtml, signatureContext));
-  }, [composeOptions.mode, signatureSettings?.signature]);
+    apply(data.signature, false);
+  }, [apply, data]);
+
+  const insertSignature = useCallback(() => apply(setting, false), [apply, setting]);
 
   return {
-    /** The signature a new form opens with, when the settings are already known. */
-    signatureRef: signatureSnapshotRef,
-    canInsertSignature,
-    withdrawOffer,
+    signatureRef,
+    /** The mailbox signs its mail, and this message does not carry its signature (the writer took it off). */
+    canInsertSignature: Boolean(signature) && !htmlToParts(body).signature,
     insertSignature,
-    applyAiBody,
     followFrom,
+    /** The closing line a code-written sign-off follows into the language of the message. */
+    closing: signature?.closing ?? "",
   };
 }

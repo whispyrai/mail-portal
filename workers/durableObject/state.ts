@@ -100,8 +100,7 @@ export function locationOf(sql: SqlStorage, emailId: string): { emailId: string;
 	return sql.exec<{ emailId: string; folderId: string; conversationId: string }>(
 		`SELECT e.id AS emailId, COALESCE(e.thread_id, e.id) AS conversationId,
 			CASE WHEN e.folder_id IN ('${Folders.DRAFT}', '${Folders.OUTBOX}') THEN e.folder_id
-				ELSE CASE COALESCE(s.place, 'inbox') WHEN 'done' THEN '${Folders.ARCHIVE}' WHEN 'later' THEN '${Folders.SNOOZED}'
-					WHEN 'junk' THEN '${Folders.JUNK}' WHEN 'trash' THEN '${Folders.TRASH}' ELSE '${Folders.INBOX}' END END AS folderId
+				ELSE COALESCE(s.place, '${Folders.INBOX}') END AS folderId
 		FROM emails e LEFT JOIN conversation_state s ON s.conversation_id = COALESCE(e.thread_id, e.id)
 		WHERE e.id = ? AND e.folder_id <> '${InternalFolders.RETIRED_OUTBOUND}'`,
 		emailId,

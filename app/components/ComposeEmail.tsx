@@ -1,5 +1,5 @@
-import { extractAiAuthoredContent } from "~/lib/compose-signature";
-import { ownerBlankCount, ownerBlankMessage } from "../../shared/owner-blanks.ts";
+import { ownerBlankMessage } from "../../shared/owner-blanks.ts";
+import { htmlToParts, partsBlankCount } from "../../shared/message-parts.ts";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
@@ -24,6 +24,7 @@ import { useComposeForm } from "~/hooks/useComposeForm";
 import { useUIStore } from "~/hooks/useUIStore";
 import { planComposeShortcut, type ComposeShortcutOrigin } from "~/lib/compose-shortcuts";
 import { COMPOSE_DOCK_ID, composeSurface, INLINE_COMPOSE_HOST_ID, type ComposeSurface } from "~/lib/compose-surface";
+import { holdPlace } from "~/lib/hold-place";
 import { useIsPhone } from "~/components/ui/Sheet";
 import { consumeComposeFileTransfer, transferContainsFiles } from "~/lib/compose-file-transfer";
 import {
@@ -48,7 +49,7 @@ import RichTextEditor from "./RichTextEditor";
 import ComposeAttachments, { AttachButton } from "./ComposeAttachments";
 import RecipientCombobox from "./RecipientCombobox";
 import ComposeAi from "./compose/ComposeAi";
-import { BulkRecipients, BulkReview, useBulkCompose } from "./compose/BulkCompose";
+import { BulkRecipients, BulkReview, BulkSubject, useBulkCompose } from "./compose/BulkCompose";
 import SendButton from "./compose/SendButton";
 import { ReplyingNow, WhoGetsIt } from "./compose/WhoGetsIt";
 import { ReplyingTo } from "./compose/ReplyingTo";
@@ -163,10 +164,7 @@ function ComposeChrome({
 }
 
 export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxId?: string } = {}) {
-  const { mailboxId: routeMailboxId, folder } = useParams<{
-    mailboxId: string;
-    folder: string;
-  }>();
+  const { mailboxId: routeMailboxId } = useParams<{ mailboxId: string }>();
 
   const mailboxId = routeMailboxId ?? defaultMailboxId;
   const {
@@ -195,7 +193,8 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     setDock(isComposing && !isInline && !phone ? document.getElementById(COMPOSE_DOCK_ID) : null);
   }, [isComposing, isInline, phone, route]);
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [draftPreview, setDraftPreview] = useState<string | null>(null);
+  // An AI draft streaming into the message: Send waits for the finished draft.
+  const [draftStreaming, setDraftStreaming] = useState(false);
   // Replying starts in the message. Everything else starts at the recipient
   // the writer still has to choose or confirm.
   const focusesBody =
@@ -219,7 +218,8 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     setSubject,
     body,
     handleBodyChange,
-    applyAiBody,
+    handleQuietBodyChange,
+    closing,
     canInsertSignature,
     insertSignature,
     error,
@@ -253,7 +253,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
     retryAttachment,
     isUploading,
     hasAttachmentIssue,
-  } = useComposeForm(mailboxId, folder, { bulk: bulkMode });
+  } = useComposeForm(mailboxId, { bulk: bulkMode, editor });
   const bulk = useBulkCompose({ mailboxId: originMailboxId ?? "", subject, body, attachments });
   const queryClient = useQueryClient();
   const canSendToMany = composeOptions.mode === "new" && !isInline;
@@ -369,8 +369,8 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   const inlineSurfaceRef = useRef<HTMLElement>(null);
   const fileDragDepthRef = useRef(0);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
-  const blanksLeft = ownerBlankCount(extractAiAuthoredContent(body));
-  const sendBlocked = isSending || isResolvingClose || isUploading || hasAttachmentIssue || blanksLeft > 0 || draftPreview !== null;
+  const blanksLeft = partsBlankCount(htmlToParts(body));
+  const sendBlocked = isSending || isResolvingClose || isUploading || hasAttachmentIssue || blanksLeft > 0 || draftStreaming;
   const sendButtonLabel = isSending
     ? "Sending…"
     : isUploading
@@ -391,27 +391,20 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
   }, [navigationBlocker, requestClose]);
 
   // The inline composer opens below the last message: once its editor is there, the conversation scrolls to its end,
-  // so the whole reply sits above the pinned Send row.
+  // so the whole reply sits above the pinned Send row. What lands after (the signature's logo) is followed by measuring
+  // the reply as it grows, until the writer moves or types.
   useEffect(() => {
     const surface = inlineSurfaceRef.current;
-    if (!isInline || !editor || !surface) return;
-    const reveal = () => {
+    const pane = surface?.parentElement?.parentElement;
+    if (!isInline || !editor || !surface || !pane) return;
+    return holdPlace(pane, surface, () => {
       surface.scrollIntoView({ block: "end" });
       // On a short screen the reply is taller than the pane: where the writing starts wins, the body of a reply and
       // the To field of a forward.
       const area = composeOptions.mode === "forward" ? surface : editorAreaRef.current;
-      const pane = surface.parentElement?.parentElement;
-      if (area && pane && area.getBoundingClientRect().top < pane.getBoundingClientRect().top) area.scrollIntoView({ block: "start" });
-    };
-    reveal();
-    // The signature's logo lands after the reply opens and grows it; the reply stays in full view for that moment.
-    const observer = new ResizeObserver(reveal);
-    observer.observe(surface);
-    const settle = window.setTimeout(() => observer.disconnect(), 1500);
-    return () => {
-      observer.disconnect();
-      window.clearTimeout(settle);
-    };
+      if (area && area.getBoundingClientRect().top < pane.getBoundingClientRect().top) area.scrollIntoView({ block: "start" });
+      return false;
+    }, () => true);
   }, [isInline, editor]);
 
   // A compose request made while this composer holds unsaved work waits here
@@ -635,7 +628,7 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
             )}
 
             {bulkMode ? (
-              <BulkRecipients bulk={bulk} editor={editor} setSubject={setSubject} onOnePerson={() => setBulkMode(false)} disabled={isSending || isResolvingClose} />
+              <BulkRecipients bulk={bulk} editor={editor} onOnePerson={() => setBulkMode(false)} disabled={isSending || isResolvingClose} />
             ) : showRecipientFields ? (
               <>
                 {recipientField(
@@ -687,7 +680,9 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
               </div>
             )}
 
-            {(!isInline || composeOptions.mode === "forward") && (
+            {bulkMode ? (
+              <BulkSubject bulk={bulk} value={subject} onChange={setSubject} onEnter={focusBody} disabled={isSending || isResolvingClose} />
+            ) : (!isInline || composeOptions.mode === "forward") && (
               <Input
                 label={composeOptions.mode === "forward" ? "Subject" : undefined}
                 aria-label="Subject"
@@ -710,24 +705,19 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
 
             {composeOptions.mode === "forward" && attachmentList}
             <div ref={editorAreaRef} className={isInline ? "min-w-0 scroll-mb-40" : "flex min-h-[200px] flex-1 flex-col"}>
-              <div className={draftPreview ? "hidden" : "contents"}>
-                <RichTextEditor
-                  value={body}
-                  autoFocus={focusesBody}
-                  compact={isInline}
-                  onEditor={setEditor}
-                  onChange={handleBodyChange}
-                  onFiles={acceptTransferredFiles}
-                  onInlineImages={addInlineImages}
-                  inlineImagePreviews={inlineImagePreviews}
-                  fileTransfersDisabled={fileTransfersDisabled}
-                />
-              </div>
-              {draftPreview && (
-                <div dir="auto" aria-label="Draft preview" className={`whitespace-pre-wrap break-words text-base leading-[1.6] sm:text-sm ${isInline ? "px-1 py-1" : "min-h-[180px] p-3"}`}>
-                  {draftPreview.replace(/\{\{([^{}]*)\}\}/g, "[$1]")}
-                </div>
-              )}
+              <RichTextEditor
+                value={body}
+                autoFocus={focusesBody}
+                compact={isInline}
+                onEditor={setEditor}
+                onChange={handleBodyChange}
+                onQuietChange={handleQuietBodyChange}
+                closing={closing}
+                onFiles={acceptTransferredFiles}
+                onInlineImages={addInlineImages}
+                inlineImagePreviews={inlineImagePreviews}
+                fileTransfersDisabled={fileTransfersDisabled}
+              />
             </div>
 
             {composeOptions.mode !== "forward" && attachmentList}
@@ -766,14 +756,11 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                     mailboxId={originMailboxId}
                     request={aiRequest}
                     editor={editor}
-                    body={body}
-                    setBody={handleBodyChange}
-                    applyDraft={applyAiBody}
                     subject={subject}
                     setSubject={isInline ? undefined : setSubject}
                     autoStart={composeOptions.aiDraft === "follow-up"}
                     resumeSaved={Boolean(composeOptions.draftEmail)}
-                    setDraftPreview={setDraftPreview}
+                    setStreaming={setDraftStreaming}
                   />
                 )}
                 {canInsertSignature && (
@@ -935,7 +922,7 @@ function FromPicker({ mailboxes, value, onChange, disabled }: {
     <div className="flex min-w-0 items-center gap-2">
       <span className="w-10 shrink-0 text-sm text-kumo-subtle">From</span>
       {/* The house select keeps a row for its hidden label; taking it out of the flow lines the select up with "From". */}
-      <Select aria-label="From" value={value} onChange={onChange} options={options} size="sm" side="top" className="min-w-0 flex-1 [&_label]:absolute" disabled={disabled} />
+      <Select aria-label="From" value={value} onChange={onChange} options={options} size="sm" side="top" className="min-w-0 flex-1" disabled={disabled} />
       {chosen?.detail && (
         <span dir="ltr" className="min-w-0 shrink truncate text-xs text-kumo-subtle max-sm:hidden">
           {chosen.detail}

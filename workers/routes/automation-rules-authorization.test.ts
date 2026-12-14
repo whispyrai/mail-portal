@@ -39,7 +39,7 @@ const definition = {
 	name: "Everything",
 	match: "all",
 	conditions: [{ kind: "every_incoming" }],
-	actions: [{ kind: "move_to_folder", folderId: "archive" }],
+	actions: [{ kind: "move_to_folder", folderId: "done" }],
 	stopProcessing: false,
 };
 

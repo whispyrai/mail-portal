@@ -12,6 +12,7 @@ import {
 	inlinePreviewType,
 	type PreviewAttachment,
 } from "./AttachmentPreview";
+import { BidiText } from "~/components/ui/BidiText";
 
 /**
  * An attachment opened from a message. A file the browser can show fills the
@@ -53,8 +54,8 @@ export default function AttachmentPreviewDialog({
 								<AttachmentIcon attachment={shown} size={20} />
 							</span>
 							<div className="min-w-0 flex-1">
-								<Dialog.Title dir="auto" className="text-base font-semibold text-kumo-default [overflow-wrap:anywhere]">
-									{shown.filename}
+								<Dialog.Title className="text-base font-semibold text-kumo-default [overflow-wrap:anywhere]">
+									<BidiText text={shown.filename} />
 								</Dialog.Title>
 								<p className="mt-0.5 text-sm text-kumo-subtle">{attachmentFacts(shown)}</p>
 							</div>

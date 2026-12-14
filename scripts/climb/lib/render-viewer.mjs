@@ -1,11 +1,10 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { chromium, webkit } from "playwright";
 import sharp from "sharp";
 import { enc } from "./render-corpus.mjs";
 import { probeFrame, probeParent } from "./render-probe.mjs";
+import { useLocalWebkitLibraries } from "./runtime.mjs";
 import { delay, sessionCookie } from "./runtime.mjs";
 
 const FRAME = 'iframe[aria-label="Email content"], iframe[title="Email content"]';
@@ -43,12 +42,7 @@ export async function engines() {
 	try {
 		started.push({ name: "chromium", browser: await chromium.launch({ headless: true }), viewports: VIEWPORTS });
 		if (existsSync(webkit.executablePath())) {
-			// A user-level WebKit (no root for its system libraries) keeps them, and Mesa's EGL vendor file, beside it.
-			const egl = join(homedir(), "climb/webkit-libs/root/usr/share/glvnd/egl_vendor.d");
-			if (existsSync(egl)) {
-				process.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS ??= "1";
-				process.env.__EGL_VENDOR_LIBRARY_DIRS ??= egl;
-			}
+			useLocalWebkitLibraries();
 			try {
 				started.push({ name: "webkit", browser: await webkit.launch({ headless: true }), viewports: VIEWPORTS.slice(1) });
 			} catch {

@@ -3,9 +3,10 @@ import { SparkleIcon } from "@phosphor-icons/react";
 import { Link } from "react-router";
 import { ErrorState } from "~/components/ui/ErrorState";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
-import { mailboxPath, searchPath } from "~/lib/mail-path";
+import { messagePath, searchPath } from "~/lib/mail-path";
 import { useMailPeople, useMailPerson } from "~/queries/people";
 import { useRelationshipBrief } from "~/queries/relationship-brief";
+import { BidiText } from "~/components/ui/BidiText";
 
 export default function PersonCardDetails({ mailboxId, address }: { mailboxId: string; address: string }) {
 	const search = useMailPeople(mailboxId, { q: address, sort: "recent" });
@@ -19,7 +20,7 @@ export default function PersonCardDetails({ mailboxId, address }: { mailboxId: s
 			person?.conversations.length ? <div className="grid gap-1">
 				<h3 className="text-xs font-semibold text-kumo-subtle">Recent Conversations</h3>
 				{person.conversations.slice(0, 3).map((conversation) =>
-					<Link key={conversation.conversationId} dir="auto" to={mailboxPath(mailboxId, "open", conversation.representativeMessageId)} className="truncate rounded-sm text-sm hover:underline focus-visible:ring-2 focus-visible:ring-kumo-ring">{conversation.subject || "No subject"}</Link>)}
+					<Link key={conversation.conversationId} to={messagePath(mailboxId, conversation.representativeMessageId)} className="truncate rounded-sm text-sm hover:underline focus-visible:ring-2 focus-visible:ring-kumo-ring"><BidiText text={conversation.subject || "No subject"} /></Link>)}
 			</div> : null}
 		{id && person && <Brief mailboxId={mailboxId} personId={id} />}
 		<Link to={searchPath(`from:${address}`)} className="text-sm font-medium text-kumo-link hover:underline">Find messages</Link>
@@ -32,7 +33,7 @@ function Brief({ mailboxId, personId }: { mailboxId: string; personId: string })
 	if (result?.state === "cached" || result?.state === "generated") {
 		return <div className="grid gap-1 rounded-md bg-ai/10 p-2 text-sm text-ai">
 			<h3 className="font-semibold">Relationship Brief</h3>
-			<p dir="auto">{result.brief.topics[0]?.text ?? result.brief.suggestedNextStep.text}</p>
+			<BidiText as="p" text={result.brief.topics[0]?.text ?? result.brief.suggestedNextStep.text} />
 		</div>;
 	}
 	if (result?.state === "budget_paused") return <p className="text-sm text-ai">AI is paused for this month’s budget.</p>;

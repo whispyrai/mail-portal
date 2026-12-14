@@ -98,7 +98,7 @@ test("Arabic Meta lookalikes and fake legal notices are suspected phishing", () 
 
 test("lookalikes from throwaway domains, underscored Meta names, cut-off subjects and Arabic codes get no reply draft", () => {
 	assert.equal(senderTrust({ sender: "support@policy-desk.site", senderName: "Ads Guidelines", subject: "WiserChat: Your Account Is In Violation of Copyright Policy." }), "suspected_phishing");
-	assert.equal(senderTrust({ sender: "x@do.edu.vn", senderName: "Meta_business_alert", subject: "Great news! Your profile is approved" }), "suspected_phishing");
+	assert.equal(senderTrust({ sender: "x@school.example", senderName: "Meta_business_alert", subject: "Great news! Your profile is approved" }), "suspected_phishing");
 	assert.equal(senderTrust({ sender: "g@gmail.com", senderName: "Northgate Legal Partners", subject: "مستند قانوني سري إشعار بخصوص استخدام مواد محمية بحقوق الملكي" }), "suspected_phishing");
 	assert.equal(isMachineMail({ sender: "contact@wiserchat.ai", subject: "كود تسجيل دخولك إلى وايزرتشات: 774829" }), true);
 });

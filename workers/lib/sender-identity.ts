@@ -1,22 +1,16 @@
 export const FREE_MAIL = /^(?:gmail|googlemail|outlook|hotmail|live|yahoo|icloud|proton(?:mail)?)\.(?:com|me)$/;
 
 const KNOWN_COMPANIES: Record<string, string> = {
-	"ottomans.ae": "Ottomans", "ottomansuae.com": "Ottomans", "ottomans-uae.com": "Ottomans",
-	"rockyrealestate.com": "Rocky Real Estate", "openrouter.ai": "OpenRouter",
-	"facebookmail.com": "Meta", "facebook.com": "Meta", "meta.com": "Meta", "metamail.com": "Meta",
+	"openrouter.ai": "OpenRouter", "facebookmail.com": "Meta", "facebook.com": "Meta", "meta.com": "Meta", "metamail.com": "Meta",
 	"whatsapp.com": "WhatsApp", "whatsapp.net": "WhatsApp",
 	"google.com": "Google", "apple.com": "Apple", "tiktok.com": "TikTok",
 	"stripe.com": "Stripe", "amazon.com": "Amazon", "github.com": "GitHub",
 	"cloudflare.com": "Cloudflare", "anthropic.com": "Anthropic", "openai.com": "OpenAI",
 	"whispyrcrm.com": "Whispyr CRM", "whispyrai.com": "Whispyr AI",
-	"wiserchat.com": "WiserChat", "wiserchat.ai": "WiserChat", "cityscapeglobal.com": "Cityscape Global",
+	"wiserchat.com": "WiserChat", "wiserchat.ai": "WiserChat",
 	"upstash.com": "Upstash", "grafana.com": "Grafana Labs", "grafana.net": "Grafana Labs", "axiom.co": "Axiom",
-	"wispr.ai": "Wispr Flow", "linkedin.com": "LinkedIn", "cairoict.com": "Cairo ICT",
-	"informamiddleeast.com": "Informa Middle East", "upvote.network": "Upvote Network",
-	"breadfast.com": "Breadfast", "mit.edu": "MIT", "homebakery.ae": "Home Bakery",
-	"1moreadv.com": "One More", "elgounafilmfestival.com": "El Gouna Film Festival",
-	"venflare.com": "TicketEgypt", "eventival.com": "Eventival", "tatweermisr.com": "Tatweer Misr",
-	"marquista.co": "Marquista", "1997visuals.com": "1997Visuals", "forbesmiddleeast.com": "Forbes Middle East",
+	"wispr.ai": "Wispr Flow", "linkedin.com": "LinkedIn",
+	"marquista.co": "Marquista", "1997visuals.com": "1997Visuals",
 	"posthog.com": "PostHog", "vercel.com": "Vercel", "supabase.com": "Supabase",
 };
 

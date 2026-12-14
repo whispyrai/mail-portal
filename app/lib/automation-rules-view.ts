@@ -42,7 +42,7 @@ const RULE_STATE_LABELS: Record<AutomationRuleState, string> = {
 	enabled: "Enabled",
 	disabled: "Disabled",
 	needs_attention: "Needs attention",
-	archived: "Archived",
+	archived: "Removed",
 };
 
 const RUN_STATE_LABELS: Record<AutomationRunState, string> = {
@@ -104,7 +104,7 @@ export function describeAutomationDefinition(
 	const conditions = definition.conditions
 		.map((condition) => describeAutomationCondition(condition))
 		.join(joiner);
-	return `When ${conditions}, move the Inbox conversation to Archive.`;
+	return `When ${conditions}, mark the Inbox conversation Done.`;
 }
 
 export function relativeAutomationTime(

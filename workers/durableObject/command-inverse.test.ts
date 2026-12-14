@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { ConversationCommand, ConversationState } from "../../shared/conversation-state.ts";
 import { applySqliteMigrations, sqlStorage } from "../testing/sqlite-migrations.test.ts";
 import { apply, settleQueued } from "./commands.ts";
-import { mailboxPath } from "../../app/lib/mail-path.ts";
+import { conversationPath, listOfFolder } from "../../app/lib/mail-path.ts";
 import { buildMailSearchPlan } from "../lib/mail-search.ts";
 import { buildPushPayload } from "../lib/push/payload.ts";
 import { readActivity, replayState } from "./events.ts";
@@ -245,8 +245,8 @@ test("one conversation id round-trips through its list row, link, search hit, no
 	const notified = decodeURIComponent(clickUrl.split("/").at(-1)!);
 	for (const emailId of [notified, first]) {
 		const location = locationOf(m.sql, emailId)!;
-		assert.deepEqual([location.conversationId, location.folderId], ["deal", "archive"]);
-		assert.equal(mailboxPath(ME, location.folderId, location.conversationId), `/done/${encodeURIComponent(ME)}/archive/deal`);
+		assert.deepEqual([location.conversationId, location.folderId], ["deal", "done"]);
+		assert.equal(conversationPath(listOfFolder(location.folderId), ME, location.conversationId), `/done/${encodeURIComponent(ME)}/deal`);
 	}
 	// A search hit, grouped by conversation.
 	const plan = buildMailSearchPlan({ terms: ["deposit"], groupByConversation: true });

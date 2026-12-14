@@ -21,7 +21,7 @@ export function draftEvidence(thread: MailEvidence[], mailbox: string, targetId?
 export type Evidence = {
 	id: string;
 	text: string;
-	kind: "body" | "subject" | "attachment" | "ask" | "commitment" | "fact" | "date" | "company" | "owner";
+	kind: "body" | "subject" | "attachment" | "ask" | "commitment" | "fact" | "date" | "company" | "owner" | "sent_answer";
 	side?: LedgerSide;
 	messageId?: string;
 	start?: number;

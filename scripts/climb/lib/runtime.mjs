@@ -5,6 +5,18 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 const harnessRepo = resolve(import.meta.dirname, "../../..");
+
+/**
+ * A user-level WebKit (no root for its system libraries) keeps them, and Mesa's EGL vendor file, in ~/climb/webkit-libs;
+ * when they are there, Playwright is pointed at them and its host check is skipped. Call before launching WebKit.
+ */
+export function useLocalWebkitLibraries() {
+	const egl = join(homedir(), "climb/webkit-libs/root/usr/share/glvnd/egl_vendor.d");
+	if (!existsSync(egl)) return;
+	process.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS ??= "1";
+	process.env.__EGL_VENDOR_LIBRARY_DIRS ??= egl;
+}
+
 export const repo = resolve(process.env.CLIMB_GATES_SOURCE ?? harnessRepo);
 export const work = process.env.CLIMB_GATES_WORK ?? join(homedir(), "climb/mail/gates");
 /** First app port; a builder running gates beside another sets its own range. */

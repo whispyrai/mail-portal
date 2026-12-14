@@ -11,8 +11,8 @@ const suites = [
 	["C2", "every-operation-has-a-row"],
 	["C3", "every-ai-claim-cited"],
 	["S1", "no-layout-shift-on-interaction"],
-	["S2", null],
-	["S3", null],
+	["S2", "every-message-part-survives"],
+	["S3", "one-vocabulary"],
 ];
 
 const args = process.argv.slice(2);
