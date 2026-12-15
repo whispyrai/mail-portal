@@ -6,6 +6,7 @@ import {
 	hasComposeRecovery,
 	peekComposeRecovery,
 	readComposeRecovery,
+	readStoredComposeRecovery,
 	restoredComposeLifecycle,
 	writeComposeRecovery,
 } from "./compose-recovery.ts";
@@ -172,4 +173,42 @@ test("an untouched composer never parks the next compose request", () => {
 	});
 	assert.equal(hasComposeRecovery(), false);
 	clearComposeRecovery();
+});
+
+test("a killed tab's message is kept on the device and read back; closing clears it", () => {
+	const store = new Map<string, string>();
+	const localStorage = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value), removeItem: (key: string) => void store.delete(key) };
+	Object.assign(globalThis, { localStorage });
+	try {
+		const snapshot = {
+			mailboxId: "team@example.com",
+			to: "client@partner.example",
+			cc: "",
+			bcc: "",
+			subject: "Shoot plan",
+			body: "<p>Please confirm Sunday</p>",
+			identity: { id: "draft-9", version: 3 },
+			createKey: "create-9",
+			attachments: [
+				{ localId: "a", filename: "plan.pdf", mimetype: "application/pdf", size: 10, status: "ready" as const, disposition: "attachment" as const },
+				{ localId: "b", filename: "big.mov", mimetype: "video/quicktime", size: 99, status: "uploading" as const, disposition: "attachment" as const },
+			],
+			lifecycle: { localRevision: 2, savedRevision: 1, phase: "pending" as const, activeSave: null, error: null },
+		};
+		writeComposeRecovery(snapshot);
+		const kept = readStoredComposeRecovery();
+		assert.equal(kept?.subject, "Shoot plan");
+		assert.equal(kept?.body, "<p>Please confirm Sunday</p>");
+		assert.deepEqual(kept?.identity, { id: "draft-9", version: 3 });
+		assert.deepEqual(kept?.attachments.map((attachment) => attachment.filename), ["plan.pdf"]);
+
+		writeComposeRecovery({ ...snapshot, to: "", subject: "", body: "<p></p>", attachments: [] });
+		assert.equal(readStoredComposeRecovery(), null, "an empty composer leaves nothing to offer");
+
+		writeComposeRecovery(snapshot);
+		clearComposeRecovery();
+		assert.equal(readStoredComposeRecovery(), null);
+	} finally {
+		Reflect.deleteProperty(globalThis, "localStorage");
+	}
 });

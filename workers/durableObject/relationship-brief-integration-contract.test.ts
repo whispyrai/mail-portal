@@ -5,8 +5,9 @@ import test from "node:test";
 import { mailboxMigrations } from "./migrations.ts";
 import { createMailPeopleProjector } from "../lib/people/index.ts";
 import { readRelationshipBriefEvidence } from "../lib/relationship-brief-evidence.ts";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
-const durableObject = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+const durableObject = mailboxDOSource();
 const worker = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
 
 test("Durable Object evidence drives People replay/building before exposing AI evidence", () => {
@@ -14,10 +15,7 @@ test("Durable Object evidence drives People replay/building before exposing AI e
 		durableObject,
 		/async getRelationshipBriefEvidence[\s\S]*?createMailPeopleProjector[\s\S]*?projector\.getPerson\(id\)[\s\S]*?prepared\.status === "building"[\s\S]*?return readRelationshipBriefEvidence/,
 	);
-	assert.match(
-		durableObject,
-		/claimRelationshipBriefGeneration[\s\S]*?claimTodayBriefGeneration\([\s\S]*?ownerUserId/,
-	);
+
 	assert.match(worker, /requireMailbox[\s\S]*?app\.route\("\/", relationshipBriefRoutes\)/);
 });
 
@@ -38,9 +36,11 @@ test("People replay removes Trash evidence before the relationship brief project
 		CREATE TABLE mailbox_changes (
 			sequence INTEGER PRIMARY KEY AUTOINCREMENT, resource TEXT, entity_id TEXT
 		);
+		CREATE TABLE conversation_state (conversation_id TEXT PRIMARY KEY, place TEXT NOT NULL);
+		INSERT INTO conversation_state VALUES ('conversation-junk-message', 'junk'), ('conversation-trash-message', 'trash');
 		INSERT INTO folders VALUES
 			('inbox','Inbox'),('sent','Sent'),('archive','Archive'),('snoozed','Snoozed'),
-			('draft','Drafts'),('outbox','Outbox'),('spam','Spam'),('trash','Trash'),
+			('draft','Drafts'),('outbox','Outbox'),('junk','Junk'),('trash','Trash'),
 			('_cancelled_outbound','Retired');
 	`);
 	const migration = mailboxMigrations.find((item) => item.name === "24_add_mail_people_projection");
@@ -66,8 +66,8 @@ test("People replay removes Trash evidence before the relationship brief project
 	for (const [id, folder, origin] of [
 		["draft-message", "draft", "live_inbound"],
 		["outbox-message", "outbox", "accepted_outbound"],
-		["spam-message", "spam", "live_inbound"],
-		["trash-message", "trash", "live_inbound"],
+		["junk-message", "inbox", "live_inbound"],
+		["trash-message", "inbox", "live_inbound"],
 		["legacy-message", "inbox", null],
 	] as const) {
 		database.prepare(`
@@ -87,7 +87,7 @@ test("People replay removes Trash evidence before the relationship brief project
 	assert.equal(readRelationshipBriefEvidence(store.sql, "person-1").state, "ready");
 	assert.equal(database.prepare("SELECT COUNT(*) AS total FROM mail_message_participants").get()?.total, 1);
 
-	database.prepare("UPDATE emails SET folder_id = 'trash' WHERE id = 'message-1'").run();
+	database.prepare("INSERT INTO conversation_state VALUES ('conversation-1', 'trash')").run();
 	database.prepare("INSERT INTO mailbox_changes (resource, entity_id) VALUES ('message', 'message-1')").run();
 	assert.equal(projector.getPerson("person-1").status, "ready");
 	assert.deepEqual(readRelationshipBriefEvidence(store.sql, "person-1"), { state: "not_found" });

@@ -29,6 +29,7 @@ function testApp(options: {
 	let idempotencyLookups = 0;
 	let originalLookups = 0;
 	const stub = {
+		async getOperation() { return null; },
 		async getAttachment() { return null; },
 		async getEmail(id: string) {
 			if (id === "original-1") {
@@ -41,7 +42,6 @@ function testApp(options: {
 					recipient: mailboxId,
 					date: "2026-07-11T09:00:00.000Z",
 					read: false,
-					starred: false,
 					folder_id: "inbox",
 					message_id: "customer-message@example.com",
 					email_references: JSON.stringify(["root@example.com"]),
@@ -55,9 +55,6 @@ function testApp(options: {
 					draft_version: options.draftVersion ?? 7,
 				};
 			}
-			return null;
-		},
-		async checkSendRateLimit() {
 			return null;
 		},
 		async resolveOutboundReplay() {
@@ -86,8 +83,9 @@ function testApp(options: {
 				replayed: false,
 			};
 		},
-		async markThreadRead(threadId: string) {
-			markedThreads.push(threadId);
+		async command(input: { command: { kind: string; read?: boolean }; conversationIds: string[] }) {
+			if (input.command.kind === "read" && input.command.read) markedThreads.push(...input.conversationIds);
+			return { batch: "b", conversations: [] };
 		},
 		async queueAttachmentCleanup() {},
 		async recordOutboundPromotionIntent() { return true; },
@@ -159,8 +157,8 @@ test("reply snapshots the message and source draft into the truthful outbox", as
 				cc: "Observer@Example.com",
 				from: mailboxId,
 				subject: "Re: Original",
-				html: "<p>Reply</p>",
-				text: "Reply",
+				html: "<p>Reply</p><p>Second line</p><p></p><p>After a blank</p>",
+				text: "a stale plain part the client worked out",
 				source_draft_id: "draft-1",
 				source_draft_version: 7,
 				idempotency_key: "reply-action-1",
@@ -179,6 +177,7 @@ test("reply snapshots the message and source draft into the truthful outbox", as
 		scheduledFor: null,
 		replayed: false,
 		outcome: "enqueued",
+		operation: null,
 	});
 	assert.deepEqual(enqueued[0]!.actor, { kind: "user", id: "user-1" });
 	assert.equal(enqueued[0]!.source, "ui");
@@ -197,8 +196,9 @@ test("reply snapshots the message and source draft into the truthful outbox", as
 		bcc: [],
 		from: mailboxId,
 		subject: "Re: Original",
-		html: "<p>Reply</p>",
-		text: "Reply",
+		// Each paragraph is a line with no gap, a blank one keeps its height, and the plain part says the same.
+		html: '<p style="margin:0" dir="ltr">Reply</p><p style="margin:0" dir="ltr">Second line</p><p style="margin:0" dir="ltr"><br></p><p style="margin:0" dir="ltr">After a blank</p>',
+		text: "Reply\nSecond line\n\nAfter a blank",
 		inReplyTo: "customer-message@example.com",
 		references: ["root@example.com", "customer-message@example.com"],
 		threadId: "thread-1",
@@ -378,6 +378,7 @@ test("an enqueue response lost after commit reconciles the authoritative deliver
 		scheduledFor: null,
 		replayed: true,
 		outcome: "active_replay",
+		operation: null,
 	});
 });
 

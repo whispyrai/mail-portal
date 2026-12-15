@@ -1,204 +1,235 @@
+import { Button } from "@cloudflare/kumo";
 import {
-	ArrowLeftIcon,
-	ArrowSquareOutIcon,
 	DownloadSimpleIcon,
 	FileIcon,
+	FilePdfIcon,
+	ImageIcon,
 	WarningCircleIcon,
 } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import type { MailboxAttachmentItem } from "../../../shared/mailbox-attachments.ts";
+import { useIsPhone } from "~/components/ui/Sheet";
 import { formatBytes } from "~/lib/utils";
-import { useMailboxAttachmentBytes } from "~/queries/attachments";
+import { attachmentsApi } from "~/services/attachments-api";
 import { useAttachmentDownload } from "./attachment-download.ts";
-import {
-	createObjectUrlLease,
-	previewTypeForAttachment,
-} from "./attachment-preview.ts";
+import { fileTypeLabel, previewTypeForAttachment } from "./attachment-preview.ts";
+import { DOCX_PREVIEW_LIMIT, readDocxParagraphs } from "./docx-preview";
+import { BidiText } from "~/components/ui/BidiText";
 
-interface AttachmentPreviewProps {
-	mailboxId: string;
-	attachment: MailboxAttachmentItem;
-	showBack: boolean;
-	focusHeading: boolean;
-	onBack: () => void;
+const PdfPages = lazy(() => import("./PdfPages"));
+
+export type PreviewAttachment = Pick<
+	MailboxAttachmentItem,
+	"id" | "emailId" | "filename" | "mimetype" | "size"
+>;
+
+type AttachmentDownload = ReturnType<typeof useAttachmentDownload>;
+
+/** "PDF · 18 MB" */
+export function attachmentFacts(attachment: PreviewAttachment): string {
+	const type = fileTypeLabel(attachment.filename);
+	const size = formatBytes(attachment.size);
+	return type ? `${type} · ${size}` : size;
 }
 
-export default function AttachmentPreview({
+export function AttachmentIcon({ attachment, size }: { attachment: PreviewAttachment; size: number }) {
+	const type = previewTypeForAttachment(attachment.filename, attachment.mimetype);
+	const Icon = type === "pdf" ? FilePdfIcon : type === "image" ? ImageIcon : FileIcon;
+	return <Icon size={size} aria-hidden="true" />;
+}
+
+export function DownloadButton({
+	attachment,
+	download,
+	variant = "secondary",
+}: {
+	attachment: PreviewAttachment;
+	download: AttachmentDownload;
+	variant?: "primary" | "secondary";
+}) {
+	return (
+		<Button
+			variant={variant}
+			size="sm"
+			icon={<DownloadSimpleIcon size={16} />}
+			loading={download.downloadingId === attachment.id}
+			onClick={() => void download.download(attachment)}
+		>
+			Download
+		</Button>
+	);
+}
+
+export function DownloadError({ download }: { download: AttachmentDownload }) {
+	if (!download.error) return null;
+	return (
+		<div className="flex items-center justify-between gap-3 bg-kumo-danger-tint px-4 py-2 text-sm text-kumo-danger" role="alert">
+			<span>{download.error}</span>
+			<Button variant="ghost" size="sm" onClick={download.clearError}>Dismiss</Button>
+		</div>
+	);
+}
+
+/** The kind of preview the app can show in place, if any. */
+export function inlinePreviewType(attachment: PreviewAttachment) {
+	const type = previewTypeForAttachment(attachment.filename, attachment.mimetype);
+	return type === "docx" && attachment.size > DOCX_PREVIEW_LIMIT ? null : type;
+}
+
+/**
+ * The file itself: a PDF in the browser's own viewer on a desktop and drawn by the app on a phone (or wherever the
+ * browser has no viewer), an image fitted to the space,
+ * or a calm card with Download for a file the browser cannot show.
+ */
+export function AttachmentView({
 	mailboxId,
 	attachment,
-	showBack,
-	focusHeading,
-	onBack,
-}: AttachmentPreviewProps) {
-	const headingRef = useRef<HTMLHeadingElement>(null);
-	const [previewResource, setPreviewResource] = useState<{
-		attachmentId: string;
-		url: string;
-	} | null>(null);
-	const [decodeFailed, setDecodeFailed] = useState(false);
-	const previewType = previewTypeForAttachment(
-		attachment.filename,
-		attachment.mimetype,
+	download,
+}: {
+	mailboxId: string;
+	attachment: PreviewAttachment;
+	download: AttachmentDownload;
+}) {
+	const [attempt, setAttempt] = useState(0);
+	const [failed, setFailed] = useState(false);
+	const previewType = inlinePreviewType(attachment);
+	const url = attachmentsApi.attachmentDownloadUrl(mailboxId, attachment.emailId, attachment.id);
+
+	if (previewType === null) {
+		return (
+			<CardFrame>
+				<FileDownloadCard attachment={attachment} download={download} />
+			</CardFrame>
+		);
+	}
+
+	if (failed) {
+		return (
+			<CardFrame failed>
+				<FileSummary attachment={attachment} sentence="This preview did not load. Try again, or download the file." failed>
+					<Button variant="primary" size="sm" onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>
+						Try again
+					</Button>
+					<DownloadButton attachment={attachment} download={download} />
+				</FileSummary>
+			</CardFrame>
+		);
+	}
+
+	if (previewType === "docx") {
+		return <DocxView key={`${attachment.id}:${attempt}`} url={url} onFail={() => setFailed(true)} />;
+	}
+	return previewType === "pdf" ? (
+		<PdfView key={`${attachment.id}:${attempt}`} url={url} filename={attachment.filename} onFail={() => setFailed(true)} />
+	) : (
+		<ImagePreview key={`${attachment.id}:${attempt}`} url={url} filename={attachment.filename} onFail={() => setFailed(true)} />
 	);
-	const bytes = useMailboxAttachmentBytes(
-		mailboxId,
-		attachment,
-		previewType !== null,
-	);
-	const attachmentDownload = useAttachmentDownload(mailboxId);
-	const messageUrl = `/mailbox/${encodeURIComponent(mailboxId)}/emails/${encodeURIComponent(attachment.message.folderId)}?email=${encodeURIComponent(attachment.emailId)}`;
+}
 
-	useEffect(() => {
-		if (focusHeading) headingRef.current?.focus();
-	}, [attachment.id, focusHeading]);
-
-	useEffect(() => {
-		setDecodeFailed(false);
-		if (!bytes.data) {
-			setPreviewResource(null);
-			return;
-		}
-		const lease = createObjectUrlLease(bytes.data);
-		setPreviewResource({ attachmentId: attachment.id, url: lease.url });
-		return () => lease.revoke();
-	}, [bytes.data, attachment.id]);
-	const objectUrl = previewResource?.attachmentId === attachment.id
-		? previewResource.url
-		: null;
-
-	const retryPreview = () => {
-		setDecodeFailed(false);
-		void bytes.refetch();
-	};
-
+/** A file the app cannot show in place: its name, size and Download. */
+export function FileDownloadCard({
+	attachment,
+	download,
+	title,
+}: {
+	attachment: PreviewAttachment;
+	download: AttachmentDownload;
+	title?: ReactNode;
+}) {
 	return (
-		<div className="flex min-h-0 flex-1 flex-col bg-kumo-base">
-			<div className="shrink-0 border-b border-kumo-line px-4 py-3 sm:px-5">
-				{showBack && (
-					<button
-						type="button"
-						onClick={onBack}
-						className="mb-2 inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
-					>
-						<ArrowLeftIcon size={18} aria-hidden="true" />
-						Back to files
-					</button>
-				)}
-				<div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-					<div className="min-w-0">
-						<h2
-							ref={headingRef}
-							tabIndex={-1}
-							className="truncate text-base font-semibold text-kumo-default focus:outline-none"
-						>
-							{attachment.filename}
-						</h2>
-						<p className="mt-1 text-sm text-kumo-subtle">
-							<span className="capitalize">{attachment.kind}</span>
-							<span aria-hidden="true"> · </span>
-							{formatBytes(attachment.size)}
-						</p>
-					</div>
-					<div className="flex shrink-0 flex-wrap gap-2">
-						<button
-							type="button"
-							onClick={() => void attachmentDownload.download(attachment)}
-							disabled={attachmentDownload.downloadingId === attachment.id}
-							className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-kumo-line px-3 text-sm font-medium text-kumo-default hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
-						>
-							<DownloadSimpleIcon size={17} aria-hidden="true" />
-							{attachmentDownload.downloadingId === attachment.id ? "Downloading…" : "Download"}
-						</button>
-						<Link
-							to={messageUrl}
-							className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-kumo-brand px-3 text-sm font-medium text-kumo-inverse hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
-						>
-							<ArrowSquareOutIcon size={17} aria-hidden="true" />
-							Open message
-						</Link>
-					</div>
-				</div>
-				{attachmentDownload.error && (
-					<div className="mt-3 flex items-center justify-between gap-3 rounded-md bg-kumo-danger-tint px-3 py-2 text-sm text-kumo-danger" role="alert">
-						<span>{attachmentDownload.error}</span>
-						<button type="button" onClick={attachmentDownload.clearError} className="min-h-11 shrink-0 rounded-md px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">Dismiss</button>
-					</div>
-				)}
-				<div className="mt-3 rounded-md bg-kumo-recessed px-3 py-2 text-sm text-kumo-subtle">
-					<p className="truncate font-medium text-kumo-default">
-						{attachment.message.subject || "(No subject)"}
-					</p>
-					<p className="mt-0.5 truncate">
-						{attachment.message.sender} · {attachment.message.folderName}
-					</p>
-				</div>
-			</div>
+		<FileSummary attachment={attachment} title={title} sentence="Download this file to open it on your device.">
+			<DownloadButton attachment={attachment} download={download} variant="primary" />
+		</FileSummary>
+	);
+}
 
-			<div className="min-h-0 flex-1 overflow-auto bg-kumo-recessed p-4 sm:p-6">
-				{previewType === null ? (
-					<div className="grid min-h-full place-items-center">
-						<div className="max-w-sm rounded-xl border border-kumo-line bg-kumo-base p-7 text-center shadow-sm">
-							<FileIcon size={36} className="mx-auto text-kumo-subtle" aria-hidden="true" />
-							<h3 className="mt-4 font-semibold text-kumo-default">Download only</h3>
-							<p className="mt-2 text-sm leading-6 text-kumo-subtle">
-								This format is not opened in the browser. Download it to inspect it safely.
-							</p>
-							<button
-								type="button"
-								onClick={() => void attachmentDownload.download(attachment)}
-								disabled={attachmentDownload.downloadingId === attachment.id}
-								className="mt-5 inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring"
-							>
-								<DownloadSimpleIcon size={17} aria-hidden="true" />
-								{attachmentDownload.downloadingId === attachment.id ? "Downloading…" : "Download file"}
-							</button>
-						</div>
-					</div>
-				) : bytes.isError || decodeFailed ? (
-					<div className="grid min-h-full place-items-center" role="alert">
-						<div className="max-w-sm rounded-xl border border-kumo-line bg-kumo-base p-7 text-center shadow-sm">
-							<WarningCircleIcon size={36} className="mx-auto text-kumo-danger" aria-hidden="true" />
-							<h3 className="mt-4 font-semibold text-kumo-default">Preview unavailable</h3>
-							<p className="mt-2 text-sm leading-6 text-kumo-subtle">
-								The file may be missing or could not be decoded. You can retry or download the original.
-							</p>
-							<div className="mt-5 flex flex-wrap justify-center gap-2">
-								<button type="button" onClick={retryPreview} className="min-h-11 rounded-md border border-kumo-line px-4 text-sm font-medium text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
-									Retry preview
-								</button>
-								<button type="button" onClick={() => void attachmentDownload.download(attachment)} disabled={attachmentDownload.downloadingId === attachment.id} className="inline-flex min-h-11 items-center rounded-md bg-kumo-brand px-4 text-sm font-medium text-kumo-inverse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
-									{attachmentDownload.downloadingId === attachment.id ? "Downloading…" : "Download"}
-								</button>
-							</div>
-						</div>
-					</div>
-				) : bytes.isPending || !objectUrl ? (
-					<div className="grid min-h-full place-items-center" role="status" aria-live="polite">
-						<div className="text-center text-sm text-kumo-subtle">
-							<div className="mx-auto mb-3 size-7 animate-spin rounded-full border-2 border-kumo-line border-t-kumo-brand motion-reduce:animate-none" aria-hidden="true" />
-							Loading secure preview…
-						</div>
-					</div>
-				) : previewType === "image" ? (
-					<div className="flex min-h-full items-center justify-center">
-						<img
-							src={objectUrl}
-							alt={`Preview of ${attachment.filename}`}
-							onError={() => setDecodeFailed(true)}
-							className="max-h-full max-w-full rounded-lg bg-kumo-base object-contain shadow-sm"
-						/>
-					</div>
-				) : (
-					<iframe
-						src={objectUrl}
-						title={`Preview of ${attachment.filename}`}
-						sandbox="allow-scripts"
-						referrerPolicy="no-referrer"
-						className="h-full min-h-[520px] w-full rounded-lg border border-kumo-line bg-kumo-base shadow-sm"
-					/>
-				)}
-			</div>
+function PdfView({ url, filename, onFail }: { url: string; filename: string; onFail: () => void }) {
+	// A phone's own viewer shows one page, or none, inside an app; the app draws every page itself there.
+	const phone = useIsPhone();
+	if (phone || !navigator.pdfViewerEnabled) {
+		return <Suspense fallback={<div aria-hidden="true" className="size-full animate-pulse bg-kumo-recessed motion-reduce:animate-none" />}>
+			<PdfPages url={url} filename={filename} onFail={onFail} />
+		</Suspense>;
+	}
+	return (
+		<iframe
+			src={url}
+			aria-label={filename}
+			onLoad={(event) => {
+				// A missing file answers with an error page instead of the PDF.
+				const type = event.currentTarget.contentDocument?.contentType;
+				if (type && type !== "application/pdf") onFail();
+			}}
+			className="size-full border-0 bg-kumo-recessed"
+		/>
+	);
+}
+
+function DocxView({ url, onFail }: { url: string; onFail: () => void }) {
+	const [paragraphs, setParagraphs] = useState<string[] | null>(null);
+	const failure = useRef(onFail);
+	failure.current = onFail;
+	useEffect(() => {
+		const load = new AbortController();
+		void fetch(url, { signal: load.signal }).then(readDocxParagraphs)
+			.then((text) => { if (!load.signal.aborted) setParagraphs(text); })
+			.catch(() => { if (!load.signal.aborted) failure.current(); });
+		return () => load.abort();
+	}, [url]);
+	return <div className="size-full min-h-0 overflow-y-auto">
+		{paragraphs ? <article className="mx-auto max-w-prose space-y-3 px-5 py-5 text-sm text-kumo-strong">
+			<p className="border-b border-kumo-line pb-2 text-xs text-kumo-subtle">Text preview. Download for the original formatting.</p>
+			{paragraphs.map((text, index) => <BidiText key={index} as="p" block text={text} className="break-words" />)}
+		</article> : <p role="status" className="p-5 text-sm text-kumo-subtle">Opening document…</p>}
+	</div>;
+}
+
+function ImagePreview({ url, filename, onFail }: { url: string; filename: string; onFail: () => void }) {
+	const [loaded, setLoaded] = useState(false);
+	return (
+		<div className="relative size-full min-h-0">
+			{!loaded && <div className="absolute inset-4 animate-pulse rounded-lg bg-kumo-fill sm:inset-6 motion-reduce:animate-none" aria-hidden="true" />}
+			<img
+				src={url}
+				alt={filename}
+				onLoad={() => setLoaded(true)}
+				onError={onFail}
+				className={`absolute inset-4 size-[calc(100%-2rem)] object-contain sm:inset-6 sm:size-[calc(100%-3rem)] ${loaded ? "" : "invisible"}`}
+			/>
+		</div>
+	);
+}
+
+function CardFrame({ failed = false, children }: { failed?: boolean; children: ReactNode }) {
+	return (
+		<div className="grid size-full min-h-0 place-items-center overflow-auto p-4 sm:p-6" role={failed ? "alert" : undefined}>
+			<div className="w-full max-w-sm rounded-xl border border-kumo-line bg-kumo-base p-6 shadow-sm">{children}</div>
+		</div>
+	);
+}
+
+function FileSummary({
+	attachment,
+	title,
+	sentence,
+	failed = false,
+	children,
+}: {
+	attachment: PreviewAttachment;
+	title?: ReactNode;
+	sentence: string;
+	failed?: boolean;
+	children: ReactNode;
+}) {
+	return (
+		<div className="text-center">
+			<span className={`mx-auto grid size-12 place-items-center rounded-lg ${failed ? "bg-kumo-danger-tint text-kumo-danger" : "bg-kumo-fill text-kumo-strong"}`}>
+				{failed ? <WarningCircleIcon size={24} aria-hidden="true" /> : <AttachmentIcon attachment={attachment} size={24} />}
+			</span>
+			<div className="mt-4 text-sm font-semibold text-kumo-default [overflow-wrap:anywhere]">{title ?? <BidiText text={attachment.filename} />}</div>
+			<p className="mt-1 text-xs text-kumo-subtle">{attachmentFacts(attachment)}</p>
+			<p className="mt-3 text-sm text-kumo-strong">{sentence}</p>
+			<div className="mt-5 flex flex-wrap justify-center gap-2">{children}</div>
 		</div>
 	);
 }

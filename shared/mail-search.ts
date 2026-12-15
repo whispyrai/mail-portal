@@ -28,7 +28,6 @@ export interface ParsedSearch {
 	filename?: string[];
 	folder?: string[];
 	is_read?: boolean;
-	is_starred?: boolean;
 	has_attachment?: boolean;
 	date_start?: string;
 	date_end?: string;
@@ -136,7 +135,7 @@ export function parseSearchQuery(input: string): ParsedSearch {
 		folder: [] as string[],
 	};
 
-	for (const token of lex(query)) {
+	for (const token of lex(query.replace(/^(?:(?:re|fw|fwd):\s*)+/i, ""))) {
 		const separator = token.value.indexOf(":");
 		const operator = separator > 0
 			? token.value.slice(0, separator).toLowerCase()
@@ -162,12 +161,6 @@ export function parseSearchQuery(input: string): ParsedSearch {
 						invalid("Search cannot be both read and unread");
 					}
 					parsed.is_read = next;
-				} else if (normalized === "starred" || normalized === "unstarred") {
-					const next = normalized === "starred";
-					if (parsed.is_starred !== undefined && parsed.is_starred !== next) {
-						invalid("Search cannot be both starred and unstarred");
-					}
-					parsed.is_starred = next;
 				} else invalid(`Unsupported is: filter "${value}"`);
 				break;
 			}

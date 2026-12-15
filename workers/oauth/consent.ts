@@ -32,10 +32,8 @@ import {
 	type SessionClaims,
 } from "../lib/auth";
 import { getUserById, getUserByMcpTokenHash } from "../lib/users";
-import {
-	DEFAULT_MCP_SCOPES,
-	legacyMcpScopes,
-} from "../lib/mcp-authorization";
+import { DEFAULT_MCP_SCOPES, QUIZ_MCP_SCOPES } from "../lib/mcp-authorization";
+import { quizFeatureOn } from "../lib/features.ts";
 import { escapeHtml } from "../lib/email-helpers";
 import { pageShell, brandLogo, resolveBrand, type BrandConfig } from "../routes/brand";
 import type { Env } from "../types";
@@ -44,6 +42,8 @@ type Ctx = Context<{ Bindings: Env; Variables: { session?: SessionClaims } }>;
 
 /** Scopes advertised in OAuth metadata and enforced by every MCP tool. */
 export { MCP_SCOPES } from "../lib/mcp-authorization";
+
+const ADMIN_ONLY = "Only admins can connect an AI assistant to mail.";
 
 // ── /authorize (GET): authenticate the user, then show consent ──────
 
@@ -72,6 +72,7 @@ export async function authorizeGet(c: Ctx) {
 		const returnTo = url.pathname + url.search;
 		return c.redirect(`/login?returnTo=${encodeURIComponent(returnTo)}`, 302);
 	}
+	if (session.role !== "ADMIN") return c.html(renderError(brand, ADMIN_ONLY), 403);
 
 	const client = await c.env.OAUTH_PROVIDER.lookupClient(oauthReq.clientId);
 	const txn = await signAuthTxn(oauthReq, c.env.JWT_SECRET);
@@ -80,9 +81,7 @@ export async function authorizeGet(c: Ctx) {
 			appName: client?.clientName?.trim() || "An application",
 			session,
 			txn,
-			scopes: oauthReq.scope.length
-				? oauthReq.scope
-				: [...DEFAULT_MCP_SCOPES],
+			scopes: connectorScopes(c.env, oauthReq.scope),
 		}),
 	);
 }
@@ -124,10 +123,9 @@ export async function authorizePost(c: Ctx) {
 	if (!user || user.is_active !== 1) {
 		return c.html(renderError(brand, "Your account is not active."), 403);
 	}
+	if (user.role !== "ADMIN") return c.html(renderError(brand, ADMIN_ONLY), 403);
 
-	const grantedScopes = oauthReq.scope.length
-		? oauthReq.scope
-		: [...DEFAULT_MCP_SCOPES];
+	const grantedScopes = connectorScopes(c.env, oauthReq.scope);
 	const { redirectTo } = await c.env.OAUTH_PROVIDER.completeAuthorization({
 		request: oauthReq,
 		userId: user.id,
@@ -159,16 +157,21 @@ export async function resolveLegacyBearer(
 ): Promise<ResolveExternalTokenResult | null> {
 	const env = input.env as Env;
 	const user = await getUserByMcpTokenHash(env, await hashToken(input.token));
-	if (!user || user.is_active !== 1) return null;
+	if (!user || user.is_active !== 1 || user.role !== "ADMIN") return null;
 	return {
 		props: {
 			userId: user.id,
 			role: user.role,
 			mailbox: user.mailbox_address,
-			scopes: legacyMcpScopes(user.role),
+			scopes: quizFeatureOn(env) ? [...DEFAULT_MCP_SCOPES, ...QUIZ_MCP_SCOPES] : [...DEFAULT_MCP_SCOPES],
 			sessionVersion: user.session_version,
 		},
 	};
+}
+
+function connectorScopes(env: Env, requested: string[]) {
+	const scopes = requested.length ? requested : [...DEFAULT_MCP_SCOPES];
+	return quizFeatureOn(env) ? scopes : scopes.filter((scope) => scope !== "quiz.read" && scope !== "quiz.write");
 }
 
 // ── helpers ─────────────────────────────────────────────────────────
@@ -229,12 +232,8 @@ function renderConsent(
 		scopes.has("email.send")
 			? `<li>Create and update reviewable drafts for <strong>${mailbox}</strong> or any other mailbox you can access. Sending, moving, and deleting stay in the mail portal.</li>`
 			: "",
-		scopes.has("quiz.read")
-			? "<li>Read team quiz results and submitted answers when you are an active administrator</li>"
-			: "",
-		scopes.has("quiz.write")
-			? "<li>Grade team quiz answers when you are an active administrator</li>"
-			: "",
+		scopes.has("quiz.read") ? "<li>Read team quiz results</li>" : "",
+		scopes.has("quiz.write") ? "<li>Mark short quiz answers</li>" : "",
 	].join("");
 	return pageShell(
 		brand,

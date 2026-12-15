@@ -2,43 +2,33 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { quizRoutes } from "./quiz/rep-routes.ts";
+import { adminQuizRoutes } from "./quiz/admin-routes.ts";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
 import { vapidConfig } from "./lib/push/transport";
 import { handleReplyEmail, handleForwardEmail } from "./routes/reply-forward";
 import { handleSendEmail } from "./routes/send-email";
-import {
-	handleDeleteEmail,
-	handleDiscardDraft,
-	handleMoveEmail,
-	handleRestoreEmail,
-} from "./routes/email-lifecycle";
-import { handleCreateFolder, handleDeleteFolder } from "./routes/folders";
+import { handleDiscardDraft } from "./routes/email-lifecycle";
 import { handleSaveDraft } from "./routes/drafts";
 import { sharedMailboxAdminApp } from "./routes/shared-mailbox-admin";
 import { savedViewsApp } from "./routes/saved-views";
-import { snoozeRoutes } from "./routes/snooze";
-import { conversationIntelligenceApp } from "./routes/conversation-intelligence";
-import { conversationAnswerRoutes } from "./routes/conversation-answer";
-import { replyRefinementRoutes } from "./routes/reply-refinement";
-import { inboxTriageSuggestionRoutes } from "./routes/inbox-triage-suggestions";
-import { conversationActivityRoutes } from "./routes/conversation-activity";
-import { followUpReminderRoutes } from "./routes/follow-up-reminders";
+import { adminAlertRoutes } from "./routes/admin-alerts";
+import { listRoutes } from "./routes/lists";
+import { teamRoutes } from "./routes/team";
+import { feedRoutes } from "./routes/feed";
+import { handleCancelOperation, handleRetryOperation, operationRoutes } from "./routes/operations";
+import { mailAiRoutes } from "./lib/ai/routes";
+import { accountRoutes } from "./routes/account";
 import { searchRoutes } from "./routes/search";
-import { aiSearchInterpreterRoutes } from "./routes/ai-search-interpreter";
 import { recipientSuggestionRoutes } from "./routes/recipient-suggestions";
 import { mailboxSignatureSettingsRoutes } from "./routes/mailbox-signature-settings";
-import { aiDraftRoutes } from "./routes/ai-drafts";
-import { todayBriefRoutes } from "./routes/today-brief";
-import { globalTodayRoutes } from "./routes/global-today";
-import { globalTodayBriefRoutes } from "./routes/global-today-brief";
-import { globalSemanticSearchRoutes } from "./routes/global-semantic-search";
 import { mailboxAttachmentRoutes } from "./routes/mailbox-attachments";
 import { mailboxAttachmentByteRoutes } from "./routes/mailbox-attachment-bytes";
+import { mailImageRoutes } from "./routes/mail-images";
 import { mailboxEmailBodyRoutes } from "./routes/mailbox-email-body.ts";
 import { attachmentUploadRoutes } from "./routes/attachment-uploads";
-import { mailboxChangeFeedRoutes } from "./routes/mailbox-change-feed";
 import { mailPeopleRoutes } from "./routes/mail-people";
 import { relationshipBriefRoutes } from "./routes/relationship-brief";
 import { pushHealthRoutes } from "./routes/push-health";
@@ -46,17 +36,7 @@ import { messageViewerDiagnosticsRoutes } from "./routes/message-viewer-diagnost
 import { pushSubscriptionRoutes } from "./routes/push-subscriptions";
 import { mailboxMessageLocationRoutes } from "./routes/mailbox-message-location";
 import { automationRuleRoutes } from "./routes/automation-rules";
-import {
-	handleCancelOutboundDelivery,
-	handleGetOutboundDelivery,
-	handleListOutboundDeliveries,
-	handleRetryOutboundDelivery,
-} from "./routes/outbound-deliveries";
-import {
-	handleArchiveConversation,
-	handleSetConversationRead,
-	handleTrashConversation,
-} from "./routes/conversation-actions";
+import { handleCommand, handleGetThread } from "./routes/conversation-actions";
 import {
 	handleCancelBulkReservation,
 	handleCreateBulkJob,
@@ -64,15 +44,7 @@ import {
 	handleRecoverBulkOperation,
 	handleReserveBulkOperation,
 } from "./routes/bulk-api.ts";
-import { handleBatchTriage } from "./routes/batch-triage";
-import {
-	handleCreateLabel,
-	handleDeleteLabel,
-	handleListLabels,
-	handleMutateLabels,
-	handleUpdateLabel,
-} from "./routes/labels";
-import { systemPromptFor } from "./lib/prompts";
+import { handleBulkFirstLines } from "./routes/bulk-first-lines.ts";
 import { pwaManifestFor, resolveBrand } from "./routes/brand";
 import { mailboxAccess, unregisterMailbox } from "./lib/mailbox-access";
 import { provisionAccount } from "./lib/account-provisioning";
@@ -80,9 +52,9 @@ import { hashPassword } from "./lib/auth";
 import { getUserByEmail, setUserPassword } from "./lib/users";
 import { accountLifecycle } from "./lib/account-lifecycle-runtime.ts";
 import { actorFromSession } from "./lib/activity";
-import { Folders } from "../shared/folders";
 import type { Env } from "./types";
 import {
+	mailboxDisplayName,
 	provisionMailbox,
 	requireMailbox,
 	type MailboxContext,
@@ -95,11 +67,10 @@ import {
 import {
 	MailboxSettingsConflictError,
 	MailboxSettingsNotFoundError,
-	mailboxSettingsInForce,
+	withoutRetiredMailboxSettings,
 	mergeGeneralMailboxSettings,
 	updateMailboxSettings,
 } from "./lib/mailbox-settings-store";
-import { requireAgentConnectionReconciliation } from "./lib/agent-connection-revocation-outbox.ts";
 import { listStableLiveMailboxes } from "./lib/live-mailbox-authorization.ts";
 
 type AppContext = Context<MailboxContext>;
@@ -113,7 +84,7 @@ const CreateMailboxBody = z.object({
 	// Without it the mailbox is Shared and has no sign-in of its own.
 	password: z.string().min(1).optional(),
 	administrator: z.boolean().optional(),
-	settings: z.record(z.any()).optional(), // unvalidated — agentSystemPrompt goes straight to AI
+	settings: z.record(z.any()).optional(),
 });
 
 const SetMailboxPasswordBody = z.object({ password: z.string().min(1) });
@@ -131,11 +102,6 @@ function intQuery(c: AppContext, key: string): number | undefined {
 	return Number.isNaN(n) ? undefined : n;
 }
 
-function boolQuery(c: AppContext, key: string): boolean | undefined {
-	const v = c.req.query(key);
-	if (v === undefined || v === "") return undefined;
-	return v === "true" || v === "1";
-}
 
 /** The sign-in behind a Personal Mailbox; a Shared Mailbox has none. */
 async function personalMailboxOwner(
@@ -231,13 +197,15 @@ app.get("/manifest.webmanifest", (c: AppContext) => {
 });
 
 // Who am I — drives the SPA header (account, admin link, sign out).
-app.get("/api/v1/me", (c: AppContext) => {
+app.get("/api/v1/me", async (c: AppContext) => {
 	const session = c.get("session");
 	if (!session) return c.json({ error: "Unauthorized" }, 401);
 	return c.json({
+		id: session.sub,
 		email: session.email,
 		role: session.role,
 		mailbox: session.mailbox,
+		name: await mailboxDisplayName(c.env, session.mailbox),
 	});
 });
 
@@ -245,25 +213,21 @@ app.get("/api/v1/me", (c: AppContext) => {
 
 app.route("/api/v1/admin", sharedMailboxAdminApp);
 app.route("/", savedViewsApp);
-app.route("/", snoozeRoutes);
-app.route("/", conversationIntelligenceApp);
-app.route("/", conversationAnswerRoutes);
-app.route("/", replyRefinementRoutes);
-app.route("/", inboxTriageSuggestionRoutes);
-app.route("/", conversationActivityRoutes);
-app.route("/", followUpReminderRoutes);
+app.route("/", adminAlertRoutes);
+app.route("/", listRoutes);
+app.route("/", teamRoutes);
+app.route("/api/v1/quizzes", quizRoutes);
+app.route("/api/v1/admin/quizzes", adminQuizRoutes);
+app.route("/", feedRoutes);
+app.route("/", operationRoutes);
+app.route("/", accountRoutes);
+app.route("/", mailAiRoutes);
 app.route("/", searchRoutes);
-app.route("/", aiSearchInterpreterRoutes);
 app.route("/", recipientSuggestionRoutes);
 app.route("/", mailboxSignatureSettingsRoutes);
-app.route("/", aiDraftRoutes);
-app.route("/", todayBriefRoutes);
-app.route("/", globalTodayRoutes);
-app.route("/", globalTodayBriefRoutes);
-app.route("/", globalSemanticSearchRoutes);
 app.route("/", mailboxAttachmentRoutes);
 app.route("/", mailboxAttachmentByteRoutes);
-app.route("/", mailboxChangeFeedRoutes);
+app.route("/", mailImageRoutes);
 
 app.get("/api/v1/mailboxes", async (c: AppContext) => {
 	const session = c.get("session");
@@ -279,6 +243,7 @@ app.get("/api/v1/mailboxes", async (c: AppContext) => {
 			email: mailbox.address,
 			name: mailbox.address,
 			type: mailbox.type,
+			mine: mailbox.mine === 1,
 		})),
 	);
 });
@@ -314,12 +279,9 @@ app.post("/api/v1/mailboxes", async (c: AppContext) => {
 		return c.json({ error: "Mailbox already exists" }, 409);
 	const defaultSettings = {
 		fromName: name,
-		forwarding: { enabled: false, email: "" },
 		signature: { enabled: false, text: "" },
-		autoReply: { enabled: false, subject: "", message: "" },
-		agentSystemPrompt: systemPromptFor(resolveBrand(c.env.BRAND).id),
 	};
-	const finalSettings = { ...defaultSettings, ...settings };
+	const finalSettings = withoutRetiredMailboxSettings({ ...defaultSettings, ...settings });
 	const access = mailboxAccess(c.env);
 	await access.requireMailboxAdministrator(session.sub);
 	if (password) {
@@ -367,7 +329,7 @@ app.get("/api/v1/mailboxes/:mailboxId", async (c) => {
 		id: mailboxId,
 		name: mailboxId,
 		email: mailboxId,
-		settings: mailboxSettingsInForce(settings, resolveBrand(c.env.BRAND).id),
+		settings: withoutRetiredMailboxSettings(settings),
 	});
 });
 
@@ -391,7 +353,7 @@ app.put("/api/v1/mailboxes/:mailboxId", async (c) => {
 			id: mailboxId,
 			name: mailboxId,
 			email: mailboxId,
-			settings: mailboxSettingsInForce(settings, resolveBrand(c.env.BRAND).id),
+			settings: withoutRetiredMailboxSettings(settings),
 		});
 	} catch (error) {
 		if (error instanceof MailboxSettingsNotFoundError) {
@@ -421,12 +383,9 @@ app.delete("/api/v1/mailboxes/:mailboxId", async (c: AppContext) => {
 	if (ownerId === session.sub)
 		return c.json({ error: "You cannot deactivate your own mailbox" }, 409);
 	// A person's mailbox goes with their sign-in; a Shared one stands alone.
-	if (ownerId) await accountLifecycle(c.env).deactivate(ownerId);
+	if (ownerId) await accountLifecycle(c.env).deactivate(ownerId, session.sub);
 	else await mailboxAccess(c.env).deactivateMailbox(session.sub, mailboxId);
-	await requireAgentConnectionReconciliation(c.env, {
-		mailboxId,
-		scope: "MAILBOX",
-	});
+
 	return c.body(null, 204);
 });
 
@@ -453,8 +412,6 @@ app.post("/api/v1/mailboxes/:mailboxId/password", async (c: AppContext) => {
 app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 	const folder = c.req.query("folder");
 	const thread_id = c.req.query("thread_id");
-	const threaded = boolQuery(c, "threaded");
-	const label_id = c.req.query("label_id");
 	const page = intQuery(c, "page");
 	const limit = intQuery(c, "limit");
 	const sortColumn = c.req.query("sortColumn") as any;
@@ -463,114 +420,51 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 		| "DESC"
 		| undefined;
 	const stub = c.var.mailboxStub;
+	const viewer = c.get("session")!.sub;
 
-	if (threaded && folder) {
-		const emails = await (stub as any).getThreadedEmails({
-			folder,
-			label_id,
-			page,
-			limit,
-		});
-		const totalCount = await (stub as any).countThreadedEmails(
-			folder,
-			label_id,
-		);
-		return c.json({ emails, totalCount });
-	}
 	const emails = await stub.getEmails({
 		folder,
-		label_id,
 		thread_id,
 		page,
 		limit,
 		sortColumn,
 		sortDirection,
+		viewer,
 	});
 	if (folder) {
-		const totalCount = await stub.countEmails({ folder, label_id, thread_id });
+		const totalCount = await stub.countEmails({ folder, thread_id, viewer });
 		return c.json({ emails, totalCount });
 	}
 	return c.json(emails);
 });
 
-app.post("/api/v1/mailboxes/:mailboxId/triage-batch", handleBatchTriage);
-
-app.get("/api/v1/mailboxes/:mailboxId/labels", handleListLabels);
-app.post("/api/v1/mailboxes/:mailboxId/labels", handleCreateLabel);
-app.put("/api/v1/mailboxes/:mailboxId/labels/:labelId", handleUpdateLabel);
-app.delete("/api/v1/mailboxes/:mailboxId/labels/:labelId", handleDeleteLabel);
-app.post("/api/v1/mailboxes/:mailboxId/label-mutations", handleMutateLabels);
+// Every change a person makes to conversations: Done, Later, Inbox, Junk, Trash, read, unread, and Undo.
+app.post("/api/v1/mailboxes/:mailboxId/commands", handleCommand);
 
 app.post("/api/v1/mailboxes/:mailboxId/emails", handleSendEmail);
 
 app.post("/api/v1/mailboxes/:mailboxId/drafts", handleSaveDraft);
 
 app.get("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
-	const email = await c.var.mailboxStub.getEmail(c.req.param("id")!);
+	const email = await c.var.mailboxStub.getEmail(c.req.param("id")!, c.get("session")!.sub);
 	if (!email) return c.json({ error: "Email not found" }, 404);
 	return new Response(JSON.stringify(email), {
 		headers: { "Content-Type": "application/json" },
 	});
 });
 
-app.put("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
-	const { read, starred } = (await c.req.json()) as {
-		read?: boolean;
-		starred?: boolean;
-	};
-	const email = await c.var.mailboxStub.updateEmail(
-		c.req.param("id")!,
-		{ read, starred },
-		actorFromSession(c.get("session")),
-	);
-	return email ? c.json(email) : c.json({ error: "Email not found" }, 404);
-});
-
-app.delete("/api/v1/mailboxes/:mailboxId/emails/:id", handleDeleteEmail);
-app.post("/api/v1/mailboxes/:mailboxId/emails/:id/restore", handleRestoreEmail);
 app.delete("/api/v1/mailboxes/:mailboxId/drafts/:id", handleDiscardDraft);
-
-app.post("/api/v1/mailboxes/:mailboxId/emails/:id/move", handleMoveEmail);
 
 // -- Threads --------------------------------------------------------
 
 app.get(
 	"/api/v1/mailboxes/:mailboxId/threads/:threadId",
-	async (c: AppContext) => {
-		return c.json(
-			await (c.var.mailboxStub as any).getThreadEmails(
-				c.req.param("threadId")!,
-			),
-		);
-	},
+	handleGetThread,
 );
 
-app.post(
-	"/api/v1/mailboxes/:mailboxId/threads/:threadId/read",
-	async (c: AppContext) => {
-		await c.var.mailboxStub.markThreadRead(
-			c.req.param("threadId")!,
-			actorFromSession(c.get("session")),
-		);
-		return c.json({ status: "marked_read" });
-	},
-);
 app.delete(
 	"/api/v1/mailboxes/:mailboxId/bulk/operations/:operationId/reservation",
 	handleCancelBulkReservation,
-);
-
-app.post(
-	"/api/v1/mailboxes/:mailboxId/conversations/:conversationId/read",
-	handleSetConversationRead,
-);
-app.post(
-	"/api/v1/mailboxes/:mailboxId/conversations/:conversationId/archive",
-	handleArchiveConversation,
-);
-app.post(
-	"/api/v1/mailboxes/:mailboxId/conversations/:conversationId/trash",
-	handleTrashConversation,
 );
 
 // -- Reply / Forward ------------------------------------------------
@@ -578,28 +472,15 @@ app.post(
 app.post("/api/v1/mailboxes/:mailboxId/emails/:id/reply", handleReplyEmail);
 app.post("/api/v1/mailboxes/:mailboxId/emails/:id/forward", handleForwardEmail);
 
-// -- Truthful Outbox ------------------------------------------------
+// -- Operations: every long piece of work, cancelled or retried by its id --
 
-app.get(
-	"/api/v1/mailboxes/:mailboxId/outbound-deliveries",
-	handleListOutboundDeliveries,
-);
-app.get(
-	"/api/v1/mailboxes/:mailboxId/outbound-deliveries/:deliveryId",
-	handleGetOutboundDelivery,
-);
-app.post(
-	"/api/v1/mailboxes/:mailboxId/outbound-deliveries/:deliveryId/cancel",
-	handleCancelOutboundDelivery,
-);
-app.post(
-	"/api/v1/mailboxes/:mailboxId/outbound-deliveries/:deliveryId/retry",
-	handleRetryOutboundDelivery,
-);
+app.post("/api/v1/mailboxes/:mailboxId/operations/:operationId/cancel", handleCancelOperation);
+app.post("/api/v1/mailboxes/:mailboxId/operations/:operationId/retry", handleRetryOperation);
 
 // -- Bulk send (mail merge, F-06) -----------------------------------
 
 app.post("/api/v1/mailboxes/:mailboxId/bulk", handleCreateBulkJob);
+app.post("/api/v1/mailboxes/:mailboxId/bulk/first-lines", handleBulkFirstLines);
 app.post(
 	"/api/v1/mailboxes/:mailboxId/bulk/operations/:operationId/reserve",
 	handleReserveBulkOperation,
@@ -613,17 +494,7 @@ app.get("/api/v1/mailboxes/:mailboxId/bulk/:jobId", handleGetBulkJob);
 // -- Folders --------------------------------------------------------
 
 app.get("/api/v1/mailboxes/:mailboxId/folders", async (c: AppContext) =>
-	c.json(await c.var.mailboxStub.getFolders()),
+	c.json(await c.var.mailboxStub.getFolders(c.get("session")!.sub)),
 );
-
-app.post("/api/v1/mailboxes/:mailboxId/folders", handleCreateFolder);
-
-app.put("/api/v1/mailboxes/:mailboxId/folders/:id", async (c: AppContext) => {
-	const { name } = (await c.req.json()) as { name: string };
-	const f = await c.var.mailboxStub.updateFolder(c.req.param("id")!, name);
-	return f ? c.json(f) : c.json({ error: "Folder not found" }, 404);
-});
-
-app.delete("/api/v1/mailboxes/:mailboxId/folders/:id", handleDeleteFolder);
 
 export { app };

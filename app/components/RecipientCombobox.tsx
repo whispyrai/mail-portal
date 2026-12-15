@@ -1,3 +1,5 @@
+import { Tooltip } from "@cloudflare/kumo";
+import { Popover } from "@cloudflare/kumo/primitives/popover";
 import { XIcon } from "@phosphor-icons/react";
 import {
 	useEffect,
@@ -9,6 +11,7 @@ import {
 	type ClipboardEvent,
 	type KeyboardEvent,
 	type MouseEvent,
+	type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -23,10 +26,12 @@ import {
 	applyRecipientComboboxKeyEvent,
 	filterRecipientSuggestions,
 	mergeRecipients,
+	recipientName,
 	serializeRecipients,
 	splitFinishedRecipients,
 } from "../lib/recipient-input.ts";
 import { useRecipientSuggestions } from "../queries/recipient-suggestions.ts";
+import { BidiText } from "~/components/ui/BidiText";
 
 const FIELD_LABELS: Record<RecipientField, string> = {
 	to: "To",
@@ -49,6 +54,10 @@ export type RecipientComboboxProps = {
 	required?: boolean;
 	limit?: number;
 	className?: string;
+	/** An address to fix (Fix and resend): its chip starts selected and marked. */
+	highlight?: string;
+	/** Controls that sit at the field's end (Cc, Bcc). */
+	end?: ReactNode;
 };
 
 /**
@@ -73,17 +82,23 @@ export default function RecipientCombobox({
 	required,
 	limit = 10,
 	className = "",
+	highlight,
+	end,
 }: RecipientComboboxProps) {
 	const generatedId = useId().replace(/:/g, "");
 	const listboxId = `${id}-${generatedId}-suggestions`;
 	const statusId = `${id}-${generatedId}-status`;
 	const problemId = `${id}-${generatedId}-problem`;
 	const inputRef = useRef<HTMLInputElement>(null);
+	const fieldRef = useRef<HTMLDivElement>(null);
 	const chips = useMemo(() => parseRecipientText(value), [value]);
-	const invalidChips = chips.filter((address) => !isValidRecipientAddress(address));
+	const marked = highlight ? normalizedAddress(highlight) : null;
+	const invalidChips = chips.filter((address) => !isValidRecipientAddress(address) || normalizedAddress(address) === marked);
 	const [draft, setDraft] = useState("");
 	const [focused, setFocused] = useState(false);
-	const [selectedChip, setSelectedChip] = useState(-1);
+	const [selectedChip, setSelectedChip] = useState(() =>
+		highlight ? chips.findIndex((address) => normalizedAddress(address) === normalizedAddress(highlight)) : -1,
+	);
 	const [activeIndex, setActiveIndex] = useState(-1);
 	const [announcement, setAnnouncement] = useState("");
 	// Said on screen, not only to screen readers: why an address did not appear.
@@ -104,12 +119,21 @@ export default function RecipientCombobox({
 		}),
 		[query.data, recipients, mailboxId],
 	);
-	const ready = focused && query.ready && query.debouncedToken === token;
+	// Results for exactly what is typed now; until they land the last ones stay up, so the list never flickers.
+	const fresh = focused && query.ready && query.debouncedToken === token && !query.isFetching;
+	// Suggestions answer what is being typed: nothing shows before the first letter, and no list says "no one".
 	const expanded =
-		ready &&
+		focused &&
 		!disabled &&
 		!dismissed &&
-		(token.length > 0 || suggestions.length > 0);
+		token.length > 0 &&
+		suggestions.length > 0;
+	// A list that just appeared or changed under the pointer never takes the click meant for the field it pushed down.
+	const shownAtRef = useRef(0);
+	const pickArmedRef = useRef(false);
+	useEffect(() => {
+		if (expanded) shownAtRef.current = Date.now();
+	}, [expanded, suggestions]);
 	const activeSuggestion = activeIndex >= 0 ? suggestions[activeIndex] : undefined;
 	// A half-typed name picks its best match on Enter. Once there is an "@" the
 	// writer is typing an address, which is taken exactly as typed.
@@ -129,25 +153,18 @@ export default function RecipientCombobox({
 	}, [token]);
 
 	useEffect(() => {
-		if (!expanded || query.isFetching) {
-			setActiveIndex(-1);
-			return;
-		}
-		setActiveIndex(preselectsSuggestion && suggestions.length > 0 ? 0 : -1);
-	}, [expanded, query.isFetching, preselectsSuggestion, suggestions.length, token]);
+		// Enter picks the best match only once the matches are for what is typed now.
+		setActiveIndex(expanded && fresh && preselectsSuggestion ? 0 : -1);
+	}, [expanded, fresh, preselectsSuggestion, suggestions.length, token]);
 
 	useEffect(() => {
-		if (!expanded || query.isFetching) return;
-		if (query.isError) {
-			setAnnouncement("Recipient suggestions could not be loaded.");
-		} else if (suggestions.length === 0) {
-			setAnnouncement("No matching recipients.");
-		} else {
-			setAnnouncement(
-				`${suggestions.length} recipient suggestion${suggestions.length === 1 ? "" : "s"} available.`,
-			);
-		}
-	}, [expanded, query.isFetching, query.isError, suggestions.length]);
+		if (!fresh || token.length === 0) return;
+		setAnnouncement(
+			suggestions.length === 0 || query.isError
+				? "Type the full address."
+				: `${suggestions.length} recipient suggestion${suggestions.length === 1 ? "" : "s"} available.`,
+		);
+	}, [fresh, query.isError, suggestions.length, token.length]);
 
 	function focusInput() {
 		window.requestAnimationFrame(() => inputRef.current?.focus());
@@ -217,6 +234,22 @@ export default function RecipientCombobox({
 		setAnnouncement(`Editing ${address}.`);
 		focusInput();
 	}
+
+	// The first field containing the failed address opens directly in edit mode.
+	const editingFailure = useRef<string | null>(null);
+	useEffect(() => {
+		if (!marked || editingFailure.current === marked) return;
+		const index = chips.findIndex((address) => normalizedAddress(address) === marked);
+		if (index < 0) return;
+		editingFailure.current = marked;
+		editChip(index);
+		// Selected from its end back to its start, so a narrow field shows where the address begins, never "ounce-test@…".
+		window.requestAnimationFrame(() => {
+			const input = inputRef.current;
+			input?.setSelectionRange(0, input.value.length, "backward");
+			if (input) input.scrollLeft = 0;
+		});
+	}, [chips, marked]);
 
 	function handleChange(event: ChangeEvent<HTMLInputElement>) {
 		const text = event.target.value;
@@ -340,24 +373,23 @@ export default function RecipientCombobox({
 
 	return (
 		<div className={`relative min-w-0 ${className}`}>
-			<label
-				htmlFor={id}
-				className="mb-1.5 block text-xs font-medium text-kumo-default"
-			>
-				{label}
-			</label>
 			<div
+				ref={fieldRef}
 				onMouseDown={(event) => {
 					if (event.target !== event.currentTarget) return;
 					event.preventDefault();
 					inputRef.current?.focus();
 				}}
-				className={`flex min-h-11 w-full cursor-text flex-wrap items-center gap-1.5 rounded-md border bg-kumo-control px-2 py-1.5 focus-within:ring-2 focus-within:ring-kumo-ring ${invalidChips.length > 0 ? "border-kumo-danger" : "border-kumo-line"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
+				className={`flex w-full cursor-text flex-wrap items-center gap-1.5 rounded-md border bg-kumo-control px-2 py-1.5 focus-within:ring-2 focus-within:ring-kumo-ring ${invalidChips.length > 0 ? "border-kumo-danger" : "border-kumo-line"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
 			>
+				<label htmlFor={id} className="shrink-0 pe-1 text-sm text-kumo-subtle">
+					{label}
+				</label>
 				<div role="list" aria-label={`${label} recipients`} className="contents">
 					{chips.map((address, index) => {
-						const invalid = !isValidRecipientAddress(address);
+						const invalid = !isValidRecipientAddress(address) || normalizedAddress(address) === marked;
 						const selected = index === selectedChip;
+						const name = recipientName(address);
 						return (
 							<span
 								key={`${address}-${index}`}
@@ -370,20 +402,26 @@ export default function RecipientCombobox({
 										: "border-kumo-line bg-kumo-fill text-kumo-default"
 								} ${selected ? "ring-2 ring-kumo-brand" : ""}`}
 							>
+<Tooltip content={invalid ? `Click to fix ${address}` : `Edit ${address}`} asChild>
 								<button
 									type="button"
 									tabIndex={-1}
 									disabled={disabled}
 									onMouseDown={keepInputFocus}
 									onClick={() => editChip(index)}
-									title={invalid
-										? `“${address}” is not a valid email address. Click to fix it.`
-										: `${address} (click to edit)`}
 									className="min-w-0 truncate text-start"
 								>
-									{invalid && <span className="sr-only">Invalid address: </span>}
-									{address}
+									{invalid && <span className="sr-only">Fix this address: </span>}
+									{name ? (
+										<>
+											<BidiText as="span" text={name} className="font-medium" />{" "}
+											<span dir="ltr" className="text-kumo-subtle">{address}</span>
+										</>
+									) : (
+										<span dir="ltr">{address}</span>
+									)}
 								</button>
+								</Tooltip>
 								<button
 									type="button"
 									tabIndex={-1}
@@ -433,11 +471,14 @@ export default function RecipientCombobox({
 						setSelectedChip(-1);
 					}}
 					onKeyDown={handleKeyDown}
-					// Narrow while idle so chips never leave an empty row behind them.
-					className={`min-h-8 flex-1 bg-transparent px-1 text-sm text-kumo-default outline-none placeholder:text-kumo-subtle disabled:cursor-not-allowed ${
-						focused || draft || chips.length === 0 ? "min-w-[8rem]" : "min-w-8"
+					// An address being edited takes the room it needs, a row of its own if it must, so its start never scrolls away.
+					style={draft ? { minWidth: `min(9rem, ${draft.length + 2}ch)` } : undefined}
+					// Narrow until something is typed, so adding a recipient never opens a new row and moves the fields below.
+					className={`min-h-8 flex-1 bg-transparent px-1 text-base text-kumo-default sm:text-sm outline-none placeholder:text-kumo-subtle disabled:cursor-not-allowed ${
+						draft || chips.length === 0 ? "min-w-[5rem]" : "min-w-8"
 					}`}
 				/>
+				{end && <span className="ms-auto flex shrink-0 items-center">{end}</span>}
 			</div>
 			{notice && (
 				<p role="status" aria-live="polite" className="mt-1 text-xs text-kumo-subtle">
@@ -447,42 +488,52 @@ export default function RecipientCombobox({
 			{invalidChips.length > 0 && (
 				<p id={problemId} className="mt-1 text-xs font-medium text-kumo-danger">
 					{invalidChips.length === 1
-						? `“${invalidChips[0]}” is not a valid email address. Click it to fix it.`
-						: `${invalidChips.length} addresses are not valid. Click one to fix it.`}
+						? `Check ${invalidChips[0]}: click it to fix it.`
+						: `Check ${invalidChips.length} addresses: click one to fix it.`}
 				</p>
 			)}
 
-			{expanded && (
-				<div
-					id={listboxId}
-					role="listbox"
-					aria-label={`${label} suggestions`}
-					className="absolute inset-x-0 z-50 mt-1 max-h-72 overflow-y-auto rounded-lg border border-kumo-line bg-kumo-elevated p-1 shadow-lg"
-				>
-					{query.isFetching ? (
-						<p role="status" className="flex min-h-11 items-center px-3 text-sm text-kumo-subtle">Finding recipients…</p>
-					) : query.isError ? (
-						<p role="status" className="flex min-h-11 items-center px-3 text-sm text-kumo-danger">Suggestions unavailable. Keep typing an address.</p>
-					) : suggestions.length === 0 ? (
-						<p role="status" className="flex min-h-11 items-center px-3 text-sm text-kumo-subtle">No matching recipients. Keep typing an address.</p>
-					) : suggestions.map((suggestion, index) => (
-						<button
-							key={suggestion.address}
-							id={`${listboxId}-option-${index}`}
-							type="button"
-							role="option"
-							aria-selected={index === activeIndex}
-							tabIndex={-1}
-							onMouseDown={keepInputFocus}
-							onMouseMove={() => setActiveIndex(index)}
-							onClick={() => addRecipients(suggestion.address)}
-							className={`flex min-h-11 w-full items-center rounded-md px-3 text-left text-sm font-medium text-kumo-default ${index === activeIndex ? "bg-kumo-fill" : "hover:bg-kumo-tint"}`}
+			{/* The list floats in the overlay layer under its field: nothing below it moves, and focus stays in the field. Open follows the field alone. */}
+			<Popover.Root open={expanded} modal={false}>
+				<Popover.Portal>
+					<Popover.Positioner anchor={fieldRef} side="bottom" align="start" sideOffset={4} className="w-(--anchor-width)">
+						<Popover.Popup
+							id={listboxId}
+							role="listbox"
+							aria-label={`${label} suggestions`}
+							initialFocus={false}
+							finalFocus={false}
+							className="max-h-44 overflow-y-auto rounded-lg border border-kumo-line bg-kumo-elevated p-1 shadow-sm"
 						>
-							{suggestion.address}
-						</button>
-					))}
-				</div>
-			)}
+							{suggestions.map((suggestion, index) => (
+								<button
+									key={suggestion.address}
+									id={`${listboxId}-option-${index}`}
+									type="button"
+									role="option"
+									aria-selected={index === activeIndex}
+									tabIndex={-1}
+									onMouseDown={(event) => {
+										keepInputFocus(event);
+										pickArmedRef.current = Date.now() - shownAtRef.current > 350;
+									}}
+									onMouseMove={() => setActiveIndex(index)}
+									onClick={() => {
+										if (pickArmedRef.current) addRecipients(suggestion.address);
+										pickArmedRef.current = false;
+									}}
+									className={`flex w-full min-w-0 flex-col items-start rounded-md px-3 py-1.5 text-start text-sm text-kumo-default ${index === activeIndex ? "bg-kumo-fill" : "hover:bg-kumo-tint"}`}
+								>
+									{recipientName(suggestion.address) && (
+										<BidiText as="span" text={recipientName(suggestion.address)!} className="max-w-full truncate font-medium" />
+									)}
+									<span dir="ltr" className={`max-w-full truncate ${recipientName(suggestion.address) ? "text-xs text-kumo-subtle" : "font-medium"}`}>{suggestion.address}</span>
+								</button>
+							))}
+						</Popover.Popup>
+					</Popover.Positioner>
+				</Popover.Portal>
+			</Popover.Root>
 			<p id={statusId} className="sr-only" role="status" aria-live="polite" aria-atomic="true">
 				{announcement}
 			</p>

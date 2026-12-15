@@ -3,7 +3,9 @@ import { authoredRelationshipBriefText } from "./relationship-brief-evidence.ts"
 
 export const SEMANTIC_MESSAGE_POLICY_VERSION = 1;
 export const SEMANTIC_MESSAGE_CHUNK_VERSION = 1;
-export const SEMANTIC_EMBEDDING_MODEL = "@cf/baai/bge-m3" as const;
+import { BGE } from "./ai/model-rates.ts";
+
+export const SEMANTIC_EMBEDDING_MODEL = BGE;
 
 export const SEMANTIC_MESSAGE_LIMITS = {
 	subjectChars: 500,
@@ -19,7 +21,7 @@ const EXCLUDED_FOLDERS = new Set<string>([
 	Folders.DRAFT,
 	Folders.OUTBOX,
 	Folders.TRASH,
-	Folders.SPAM,
+	Folders.JUNK,
 ]);
 
 export type SemanticMessageSource = {
@@ -51,6 +53,16 @@ function normalizedText(value: string, maximum: number): string {
 		.trim()
 		.slice(0, maximum);
 }
+
+/**
+ * The list a message reads in: mail received or sent reads in its kind while its conversation is in the Inbox, else in
+ * the list of the conversation's place (Done, Later, Junk, Trash). A draft or a copy on its way out is always its own
+ * kind, wherever its conversation is. Mail in Junk or Trash is never evidence.
+ */
+export const semanticFolderSql = (email: string) => `CASE WHEN ${email}.folder_id IN ('${Folders.INBOX}', '${Folders.SENT}')
+	THEN COALESCE(NULLIF((SELECT place.place FROM conversation_state place
+		WHERE place.conversation_id = COALESCE(${email}.thread_id, ${email}.id)), '${Folders.INBOX}'), ${email}.folder_id)
+	ELSE ${email}.folder_id END`;
 
 export function semanticMessageEligible(folderId: string): boolean {
 	return Boolean(folderId) && !isInternalFolderId(folderId) && !EXCLUDED_FOLDERS.has(folderId);

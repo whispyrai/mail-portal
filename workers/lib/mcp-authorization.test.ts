@@ -3,12 +3,12 @@ import test from "node:test";
 import {
 	DEFAULT_MCP_SCOPES,
 	MCP_SCOPES,
+	hasQuizScope,
 	mcpCredentialSessionVersion,
 	mcpCredentialVersionMatches,
-	quizAuthorizationFailure,
 } from "./mcp-authorization.ts";
 
-test("OAuth advertises dedicated quiz scopes but defaults to email-only access", () => {
+test("OAuth defaults to email scopes and supports explicitly requested quiz scopes", () => {
 	assert.deepEqual(DEFAULT_MCP_SCOPES, ["email.read", "email.send"]);
 	assert.deepEqual(MCP_SCOPES, [
 		"email.read",
@@ -44,38 +44,15 @@ test("legacy MCP grants bind to credential generation one", () => {
 	assert.equal(mcpCredentialSessionVersion({ sessionVersion: 4 }), 4);
 });
 
-test("quiz reads require quiz.read even for a live administrator", async () => {
-	const failure = await quizAuthorizationFailure(
-		{ userId: "admin", scopes: ["email.read"] },
-		"read",
-		async () => ({ role: "ADMIN", is_active: 1, session_version: 1 }),
-	);
-	assert.match(failure ?? "", /quiz\.read/);
-});
-
-test("quiz writes require quiz.write rather than quiz.read", async () => {
-	const failure = await quizAuthorizationFailure(
-		{ userId: "admin", scopes: ["quiz.read"] },
-		"write",
-		async () => ({ role: "ADMIN", is_active: 1, session_version: 1 }),
-	);
-	assert.match(failure ?? "", /quiz\.write/);
-});
-
-test("a deactivated administrator is rejected using live identity", async () => {
-	const failure = await quizAuthorizationFailure(
-		{ userId: "admin", scopes: ["quiz.write"] },
-		"write",
-		async () => ({ role: "ADMIN", is_active: 0, session_version: 1 }),
-	);
-	assert.match(failure ?? "", /active administrator/);
-});
-
-test("live administrator authority permits the scoped quiz operation", async () => {
-	const failure = await quizAuthorizationFailure(
-		{ userId: "admin", scopes: ["quiz.read"] },
-		"read",
-		async () => ({ role: "ADMIN", is_active: 1, session_version: 1 }),
-	);
-	assert.equal(failure, null);
+test("MCP quiz scopes require the Whispyr feature and a live active admin on the current credential generation", async () => {
+	const identity = { userId: "person", scopes: ["quiz.read", "quiz.write"], sessionVersion: 3 };
+	const admin = { role: "ADMIN", is_active: 1, session_version: 3 } as const;
+	for (const scope of ["quiz.read", "quiz.write"] as const) {
+		assert.equal(await hasQuizScope(true, identity, scope, async () => admin), true);
+		assert.equal(await hasQuizScope(false, identity, scope, async () => admin), false);
+		assert.equal(await hasQuizScope(true, identity, scope, async () => ({ ...admin, role: "AGENT" })), false);
+		assert.equal(await hasQuizScope(true, identity, scope, async () => ({ ...admin, is_active: 0 })), false);
+		assert.equal(await hasQuizScope(true, identity, scope, async () => ({ ...admin, session_version: 4 })), false);
+		assert.equal(await hasQuizScope(true, { ...identity, scopes: ["email.read"] }, scope, async () => admin), false);
+	}
 });

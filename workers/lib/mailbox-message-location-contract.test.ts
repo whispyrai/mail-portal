@@ -8,15 +8,18 @@ import {
 test("Message location accepts only the exact content-free coordinate", () => {
 	assert.deepEqual(validateMailboxMessageLocation({
 		emailId: "message-1",
-		folderId: "folder_invoices",
+		folderId: "done",
+		conversationId: "thread-1",
 	}, "message-1"), {
 		emailId: "message-1",
-		folderId: "folder_invoices",
+		folderId: "done",
+		conversationId: "thread-1",
 	});
 	for (const value of [
-		{ emailId: "other", folderId: "inbox" },
-		{ emailId: "message-1", folderId: "inbox", subject: "secret" },
-		{ emailId: "message-1", folderId: "inbox\u202e" },
+		{ emailId: "other", folderId: "inbox", conversationId: "thread-1" },
+		{ emailId: "message-1", folderId: "inbox" },
+		{ emailId: "message-1", folderId: "inbox", conversationId: "thread-1", subject: "secret" },
+		{ emailId: "message-1", folderId: "inbox\u202e", conversationId: "thread-1" },
 	]) assert.throws(
 		() => validateMailboxMessageLocation(value, "message-1"),
 		MailboxMessageLocationContractError,

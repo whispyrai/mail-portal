@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { mailboxMigrations } from "../../durableObject/migrations.ts";
+import { inQuietHours } from "../user-preferences.ts";
+import { pushDeliveryPreferences } from "./delivery-preferences.ts";
 import { buildPushPayload } from "./payload.ts";
+import { ALERT_PUSH_PREFIX } from "./types.ts";
 import {
 	enqueuePushNotification,
 	processPushOutbox,
@@ -105,7 +109,7 @@ test("accepted handoff atomically settles delivery and actor-private device heal
 	const next = await processPushOutbox({
 		storage,
 		vapidConfigured: true,
-		canAccess: async () => true,
+		shouldDeliver: async () => true, canAccess: async () => true,
 		send: async () => ({ ok: true }),
 		now: () => NOW,
 		createToken: () => "lease-1",
@@ -139,7 +143,7 @@ test("a capability rebound to another actor is never dispatched to the old targe
 	db.prepare("UPDATE push_subscriptions SET user_id='user-2', generation=2 WHERE id='device-1'").run();
 	let sends = 0;
 	await processPushOutbox({
-		storage, vapidConfigured: true, canAccess: async () => true,
+		storage, vapidConfigured: true, shouldDeliver: async () => true, canAccess: async () => true,
 		send: async () => { sends += 1; return { ok: true }; }, now: () => NOW,
 		createToken: () => "lease-1", scheduleAlarmAt: async () => undefined,
 	});
@@ -155,7 +159,7 @@ test("a refreshed generation fences an in-flight 410 and retries without deletin
 		emailId: "message-1", mailboxId: "team@example.com", payload: payload(), now: new Date(NOW).toISOString(),
 	});
 	await processPushOutbox({
-		storage, vapidConfigured: true, canAccess: async () => true,
+		storage, vapidConfigured: true, shouldDeliver: async () => true, canAccess: async () => true,
 		send: async () => {
 			db.prepare("UPDATE push_subscriptions SET generation=2, p256dh='new-key' WHERE id='device-1'").run();
 			return { ok: false, reason: "PERMISSION_REVOKED", shouldDelete: true, statusCode: 410 };
@@ -177,7 +181,7 @@ test("corrupted stored payload and missing VAPID perform no provider call", asyn
 		if (corrupted) db.prepare("UPDATE push_notifications SET payload_json='{}'").run();
 		let sends = 0;
 		await processPushOutbox({
-			storage, vapidConfigured: corrupted, canAccess: async () => true,
+			storage, vapidConfigured: corrupted, shouldDeliver: async () => true, canAccess: async () => true,
 			send: async () => { sends += 1; return { ok: true }; }, now: () => NOW,
 			createToken: () => "lease-1", scheduleAlarmAt: async () => undefined,
 		});
@@ -207,7 +211,7 @@ test("transport outcomes use the closed retry and terminal classification", asyn
 			emailId: "message-1", mailboxId: "team@example.com", payload: payload(), now: new Date(NOW).toISOString(),
 		});
 		await processPushOutbox({
-			storage, vapidConfigured: true, canAccess: async () => true,
+			storage, vapidConfigured: true, shouldDeliver: async () => true, canAccess: async () => true,
 			send: async () => ({
 				ok: false,
 				reason: item.status === 404 || item.status === 410 ? "PERMISSION_REVOKED" : "SEND_FAILED",
@@ -234,7 +238,7 @@ test("authorization revocation deletes the exact device while authority outage r
 		let sends = 0;
 		await processPushOutbox({
 			storage, vapidConfigured: true,
-			canAccess: async () => {
+			shouldDeliver: async () => true, canAccess: async () => {
 				if (mode === "outage") throw new Error("D1 unavailable");
 				return false;
 			},
@@ -263,7 +267,7 @@ test("attempt cap, hard deadline, expired lease, and alarm failure remain bounde
 		 status='sending', attempt_count=1, lease_token='old', lease_expires_at=?`).run(new Date(NOW).toISOString());
 		let sends = 0;
 		await processPushOutbox({
-			storage, vapidConfigured: true, canAccess: async () => true,
+			storage, vapidConfigured: true, shouldDeliver: async () => true, canAccess: async () => true,
 			send: async () => { sends += 1; return mode === "lease" ? { ok: true } : {
 				ok: false, reason: "SERVICE_UNAVAILABLE", shouldDelete: false, statusCode: 503,
 			}; },
@@ -293,7 +297,7 @@ test("terminal infrastructure exhaustion remains visible as degraded device heal
 	db.prepare("UPDATE push_notification_deliveries SET attempt_count=3").run();
 	await processPushOutbox({
 		storage, vapidConfigured: true,
-		canAccess: async () => { throw new Error("authority unavailable"); },
+		shouldDeliver: async () => true, canAccess: async () => { throw new Error("authority unavailable"); },
 		send: async () => ({ ok: true }), now: () => NOW,
 		createToken: () => "lease", scheduleAlarmAt: async () => undefined,
 	});
@@ -322,7 +326,7 @@ test("batch wall budget reserves the full provider timeout before another send",
 	let clock = NOW;
 	let sends = 0;
 	await processPushOutbox({
-		storage, vapidConfigured: true, canAccess: async () => true,
+		storage, vapidConfigured: true, shouldDeliver: async () => true, canAccess: async () => true,
 		send: async () => {
 			sends += 1;
 			clock += 8_000;
@@ -371,7 +375,7 @@ test("a late transport result can never finalize accepted across expiry or batch
 		let sends = 0;
 		await processPushOutbox({
 			storage, vapidConfigured: true,
-			canAccess: async () => {
+			shouldDeliver: async () => true, canAccess: async () => {
 				if (boundary === "batch") clock = NOW + 11_499;
 				return true;
 			},
@@ -413,7 +417,7 @@ test("dispatch never starts when the provider timeout could cross Message expiry
 		);
 		let sends = 0;
 		await processPushOutbox({
-			storage, vapidConfigured: true, canAccess: async () => true,
+			storage, vapidConfigured: true, shouldDeliver: async () => true, canAccess: async () => true,
 			send: async () => { sends += 1; return { ok: true }; },
 			now: () => clock,
 			createToken: () => "lease",
@@ -445,7 +449,7 @@ test("alarm and authority stages cannot start a send at the exact batch boundary
 		let sends = 0;
 		await processPushOutbox({
 			storage, vapidConfigured: true,
-			canAccess: async () => {
+			shouldDeliver: async () => true, canAccess: async () => {
 				if (slowStage === "authority") clock = NOW + 12_000;
 				return true;
 			},
@@ -474,7 +478,7 @@ test("mailbox identity corruption is rejected before access or provider dispatch
 	let externalCalls = 0;
 	await processPushOutbox({
 		storage, vapidConfigured: true,
-		canAccess: async () => { externalCalls += 1; return true; },
+		shouldDeliver: async () => true, canAccess: async () => { externalCalls += 1; return true; },
 		send: async () => { externalCalls += 1; return { ok: true }; },
 		now: () => NOW, createToken: () => "lease", scheduleAlarmAt: async () => undefined,
 	});
@@ -507,7 +511,7 @@ test("batch size, no-target completion, and seven-day prune stay bounded", async
 	assert.equal(noTargets.targetCount, 0);
 	assert.equal(db.prepare("SELECT state FROM push_notifications").get()?.state, "no_targets");
 	const retentionAlarm = await processPushOutbox({
-		storage, vapidConfigured: true, canAccess: async () => true,
+		storage, vapidConfigured: true, shouldDeliver: async () => true, canAccess: async () => true,
 		send: async () => ({ ok: true }), now: () => NOW,
 		createToken: () => "no-target", scheduleAlarmAt: async () => undefined,
 	});
@@ -524,7 +528,7 @@ test("batch size, no-target completion, and seven-day prune stay bounded", async
 	});
 	let sends = 0;
 	await processPushOutbox({
-		storage, vapidConfigured: true, canAccess: async () => true,
+		storage, vapidConfigured: true, shouldDeliver: async () => true, canAccess: async () => true,
 		send: async () => { sends += 1; return { ok: true }; }, now: () => NOW,
 		createToken: () => `lease-${sends}`, scheduleAlarmAt: async () => undefined,
 	});
@@ -539,10 +543,133 @@ test("batch size, no-target completion, and seven-day prune stay bounded", async
 			.run(`old-push-${index}`, `old-${index}`, old, old, old);
 	}
 	await processPushOutbox({
-		storage, vapidConfigured: true, canAccess: async () => true,
+		storage, vapidConfigured: true, shouldDeliver: async () => true, canAccess: async () => true,
 		send: async () => ({ ok: true }), now: () => NOW,
 		createToken: () => "lease-extra", scheduleAlarmAt: async () => undefined,
 	});
 	assert.equal(db.prepare("SELECT COUNT(*) AS count FROM push_notifications WHERE id LIKE 'old-push-%'").get()?.count, 1);
 	db.close();
+});
+
+test("a delivery the person does not want ends quietly without a send or a device health mark", async () => {
+	const { db, storage } = harness();
+	seed(db);
+	enqueuePushNotification(storage.sql, {
+		emailId: "message-1", mailboxId: "team@example.com", payload: payload(), now: new Date(NOW).toISOString(),
+	});
+	const asked: unknown[] = [];
+	let sends = 0;
+	await processPushOutbox({
+		storage, vapidConfigured: true, canAccess: async () => true,
+		shouldDeliver: async (target) => { asked.push(target); return false; },
+		send: async () => { sends += 1; return { ok: true }; }, now: () => NOW,
+		createToken: () => "lease-1", scheduleAlarmAt: async () => undefined,
+	});
+	assert.equal(sends, 0);
+	assert.deepEqual(asked, [{
+		targetUserId: "user-1", subscriptionId: "device-1", mailboxId: "team@example.com", emailId: "message-1",
+	}]);
+	assert.deepEqual({ ...db.prepare("SELECT status, last_reason FROM push_notification_deliveries").get() }, {
+		status: "terminal", last_reason: "muted",
+	});
+	assert.equal(db.prepare("SELECT state FROM push_notifications").get()?.state, "completed");
+	assert.equal(db.prepare("SELECT last_push_attempt_at FROM push_subscriptions").get()?.last_push_attempt_at, null);
+	db.close();
+});
+
+test("a failing preference read retries the delivery like an unavailable access check", async () => {
+	const { db, storage } = harness();
+	seed(db);
+	enqueuePushNotification(storage.sql, {
+		emailId: "message-1", mailboxId: "team@example.com", payload: payload(), now: new Date(NOW).toISOString(),
+	});
+	await processPushOutbox({
+		storage, vapidConfigured: true, canAccess: async () => true,
+		shouldDeliver: async () => { throw new Error("D1 down"); },
+		send: async () => ({ ok: true }), now: () => NOW,
+		createToken: () => "lease-1", scheduleAlarmAt: async () => undefined,
+	});
+	assert.deepEqual({ ...db.prepare("SELECT status, last_reason FROM push_notification_deliveries").get() }, {
+		status: "retrying", last_reason: "service_unavailable",
+	});
+	db.close();
+});
+
+function preferencesHarness() {
+	const d1db = new DatabaseSync(":memory:");
+	for (const file of ["0001_create_users", "0003_create_mailbox_access", "0005_auth_security", "0017_create_user_preferences"]) {
+		d1db.exec(readFileSync(new URL(`../../../migrations/${file}.sql`, import.meta.url), "utf8"));
+	}
+	d1db.exec(`
+		INSERT INTO users (id, email, password_hash, password_salt, role, mailbox_address, created_at, updated_at)
+		VALUES ('user-1', 'u1@example.com', 'h', 's', 'AGENT', 'u1@example.com', 1, 1);
+		INSERT INTO mailboxes (id, address, type, owner_user_id, is_active, created_at, updated_at)
+		VALUES ('team@example.com', 'team@example.com', 'SHARED', NULL, 1, 1, 1);
+	`);
+	let reads = 0;
+	const db = {
+		prepare(query: string) {
+			let values: unknown[] = [];
+			const statement = {
+				bind(...next: unknown[]) { values = next; return statement; },
+				async first() { reads += 1; return d1db.prepare(query).get(...(values as never[])) ?? null; },
+			};
+			return statement;
+		},
+	} as unknown as D1Database;
+	const mail = new DatabaseSync(":memory:");
+	mail.exec(`
+		CREATE TABLE emails (id TEXT PRIMARY KEY, category TEXT NOT NULL);
+		INSERT INTO emails VALUES ('people-1', 'people'), ('updates-1', 'updates');
+	`);
+	const sql = {
+		exec<T extends Record<string, string | number | null>>(query: string, ...bindings: Array<string | number | null>): Iterable<T> {
+			return mail.prepare(query).all(...bindings) as T[];
+		},
+	};
+	const target = (emailId: string, subscriptionId = "device-1") => ({
+		targetUserId: "user-1", subscriptionId, mailboxId: "team@example.com", emailId,
+	});
+	const scope = (subscriptionId: string, value: string) => d1db.prepare(
+		`INSERT INTO push_notification_scopes (user_id, mailbox_id, subscription_id, scope, updated_at)
+		 VALUES ('user-1', 'team@example.com', ?, ?, 1)`,
+	).run(subscriptionId, value);
+	const quiet = (start: string, end: string, timeZone: string) => d1db.prepare(
+		`INSERT INTO user_preferences (user_id, theme, quiet_start, quiet_end, time_zone, updated_at)
+		 VALUES ('user-1', 'system', ?, ?, ?, 1)`,
+	).run(start, end, timeZone);
+	return { db, sql, target, scope, quiet, reads: () => reads };
+}
+
+test("People mail is the only mail notified, unless notifications are off", async () => {
+	const { db, sql, target, scope, reads } = preferencesHarness();
+	scope("replies", "needs_reply");
+	scope("silent", "off");
+	const shouldDeliver = pushDeliveryPreferences({ db, sql, now: () => NOW });
+	assert.equal(await shouldDeliver(target("updates-1")), false);
+	assert.equal(await shouldDeliver(target("people-1", "replies")), true);
+	assert.equal(await shouldDeliver(target("updates-1", "replies")), false);
+	assert.equal(await shouldDeliver(target("people-1", "silent")), false);
+	assert.equal(await shouldDeliver(target(`${ALERT_PUSH_PREFIX}1`, "silent")), true);
+	assert.equal(reads(), 4);
+	await shouldDeliver(target("people-1", "replies"));
+	assert.equal(reads(), 4);
+});
+
+test("quiet hours drop every push, alerts included, inside the person's local window", async () => {
+	const { db, sql, target, quiet } = preferencesHarness();
+	quiet("12:00", "14:00", "Africa/Cairo");
+	const shouldDeliver = pushDeliveryPreferences({ db, sql, now: () => NOW });
+	assert.equal(await shouldDeliver(target("people-1")), false);
+	assert.equal(await shouldDeliver(target(`${ALERT_PUSH_PREFIX}1`)), false);
+	const later = pushDeliveryPreferences({ db, sql, now: () => NOW + 2 * 60 * 60_000 });
+	assert.equal(await later(target("people-1")), true);
+});
+
+test("quiet hours may cross midnight", () => {
+	const window = { start: "23:00", end: "11:00", timeZone: "UTC" };
+	assert.equal(inQuietHours(window, NOW), true);
+	assert.equal(inQuietHours(window, NOW + 60 * 60_000), false);
+	assert.equal(inQuietHours({ ...window, start: "22:00", end: "07:00" }, NOW), false);
+	assert.equal(inQuietHours(null, NOW), false);
 });

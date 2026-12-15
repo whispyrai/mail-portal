@@ -1,6 +1,7 @@
+import { composeApi } from "./compose-api.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import api from "./api.ts";
+import { attachmentsApi } from "./attachments-api.ts";
 
 const validItem = {
 	id: "file/1",
@@ -32,14 +33,14 @@ test("attachment workbench list and detail use the mailbox metadata API", async 
 		}));
 	};
 	try {
-		await api.listMailboxAttachments("mailbox/1", {
+		await attachmentsApi.listMailboxAttachments("mailbox/1", {
 			limit: 25,
 			q: "board deck",
 			kind: "presentation",
 			folder: "sent/items",
 			cursor: "cursor-1",
 		});
-		await api.getMailboxAttachment("mailbox/1", "file/1");
+		await attachmentsApi.getMailboxAttachment("mailbox/1", "file/1");
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
@@ -66,11 +67,11 @@ test("metadata APIs reject malformed JSON before it reaches query caches", async
 	}));
 	try {
 		await assert.rejects(
-			api.listMailboxAttachments("box", { limit: 25 }),
+			attachmentsApi.listMailboxAttachments("box", { limit: 25 }),
 			/invalid response/i,
 		);
 		await assert.rejects(
-			api.getMailboxAttachment("box", "bad"),
+			attachmentsApi.getMailboxAttachment("box", "bad"),
 			/invalid response/i,
 		);
 	} finally {
@@ -90,7 +91,7 @@ test("byte preview is abortable and its URL remains email-scoped", async () => {
 		});
 	};
 	const controller = new AbortController();
-	const request = api.getAttachment("box", "email/1", "file/1", {
+	const request = attachmentsApi.getAttachment("box", "email/1", "file/1", {
 		signal: controller.signal,
 	});
 	controller.abort();
@@ -99,7 +100,7 @@ test("byte preview is abortable and its URL remains email-scoped", async () => {
 
 	assert.equal(requestSignal?.aborted, true);
 	assert.equal(
-		api.attachmentDownloadUrl("box", "email/1", "file/1"),
+		attachmentsApi.attachmentDownloadUrl("box", "email/1", "file/1"),
 		"/api/v1/mailboxes/box/emails/email%2F1/attachments/file%2F1",
 	);
 });
@@ -129,7 +130,7 @@ test("staging upload sends the stable identity and original file through PUT", a
 	};
 	try {
 		assert.deepEqual(
-			await api.uploadAttachment("mailbox/1", uploadId, file, controller.signal),
+			await attachmentsApi.uploadAttachment("mailbox/1", uploadId, file, controller.signal),
 			{
 				uploadId,
 				filename: "Q3 plan.pdf",
@@ -167,7 +168,7 @@ test("staging upload rejects a response for a different upload identity", async 
 	}));
 	try {
 		await assert.rejects(
-			api.uploadAttachment(
+			attachmentsApi.uploadAttachment(
 				"mailbox/1",
 				requestedUploadId,
 				new File([new Uint8Array([1, 2, 3])], "report.pdf"),
@@ -194,7 +195,7 @@ test("staging upload rejects malformed success metadata", async () => {
 	}));
 	try {
 		await assert.rejects(
-			api.uploadAttachment(
+			attachmentsApi.uploadAttachment(
 				"mailbox/1",
 				uploadId,
 				new File([new Uint8Array([1, 2, 3])], "report.pdf"),
@@ -218,7 +219,7 @@ test("draft save rejects success without an authoritative attachment scope", asy
 	}));
 	try {
 		await assert.rejects(
-			api.saveDraft("mailbox/1", { body: "Draft" }),
+			composeApi.saveDraft("mailbox/1", { body: "Draft" }),
 			/The saved draft attachment identity could not be confirmed/,
 		);
 	} finally {

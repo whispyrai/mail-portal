@@ -1,24 +1,6 @@
-export type MailCommand =
-	| "next-message"
-	| "previous-message"
-	| "open-message"
-	| "close-surface"
-	| "compose"
-	| "focus-search"
-	| "reply"
-	| "reply-all"
-	| "forward"
-	| "archive"
-	| "trash"
-	| "toggle-unread"
-	| "toggle-star"
-	| "snooze"
-	| "refresh"
-	| "show-shortcuts"
-	| "go-inbox"
-	| "go-sent"
-	| "go-drafts"
-	| "go-archive";
+import { COMMANDS, type MailCommand } from "./commands.ts";
+
+export type { MailCommand };
 
 export interface MailShortcutInput {
 	key: string;
@@ -49,30 +31,11 @@ export function resolveVisibleMailTargetId(
 	return allowInitialize ? visibleIds[0] ?? null : null;
 }
 
-const DIRECT_COMMANDS: Readonly<Record<string, MailCommand>> = {
-	j: "next-message",
-	k: "previous-message",
-	enter: "open-message",
-	escape: "close-surface",
-	c: "compose",
-	"/": "focus-search",
-	r: "reply",
-	a: "reply-all",
-	f: "forward",
-	e: "archive",
-	"#": "trash",
-	u: "toggle-unread",
-	s: "toggle-star",
-	z: "snooze",
-	"?": "show-shortcuts",
-};
-
-const GO_COMMANDS: Readonly<Record<string, MailCommand>> = {
-	i: "go-inbox",
-	s: "go-sent",
-	d: "go-drafts",
-	a: "go-archive",
-};
+/** The keys of the command map (commands.ts): one key, or G then one key. */
+const keyed = (length: number) => Object.fromEntries(COMMANDS.flatMap((command) =>
+	command.keys?.length === length && (length === 1 || command.keys[0] === "g") ? [[command.keys.at(-1)!.toLowerCase(), command.id]] : [])) as Readonly<Record<string, MailCommand>>;
+const DIRECT_COMMANDS = keyed(1);
+const GO_COMMANDS = keyed(2);
 
 export function resolveMailShortcut(
 	input: MailShortcutInput,

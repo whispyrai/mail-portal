@@ -3,9 +3,10 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { mailboxMigrations } from "./migrations.ts";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
 test("every subscription rebind advances its fence while only capability change resets health", () => {
-	const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+	const source = mailboxDOSource();
 	const statement = source.match(/this\.ctx\.storage\.sql\.exec\(\s*`(INSERT INTO push_subscriptions[\s\S]*?last_seen_at = datetime\('now'\))`/)?.[1];
 	assert.ok(statement, "upsert statement remains directly testable");
 	const db = new DatabaseSync(":memory:");

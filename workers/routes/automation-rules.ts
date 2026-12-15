@@ -32,7 +32,8 @@ const productionDependencies: AutomationRouteDependencies = {
 	canDisclose: hasLiveMailboxContentAccess,
 };
 
-const MAX_BODY_BYTES = AUTOMATION_RULE_LIMITS.definitionBytes + 4_096;
+/** A definition, the request's own fields, and a rule test's selected message ids (a uuid each, quoted). */
+const MAX_BODY_BYTES = AUTOMATION_RULE_LIMITS.definitionBytes + 4_096 + AUTOMATION_RULE_LIMITS.dryRunSelection * 40;
 const MAX_ID_CHARS = 300;
 const MAX_PAGE_SIZE = 100;
 const encoder = new TextEncoder();
@@ -63,11 +64,12 @@ const ReorderBody = z.object({
 }).strict();
 const DryRunBody = z.object({
 	definition: AutomationRuleDefinitionSchema,
-	ruleId: identifier,
-	ruleVersion: positiveInteger,
+	ruleId: identifier.optional(),
+	ruleVersion: positiveInteger.optional(),
 	acknowledgedZero: z.boolean(),
+	emailIds: z.array(identifier).min(1).max(AUTOMATION_RULE_LIMITS.dryRunSelection).optional(),
 	operationId: z.string().uuid(),
-}).strict();
+}).strict().refine((value) => value.ruleVersion === undefined || value.ruleId !== undefined);
 const RestoreBody = z.object({
 	version: positiveInteger,
 	expectedRevision: positiveInteger,
@@ -130,7 +132,7 @@ async function boundedJsonBody(request: Request): Promise<unknown> {
 async function parseBody<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
 	const result = schema.safeParse(await boundedJsonBody(request));
 	if (!result.success) {
-		throw new AutomationRequestError(400, "INVALID", "Automation request is invalid");
+		throw new AutomationRequestError(400, "INVALID", "This request could not be read.");
 	}
 	return result.data;
 }
@@ -202,16 +204,20 @@ function historyQuery(
 	return { cursor: rawCursor === null ? null : decodeCursor(rawCursor), limit };
 }
 
+function serializedRuleError(error: unknown) {
+	if (!(error instanceof Error)) return null;
+	return /^AutomationRuleError:([A-Z_]+):\s*/.exec(error.message);
+}
+
 function errorCode(error: unknown): string | null {
 	if (error instanceof AutomationRuleError) return error.code;
 	if (!error || typeof error !== "object") return null;
 	const record = error as Record<string, unknown>;
 	if (typeof record.code === "string") return record.code;
-	if (
-		typeof record.name === "string" &&
-		record.name.startsWith("AutomationRuleError:")
-	) return record.name.slice("AutomationRuleError:".length);
-	return null;
+	if (typeof record.name === "string" && record.name.startsWith("AutomationRuleError:")) {
+		return record.name.slice("AutomationRuleError:".length);
+	}
+	return serializedRuleError(error)?.[1] ?? null;
 }
 
 function mapAutomationError(c: AppContext, error: unknown) {
@@ -219,16 +225,15 @@ function mapAutomationError(c: AppContext, error: unknown) {
 		return c.json({ error: error.message, code: error.code }, error.status);
 	}
 	if (error instanceof z.ZodError) {
-		return c.json({ error: "Automation request is invalid", code: "INVALID" }, 400);
+		return c.json({ error: "This request could not be read.", code: "INVALID" }, 400);
 	}
 	const code = errorCode(error);
-	const message = error instanceof Error ? error.message : "Automations are unavailable";
+	const message = error instanceof Error ? error.message.slice(serializedRuleError(error)?.[0].length ?? 0) : "Rules could not load. Try again.";
 	if (code === "NOT_FOUND") return c.json({ error: message, code }, 404);
 	if (
 		code === "CONFLICT" ||
 		code === "DRY_RUN_IDEMPOTENCY_CONFLICT" ||
-		code === "ACTIVATION_TEST_REQUIRED" ||
-		code === "RULE_TARGET_IN_USE"
+		code === "ACTIVATION_TEST_REQUIRED"
 	) {
 		return c.json({ error: message, code }, 409);
 	}
@@ -236,7 +241,7 @@ function mapAutomationError(c: AppContext, error: unknown) {
 	console.error("[automation-rules] route failure", {
 		error: error instanceof Error ? error.message : String(error),
 	});
-	return c.json({ error: "Automations are unavailable", code: "UNAVAILABLE" }, 500);
+	return c.json({ error: "Rules could not load. Try again.", code: "UNAVAILABLE" }, 500);
 }
 
 async function sessionAndManagement(c: AppContext, dependencies: AutomationRouteDependencies) {
@@ -327,7 +332,7 @@ function publicRun(mailboxId: string, run: AutomationRunRouteView) {
 			: {
 				state: "unavailable" as const,
 				messageId: run.triggerMessageId,
-				label: "Message no longer available" as const,
+				label: "Message deleted" as const,
 			},
 		rulesetGeneration: run.rulesetGeneration,
 		state: run.state,
@@ -424,7 +429,7 @@ export function createAutomationRuleRoutes(
 			if (!(await canStillDisclose(c))) return c.json({ error: "Forbidden" }, 403);
 			return result
 				? c.json({ ...result, canManage: identity.canManage })
-				: c.json({ error: "Automation Rule was not found", code: "NOT_FOUND" }, 404);
+				: c.json({ error: "This rule was removed.", code: "NOT_FOUND" }, 404);
 		} catch (error) {
 			return automationError(c, error);
 		}
@@ -557,7 +562,7 @@ export function createAutomationRuleRoutes(
 			if (!(await canStillDisclose(c))) return c.json({ error: "Forbidden" }, 403);
 			return result
 				? c.json({ versions: result.versions, canManage: identity.canManage })
-				: c.json({ error: "Automation Rule was not found", code: "NOT_FOUND" }, 404);
+				: c.json({ error: "This rule was removed.", code: "NOT_FOUND" }, 404);
 		} catch (error) {
 			return automationError(c, error);
 		}

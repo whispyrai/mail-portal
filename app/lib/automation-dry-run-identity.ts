@@ -5,10 +5,11 @@ import {
 
 export function automationDryRunIntent(input: {
 	mailboxId: string;
-	ruleId: string;
-	ruleVersion: number;
+	ruleId?: string;
+	ruleVersion?: number;
 	definition: AutomationRuleDefinition;
 	acknowledgedZero: boolean;
+	emailIds?: readonly string[];
 }): unknown[] {
 	return [
 		input.mailboxId.toLowerCase(),
@@ -17,5 +18,6 @@ export function automationDryRunIntent(input: {
 		input.ruleVersion,
 		canonicalAutomationRuleDefinition(input.definition),
 		input.acknowledgedZero,
+		input.emailIds,
 	];
 }

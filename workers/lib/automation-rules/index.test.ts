@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import type {
-	AutomationMessageSnapshot,
-	AutomationRuleDefinition,
-	AutomationRuleVersionSnapshot,
+import {
+	AutomationRuleContractError,
+	type AutomationMessageSnapshot,
+	type AutomationRuleDefinition,
+	type AutomationRuleVersionSnapshot,
 } from "../../../shared/automation-rules.ts";
 import { mailboxMigrations } from "../../durableObject/migrations.ts";
 import { applySqliteMigrations } from "../../testing/sqlite-migrations.test.ts";
@@ -72,7 +73,7 @@ function definition(
 		name,
 		match: "all",
 		conditions: [{ kind: "every_incoming" }],
-		actions: [{ kind: "star" }],
+		actions: [{ kind: "move_to_folder", folderId: "done" }],
 		stopProcessing: false,
 		...input,
 	};
@@ -96,13 +97,7 @@ function captured(
 function planningContext(overrides: Partial<AutomationPlanningContext> = {}): AutomationPlanningContext {
 	return {
 		snapshot: snapshot(),
-		currentInboxScope: {
-			conversationMessageIds: ["message-1"],
-			existingLabelIds: [],
-			triggerIsStarred: false,
-		},
-		availableLabelIds: ["label-finance", "label-review"],
-		availableMoveFolderIds: ["archive", "folder-review"],
+		inInbox: true,
 		...overrides,
 	};
 }
@@ -133,30 +128,18 @@ test("evaluator covers all/any, negatives, Unicode, exact domains, and inline fi
 	assert.equal(evaluateAutomationRule(any, snapshot()).matched, true);
 });
 
-test("planner preserves stable order, stop behavior, additive actions, and first-move conflict", () => {
+test("planner preserves stable order and stop behavior, and the first archive wins", () => {
 	const rules = [
-		captured(0, "rule-first", definition("First", {
-			actions: [
-				{ kind: "apply_labels", labelIds: ["label-finance"] },
-				{ kind: "move_to_folder", folderId: "archive" },
-			],
-		})),
-		captured(1, "rule-second", definition("Second", {
-			actions: [
-				{ kind: "apply_labels", labelIds: ["label-review"] },
-				{ kind: "move_to_folder", folderId: "folder-review" },
-			],
-		})),
+		captured(0, "rule-first", definition("First")),
+		captured(1, "rule-second", definition("Second")),
 	];
 	const plan = planAutomationRun(rules, planningContext());
-	assert.equal(plan.state, "applied_with_skips");
-	assert.equal(plan.move?.folderId, "archive");
-	assert.deepEqual(plan.applyLabels.map((action) => action.labelId), ["label-finance", "label-review"]);
-	assert.equal(plan.results[1]?.outcome, "applied");
-	assert.equal(
-		plan.results[1]?.actionResults.find((action) => action.action === "move_to_folder")?.status,
-		"skipped_conflict",
-	);
+	assert.equal(plan.state, "applied");
+	assert.deepEqual(plan.move, { folderId: "done", ruleId: "rule-first", ruleVersion: 1 });
+	assert.equal(plan.appliedCount, 1);
+	assert.equal(plan.results[0]?.outcome, "applied");
+	assert.equal(plan.results[1]?.outcome, "already_satisfied");
+	assert.equal(planAutomationRun(rules, planningContext({ inInbox: false })).results[0]?.outcome, "skipped_scope_changed");
 
 	const stopped = planAutomationRun([
 		captured(0, "rule-stop", definition("Stop", { stopProcessing: true })),
@@ -166,7 +149,7 @@ test("planner preserves stable order, stop behavior, additive actions, and first
 	assert.equal(stopped.results[1]?.outcome, "stopped");
 });
 
-test("dry run uses the exact combined live planner and stores no-op/conflict truth", async () => {
+test("dry run uses the exact combined live planner and stores no-op truth", async () => {
 	const database = migratedDatabase();
 	const storage = databaseStorage(database);
 	let now = Date.parse("2026-07-12T12:00:00.000Z");
@@ -176,24 +159,11 @@ test("dry run uses the exact combined live planner and stores no-op/conflict tru
 		now: () => now,
 		createId: (prefix) => `${prefix}-${++id}`,
 	});
-	const earlier = captured(0, "rule-earlier", definition("Earlier", {
-		actions: [{ kind: "move_to_folder", folderId: "archive" }],
-	}));
-	const proposed = definition("Proposed", {
-		actions: [
-			{ kind: "star" },
-			{ kind: "move_to_folder", folderId: "folder-review" },
-		],
-	});
+	const earlier = captured(0, "rule-earlier", definition("Earlier"));
+	const proposed = definition("Proposed");
 	const tested = await module.dryRun({
 		definition: proposed,
-		contexts: [planningContext({
-			currentInboxScope: {
-				conversationMessageIds: ["message-1"],
-				existingLabelIds: [],
-				triggerIsStarred: true,
-			},
-		})],
+		contexts: [planningContext()],
 		orderedRules: [earlier],
 		proposedOrdinal: 1,
 		actorId: "user-1",
@@ -203,16 +173,16 @@ test("dry run uses the exact combined live planner and stores no-op/conflict tru
 	});
 	assert.equal(tested.result.wouldChange, 0);
 	assert.equal(tested.result.alreadySatisfied, 1);
-	assert.equal(tested.result.conflicts, 1);
-	assert.deepEqual(tested.result.samples[0]?.noOpActions, ["star"]);
-	assert.deepEqual(tested.result.samples[0]?.conflicts, ["move_to_folder"]);
+	assert.equal(tested.result.conflicts, 0);
+	assert.deepEqual(tested.result.samples[0]?.noOpActions, ["move_to_folder"]);
+	assert.deepEqual(tested.result.samples[0]?.conflicts, []);
 	assert.equal(database.prepare("SELECT COUNT(*) AS count FROM activity_events").get()?.count, 0);
 	assert.equal(database.prepare("SELECT COUNT(*) AS count FROM automation_runs").get()?.count, 0);
 	const archivedNonMatch = await module.dryRun({
 		definition: definition("Archived non-match", {
 			conditions: [{ kind: "subject", operator: "equals", value: "Different subject" }],
 		}),
-		contexts: [planningContext({ currentInboxScope: null })],
+		contexts: [planningContext({ inInbox: false })],
 		orderedRules: [],
 		proposedOrdinal: 0,
 		actorId: "user-1",
@@ -499,7 +469,7 @@ test("archiving cannot bypass the bounded retained-rule limit", async () => {
 		}),
 		(error: unknown) =>
 			error instanceof AutomationRuleError &&
-			error.message.includes("retained Automation Rule limit"),
+			error.message.includes("limit of saved rules"),
 	);
 	database.close();
 });
@@ -528,46 +498,36 @@ test("immutable version numbering is bounded per Rule", async () => {
 		}),
 		(error: unknown) =>
 			error instanceof AutomationRuleError &&
-			error.message.includes("retained version limit"),
+			error.message.includes("limit of saved versions"),
 	);
 	database.close();
 });
 
-test("rule writes reject missing labels and forged system or internal move targets", async () => {
+test("rule writes reject every target but Archive", async () => {
 	const database = migratedDatabase();
 	const storage = databaseStorage(database);
 	const module = createAutomationRulesModule({
 		storage,
 		now: () => Date.parse("2026-07-12T12:00:00.000Z"),
 	});
-	await assert.rejects(
-		module.createDraft({
-			definition: definition("Missing label", {
-				actions: [{ kind: "apply_labels", labelIds: ["label-missing"] }],
-			}),
-			actorId: "user-1",
-			expectedOrderRevision: 0,
-		}),
-		(error: unknown) => error instanceof AutomationRuleError && error.code === "INVALID",
-	);
-	for (const folderId of ["inbox", "sent", "draft", "outbox", "snoozed", "trash", "spam", "_cancelled_outbound"]) {
+	for (const actions of [
+		[{ kind: "apply_labels", labelIds: ["label-finance"] }],
+		[{ kind: "star" }],
+		...["inbox", "sent", "draft", "outbox", "snoozed", "trash", "spam", "_cancelled_outbound", "folder-review"]
+			.map((folderId) => [{ kind: "move_to_folder", folderId }]),
+	]) {
 		await assert.rejects(
 			module.createDraft({
-				definition: definition(`Move ${folderId}`, {
-					actions: [{ kind: "move_to_folder", folderId }],
-				}),
+				definition: definition("Rejected", { actions } as unknown as Partial<AutomationRuleDefinition>),
 				actorId: "user-1",
 				expectedOrderRevision: 0,
 			}),
-			(error: unknown) => error instanceof AutomationRuleError && error.code === "INVALID",
-			folderId,
+			AutomationRuleContractError,
+			JSON.stringify(actions),
 		);
 	}
-	database.exec("INSERT INTO folders(id, name, is_deletable) VALUES ('folder-review', 'Review', 1)");
 	const allowed = await module.createDraft({
-		definition: definition("Move custom", {
-			actions: [{ kind: "move_to_folder", folderId: "folder-review" }],
-		}),
+		definition: definition("Archive"),
 		actorId: "user-1",
 		expectedOrderRevision: 0,
 	});
@@ -587,13 +547,7 @@ test("captured versions survive edits; leases retry safely and finalize actions 
 		createId: (prefix) => `${prefix}-${++id}`,
 		createToken: () => `lease-${++token}`,
 	});
-	database.exec(`
-		INSERT INTO labels(id, name, normalized_name, color, created_at, updated_at)
-		VALUES ('label-finance', 'Finance', 'finance', 'blue', '2026-07-12T12:00:00.000Z', '2026-07-12T12:00:00.000Z');
-	`);
-	const v1 = definition("Finance", {
-		actions: [{ kind: "apply_labels", labelIds: ["label-finance"] }],
-	});
+	const v1 = definition("Finance");
 	const draft = await module.createDraft({
 		definition: v1,
 		actorId: "user-1",
@@ -623,7 +577,9 @@ test("captured versions survive edits; leases retry safely and finalize actions 
 	});
 	const updated = await module.updateDraft({
 		ruleId: draft.id,
-		definition: definition("Finance v2", { actions: [{ kind: "star" }] }),
+		definition: definition("Finance v2", {
+			conditions: [{ kind: "subject", operator: "contains", value: "invoice" }],
+		}),
 		actorId: "user-1",
 		expectedRevision: enabled.revision,
 	});
@@ -639,7 +595,7 @@ test("captured versions survive edits; leases retry safely and finalize actions 
 	const firstClaim = module.claimNextRun();
 	assert.ok(firstClaim);
 	assert.equal(firstClaim.rules[0]?.version, 1);
-	assert.equal(firstClaim.rules[0]?.definition.actions[0]?.kind, "apply_labels");
+	assert.equal(firstClaim.rules[0]?.definition.conditions[0]?.kind, "every_incoming");
 	assert.equal(module.claimNextRun(), null, "one processing lease owns the run");
 	assert.equal(module.failClaim(firstClaim, "temporary_storage", true), true);
 	assert.equal(database.prepare("SELECT state FROM automation_runs WHERE id = ?").get(firstClaim.id)?.state, "pending");
@@ -654,16 +610,11 @@ test("captured versions survive edits; leases retry safely and finalize actions 
 	let appliedInsideTransaction = false;
 	assert.equal(module.finalizeClaim(retryClaim, plan, (actionPlan) => {
 		appliedInsideTransaction = database.isTransaction;
-		for (const action of actionPlan.applyLabels) {
-			database.prepare(`
-				INSERT OR IGNORE INTO email_labels(email_id, label_id, created_at) VALUES (?, ?, ?)
-			`).run("message-live", action.labelId, canonical(now));
-		}
+		assert.equal(actionPlan.move?.folderId, "done");
 	}), true);
 	assert.equal(appliedInsideTransaction, true);
 	assert.equal(database.prepare("SELECT state FROM automation_runs WHERE id = ?").get(retryClaim.id)?.state, "applied");
 	assert.equal(database.prepare("SELECT COUNT(*) AS count FROM automation_run_results WHERE run_id = ?").get(retryClaim.id)?.count, 1);
-	assert.equal(database.prepare("SELECT COUNT(*) AS count FROM automation_run_label_refs WHERE run_id = ?").get(retryClaim.id)?.count, 0);
 	assert.equal(module.listRuns()[0]?.id, retryClaim.id);
 	assert.equal(module.getRun(retryClaim.id).state, "applied");
 	assert.equal(module.listRunResults(retryClaim.id)[0]?.ruleVersion, 1);
@@ -722,7 +673,6 @@ test("expired and corrupt claims cannot mutate or poison later due runs", async 
 	`).run(canonical(now - 1), goodClaim.id);
 	module.claimNextRun();
 	assert.equal(database.prepare("SELECT state FROM automation_runs WHERE id = ?").get(goodClaim.id)?.state, "failed");
-	assert.equal(database.prepare("SELECT COUNT(*) AS count FROM automation_run_label_refs WHERE run_id = ?").get(goodClaim.id)?.count, 0);
 	database.close();
 });
 
@@ -869,12 +819,6 @@ test("maximum live rules compile, capture, and plan inside a bounded Worker budg
 		now: () => now,
 		createId: (prefix) => `${prefix}-${++id}`,
 	});
-	for (let label = 0; label < 20; label += 1) {
-		database.prepare(`
-			INSERT INTO labels(id, name, normalized_name, color, created_at, updated_at)
-			VALUES (?, ?, ?, 'blue', ?, ?)
-		`).run(`label-${label}`, `Label ${label}`, `label ${label}`, canonical(now), canonical(now));
-	}
 	const maximumDefinition = (rule: number): AutomationRuleDefinition => ({
 		schemaVersion: 1,
 		name: `Maximum rule ${rule}`,
@@ -884,11 +828,7 @@ test("maximum live rules compile, capture, and plan inside a bounded Worker budg
 			operator: "contains" as const,
 			value: "invoice",
 		})),
-		actions: [
-			{ kind: "apply_labels", labelIds: Array.from({ length: 20 }, (_, label) => `label-${label}`) },
-			{ kind: "star" },
-			{ kind: "move_to_folder", folderId: "archive" },
-		],
+		actions: [{ kind: "move_to_folder", folderId: "done" }],
 		stopProcessing: false,
 	});
 	const enabledSnapshots: AutomationRuleVersionSnapshot[] = [];
@@ -946,13 +886,7 @@ test("maximum live rules compile, capture, and plan inside a bounded Worker budg
 			messageId: "message-maximum",
 			subject: "Invoice invoice invoice",
 		}),
-		currentInboxScope: {
-			conversationMessageIds: Array.from({ length: 200 }, (_, index) => `message-${index}`),
-			existingLabelIds: [],
-			triggerIsStarred: false,
-		},
-		availableLabelIds: Array.from({ length: 20 }, (_, label) => `label-${label}`),
-		availableMoveFolderIds: ["archive"],
+		inInbox: true,
 	}));
 	const planningMs = performance.now() - planningStarted;
 	assert.equal(plan.evaluatedCount, 50);

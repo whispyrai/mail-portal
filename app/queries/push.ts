@@ -20,11 +20,12 @@ import {
 } from "~/services/push-health.ts";
 
 /** App config (domains, addresses, VAPID public key). Static per deploy. */
-export function useAppConfig() {
+export function useAppConfig(enabled = true) {
 	return useQuery({
 		queryKey: queryKeys.config,
 		queryFn: () => api.getConfig(),
 		staleTime: Number.POSITIVE_INFINITY,
+		enabled,
 	});
 }
 
@@ -38,7 +39,8 @@ export function useAppConfig() {
 export function useCurrentActor() {
 	return useQuery({
 		queryKey: queryKeys.currentActor,
-		queryFn: () => api.getCurrentActor(),
+		queryFn: ({ signal }) => api.getCurrentActor({ signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]) }),
+		retry: false,
 		staleTime: 5 * 60_000,
 		refetchOnWindowFocus: true,
 	});

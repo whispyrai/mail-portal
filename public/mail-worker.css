@@ -1,0 +1,101 @@
+:root {
+	--bg: var(--color-kumo-recessed);
+	--surface: var(--color-kumo-base);
+	--charcoal: var(--text-color-kumo-default);
+	--slate: var(--text-color-kumo-strong);
+	--muted: var(--text-color-kumo-subtle);
+	--tint: var(--color-kumo-tint);
+	--fill: var(--color-kumo-fill);
+	--line: var(--color-kumo-line);
+	--line-strong: var(--color-kumo-interact);
+	--ring: var(--color-kumo-ring);
+	--danger: var(--text-color-kumo-danger);
+	--success: var(--text-color-kumo-success);
+}
+* { box-sizing: border-box }
+body {
+	margin: 0;
+	background: var(--color-kumo-recessed);
+	color: var(--text-color-kumo-default);
+	font-family: var(--font-sans);
+	font-size: 1rem;
+	line-height: 1.5;
+}
+a { color: var(--text-color-kumo-link); text-decoration: none }
+a:hover { text-decoration: underline }
+a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+	outline: 2px solid var(--text-color-kumo-brand);
+	outline-offset: 2px;
+}
+.wrap { max-inline-size: 60rem; margin-inline: auto; padding: 1.5rem 1rem 3rem }
+.wrap--center { min-block-size: 100dvh; display: grid; place-items: center; padding: 1rem }
+.brandbar, .topbar, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem }
+.brandbar, .topbar { justify-content: space-between }
+.brand { display: inline-flex; align-items: center; gap: .625rem; color: var(--text-color-kumo-default) }
+.brand:hover { text-decoration: none }
+.brand img { display: block; block-size: var(--mark-height, 1.875rem); inline-size: auto }
+.brand b { font-size: 1.25rem }
+.brand b span { color: var(--text-color-kumo-subtle); font-weight: 400 }
+h1 { margin: 0; font-size: 1.5rem; line-height: 1.25 }
+h2 { font-size: 1rem }
+.sub, .note, .muted { color: var(--text-color-kumo-subtle); font-size: .875rem }
+.sub { margin-block: .5rem 1rem }
+.note { margin-block: .875rem 0 }
+.card { background: var(--color-kumo-base); border: 1px solid var(--color-kumo-line); border-radius: .75rem; padding: 1.25rem; margin: 1rem 0 }
+.card--auth { display: grid; justify-items: start; inline-size: min(100%, 25rem); margin: 0; overflow-wrap: anywhere }
+.card--auth form { inline-size: 100% }
+.auth-heading { margin-block-start: 1.25rem }
+label { display: block; margin-block: .875rem .375rem; font-size: .875rem; font-weight: 600 }
+input:not([type=checkbox]):not([type=radio]), select, textarea {
+	inline-size: 100%;
+	min-inline-size: 0;
+	padding: .5rem .75rem;
+	border-radius: .5rem;
+	border: 1px solid var(--color-kumo-interact);
+	background: var(--color-kumo-control);
+	color: var(--text-color-kumo-default);
+	font: inherit;
+}
+textarea { resize: vertical }
+.checkbox-label { display: flex; align-items: baseline; gap: .5rem }
+.checkbox-label input { accent-color: var(--color-kumo-brand) }
+button, .btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: .5rem;
+	padding: .5rem .875rem;
+	border: 1px solid transparent;
+	border-radius: .5rem;
+	background: var(--color-kumo-brand);
+	color: var(--text-color-kumo-inverse);
+	font: inherit;
+	font-size: .875rem;
+	font-weight: 600;
+	cursor: pointer;
+	text-decoration: none;
+}
+button:hover, .btn:hover { background: var(--color-kumo-brand-hover); text-decoration: none }
+.block { inline-size: 100%; margin-block-start: 1rem }
+.secondary { background: var(--color-kumo-base); border-color: var(--color-kumo-line); color: var(--text-color-kumo-default) }
+.secondary:hover { background: var(--color-kumo-tint) }
+button.sm { padding: .25rem .625rem }
+button.danger { background: var(--color-kumo-danger); color: var(--text-color-kumo-inverse) }
+button:disabled { opacity: .45; cursor: not-allowed }
+.err, .flash { inline-size: 100%; margin-block: .5rem; padding: .5rem .75rem; border-radius: .5rem; font-size: .875rem }
+.err, .flash.err { background: var(--color-kumo-danger-tint); color: var(--text-color-kumo-danger) }
+.flash.ok { background: var(--color-kumo-success-tint); color: var(--text-color-kumo-success) }
+.flash.warn { background: var(--color-kumo-warning-tint); color: var(--text-color-kumo-warning) }
+.credential-token { display: block; max-inline-size: 100%; padding: .75rem; overflow-wrap: anywhere; font: inherit; background: var(--color-kumo-tint); user-select: all }
+.tablewrap { overflow: auto }
+table { inline-size: 100%; border-collapse: collapse; font-size: .875rem }
+th, td { text-align: start; padding: .5rem; border-block-end: 1px solid var(--color-kumo-line) }
+form.inline { display: inline }
+.hide { display: none }
+.auth-landing { max-inline-size: 32rem; justify-items: start }
+.auth-landing .row { inline-size: 100% }
+@media (max-width: 39.99rem) {
+	.auth-landing .btn { inline-size: 100% }
+}
+
+[hidden] { display: none !important }

@@ -16,10 +16,12 @@ function app(input: {
 	access?: { canRead: boolean; canManage: boolean };
 	settings?: Record<string, unknown> | null;
 	authorizedMailboxId?: string;
+	learnSignature?: () => Promise<string>;
 }) {
 	let written: Record<string, unknown> | undefined;
 	const mailboxes: string[] = [];
 	const operations: MailboxSignatureSettingsOperations = {
+		learnSignature: input.learnSignature,
 		async access(_env, _userId, mailbox) {
 			mailboxes.push(mailbox);
 			return input.access ?? { canRead: true, canManage: true };
@@ -57,8 +59,25 @@ test("signature settings require auth and allow read-only Shared members", async
 	const member = app({ session, access: { canRead: true, canManage: false }, settings: { signature: { enabled: true, text: "Team" }, secret: "hidden" } });
 	const get = await request(member.root, "/settings");
 	assert.equal(get.status, 200);
-	assert.deepEqual(await get.json(), { signature: { enabled: true, text: "Team" }, canManage: false });
+	const { signature, canManage } = await get.json<{ signature: unknown; canManage: boolean }>();
+	assert.deepEqual(signature, { enabled: true, text: "Team" });
+	assert.equal(canManage, false);
 	assert.equal((await request(member.root, "/settings/signature", { method: "PATCH", body: JSON.stringify({ enabled: true, text: "x" }) })).status, 403);
+});
+
+test("a recurring personal sign-off seeds an empty setting without replacing a person's choice", async () => {
+	let reads = 0;
+	const learnSignature = async () => { reads++; return "zeyad"; };
+	const personal = app({ session, settings: { type: "PERSONAL" }, learnSignature });
+	const learned = await (await request(personal.root, "/settings")).json();
+	assert.deepEqual(learned.signature, { enabled: true, text: "zeyad" });
+	const shared = app({ session, settings: { type: "SHARED" }, learnSignature });
+	const team = await (await request(shared.root, "/settings")).json();
+	assert.notEqual(team.signature.text, "zeyad");
+	const stored = app({ session, settings: { type: "PERSONAL", signature: { enabled: true, text: "Custom" } }, learnSignature });
+	const custom = await (await request(stored.root, "/settings")).json();
+	assert.deepEqual(custom.signature, { enabled: true, text: "Custom" });
+	assert.equal(reads, 1);
 });
 
 test("signature settings use the once-decoded authorized mailbox identity", async () => {
@@ -93,7 +112,9 @@ test("narrow Shared admin management works without mailbox content access", asyn
 		body: JSON.stringify({ enabled: true, text: "Line 1\r\nLine 2" }),
 	});
 	assert.equal(response.status, 200);
-	assert.deepEqual(await response.json(), { signature: { enabled: true, text: "Line 1\nLine 2" }, canManage: true });
+	const { signature, canManage } = await response.json<{ signature: unknown; canManage: boolean }>();
+	assert.deepEqual(signature, { enabled: true, text: "Line 1\nLine 2" });
+	assert.equal(canManage, true);
 	assert.deepEqual(target.written(), {
 		fromName: "Support",
 		signature: { enabled: true, text: "Line 1\nLine 2" },

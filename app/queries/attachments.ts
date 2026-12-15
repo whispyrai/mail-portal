@@ -4,7 +4,8 @@ import type {
 	MailboxAttachmentItem,
 	MailboxAttachmentPage,
 } from "../../shared/mailbox-attachments.ts";
-import api, { type MailboxAttachmentListRequest } from "../services/api.ts";
+import api from "../services/api.ts";
+import { attachmentsApi, type MailboxAttachmentListRequest } from "../services/attachments-api.ts";
 import { MailboxAttachmentResponseError } from "../services/mailbox-attachment-response.ts";
 import { queryKeys } from "./keys.ts";
 
@@ -82,7 +83,7 @@ export function nextMailboxAttachmentCursor(
 export function buildMailboxAttachmentsQueryOptions(
 	mailboxId: string,
 	filters: MailboxAttachmentFilters,
-	request: MailboxAttachmentRequest = api.listMailboxAttachments,
+	request: MailboxAttachmentRequest = attachmentsApi.listMailboxAttachments,
 ) {
 	const initialPageParam: MailboxAttachmentPageParam = {
 		cursor: null,
@@ -157,29 +158,8 @@ export function useMailboxAttachmentDetail(
 		queryKey: attachmentId
 			? queryKeys.attachments.detail(mailboxId, attachmentId)
 			: ["attachments", "detail", "_disabled"],
-		queryFn: ({ signal }) => api.getMailboxAttachment(mailboxId, attachmentId!, { signal }),
+		queryFn: ({ signal }) => attachmentsApi.getMailboxAttachment(mailboxId, attachmentId!, { signal }),
 		enabled: Boolean(mailboxId && attachmentId && !fallback),
 		initialData: fallback ?? undefined,
-	});
-}
-
-export function useMailboxAttachmentBytes(
-	mailboxId: string,
-	attachment: MailboxAttachmentItem | null,
-	enabled: boolean,
-) {
-	return useQuery({
-		queryKey: attachment
-			? queryKeys.attachments.bytes(mailboxId, attachment.emailId, attachment.id)
-			: ["attachments", "bytes", "_disabled"],
-		queryFn: ({ signal }) => api.getAttachment(
-			mailboxId,
-			attachment!.emailId,
-			attachment!.id,
-			{ signal },
-		),
-		enabled: enabled && Boolean(mailboxId && attachment),
-		gcTime: 0,
-		retry: false,
 	});
 }

@@ -1,0 +1,311 @@
+/* Kamerik 105 (Whispyr), Inter (Wiser) and Manrope (1997) draw Latin; a face
+   loads only when its brand's --font-sans names it. */
+@font-face { font-family: "Kamerik 105"; src: url("/fonts/Kamerik105-Light.woff2") format("woff2"); font-weight: 300; font-display: swap; }
+@font-face { font-family: "Kamerik 105"; src: url("/fonts/Kamerik105-Book.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Kamerik 105"; src: url("/fonts/Kamerik105-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("/fonts/Inter-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("/fonts/Inter-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("/fonts/Inter-SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("/fonts/Inter-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Manrope"; src: url("/fonts/Manrope-Variable.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+
+/* Arabic letters in every brand are IBM Plex Sans Arabic (OFL). It sits second
+   in each --font-sans, and its unicode-range means it downloads only when
+   Arabic is on screen; mixed text draws each script in its own face. */
+@font-face { font-family: "IBM Plex Sans Arabic"; src: url("/fonts/IBMPlexSansArabic-400.woff2") format("woff2"); font-weight: 300 400; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC; }
+@font-face { font-family: "IBM Plex Sans Arabic"; src: url("/fonts/IBMPlexSansArabic-500.woff2") format("woff2"); font-weight: 500; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC; }
+@font-face { font-family: "IBM Plex Sans Arabic"; src: url("/fonts/IBMPlexSansArabic-600.woff2") format("woff2"); font-weight: 600; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC; }
+@font-face { font-family: "IBM Plex Sans Arabic"; src: url("/fonts/IBMPlexSansArabic-700.woff2") format("woff2"); font-weight: 700 800; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC; }
+
+/* Semantic kumo tokens. Declared on :root AND :root[data-mode="light"] so
+   they outrank kumo's own [data-mode] / [data-theme] blocks regardless of
+   source order. */
+:root,
+:root[data-mode="light"] {
+  --font-sans: "Kamerik 105", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+  color-scheme: light;
+
+  /* Surfaces — white dominant, barely-warm canvas behind white panels. */
+  --color-kumo-surface: #ffffff;
+  --color-kumo-base: #ffffff;
+  --color-kumo-recessed: #fbfaf8;
+  --color-kumo-elevated: #ffffff;
+  --color-kumo-overlay: #ffffff;
+  --color-kumo-control: #ffffff;
+
+  /* Interaction tint — warm tan, hover → selected. */
+  --color-kumo-tint: #f7f3ec;
+  --color-kumo-fill: #f1ebe1;
+  --color-kumo-fill-hover: #ece4d7;
+  --color-kumo-interact: #e6dece;
+  --color-kumo-contrast: #1a1a1a;
+
+  /* Brand → charcoal (primary actions). */
+  --color-kumo-brand: #1a1a1a;
+  --color-kumo-brand-hover: #000000;
+
+  /* Hairlines + focus ring. */
+  --color-kumo-line: rgba(26, 26, 26, 0.12);
+  --color-kumo-ring: rgba(26, 26, 26, 0.32);
+
+  /* Text. */
+  --text-color-kumo-default: #1a1a1a;
+  --text-color-kumo-strong: #3a352f;
+  --text-color-kumo-subtle: #5f5a53;
+  --text-color-kumo-inactive: #7a7166;
+  --text-color-kumo-inverse: #ffffff;
+  --text-color-kumo-brand: #1a1a1a;
+  --text-color-kumo-link: #1a1a1a;
+
+  /* Semantic — muted, enterprise. */
+  --color-kumo-success: #1e6b43;
+  --color-kumo-success-tint: #d9ece0;
+  --color-kumo-danger: #b42318;
+  --color-kumo-danger-tint: #f7ded9;
+  --color-kumo-warning: #b7791f;
+  --color-kumo-warning-tint: #f3e6cb;
+  --color-kumo-info: #3a352f;
+  --color-kumo-info-tint: #ece8e2;
+  --text-color-kumo-success: #1e6b43;
+  --text-color-kumo-danger: #b42318;
+  --text-color-kumo-warning: #8a5a12;
+
+  /* Tooltip surface. */
+  --color-kumo-tip-shadow: rgba(26, 26, 26, 0.12);
+  --color-kumo-tip-stroke: rgba(26, 26, 26, 0.08);
+}
+
+/* ============================================================
+   Wiser skin (WISER-238) — olive + cream identity, Inter type.
+   Layered AFTER the Whispyr block so equal-specificity token
+   overrides win on source order. Only brand-identity tokens are
+   re-declared; status colors (success/danger/warning/info) inherit
+   from above. Gated on data-brand="wiser" (SSR'd in root.tsx), so
+   Whispyr renders byte-identical. Palette mirrors the Worker-page
+   olive/cream in workers/routes/brand.ts.
+   ============================================================ */
+:root[data-brand="wiser"] {
+  --font-sans: "Inter", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  /* Surfaces — warm cream canvas behind near-white panels. */
+  --color-kumo-surface: hsl(40 33% 98.5%);
+  --color-kumo-base: hsl(40 33% 98.5%);
+  --color-kumo-recessed: hsl(38 35% 95%);
+  --color-kumo-elevated: hsl(40 33% 98.5%);
+  --color-kumo-overlay: hsl(40 33% 98.5%);
+  --color-kumo-control: hsl(40 33% 98.5%);
+
+  /* Interaction tint — warm olive-cream, hover → selected. */
+  --color-kumo-tint: hsl(45 30% 92%);
+  --color-kumo-fill: hsl(46 28% 89%);
+  --color-kumo-fill-hover: hsl(48 26% 86%);
+  --color-kumo-interact: hsl(50 24% 82%);
+  --color-kumo-contrast: hsl(30 18% 12%);
+
+  /* Brand → olive (primary actions). */
+  --color-kumo-brand: hsl(70 28% 36%);
+  --color-kumo-brand-hover: hsl(70 28% 30%);
+
+  /* Hairlines + focus ring (olive). */
+  --color-kumo-line: hsl(30 18% 12% / 0.12);
+  --color-kumo-ring: hsl(70 28% 38% / 0.40);
+
+  /* Text — warm near-black ink; links + brand text olive. */
+  --text-color-kumo-default: hsl(30 18% 12%);
+  --text-color-kumo-strong: hsl(30 20% 20%);
+  --text-color-kumo-subtle: hsl(35 12% 38%);
+  --text-color-kumo-inactive: hsl(40 10% 42%);
+  --text-color-kumo-inverse: hsl(38 35% 97%);
+  --text-color-kumo-brand: hsl(70 28% 34%);
+  --text-color-kumo-link: hsl(70 28% 34%);
+
+  /* Tooltip surface. */
+  --color-kumo-tip-shadow: hsl(30 18% 12% / 0.12);
+  --color-kumo-tip-stroke: hsl(70 28% 38% / 0.10);
+}
+
+/* ============================================================
+   Marquista skin — marquista.co's black-and-white identity,
+   Helvetica type (system font, nothing self-hosted). Layered after
+   the Whispyr block like the Wiser skin; gated on
+   data-brand="marquista". Neutral greys replace Whispyr's warm tan.
+   Palette mirrors the Worker pages in workers/routes/brand.ts.
+   ============================================================ */
+:root[data-brand="marquista"] {
+  --font-sans: "Helvetica Neue", Helvetica, Arial, "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+
+  /* Surfaces — white panels on a near-white neutral canvas. */
+  --color-kumo-surface: #ffffff;
+  --color-kumo-base: #ffffff;
+  --color-kumo-recessed: #fafafa;
+  --color-kumo-elevated: #ffffff;
+  --color-kumo-overlay: #ffffff;
+  --color-kumo-control: #ffffff;
+
+  /* Interaction tint — neutral grey, hover → selected. */
+  --color-kumo-tint: #f4f4f5;
+  --color-kumo-fill: #ececee;
+  --color-kumo-fill-hover: #e4e4e7;
+  --color-kumo-interact: #d9d9dd;
+  --color-kumo-contrast: #0a0a0a;
+
+  /* Brand → black (primary actions). */
+  --color-kumo-brand: #0a0a0a;
+  --color-kumo-brand-hover: #000000;
+
+  /* Hairlines + focus ring. */
+  --color-kumo-line: rgba(10, 10, 10, 0.10);
+  --color-kumo-ring: rgba(10, 10, 10, 0.32);
+
+  /* Text — black ink, zinc greys. */
+  --text-color-kumo-default: #0a0a0a;
+  --text-color-kumo-strong: #27272a;
+  --text-color-kumo-subtle: #71717a;
+  --text-color-kumo-inactive: #74747d;
+  --text-color-kumo-inverse: #ffffff;
+  --text-color-kumo-brand: #0a0a0a;
+  --text-color-kumo-link: #0a0a0a;
+  --color-kumo-info: #27272a;
+  --color-kumo-info-tint: #ececee;
+
+  /* Tooltip surface. */
+  --color-kumo-tip-shadow: rgba(10, 10, 10, 0.12);
+  --color-kumo-tip-stroke: rgba(10, 10, 10, 0.08);
+}
+
+/* ============================================================
+   1997 skin — 1997visuals.com's identity: white and near-black,
+   the logo's blue as the one accent (primary actions, links, focus),
+   Manrope type. Layered after the Whispyr block like the other
+   skins; gated on data-brand="1997visuals". Greys are pure neutral,
+   as on the site. Palette mirrors the Worker pages in
+   workers/routes/brand.ts.
+   ============================================================ */
+:root[data-brand="1997visuals"] {
+  --font-sans: "Manrope", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  /* The wordmark is sized to the text beside it, not to a symbol's 30px. */
+  --mark-height: 18px;
+
+  /* Surfaces — white panels on a near-white neutral canvas. */
+  --color-kumo-surface: #ffffff;
+  --color-kumo-base: #ffffff;
+  --color-kumo-recessed: #fafafa;
+  --color-kumo-elevated: #ffffff;
+  --color-kumo-overlay: #ffffff;
+  --color-kumo-control: #ffffff;
+
+  /* Interaction tint — the site's panel grey, hover → selected. */
+  --color-kumo-tint: #f4f4f4;
+  --color-kumo-fill: #ececec;
+  --color-kumo-fill-hover: #e4e4e4;
+  --color-kumo-interact: #d9d9d9;
+  --color-kumo-contrast: #0a0a0a;
+
+  /* Brand → the logo blue (primary actions). */
+  --color-kumo-brand: #0b3db7;
+  --color-kumo-brand-hover: #092f8f;
+
+  /* Hairlines + focus ring (blue). */
+  --color-kumo-line: rgba(10, 10, 10, 0.12);
+  --color-kumo-ring: rgba(11, 61, 183, 0.40);
+
+  /* Text — near-black ink, neutral greys; links + brand text blue. */
+  --text-color-kumo-default: #0a0a0a;
+  --text-color-kumo-strong: #2b2b2b;
+  --text-color-kumo-subtle: #6e6e6e;
+  --text-color-kumo-inactive: #737373;
+  --text-color-kumo-inverse: #ffffff;
+  --text-color-kumo-brand: #0b3db7;
+  --text-color-kumo-link: #0b3db7;
+  --color-kumo-info: #2b2b2b;
+  --color-kumo-info-tint: #ececec;
+
+  /* Tooltip surface. */
+  --color-kumo-tip-shadow: rgba(10, 10, 10, 0.12);
+  --color-kumo-tip-stroke: rgba(10, 10, 10, 0.08);
+}
+
+/* ============================================================
+   Dark theme: the same tokens, warm charcoal. <html data-mode> is
+   "light" or "dark", set before first paint from the person's
+   choice (System, Light or Dark; see app/lib/theme.ts). Layered
+   after the brand skins so it wins for every brand; each brand
+   keeps its accent below. Text is AA on every surface.
+   ============================================================ */
+:root[data-mode="dark"] {
+  color-scheme: dark;
+
+  --color-kumo-surface: #1b1916;
+  --color-kumo-base: #1b1916;
+  --color-kumo-recessed: #141311;
+  --color-kumo-elevated: #1f1d1a;
+  --color-kumo-overlay: #24211d;
+  --color-kumo-control: #1f1d1a;
+
+  --color-kumo-tint: #24211d;
+  --color-kumo-fill: #2b2824;
+  --color-kumo-fill-hover: #33302b;
+  --color-kumo-interact: #3b3732;
+  --color-kumo-contrast: #efeae2;
+
+  --color-kumo-brand: #7a5c35;
+  --color-kumo-brand-hover: #8a6a3f;
+
+  --color-kumo-line: rgba(239, 234, 226, 0.12);
+  --color-kumo-ring: rgba(239, 234, 226, 0.38);
+
+  --text-color-kumo-default: #efeae2;
+  --text-color-kumo-strong: #d8d0c4;
+  --text-color-kumo-subtle: #a9a195;
+  --text-color-kumo-inactive: #8f877b;
+  --text-color-kumo-inverse: #1b1916;
+  --text-color-kumo-brand: #e8d9bf;
+  --text-color-kumo-link: #e8d9bf;
+
+  --color-kumo-success: #2f8a5a;
+  --color-kumo-success-tint: #1d3326;
+  --color-kumo-danger: #b42318;
+  --color-kumo-danger-tint: #3a1f1b;
+  --color-kumo-warning: #c98f2e;
+  --color-kumo-warning-tint: #3a2e17;
+  --color-kumo-info: #d8d0c4;
+  --color-kumo-info-tint: #2b2824;
+  --text-color-kumo-success: #7fcf9f;
+  --text-color-kumo-danger: #f08a7e;
+  --text-color-kumo-warning: #e0b25a;
+
+  --color-kumo-tip-shadow: rgba(0, 0, 0, 0.4);
+  --color-kumo-tip-stroke: rgba(239, 234, 226, 0.12);
+}
+
+:root[data-mode="dark"][data-brand="wiser"] {
+  --color-kumo-brand: hsl(70 28% 36%);
+  --color-kumo-brand-hover: hsl(70 28% 42%);
+  --color-kumo-ring: hsl(70 35% 68% / 0.45);
+  --text-color-kumo-brand: hsl(70 35% 70%);
+  --text-color-kumo-link: hsl(70 35% 70%);
+}
+
+:root[data-mode="dark"][data-brand="marquista"] {
+  --color-kumo-brand: #52525b;
+  --color-kumo-brand-hover: #63636d;
+  --text-color-kumo-brand: #e4e4e7;
+  --text-color-kumo-link: #e4e4e7;
+}
+
+:root[data-mode="dark"][data-brand="1997visuals"] {
+  --color-kumo-brand: #0b3db7;
+  --color-kumo-brand-hover: #2452c9;
+  --color-kumo-ring: rgba(143, 176, 255, 0.45);
+  --text-color-kumo-brand: #8fb0ff;
+  --text-color-kumo-link: #8fb0ff;
+}
+
+/* Ink-dark brand marks turn light on the dark theme. */
+:root[data-mode="dark"]:is([data-brand="whispyr"], [data-brand="marquista"]) img[src$="-mark.svg"] {
+  filter: invert(1);
+}
+:root[data-mode="dark"][data-brand="1997visuals"] img[src$="-mark.svg"] {
+  filter: brightness(2.2);
+}

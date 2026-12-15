@@ -1,3 +1,4 @@
+import { carryPasskeysToNextSession } from "./passkeys.ts";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
@@ -143,6 +144,7 @@ async function replaceUserCredentials(
 ): Promise<void> {
   const now = Date.now();
   await env.DB.batch([
+    ...(confirmOwnership ? [carryPasskeysToNextSession(env.DB, id)] : []),
     confirmOwnership
       ? env.DB.prepare(
           `UPDATE users SET password_hash = ?, password_salt = ?, mcp_token_hash = NULL,

@@ -1,0 +1,1 @@
+export const MAX_RULE_TEST_SELECTION = 2_000;

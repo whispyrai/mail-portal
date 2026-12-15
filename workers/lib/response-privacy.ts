@@ -53,10 +53,13 @@ export function replaceWithPrivateResponse(
 	context.res.headers.set("Cache-Control", PRIVATE_NO_STORE);
 }
 
-/** Prevent authenticated response bodies from being retained by browser or shared caches. */
+/** A picture read through our image route: this browser keeps it for a day, no shared cache ever does. */
+export const PRIVATE_FOR_A_DAY = "private, max-age=86400";
+
+/** Prevent authenticated response bodies from being retained by browser or shared caches, mail pictures aside. */
 export const privateNoStore = createMiddleware(async (c, next) => {
 	await next();
-	setPrivateNoStore(c);
+	if (c.res.headers.get("Cache-Control") !== PRIVATE_FOR_A_DAY) setPrivateNoStore(c);
 });
 
 export function withPrivateNoStore(response: Response): Response {

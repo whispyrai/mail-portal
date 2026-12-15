@@ -32,13 +32,12 @@ function route(opening: string): string {
 test("deactivating a person's mailbox deactivates their sign-in, never the administrator's own", () => {
 	const handler = route('app.delete("/api/v1/mailboxes/:mailboxId"');
 	const self = handler.indexOf("if (ownerId === session.sub)");
-	const account = handler.indexOf("accountLifecycle(c.env).deactivate(ownerId)");
+	const account = handler.indexOf("accountLifecycle(c.env).deactivate(ownerId, session.sub)");
 	const shared = handler.indexOf("deactivateMailbox(session.sub, mailboxId)");
 
 	assert.ok(self !== -1 && self < account, "the own-mailbox refusal comes first");
 	assert.match(handler.slice(self, account), /409/);
 	assert.match(handler.slice(account, shared), /^[^;]*;\s*else await mailboxAccess\(c\.env\)\.$/);
-	assert.match(handler.slice(shared), /requireAgentConnectionReconciliation\(c\.env, \{\s*mailboxId,\s*scope: "MAILBOX"/);
 });
 
 test("an administrator sets the password of the sign-in behind a Personal Mailbox", () => {

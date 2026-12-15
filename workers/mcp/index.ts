@@ -20,22 +20,6 @@ import {
 	toolUpdateDraft,
 } from "../lib/tools";
 import { Folders, FOLDER_TOOL_DESCRIPTION } from "../../shared/folders";
-import {
-	listQuizzes,
-	getQuizById,
-	getQuizByKey,
-	attemptCounts,
-	listResults,
-	getAttemptById,
-	getQuestion,
-	listQuestions,
-	listQuestionSubmissions,
-	getAnswers,
-	gradeAnswer,
-	parseOptions,
-	parseCorrect,
-	parseSelected,
-} from "../quiz/queries";
 import type { UserRole } from "../db/users-schema";
 import { getUserById } from "../lib/users";
 import {
@@ -45,12 +29,14 @@ import {
 	runLiveAuthorizedRead,
 } from "../lib/live-authorized-read.ts";
 import {
+	hasQuizScope,
 	mcpCredentialSessionVersion,
 	mcpCredentialVersionMatches,
-	quizAuthorizationFailure,
-	type QuizAccessMode,
 } from "../lib/mcp-authorization";
 import type { Env } from "../types";
+import { quizFeatureOn } from "../lib/features.ts";
+import { getQuizById, getQuizByKey, listAttempts, listQuizzes } from "../quiz/queries.ts";
+import { markShortAnswer, quizMarkQueue } from "../quiz/admin-routes.ts";
 
 /** Per-connection identity, injected via ctx.props by the /mcp auth handler. */
 interface McpProps {
@@ -164,6 +150,7 @@ export class EmailMCP extends McpAgent<Env, unknown, McpProps> {
 			const user = await getUserById(env, props.userId);
 			if (
 				!user ||
+				user.role !== "ADMIN" ||
 				user.is_active !== 1 ||
 				!mcpCredentialVersionMatches(props, user)
 			) {
@@ -178,6 +165,7 @@ export class EmailMCP extends McpAgent<Env, unknown, McpProps> {
 			const props = this.props;
 			return Boolean(
 				props?.userId &&
+					!(await verifyLiveIdentity()) &&
 					(await hasExactLiveMailboxAccess(
 						env,
 						mailboxId,
@@ -308,7 +296,7 @@ export class EmailMCP extends McpAgent<Env, unknown, McpProps> {
 		// ── list_emails ────────────────────────────────────────────
 		this.server.tool(
 			"list_emails",
-			"List emails in a mailbox folder. Returns email metadata (id, subject, sender, recipient, date, read/starred status, thread_id).",
+			"List emails in a mailbox folder. Returns email metadata (id, subject, sender, recipient, date, read status, thread_id).",
 			{
 				mailboxId: z.string().optional().describe(MAILBOX_ARG_DESCRIPTION),
 				folder: z
@@ -555,244 +543,46 @@ export class EmailMCP extends McpAgent<Env, unknown, McpProps> {
 			},
 		);
 
-		// ── Quiz tools (ADMIN only) ────────────────────────────────
-		// Read all reps' quiz answers and grade them (partial credit, "accept anyway",
-		// short-answer marks). Every tool requires an ADMIN token — quiz data spans the
-		// whole team, so AGENT sessions get nothing here. Writes reuse the same clamp +
-		// recompute path as the admin UI (workers/quiz/queries.ts).
-		const requireQuizAdmin = async (mode: QuizAccessMode) => {
-			const failure = await quizAuthorizationFailure(
-				this.props,
-				mode,
-				(userId) => getUserById(env, userId),
-			);
-			return failure ? mcpError(failure) : null;
-		};
-
-		const runQuizRead = async <T>(read: () => Promise<T>) => {
+		const quizEnabled = quizFeatureOn(env);
+		if (!quizEnabled || this.props?.role !== "ADMIN") return;
+		const quizAllowed = (scope: "quiz.read" | "quiz.write") =>
+			hasQuizScope(quizEnabled, this.props, scope, (id) => getUserById(env, id));
+		const readQuizzes = async (read: () => Promise<unknown>) => {
 			try {
-				return {
-					status: "success" as const,
-					value: await runLiveAuthorizedRead(
-						async () => !(await quizAuthorizationFailure(
-							this.props,
-							"read",
-							(userId) => getUserById(env, userId),
-						)),
-						read,
-					),
-				};
+				return mcpText(await runLiveAuthorizedRead(() => quizAllowed("quiz.read"), read));
 			} catch (error) {
-				if (error instanceof LiveReadAuthorizationError) {
-					return {
-						status: "denied" as const,
-						response: mcpError(
-							"Quiz access changed during the read. Reconnect before reading team results.",
-						),
-					};
-				}
-				if (error instanceof LiveReadAuthorizationUnavailableError) {
-					return {
-						status: "denied" as const,
-						response: mcpError("Quiz authorization is temporarily unavailable."),
-					};
-				}
+				const response = liveReadFailure(error);
+				if (response) return response;
 				throw error;
 			}
 		};
+		this.server.tool("quiz_overview", "List quizzes and their release status. Admin only.", {}, () => readQuizzes(async () =>
+			(await listQuizzes(env)).map((quiz) => ({
+				id: quiz.id, title: quiz.title_en, status: quiz.status, released: quiz.results_released_at !== null,
+			})),
+		));
+		this.server.tool("quiz_results", "Read marks and submission status for a quiz. Admin only.", {
+			quiz: z.string().describe("Quiz id or key"),
+		}, ({ quiz: ref }) => readQuizzes(async () => {
+			const quiz = await getQuizById(env, ref) ?? await getQuizByKey(env, ref);
+			if (!quiz) return { error: "Quiz could not be found." };
+			return (await listAttempts(env, quiz.id)).map((attempt) => ({
+				personId: attempt.user_id, status: attempt.status, score: attempt.total_score, total: attempt.total_max,
+			}));
+		}));
+		this.server.tool("quiz_mark_queue", "Read the next unmarked short answer and its rubric. Admin only.", {
+			quizId: z.string().describe("Quiz id from quiz_overview"),
+		}, ({ quizId }) => readQuizzes(() => quizMarkQueue(env, quizId)));
+		this.server.tool("quiz_grade_answer", "Mark an unmarked short answer and optionally leave a note. Admin only.", {
+			quizId: z.string(), personId: z.string(), questionId: z.string(), points: z.number(), note: z.string().max(20_000).optional(),
+		}, async ({ quizId, personId, questionId, points, note }) => {
+			if (!(await quizAllowed("quiz.write"))) return mcpError("Quiz marking requires an active admin with quiz.write access.");
+			const quiz = await getQuizById(env, quizId);
+			if (!quiz) return mcpError("Quiz could not be found.");
+			const result = await markShortAnswer(env, quiz, questionId, personId, points, note ?? "");
+			return result === "saved" ? mcpText({ saved: true }) : mcpError(result === "invalid"
+				? "Choose a score in half-point steps within the question's range." : "This answer is no longer waiting for a mark.");
+		});
 
-		/** Resolve a quiz by its id or its key. */
-		const resolveQuiz = async (ref: string) =>
-			(await getQuizById(env, ref)) ?? (await getQuizByKey(env, ref));
-
-		// ── quiz_overview ──────────────────────────────────────────
-		this.server.tool(
-			"quiz_overview",
-			"ADMIN: list every quiz with its status and attempt counts (submitted / graded). Start here to find a quiz's id/key.",
-			{},
-			async () => {
-				const read = await runQuizRead(async () => {
-					const quizzes = await listQuizzes(env);
-					return Promise.all(
-						quizzes.map(async (q) => ({
-							id: q.id,
-							key: q.key,
-							title_en: q.title_en,
-							title_ar: q.title_ar,
-							status: q.status,
-							...(await attemptCounts(env, q.id)),
-						})),
-					);
-				});
-				return read.status === "success"
-					? mcpText(read.value)
-					: read.response;
-			},
-		);
-
-		// ── quiz_results ───────────────────────────────────────────
-		this.server.tool(
-			"quiz_results",
-			"ADMIN: the results table for one quiz — every rep with their MCQ / short / total scores, status, and attemptId (pass attemptId to quiz_attempt for the full breakdown).",
-			{ quiz: z.string().describe("Quiz id or key") },
-			async ({ quiz }) => {
-				const read = await runQuizRead(async () => {
-					const q = await resolveQuiz(quiz);
-					return q
-						? { status: "found" as const, quiz: q, results: await listResults(env, q.id) }
-						: { status: "missing" as const };
-				});
-				if (read.status !== "success") return read.response;
-				if (read.value.status === "missing") {
-					return mcpError(`Quiz "${quiz}" not found. Use quiz_overview to list quizzes.`);
-				}
-				return mcpText({
-					quiz: {
-						id: read.value.quiz.id,
-						key: read.value.quiz.key,
-						status: read.value.quiz.status,
-					},
-					results: read.value.results,
-				});
-			},
-		);
-
-		// ── quiz_attempt ───────────────────────────────────────────
-		this.server.tool(
-			"quiz_attempt",
-			"ADMIN: one rep's full attempt — every question with its correct answer, the rep's selected/typed answer, the awarded points, auto-correctness, and any note. This is how you read the answers to grade them.",
-			{ attemptId: z.string().describe("The attempt id (from quiz_results)") },
-			async ({ attemptId }) => {
-				const read = await runQuizRead(async () => {
-					const attempt = await getAttemptById(env, attemptId);
-					if (!attempt) return { status: "missing" as const };
-					const [questions, answers, results] = await Promise.all([
-						listQuestions(env, attempt.quiz_id),
-						getAnswers(env, attempt.id),
-						listResults(env, attempt.quiz_id),
-					]);
-					return { status: "found" as const, attempt, questions, answers, results };
-				});
-				if (read.status !== "success") return read.response;
-				if (read.value.status === "missing") {
-					return mcpError(`Attempt "${attemptId}" not found.`);
-				}
-				const { attempt, questions, answers, results } = read.value;
-				const ansByQ = new Map(answers.map((a) => [a.question_id, a]));
-				const rep = results.find((r) => r.attemptId === attempt.id);
-
-				const detail = questions.map((q) => {
-					const a = ansByQ.get(q.id);
-					const base = {
-						questionId: q.id,
-						answerId: a?.id ?? null,
-						position: q.position,
-						type: q.type,
-						points: q.points,
-						prompt_en: q.prompt_en,
-						prompt_ar: q.prompt_ar,
-						awarded: a?.awarded_points ?? null,
-						grader_note: a?.grader_note ?? null,
-					};
-					if (q.type === "short") {
-						return { ...base, rubric_en: q.rubric_en, rubric_ar: q.rubric_ar, text_answer: a?.text_answer ?? null };
-					}
-					return {
-						...base,
-						options: parseOptions(q),
-						correct: parseCorrect(q),
-						selected: a ? parseSelected(a) : [],
-						is_correct: a?.is_correct ?? null,
-						explanation_en: q.explanation_en,
-						explanation_ar: q.explanation_ar,
-					};
-				});
-
-				return mcpText({
-					attempt: {
-						id: attempt.id,
-						quiz_id: attempt.quiz_id,
-						status: attempt.status,
-						mcq_score: attempt.mcq_score,
-						mcq_max: attempt.mcq_max,
-						short_score: attempt.short_score,
-						short_max: attempt.short_max,
-						total_score: attempt.total_score,
-						total_max: attempt.total_max,
-					},
-					rep: rep ? { userId: rep.userId, email: rep.email, mailbox: rep.mailbox } : null,
-					questions: detail,
-				});
-			},
-		);
-
-		// ── quiz_question ──────────────────────────────────────────
-		this.server.tool(
-			"quiz_question",
-			"ADMIN: one question with every rep's answer to it, for grading the same question across the whole team. Each submission includes its answerId (pass to quiz_grade_answer).",
-			{ questionId: z.string().describe("The question id (from quiz_attempt)") },
-			async ({ questionId }) => {
-				const read = await runQuizRead(async () => {
-					const question = await getQuestion(env, questionId);
-					return question
-						? {
-							status: "found" as const,
-							question,
-							submissions: await listQuestionSubmissions(env, question.id),
-						}
-						: { status: "missing" as const };
-				});
-				if (read.status !== "success") return read.response;
-				if (read.value.status === "missing") {
-					return mcpError(`Question "${questionId}" not found.`);
-				}
-				const q = read.value.question;
-				return mcpText({
-					question: {
-						id: q.id,
-						quiz_id: q.quiz_id,
-						position: q.position,
-						type: q.type,
-						points: q.points,
-						prompt_en: q.prompt_en,
-						prompt_ar: q.prompt_ar,
-						options: parseOptions(q),
-						correct: parseCorrect(q),
-						rubric_en: q.rubric_en,
-						rubric_ar: q.rubric_ar,
-					},
-					submissions: read.value.submissions,
-				});
-			},
-		);
-
-		// ── quiz_grade_answer ──────────────────────────────────────
-		this.server.tool(
-			"quiz_grade_answer",
-			"ADMIN: set the awarded points (+ optional note) for ONE answer — partial credit or accepting a wrong answer. Points are clamped to [0, the question's max] in 0.5 steps; the owning attempt's totals are recomputed automatically.",
-			{
-				answerId: z.string().describe("The answer id (from quiz_attempt or quiz_question)"),
-				points: z.number().describe("Points to award (0 to the question's max; 0.5 steps)"),
-				note: z.string().optional().describe("Optional note shown to the rep after grading"),
-			},
-			async ({ answerId, points, note }) => {
-				const denied = await requireQuizAdmin("write");
-				if (denied) return denied;
-				const res = await gradeAnswer(env, answerId, points, note ?? "");
-				if (!res.ok) return mcpError(`Answer "${answerId}" not found.`);
-				return mcpText({
-					ok: true,
-					questionId: res.question.id,
-					attempt: {
-						id: res.attempt.id,
-						status: res.attempt.status,
-						mcq_score: res.attempt.mcq_score,
-						short_score: res.attempt.short_score,
-						total_score: res.attempt.total_score,
-						total_max: res.attempt.total_max,
-					},
-				});
-			},
-		);
 	}
 }

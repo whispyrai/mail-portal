@@ -18,20 +18,16 @@ test("AI search review exposes AND families and OR values from the canonical que
 	]);
 });
 
-test("AI search review rejects invalid grammar, empty review, and unknown labels", () => {
-	assert.deepEqual(validateAiSearchReview("is:read is:unread", null, []), {
+test("AI search review rejects invalid grammar and empty review", () => {
+	assert.deepEqual(validateAiSearchReview("is:read is:unread"), {
 		ok: false,
 		error: "Search cannot be both read and unread",
 	});
-	assert.deepEqual(validateAiSearchReview("", null, []), {
+	assert.deepEqual(validateAiSearchReview(""), {
 		ok: false,
-		error: "Enter a search query or choose a label.",
+		error: "Enter a search query.",
 	});
-	assert.deepEqual(validateAiSearchReview("renewal", "removed", ["vip"]), {
-		ok: false,
-		error: "That label is no longer available. Interpret the request again.",
-	});
-	assert.deepEqual(validateAiSearchReview("invoice\u202Efdp.exe", null, []), {
+	assert.deepEqual(validateAiSearchReview("invoice\u202Efdp.exe"), {
 		ok: false,
 		error: "Search contains hidden directional or control characters.",
 	});

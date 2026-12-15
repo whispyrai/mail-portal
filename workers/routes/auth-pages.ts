@@ -9,15 +9,17 @@ import type { Context } from "hono";
 import {
   hashPassword,
   verifyPassword,
+  verifySession,
+  readCookie,
+  SESSION_COOKIE_NAME,
   signSession,
   buildSessionCookie,
   clearSessionCookie,
   cookieDomainFor,
   type SessionClaims,
 } from "../lib/auth";
-import { getUserByEmail, countUsers } from "../lib/users";
+import { getUserByEmail, getUserById, countUsers } from "../lib/users";
 import { provisionAccount } from "../lib/account-provisioning";
-import { systemPromptFor } from "../lib/prompts";
 import { escapeHtml } from "../lib/email-helpers";
 import { safeReturnTo } from "../lib/auth";
 import { loginThrottle } from "../lib/login-throttle-d1";
@@ -89,10 +91,21 @@ export async function startSession(c: Ctx, claims: SessionClaims) {
 
 function renderLogin(
   brand: BrandConfig,
-  opts: { error?: string; bootstrap?: boolean; returnTo?: string | null } = {},
+  opts: {
+    error?: string;
+    notice?: string;
+    email?: string;
+    bootstrap?: boolean;
+    returnTo?: string | null;
+  } = {},
 ): string {
-  const errorBlock = opts.error ? `<div class="err">${opts.error}</div>` : "";
-  const heading = opts.bootstrap ? "Create the first admin" : "Sign in";
+  const errorBlock = opts.error
+    ? `<div class="err" role="alert">${opts.error}</div>`
+    : opts.notice
+      ? `<div class="flash warn" role="alert">${opts.notice}</div>`
+      : "";
+  const emailValue = opts.email ? ` value="${escapeHtml(opts.email)}"` : "";
+  const heading = opts.bootstrap ? "Create the First Admin" : "Sign In";
   const sub = opts.bootstrap
     ? "No users exist yet. Sign in with the bootstrap email to create the admin account."
     : brand.loginTagline;
@@ -102,26 +115,26 @@ function renderLogin(
     : "";
   return pageShell(
     brand,
-    `Sign in · ${brand.appName}`,
-    `<div class="wrap--center">
+    `Sign In · ${brand.appName}`,
+    `<main class="wrap--center">
   <div class="card card--auth">
     ${brandLogo(brand, { href: "/login" })}
-    <p class="sub" style="margin-top:18px">${sub}</p>
-    <h2>${heading}</h2>
+    <h1 class="auth-heading">${heading}</h1>
+    <p class="sub">${sub}</p>
     ${errorBlock}
     <form method="post" action="/login" autocomplete="off">
       ${returnToField}
       <label for="email">Email</label>
-      <input id="email" name="email" type="email" required autocapitalize="off" spellcheck="false" placeholder="you@${brand.mailDomain}">
+      <input id="email" name="email" type="email" required autocapitalize="off" spellcheck="false" autocomplete="username" placeholder="you@${brand.mailDomain}"${emailValue}>
       <label for="password">Password</label>
-      <input id="password" name="password" type="password" required placeholder="••••••••••••">
+      <input id="password" name="password" type="password" required autocomplete="current-password">
       <button type="submit" class="block">${opts.bootstrap ? "Create admin & sign in" : "Sign in"}</button>
       ${opts.bootstrap ? "" : PASSKEY_SIGN_IN}
     </form>
 	    <p class="note"><a href="/account/recover/request">Forgot your password?</a></p>
 	    <p class="note">${brand.loginNote}</p>
   </div>
-</div>`,
+</main>`,
   );
 }
 
@@ -129,8 +142,24 @@ export async function loginPage(c: Ctx) {
   const bootstrap =
     (await countUsers(c.env)) === 0 && Boolean(c.env.ADMIN_BOOTSTRAP_EMAIL);
   const returnTo = safeReturnTo(c.req.query("returnTo"));
+  // A teammate whose open tab was bounced here still carries their signed
+  // session cookie; only they can learn from it that an admin turned them off.
+  const token = readCookie(c.req.header("cookie"), SESSION_COOKIE_NAME);
+  const claims = token ? await verifySession(token, c.env.JWT_SECRET) : null;
+  const turnedOff =
+    claims && (await getUserById(c.env, claims.sub))?.is_active === 0
+      ? {
+          notice:
+            "You were signed out because your access was turned off. Ask your admin to turn it back on.",
+          email: claims.email,
+        }
+      : {};
   return c.html(
-    renderLogin(resolveBrand(c.env.BRAND), { bootstrap, returnTo }),
+    renderLogin(resolveBrand(c.env.BRAND), {
+      bootstrap,
+      returnTo,
+      ...turnedOff,
+    }),
   );
 }
 
@@ -147,6 +176,7 @@ export async function handleLogin(c: Ctx) {
     return c.html(
       renderLogin(brand, {
         error: "Email and password are required.",
+        email,
         returnTo,
       }),
       400,
@@ -164,6 +194,7 @@ export async function handleLogin(c: Ctx) {
     return c.html(
       renderLogin(brand, {
         error: "Too many sign-in attempts. Try again later.",
+        email,
         returnTo,
       }),
       429,
@@ -200,7 +231,6 @@ export async function handleLogin(c: Ctx) {
           role: "ADMIN",
           mailboxAddress: email,
           displayName: email.split("@")[0],
-          mailboxSettings: { agentSystemPrompt: systemPromptFor(brand.id) },
           ownershipConfirmedAt: Date.now(),
         });
       } catch (error) {
@@ -222,27 +252,38 @@ export async function handleLogin(c: Ctx) {
     }
   }
 
-  if (!user || user.is_active !== 1) {
+  const ok =
+    user !== undefined &&
+    (await verifyPassword(
+      password,
+      user.password_salt,
+      user.password_hash,
+      c.env.JWT_SECRET,
+    ));
+  if (!user || !ok) {
     await throttle.recordFailure(attempt);
     return c.html(
-      renderLogin(brand, { error: "Invalid email or password.", returnTo }),
-      401,
-    );
-  }
-  const ok = await verifyPassword(
-    password,
-    user.password_salt,
-    user.password_hash,
-    c.env.JWT_SECRET,
-  );
-  if (!ok) {
-    await throttle.recordFailure(attempt);
-    return c.html(
-      renderLogin(brand, { error: "Invalid email or password.", returnTo }),
+      renderLogin(brand, {
+        error: "Invalid email or password.",
+        email,
+        returnTo,
+      }),
       401,
     );
   }
   await throttle.recordSuccess(attempt);
+  // Said only to someone who proved the password, so a guessed email learns
+  // nothing about the account.
+  if (user.is_active !== 1) {
+    return c.html(
+      renderLogin(brand, {
+        notice: "This account is turned off. Ask your admin to turn it back on.",
+        email,
+        returnTo,
+      }),
+      403,
+    );
+  }
 
   await startSession(c, {
     sub: user.id,
@@ -276,17 +317,18 @@ export function landingPage(c: Ctx) {
     pageShell(
       brand,
       brand.appName,
-      `<div class="wrap--center" style="text-align:center">
+      `<main class="wrap--center"><div class="card card--auth auth-landing">
   ${brandLogo(brand, { href: brand.websiteUrl })}
-  <p class="sub" style="max-width:520px;font-size:17px;line-height:1.6;margin-top:22px">
+  <h1 class="auth-heading">Team Mail</h1>
+  <p class="sub">
     ${brand.landingBlurb}
   </p>
-  <div class="row" style="margin-top:28px;justify-content:center">
-    <a class="btn" href="${brand.websiteUrl}">Visit ${websiteLabel}</a>
-    <a class="btn secondary" href="/login">Team sign in</a>
+  <div class="row">
+    <a class="btn" href="/login">Team sign in</a>
+    <a class="btn secondary" href="${brand.websiteUrl}">Visit ${websiteLabel}</a>
   </div>
-  <p class="note" style="margin-top:40px">© ${brand.name}</p>
-</div>`,
+  <p class="note">© ${brand.name}</p>
+</div></main>`,
     ),
   );
 }

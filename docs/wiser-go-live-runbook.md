@@ -452,6 +452,18 @@ curl -s https://mail.wiserchat.ai/manifest.webmanifest
 
 The manifest must use Wiser icons and Wiser theme values. The login page must render Wiser branding, not Whispyr.
 
+### Wake Every Mailbox After Each Deploy
+
+Each mailbox runs its new migrations the first time it wakes. After every deploy that adds mailbox migrations, wake them all once so nobody's first open waits for that work:
+
+```bash
+read -rs WARM_PASSWORD && export WARM_PASSWORD
+node scripts/warm-mailboxes.mjs --base https://mail.wiserchat.ai --email <administrator address>
+unset WARM_PASSWORD
+```
+
+It signs in as the administrator, lists the active registered mailboxes, and wakes each one through `POST /api/v1/admin/mailboxes/:address/warm`, four at a time with one retry. Each line shows how long that wake took; the route returns that time and nothing from the mailbox. A non-zero exit lists the mailboxes that did not wake. Running it again is harmless. The mail each mailbox still has to understand finishes in the background within seconds of its wake.
+
 ### Human Users And Shared Mailboxes
 
 1. Visit `https://mail.wiserchat.ai/login`.

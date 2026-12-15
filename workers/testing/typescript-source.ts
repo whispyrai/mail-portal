@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import ts from "typescript";
 
 export function parseTypescriptSource(text: string, filename = "source.ts") {
@@ -16,7 +17,8 @@ export function classMethodText(source: ts.SourceFile, name: string): string {
   function visit(node: ts.Node): void {
     if (
       ts.isMethodDeclaration(node) &&
-      node.name.getText(source).replace(/^#/, "") === name
+      node.body &&
+      node.name.getText(source).replace(/^[#_]/, "") === name
     ) {
       method = node;
       return;
@@ -37,7 +39,7 @@ export function callIsInsideTransaction(
   function visit(node: ts.Node, insideMethod: boolean): void {
     const methodMatches =
       ts.isMethodDeclaration(node) &&
-      node.name.getText(source).replace(/^#/, "") === methodName;
+      node.name.getText(source).replace(/^[#_]/, "") === methodName;
     const nextInsideMethod = insideMethod || methodMatches;
     if (
       nextInsideMethod &&
@@ -67,4 +69,19 @@ export function callIsInsideTransaction(
   }
   visit(source, false);
   return result;
+}
+
+const durableObjectDir = new URL("../durableObject/", import.meta.url);
+
+/** The mailbox Durable Object's source: its support module, then each layer from the base class to MailboxDO. */
+export function mailboxDOSource(): string {
+  const layers: string[] = [];
+  let file: string | undefined = "index.ts";
+  while (file) {
+    const text = readFileSync(new URL(file, durableObjectDir), "utf8");
+    layers.unshift(text);
+    const parent = /export (?:abstract )?class \w+ extends (\w+)/.exec(text)?.[1];
+    file = parent && new RegExp(`import \\{ ${parent} \\} from "\\./([\\w-]+\\.ts)"`).exec(text)?.[1];
+  }
+  return [readFileSync(new URL("mailbox-support.ts", durableObjectDir), "utf8"), ...layers].join("\n");
 }

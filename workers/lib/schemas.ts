@@ -16,6 +16,8 @@ import { RECIPIENT_MEMORY_LIMITS } from "../../shared/recipient-suggestions.ts";
 import { ATTACHMENT_LIMITS } from "../../shared/attachments.ts";
 import { decodeBase64Url } from "../../shared/base64url.ts";
 import { isSesAttachmentContentId } from "./ses-attachment.ts";
+import { ownerBlankMessage } from "../../shared/owner-blanks.ts";
+import { htmlToParts, messageMime, partsBlankCount } from "../../shared/message-parts.ts";
 
 // ── TypeScript Interfaces ──────────────────────────────────────────
 
@@ -28,7 +30,6 @@ export interface EmailMetadata {
 	bcc?: string | null;
 	date: string;
 	read: boolean;
-	starred: boolean;
 	in_reply_to?: string | null;
 	email_references?: string | null;
 	thread_id?: string | null;
@@ -37,6 +38,7 @@ export interface EmailMetadata {
 }
 
 export interface EmailFull extends EmailMetadata {
+	sender_name?: string | null;
 	body?: string | null;
 	body_external?: boolean;
 	message_id?: string | null;
@@ -54,6 +56,10 @@ export interface AttachmentInfo {
 }
 
 // ── Zod Schemas ────────────────────────────────────────────────────
+
+/** A stored draft says "none" as null or an empty string; both mean the same as leaving the field out. */
+const orNone = <T extends z.ZodTypeAny>(schema: T) =>
+	z.preprocess((value) => (value === null || value === "" ? undefined : value), schema.optional());
 
 const RecipientFieldSchema = z.union([
 	z.string().email(),
@@ -120,13 +126,13 @@ export const AttachmentRefSchema = z.union([
 
 export const SaveDraftRequestSchema = z
 	.object({
-		to: z.string().optional(),
-		cc: z.string().optional(),
-		bcc: z.string().optional(),
-		subject: z.string().optional(),
+		to: orNone(z.string()),
+		cc: orNone(z.string()),
+		bcc: orNone(z.string()),
+		subject: orNone(z.string()),
 		body: z.string(),
-		in_reply_to: z.string().optional(),
-			thread_id: z.string().optional(),
+		in_reply_to: orNone(z.string()),
+		thread_id: orNone(z.string()),
 			draft_create_key: z.string().min(1).max(128).optional(),
 			draft_save_key: z.string().uuid().optional(),
 			draft_id: z.string().optional(),
@@ -153,23 +159,26 @@ export const SaveDraftRequestSchema = z
 export const SendEmailRequestSchema = z
 	.object({
 		to: RecipientFieldSchema,
-		cc: RecipientFieldSchema.optional(),
-		bcc: RecipientFieldSchema.optional(),
+		cc: orNone(RecipientFieldSchema),
+		bcc: orNone(RecipientFieldSchema),
 		from: z.union([
 			z.string().email(),
 			z.object({ email: z.string().email(), name: z.string() }),
 		]),
-		subject: z.string(),
-		html: z.string().optional(),
-		text: z.string().optional(),
-		attachments: z.array(AttachmentRefSchema).max(ATTACHMENT_LIMITS.maxFiles).optional(),
-		in_reply_to: z.string().optional(),
-		references: z.array(z.string().min(1)).optional(),
-		thread_id: z.string().optional(),
+		subject: z.string().nullish().transform((value) => value ?? ""),
+		html: orNone(z.string()),
+		text: orNone(z.string()),
+		attachments: orNone(z.array(AttachmentRefSchema).max(ATTACHMENT_LIMITS.maxFiles)),
+		in_reply_to: orNone(z.string()),
+		references: orNone(z.array(z.string().min(1))),
+		thread_id: orNone(z.string()),
+		/** The mailbox the answered conversation lives in, when the reply goes out from another one. */
+		thread_mailbox_id: z.string().email().optional(),
 		source_draft_id: z.string().optional(),
 		source_draft_version: z.number().int().min(1).optional(),
+		corrects_email_id: z.string().min(1).max(700).optional(),
 		idempotency_key: z.string().min(8),
-		scheduled_for: z.string().datetime().optional(),
+		scheduled_for: orNone(z.string().datetime()),
 	})
 	.refine((data) => data.html || data.text, {
 		message: "Either 'html' or 'text' must be provided",
@@ -193,7 +202,13 @@ export const SendEmailRequestSchema = z
 			message: "Source draft ID and version must be provided together",
 			path: ["source_draft_version"],
 		},
-	);
+	)
+	.superRefine(({ html }, context) => {
+		const blanks = partsBlankCount(htmlToParts(html ?? ""));
+		if (blanks) context.addIssue({ code: "custom", path: ["html"], message: ownerBlankMessage(blanks) });
+	})
+	// What goes out is rendered from the message's parts: the HTML and its plain part always say the same thing.
+	.transform((data) => data.html ? { ...data, ...messageMime(data.html) } : data);
 
 export const SendEmailResponseSchema = z.object({
 	deliveryId: z.string(),

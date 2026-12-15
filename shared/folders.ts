@@ -2,23 +2,23 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-/**
- * Canonical folder ID constants.
- *
- * Every part of the stack — API routes, Durable Object, MCP, agent,
- * frontend sidebar — references folder IDs. This module is the single
- * source of truth so we don't scatter magic strings everywhere.
- */
+import type { Place } from "./conversation-state.ts";
 
+/**
+ * One name per place: Inbox, Later, Done, Junk and Trash are where a conversation is (its place in conversation_state),
+ * and each id is that place's name, its link's segment and, capitalised, its label. A message's own folder_id is its
+ * kind only: inbox (received), sent, draft, outbox (on its way out, shown in Sent with its status) or the internal
+ * retired copy.
+ */
 export const Folders = {
 	INBOX: "inbox",
 	SENT: "sent",
 	DRAFT: "draft",
 	OUTBOX: "outbox",
-	SNOOZED: "snoozed",
-	ARCHIVE: "archive",
+	LATER: "later",
+	DONE: "done",
 	TRASH: "trash",
-	SPAM: "spam",
+	JUNK: "junk",
 } as const;
 
 /** Persistence-only folders that must never be addressable as mail UI state. */
@@ -32,47 +32,42 @@ export function isInternalFolderId(folderId: string | null | undefined): boolean
 
 export type FolderId = (typeof Folders)[keyof typeof Folders];
 
-/**
- * System folder IDs that appear in the sidebar (excludes spam).
- * Order here matches the sidebar display order.
- */
-export const SYSTEM_FOLDER_IDS: readonly FolderId[] = [
-	Folders.INBOX,
-	Folders.SENT,
-	Folders.DRAFT,
-	Folders.OUTBOX,
-	Folders.SNOOZED,
-	Folders.ARCHIVE,
-	Folders.TRASH,
-];
-
-/**
- * Human-readable display names for folder IDs.
- * Used in the sidebar, search result badges, and tool descriptions.
- */
-export const FOLDER_DISPLAY_NAMES: Record<string, string> = {
+const FOLDER_DISPLAY_NAMES: Record<string, string> = {
 	[Folders.INBOX]: "Inbox",
 	[Folders.SENT]: "Sent",
 	[Folders.DRAFT]: "Drafts",
-	[Folders.OUTBOX]: "Outbox",
-	[Folders.SNOOZED]: "Snoozed",
-	[Folders.ARCHIVE]: "Archive",
+	[Folders.OUTBOX]: "Sent",
+	[Folders.LATER]: "Later",
+	[Folders.DONE]: "Done",
 	[Folders.TRASH]: "Trash",
-	[Folders.SPAM]: "Spam",
+	[Folders.JUNK]: "Junk",
 };
 
-/** Formatted string for tool parameter descriptions (agent + MCP). */
-export const FOLDER_TOOL_DESCRIPTION =
-	"Folder to list: inbox, sent, draft, outbox, snoozed, archive, trash";
+/** Formatted string for tool parameter descriptions (MCP). */
+export const FOLDER_TOOL_DESCRIPTION = "Folder to list: inbox, sent, draft, done, trash, junk";
 
-/** Formatted string for move-email tool descriptions. */
-export const MOVE_FOLDER_TOOL_DESCRIPTION =
-	"Target folder: inbox, sent, draft, archive, trash";
+const PLACES: readonly string[] = [Folders.INBOX, Folders.LATER, Folders.DONE, Folders.JUNK, Folders.TRASH];
 
 /**
- * Look up a display name for a folder ID, falling back to the raw ID
- * with a capitalised first letter.
+ * The ids lists had before they were named for what they are. Anything written with one (a link, a search word, a
+ * rule, an import queued before the rename) still means the list it named.
  */
+export const RETIRED_FOLDER_IDS: Readonly<Record<string, Place>> = {
+	archive: Folders.DONE, snoozed: Folders.LATER, spam: Folders.JUNK, suspicious: Folders.JUNK,
+};
+
+/** Today's id for a folder id from any version. */
+export const currentFolderId = (folderId: string): string => RETIRED_FOLDER_IDS[folderId.toLowerCase()] ?? folderId;
+
+/** The place a list shows, or null for the lists of mail we wrote (Sent, Drafts, a send on its way). */
+export const placeOfList = (folderId: string | null | undefined): Place | null => {
+	const id = folderId ? currentFolderId(folderId) : null;
+	return id && PLACES.includes(id) ? id as Place : null;
+};
+
+/** The list that shows a place: the place's own name. */
+export const listOfPlace = (place: Place): FolderId => place;
+
 export function getFolderDisplayName(folderId: string): string {
-	return FOLDER_DISPLAY_NAMES[folderId.toLowerCase()] || folderId.charAt(0).toUpperCase() + folderId.slice(1);
+	return FOLDER_DISPLAY_NAMES[folderId.toLowerCase()] ?? folderId;
 }

@@ -1,3 +1,4 @@
+import { attachmentsApi } from "~/services/attachments-api";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
@@ -9,7 +10,6 @@
  * per-file upload status, and retains the source needed for explicit retries.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import api from "~/services/api";
 import {
 	recoverComposeAttachments,
 	prepareSavedComposeAttachmentReconciliation,
@@ -86,7 +86,7 @@ export function useAttachments(mailboxId: string | undefined) {
 				return;
 			}
 			try {
-				const res = await api.uploadAttachment(mailboxId, localId, file, signal);
+				const res = await attachmentsApi.uploadAttachment(mailboxId, localId, file, signal);
 				if (!attempts.isCurrent(localId, token)) return;
 				commitAttachments((prev) =>
 					prev.map((a) =>

@@ -1,9 +1,5 @@
 import type { Env } from "../types.ts";
 import {
-  AgentConnectionReconciliationError,
-  drainAgentConnectionRevocations,
-} from "./agent-connection-revocation-outbox.ts";
-import {
   drainCredentialRecoveryRequests,
 } from "./recovery-request-runtime.ts";
 import { drainCredentialRecoveryDeliveries } from "./credential-recovery-delivery-outbox.ts";
@@ -11,7 +7,7 @@ import { pruneCredentialRecoveryHistory } from "./credential-recovery-retention.
 import { isCredentialRecoveryEnabled } from "./credential-recovery-control.ts";
 import { privacySafeErrorName } from "./privacy-safe-error.ts";
 
-export const AGENT_RECONCILIATION_CRON = "* * * * *";
+export const CREDENTIAL_RECOVERY_CRON = "* * * * *";
 export const AI_CACHE_RETENTION_CRON = "17 * * * *";
 
 export const AI_CACHE_RETENTION_LIMITS = {
@@ -92,9 +88,6 @@ export async function runScheduledMaintenance(
   event: { cron: string; scheduledTime: number },
   dependencies: {
     isRecoveryEnabled(env: Env): Promise<boolean>;
-    drainAgentRevocations(
-      env: Env,
-    ): Promise<{ failedCount: number; hasMore: boolean }>;
     drainRecoveryRequests(
       env: Env,
     ): Promise<{ failedCount: number; hasMore: boolean }>;
@@ -111,8 +104,6 @@ export async function runScheduledMaintenance(
     ): Promise<{ deletedCount: number; hasMore: boolean }>;
   } = {
     isRecoveryEnabled: isCredentialRecoveryEnabled,
-    drainAgentRevocations: (runtimeEnv) =>
-      drainAgentConnectionRevocations(runtimeEnv),
     drainRecoveryRequests: (runtimeEnv) =>
       drainCredentialRecoveryRequests(runtimeEnv),
     drainRecoveryDeliveries: (runtimeEnv) =>
@@ -121,9 +112,8 @@ export async function runScheduledMaintenance(
     pruneAiCache: pruneExpiredAiResponseCache,
   },
 ): Promise<void> {
-  if (event.cron === AGENT_RECONCILIATION_CRON) {
-    const [agentResult, recoveryControlResult] = await Promise.allSettled([
-      dependencies.drainAgentRevocations(env),
+  if (event.cron === CREDENTIAL_RECOVERY_CRON) {
+    const [recoveryControlResult] = await Promise.allSettled([
       dependencies.isRecoveryEnabled(env),
     ]);
     const recoveryEnabled =
@@ -155,14 +145,9 @@ export async function runScheduledMaintenance(
       : [];
     const lanes: Array<{
       lane: string;
-      kind: "agent" | "recovery" | "retention";
+      kind: "recovery" | "retention";
       result: PromiseSettledResult<unknown>;
     }> = [
-      {
-        lane: "agent_connection_revocations",
-        kind: "agent",
-        result: agentResult,
-      },
       ...(recoveryEnabled
         ? [
             {
@@ -217,14 +202,7 @@ export async function runScheduledMaintenance(
           failedCount,
           hasMore,
         });
-        failures.push(
-          kind === "agent"
-            ? new AgentConnectionReconciliationError(
-                failedCount,
-                hasMore,
-              )
-            : new Error("Credential recovery maintenance is incomplete"),
-        );
+        failures.push(new Error("Credential recovery maintenance is incomplete"));
       }
       if (kind === "retention" && hasMore) {
         console.warn("[credential-recovery] retention backlog", {
@@ -242,7 +220,9 @@ export async function runScheduledMaintenance(
     return;
   }
   if (event.cron === AI_CACHE_RETENTION_CRON) {
-    const result = await dependencies.pruneAiCache(env, event.scheduledTime);
+    const [result] = await Promise.all([
+      dependencies.pruneAiCache(env, event.scheduledTime),
+    ]);
     if (result.hasMore) throw new AiCacheRetentionBacklogError();
   }
 }

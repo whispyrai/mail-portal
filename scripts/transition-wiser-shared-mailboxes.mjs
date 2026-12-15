@@ -139,11 +139,7 @@ SELECT
           delivery.state = 'dispatching'
           AND COALESCE(delivery.cancellation_reason, '') <> 'ACCOUNT_DEACTIVATED'
         )
-      )) AS unsafe_role_recovery_deliveries,
-  (SELECT COUNT(*) FROM agent_connection_revocations AS revocation
-    JOIN users AS u ON u.id = revocation.user_id
-    WHERE u.email IN (${roleAddressesSql})
-      AND revocation.scope = 'ACTOR') AS outstanding_role_revocations;
+      )) AS unsafe_role_recovery_deliveries;
 `.trim();
 }
 
@@ -243,12 +239,6 @@ function exactFinalPredicate() {
             AND COALESCE(delivery.cancellation_reason, '') <> 'ACCOUNT_DEACTIVATED'
           )
         )) = 0
-    AND (SELECT COUNT(DISTINCT u.id)
-      FROM agent_connection_revocations AS revocation
-      JOIN users AS u ON u.id = revocation.user_id
-      WHERE u.email IN (${roleAddressesSql})
-        AND revocation.scope = 'ACTOR'
-        AND revocation.mailbox_id = u.email) = 2
 `.trim();
 }
 
@@ -404,10 +394,6 @@ export function classifyTransitionState(row) {
 			row,
 			"unsafe_role_recovery_deliveries",
 		),
-		outstandingRoleRevocations: integerField(
-			row,
-			"outstanding_role_revocations",
-		),
 	};
 
 	const ready =
@@ -432,18 +418,8 @@ export function classifyTransitionState(row) {
 		state.expectedRoleMemberships === 4 &&
 		state.activeRoleRecoveryTokens === 0 &&
 		state.unsafeRoleRecoveryDeliveries === 0;
-	const applied = committed && state.outstandingRoleRevocations === 0;
-	const committedCleanupPending =
-		committed && state.outstandingRoleRevocations > 0;
-
 	return {
-		kind: ready
-			? "ready"
-			: applied
-				? "applied"
-				: committedCleanupPending
-					? "committed_cleanup_pending"
-					: "blocked",
+		kind: ready ? "ready" : committed ? "applied" : "blocked",
 		state,
 	};
 }
@@ -497,7 +473,6 @@ function stateSummary(classification) {
 		`shared_role_mailboxes=${state.sharedRoleMailboxes}`,
 		`active_selected_members=${state.activeSelectedMembers}`,
 		`role_memberships=${state.roleMailboxMemberships}`,
-		`outstanding_role_revocations=${state.outstandingRoleRevocations}`,
 	].join(" ");
 }
 
@@ -526,12 +501,6 @@ export async function runTransition({
 		await logger.progress("PASS transition was already applied exactly; no write performed");
 		return { kind: "applied", wrote: false };
 	}
-	if (before.kind === "committed_cleanup_pending") {
-		await logger.progress(
-			"COMMITTED cleanup pending: role accounts are tombstoned and Shared Mailboxes are exact; Agent revocations remain durably owned",
-		);
-		return { kind: "committed_cleanup_pending", wrote: false };
-	}
 	if (!apply) {
 		await logger.progress(
 			`READY rerun with --apply --confirm ${APPLY_CONFIRMATION} after exact Wiser D1 approval`,
@@ -552,20 +521,9 @@ export async function runTransition({
 	await logger.detail(`verify_result=${JSON.stringify(afterOutput.result)}`);
 	const after = classifyTransitionState(extractSingleRow(afterOutput.result));
 	await logger.progress(`Verification ${stateSummary(after)}`);
-	if (
-		after.kind !== "applied" &&
-		after.kind !== "committed_cleanup_pending"
-	) {
-		throw new Error("Transition did not reach the exact verified final state");
-	}
-	if (after.kind === "committed_cleanup_pending") {
-		await logger.progress(
-			"COMMITTED cleanup pending: role accounts are tombstoned, both Shared Mailboxes are exact, and Agent revocations remain durably owned",
-		);
-		return { kind: "committed_cleanup_pending", wrote: true };
-	}
+	if (after.kind !== "applied") throw new Error("Transition did not reach the exact verified final state");
 	await logger.progress(
-		"PASS both role addresses are Shared Mailboxes, legacy role logins are tombstoned, both current human accounts are members, and Agent cleanup is complete",
+		"PASS both role addresses are Shared Mailboxes, legacy role logins are tombstoned, both current human accounts are members",
 	);
 	return { kind: "applied", wrote: true };
 }

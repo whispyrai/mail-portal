@@ -3,11 +3,11 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 /**
- * Shared tool business logic for the Agent and MCP server.
+ * Mailbox operations used by the MCP server.
  *
  * Each function takes an `env: Env` (or a DO stub) and tool-specific params,
  * performs the business logic (DO calls, data fetching, formatting), and
- * returns a plain object. The Agent and MCP server wrap these results in
+ * returns a plain object. The MCP server wraps these results in
  * their own response formats.
  *
  * Functions that already exist in email-helpers.ts (getFullEmail, getFullThread)
@@ -54,10 +54,6 @@ type MailboxSearchStub = {
 		query: string;
 		folder?: string;
 	}) => Promise<unknown>;
-};
-
-type RateLimitStub = {
-	checkSendRateLimit: () => Promise<string | null>;
 };
 
 type OutboundEnqueueStub = {
@@ -731,47 +727,6 @@ export async function toolUpdateDraft(
 	};
 }
 
-// ── mark_email_read ────────────────────────────────────────────────
-
-export async function toolMarkEmailRead(
-	env: Env,
-	mailboxId: string,
-	emailId: string,
-	read: boolean,
-	actor: ActivityActor = { kind: "system" },
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	await stub.updateEmail(emailId, { read }, actor);
-	return { status: "updated", emailId, read };
-}
-
-// ── move_email ─────────────────────────────────────────────────────
-
-export async function toolMoveEmail(
-	env: Env,
-	mailboxId: string,
-	emailId: string,
-	folderId: string,
-	actor: ActivityActor = { kind: "system" },
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	const success = await stub.moveEmail(emailId, folderId, actor);
-	if (
-		typeof success === "object" &&
-		success?.status === "outbound_delivery_active"
-	) {
-		return {
-			error: "Cancel the queued send before moving its Outbox message.",
-			code: "active_outbound_delivery_requires_cancel",
-			deliveryId: success.deliveryId,
-		};
-	}
-	if (success) {
-		return { status: "moved", emailId, folder: folderId };
-	}
-	return { error: "Failed to move email" };
-}
-
 // ── discard_draft ──────────────────────────────────────────────────
 
 export async function toolDiscardDraft(
@@ -804,30 +759,6 @@ export async function toolDiscardDraft(
 		};
 	}
 	return { status: "discarded", draftId };
-}
-
-// ── delete_email ───────────────────────────────────────────────────
-
-export async function toolDeleteEmail(
-	env: Env,
-	mailboxId: string,
-	emailId: string,
-	actor: ActivityActor = { kind: "system" },
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	const result = await stub.trashEmail(emailId, actor);
-	if (result === null) {
-		return { error: "Email not found", emailId };
-	}
-	if (result.status === "outbound_delivery_active") {
-		return {
-			error: "Cancel the queued send before moving its Outbox message.",
-			code: "active_outbound_delivery_requires_cancel",
-			deliveryId: result.deliveryId,
-			emailId,
-		};
-	}
-	return { status: result.status, emailId };
 }
 
 // ── send_reply ─────────────────────────────────────────────────────
@@ -943,9 +874,6 @@ export async function toolSendReply(
 		return outboundConflictResult(replay.reason);
 	}
 	const command = { ...legacyCommand, commandFingerprint: intentFingerprint };
-	const rateLimitError = await (stub as unknown as RateLimitStub)
-		.checkSendRateLimit();
-	if (rateLimitError) return { error: rateLimitError };
 	const { messageId } = generateMessageId(fromDomain);
 	const outboundStub = stub as unknown as OutboundEnqueueStub;
 	let result;
@@ -1030,9 +958,6 @@ export async function toolSendEmail(
 	if (replay.status === "conflict") {
 		return outboundConflictResult(replay.reason);
 	}
-	const rateLimitError = await (stub as unknown as RateLimitStub)
-		.checkSendRateLimit();
-	if (rateLimitError) return { error: rateLimitError };
 	const { messageId } = generateMessageId(fromDomain);
 	const outboundStub = stub as unknown as OutboundEnqueueStub;
 	let result;

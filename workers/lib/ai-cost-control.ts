@@ -11,6 +11,8 @@
  * never disabled by an AI budget.
  */
 
+import { LLAMA, MICROS_PER_NEURON, SCOUT } from "./ai/model-rates.ts";
+
 export type AiModelTier = "cheap" | "strong";
 export type AiRequestedTier = "auto" | AiModelTier;
 export type AiUsageState =
@@ -27,14 +29,15 @@ export type AiCostControlConfig = {
 	reviewThresholdMicros: number;
 	cheapModel: string;
 	strongModel: string;
+	dailyFreeMicros?: number;
 };
 
 export const DEFAULT_AI_COST_CONFIG: AiCostControlConfig = {
 	environment: "default",
 	alertThresholdMicros: 25_000_000,
 	reviewThresholdMicros: 50_000_000,
-	cheapModel: "@cf/meta/llama-4-scout-17b-16e-instruct",
-	strongModel: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+	cheapModel: SCOUT,
+	strongModel: LLAMA,
 };
 
 export const AI_USAGE_RESERVATION_TTL_MS = 15 * 60 * 1000;
@@ -69,6 +72,7 @@ export type AiMonthLedger = {
 	reservedMicros: number;
 	approvedBudgetMicros: number;
 	alertEmittedAt: number | null;
+	netCommittedMicros?: number;
 };
 
 type AiUsageIdentity = {
@@ -119,7 +123,7 @@ export interface AiCostControlStore {
 		reservation: AiUsageReservation,
 		maximumTotalMicros: number,
 		defaultApprovedBudgetMicros: number,
-	): Promise<{ reserved: boolean; month: AiMonthLedger }>;
+	): Promise<{ reserved: boolean; month: AiMonthLedger; projectedNetMicros?: number }>;
 	completeReservation(
 		reservationId: string,
 		actual: {
@@ -155,6 +159,8 @@ export type BeginAiUsageInput = {
 	estimatedCostMicros: number;
 	cacheKey?: string;
 	cacheHit?: boolean;
+	/** Work no one is waiting for (a Brief or draft prepared ahead, a label): it pauses at the alert threshold, before what a person asks for. */
+	background?: boolean;
 };
 
 export type AiUsageDecision =
@@ -187,9 +193,10 @@ export type AiUsageDecision =
 	  };
 
 const STRONG_TIER_FEATURES = new Set([
+	"writing_draft",
+	"draft_grounding",
 	"assistant_chat",
 	"compose_draft",
-	"global_today_brief",
 	"reply_draft",
 	"relationship_insight",
 ]);
@@ -316,19 +323,17 @@ export class AiCostController {
 		}
 
 		const currentTotal = month.spentMicros + month.reservedMicros;
-		const approvedLimit = Math.max(
-			month.approvedBudgetMicros,
-			this.#config.reviewThresholdMicros,
-		);
-		if (
+		const approvedLimit = Math.max(month.approvedBudgetMicros, this.#config.reviewThresholdMicros);
+		if (!this.#config.dailyFreeMicros && (
 			currentTotal >= approvedLimit ||
 			currentTotal + estimatedCostMicros > approvedLimit
-		) {
+		)) {
 			return this.#blocked(identity, "admin_review_required", true, estimatedCostMicros);
 		}
 
+		const pausesAtAlert = tier === "strong" || input.background === true;
 		if (
-			tier === "strong" &&
+			!this.#config.dailyFreeMicros && pausesAtAlert &&
 			(currentTotal >= this.#config.alertThresholdMicros ||
 				currentTotal + estimatedCostMicros > this.#config.alertThresholdMicros)
 		) {
@@ -347,7 +352,7 @@ export class AiCostController {
 			expiresAt: now + AI_USAGE_RESERVATION_TTL_MS,
 		};
 		const maximumTotalMicros =
-			tier === "strong"
+			pausesAtAlert
 				? Math.min(approvedLimit, this.#config.alertThresholdMicros)
 				: approvedLimit;
 		try {
@@ -359,7 +364,7 @@ export class AiCostController {
 			if (!reserved.reserved) {
 				const total = reserved.month.spentMicros + reserved.month.reservedMicros;
 				const reason =
-					tier === "strong" && total < approvedLimit
+					pausesAtAlert && (reserved.projectedNetMicros ?? total + estimatedCostMicros) <= approvedLimit
 						? "strong_tier_paused_at_alert_threshold"
 						: "admin_review_required";
 				return this.#blocked(
@@ -464,7 +469,7 @@ export class AiCostController {
 		const monthKey = utcMonthKey(reviewedAt);
 		await this.#store.reapExpiredReservations(reviewedAt);
 		const month = await this.#store.getMonth(this.#config.environment, monthKey);
-		const currentTotal = (month?.spentMicros ?? 0) + (month?.reservedMicros ?? 0);
+		const currentTotal = month?.netCommittedMicros ?? ((month?.spentMicros ?? 0) + (month?.reservedMicros ?? 0));
 		if (input.newApprovedBudgetMicros <= currentTotal) {
 			throw new Error("The reviewed monthly cap must exceed current AI usage");
 		}
@@ -538,6 +543,7 @@ export type AiCostEnvironment = Partial<{
 	AI_COST_REVIEW_USD: string | number;
 	AI_CHEAP_MODEL: string;
 	AI_STRONG_MODEL: string;
+	AI_COST_DAILY_FREE_NEURONS: string | number;
 }>;
 
 export function resolveAiCostControlConfig(env: AiCostEnvironment): AiCostControlConfig {
@@ -555,6 +561,7 @@ export function resolveAiCostControlConfig(env: AiCostEnvironment): AiCostContro
 			alertThresholdMicros + 1_000_000,
 		);
 	}
+	const neurons = Number(env.AI_COST_DAILY_FREE_NEURONS);
 	return {
 		environment:
 			cleanOptional(env.AI_COST_ENVIRONMENT) ??
@@ -562,6 +569,7 @@ export function resolveAiCostControlConfig(env: AiCostEnvironment): AiCostContro
 			DEFAULT_AI_COST_CONFIG.environment,
 		alertThresholdMicros,
 		reviewThresholdMicros,
+		...(Number.isSafeInteger(neurons) && neurons > 0 ? { dailyFreeMicros: neurons * MICROS_PER_NEURON } : {}),
 		cheapModel:
 			cleanOptional(env.AI_CHEAP_MODEL) ?? DEFAULT_AI_COST_CONFIG.cheapModel,
 		strongModel:

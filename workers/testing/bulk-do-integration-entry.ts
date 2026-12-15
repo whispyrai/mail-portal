@@ -2,6 +2,33 @@ import type { Env } from "../types.ts";
 import { MailboxDO } from "../durableObject/index.ts";
 
 export class BulkTestMailboxDO extends MailboxDO {
+	#hold: { reached: boolean; release: () => void; released: Promise<void> } | null = null;
+
+	/** The next delivery to reach its final pre-provider check waits there until released: Stop can land mid-dispatch. */
+	holdNextPreflightForTest(): void {
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => { release = resolve; });
+		this.#hold = { reached: false, release, released };
+	}
+
+	preflightHeldForTest(): boolean {
+		return this.#hold?.reached ?? false;
+	}
+
+	releasePreflightForTest(): void {
+		this.#hold?.release();
+		this.#hold = null;
+	}
+
+	protected override async _outboundActorStillAuthorized(...args: Parameters<MailboxDO["_outboundActorStillAuthorized"]>) {
+		const hold = this.#hold;
+		if (hold && !hold.reached) {
+			hold.reached = true;
+			await hold.released;
+		}
+		return super._outboundActorStillAuthorized(...args);
+	}
+
 	scheduleAlarmForTest(delayMs = 0): Promise<void> {
 		return this.ctx.storage.setAlarm(Date.now() + Math.max(0, delayMs));
 	}
@@ -17,6 +44,15 @@ export class BulkTestMailboxDO extends MailboxDO {
 	listStorageForTest(prefix: string): Promise<Array<[string, unknown]>> {
 		return this.ctx.storage.list({ prefix }).then((entries) => [...entries]);
 	}
+
+	valueForTest(query: string): string | null {
+		const row = this.ctx.storage.sql.exec<{ v: string | null }>(query).toArray()[0];
+		return row?.v ?? null;
+	}
+
+	countForTest(query: string): number {
+		return Number(this.ctx.storage.sql.exec<{ n: number }>(query).one().n);
+	}
 }
 
 type BulkTestStub = DurableObjectStub<BulkTestMailboxDO> & {
@@ -24,6 +60,11 @@ type BulkTestStub = DurableObjectStub<BulkTestMailboxDO> & {
 	readStorageForTest(key: string): Promise<unknown>;
 	writeStorageForTest(key: string, value: unknown): Promise<void>;
 	listStorageForTest(prefix: string): Promise<Array<[string, unknown]>>;
+	countForTest(query: string): Promise<number>;
+	valueForTest(query: string): Promise<string | null>;
+	holdNextPreflightForTest(): Promise<void>;
+	preflightHeldForTest(): Promise<boolean>;
+	releasePreflightForTest(): Promise<void>;
 };
 
 function json(value: unknown, status = 200): Response {
@@ -78,6 +119,24 @@ export default {
 				await stub.writeStorageForTest(input.key, input.value);
 				return json({ ok: true });
 			}
+			case "/operation":
+				return json(await stub.getOperation((body as { id: string }).id));
+			case "/stop": {
+				const input = body as { jobId: string; actorUserId: string };
+				return json(await stub.cancelCampaign(input.jobId, { kind: "user", id: input.actorUserId }));
+			}
+			case "/hold":
+				await stub.holdNextPreflightForTest();
+				return json({ ok: true });
+			case "/held":
+				return json(await stub.preflightHeldForTest());
+			case "/release":
+				await stub.releasePreflightForTest();
+				return json({ ok: true });
+			case "/value":
+				return json(await stub.valueForTest((body as { query: string }).query));
+			case "/count":
+				return json(await stub.countForTest((body as { query: string }).query));
 			case "/storage/list":
 				return json(
 					await stub.listStorageForTest((body as { prefix: string }).prefix),

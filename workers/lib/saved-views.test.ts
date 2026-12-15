@@ -15,7 +15,7 @@ function record(overrides: Partial<SavedViewRecord> = {}): SavedViewRecord {
     ownerUserId: "usr_1",
     mailboxAddress: "support@example.com",
     name: "Needs attention",
-    filters: { folder: "inbox", isRead: false, labelId: "label_urgent" },
+    filters: { folder: "inbox", isRead: false },
     sort: { column: "date", direction: "DESC" },
     createdAt: 10,
     updatedAt: 10,
@@ -115,15 +115,12 @@ test("saved view definitions are bounded and preserve every supported filter", (
       dateStart: "2026-01-01T00:00:00.000Z",
       dateEnd: "2026-12-31T23:59:59.999Z",
       isRead: false,
-      isStarred: true,
       hasAttachment: true,
-      labelId: "label_vip",
     },
     sort: { column: "sender", direction: "ASC" },
   });
 
   assert.equal(definition.name, "VIP unread");
-  assert.equal(definition.filters.labelId, "label_vip");
   assert.deepEqual(savedViewSearchParams(definition), {
     query: "renewal",
     folder: "inbox",
@@ -133,9 +130,7 @@ test("saved view definitions are bounded and preserve every supported filter", (
     date_start: "2026-01-01T00:00:00.000Z",
     date_end: "2026-12-31T23:59:59.999Z",
     is_read: "false",
-    is_starred: "true",
     has_attachment: "true",
-    label_id: "label_vip",
     sortColumn: "sender",
     sortDirection: "ASC",
   });
@@ -189,6 +184,17 @@ test("invalid, oversized, unsupported, and broadening filters fail closed", () =
       sort: { column: "date", direction: "DESC" },
     },
     { name: "x", filters: {}, sort: { column: "body", direction: "DESC" } },
+    { name: "x", filters: {}, sort: { column: "starred", direction: "DESC" } },
+    {
+      name: "x",
+      filters: { isStarred: true },
+      sort: { column: "date", direction: "DESC" },
+    },
+    {
+      name: "x",
+      filters: { labelId: "label_vip" },
+      sort: { column: "date", direction: "DESC" },
+    },
     {
       name: "x",
       filters: { dateStart: "not-a-date" },
@@ -223,8 +229,8 @@ test("every operation rechecks live mailbox access and revocation never deletes 
     "usr_1",
     "support@example.com",
     {
-      name: "Starred",
-      filters: { isStarred: true },
+      name: "Read",
+      filters: { isRead: true },
       sort: { column: "date", direction: "DESC" },
     },
     "9a5e7bd2-52df-4f4d-b8a9-27a42c7e3147",

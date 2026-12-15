@@ -27,43 +27,35 @@ test("a definitive failed replay renews safely but an unknown replay remains blo
 		}),
 		{
 			action: "block",
-			message:
-				"An earlier send has an unknown outcome. Review it in Outbox before explicitly retrying the duplicate risk.",
+			message: "This message may already have gone out. Check Sent before sending it again.",
 		},
 	);
 });
 
-test("active replays are truthful success while sent or bounced terminal replays stay open", () => {
+test("active replays finish (the send's operation tells how it goes) while sent or bounced terminal replays stay open", () => {
 	assert.deepEqual(
 		planComposeEnqueueResult({ outcome: "active_replay", status: "retrying" }),
-		{ action: "finish", title: "This email is already retrying", canUndo: true },
+		{ action: "finish" },
 	);
 	assert.deepEqual(
 		planComposeEnqueueResult({ outcome: "terminal_replay", status: "sent" }),
 		{
 			action: "block",
-			message: "This draft revision was already sent. It was not sent again.",
+			message: "This message was already sent.",
 		},
 	);
 	assert.deepEqual(
 		planComposeEnqueueResult({ outcome: "terminal_replay", status: "bounced" }),
 		{
 			action: "block",
-			message:
-				"This draft revision already produced a bounced delivery. Review it before sending again.",
+			message: "This message already bounced. Check the address in Sent before sending it again.",
 		},
 	);
 });
 
-test("only queued or retrying deliveries can offer Undo", () => {
-	assert.deepEqual(
-		planComposeEnqueueResult({ outcome: "enqueued", status: "queued" }),
-		{ action: "finish", canUndo: true },
-	);
-	assert.deepEqual(
-		planComposeEnqueueResult({ outcome: "active_replay", status: "sending" }),
-		{ action: "finish", title: "This email is already sending", canUndo: false },
-	);
+test("an accepted send closes the composer; Undo is the operation's to offer, not the plan's", () => {
+	assert.deepEqual(planComposeEnqueueResult({ outcome: "enqueued", status: "queued" }), { action: "finish" });
+	assert.deepEqual(planComposeEnqueueResult({ outcome: "active_replay", status: "sending" }), { action: "finish" });
 });
 
 test("replay copy never describes a queue the user cannot see", () => {

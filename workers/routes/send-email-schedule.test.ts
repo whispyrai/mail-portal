@@ -9,7 +9,6 @@ const mailboxId = "team@wiserchat.ai";
 function fixture(
 	existing: Record<string, unknown> | null = null,
 	storedAttachment: Record<string, unknown> | null = null,
-	rateLimitError: string | null = null,
 	replayConflictReason?: "command_mismatch" | "legacy_idempotency_unverifiable",
 ) {
 	const enqueued: unknown[] = [];
@@ -18,6 +17,7 @@ function fixture(
 		disposition?: string;
 	}>> = [];
 	const stub = {
+		async getOperation() { return null; },
 		async resolveOutboundReplay() {
 			if (replayConflictReason) {
 				return {
@@ -31,7 +31,6 @@ function fixture(
 				: { status: "none" as const };
 		},
 		async getAttachment() { return storedAttachment; },
-		async checkSendRateLimit() { return rateLimitError; },
 		async recordOutboundPromotionIntent() { return true; },
 		async queueAttachmentCleanup() {},
 		async enqueueOutbound(
@@ -104,11 +103,12 @@ test("terminal idempotency replay returns an explicit non-enqueue outcome", asyn
 		scheduledFor: null,
 		replayed: true,
 		outcome: "terminal_replay",
+		operation: null,
 	});
 	assert.equal(enqueued.length, 0);
 });
 
-test("exact replay wins before an expired schedule and current rate limit", async () => {
+test("exact replay wins before an expired schedule", async () => {
 	const { app, enqueued } = fixture(
 		{
 			id: "delivery-sent",
@@ -117,8 +117,6 @@ test("exact replay wins before an expired schedule and current rate limit", asyn
 			undoUntil: "2026-07-11T10:00:10.000Z",
 			scheduledFor: "2026-07-11T11:00:00.000Z",
 		},
-		null,
-		"Rate limit exceeded",
 	);
 	const response = await app.request(
 		`http://mail.wiserchat.ai/api/v1/mailboxes/${mailboxId}/emails`,
@@ -148,7 +146,6 @@ test("changed and legacy send identities return explicit conflicts", async () =>
 	] as const) {
 		const { app, enqueued } = fixture(
 			{ id: "delivery-existing", emailId: "outbox-existing" },
-			null,
 			null,
 			reason,
 		);

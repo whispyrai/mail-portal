@@ -1,5 +1,7 @@
+import { extractSentSignature, type SentWriting } from "./ai/writing.ts";
 import {
 	MAILBOX_SIGNATURE_LIMITS,
+	displaySignatureName,
 	type MailboxSignature,
 } from "../../shared/mailbox-signature-settings.ts";
 
@@ -95,3 +97,51 @@ export function mergeStoredSignature(
 		: {};
 	return { ...current, signature: { ...signature } };
 }
+
+/** The company line of a mailbox's default signature, by brand. */
+export const SIGNATURE_COMPANY = { whispyr: "Whispyr AI CRM", wiser: "WiserChat", marquista: "Marquista", "1997visuals": "1997 Visuals" } as const;
+
+export function defaultMailboxSignature(input: {
+	address: string;
+	fromName?: unknown;
+	shared: boolean;
+	company: string;
+	logoUrl: string;
+}): MailboxSignature {
+	const name = typeof input.fromName === "string" ? input.fromName.trim() : "";
+	const local = input.address.split("@")[0]!.replace(/[._-]+/g, " ");
+	const displayName = displaySignatureName(name && name !== input.address ? name : local);
+	const lines = input.shared ? [input.company] : [displayName, input.company];
+	return {
+		enabled: true,
+		text: ["Best regards,", ...lines].join("\n"),
+		logo: { url: input.logoUrl, alt: `${input.company} logo` },
+	};
+}
+
+export function resolveMailboxSignature(stored: unknown, fallback: MailboxSignature): MailboxSignature {
+	const signature = normalizeEffectiveSignature(stored);
+	return signature.text.trim() ? { enabled: true, text: signature.text } : fallback;
+}
+
+export function learnMailboxSignature(newestFirst: SentWriting[], address: string): string {
+	return extractSentSignature(newestFirst, address);
+}
+
+export const signatureSamplesSql = `
+	SELECT id, COALESCE(thread_id, id) AS threadId, COALESCE(subject, '') AS subject,
+	       COALESCE(recipient, '') AS recipients, substr(body, 1, 12000) AS body
+	FROM emails e
+	WHERE e.folder_id = 'sent' AND lower(trim(e.sender)) = ?1 AND e.body IS NOT NULL
+	  AND instr(lower(e.body), 'data-mail-signature=') = 0
+	  AND instr(lower(e.body), 'data-mail-part="signature"') = 0
+	  AND (
+	    e.recipient_memory_origin = 'admin_import'
+	    OR EXISTS (
+	      SELECT 1 FROM outbound_deliveries d
+	      WHERE d.email_id = e.id AND d.actor_id = ?2 AND d.actor_kind = 'user'
+	        AND d.sent_at IS NOT NULL AND d.kind <> 'bulk'
+	    )
+	  )
+	ORDER BY date DESC, id DESC LIMIT 40
+`;

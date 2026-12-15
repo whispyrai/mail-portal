@@ -4,7 +4,6 @@ export const SAVED_VIEW_SORT_COLUMNS = [
   "recipient",
   "subject",
   "read",
-  "starred",
 ] as const;
 
 export type SavedViewSortColumn = (typeof SAVED_VIEW_SORT_COLUMNS)[number];
@@ -13,7 +12,7 @@ export type SavedViewSortDirection = "ASC" | "DESC";
 export interface SavedViewFilters {
   /** Exact Search v2 grammar, including repeated filters and quoted phrases. */
   searchQuery?: string;
-  /** Apply Search v2's relevance/recency order instead of the D1 sort placeholder. */
+  /** Apply Search newest-first order instead of the D1 sort placeholder. */
   useDefaultSearchOrder?: true;
   /** Legacy free-text filter retained for existing saved records. */
   query?: string;
@@ -24,9 +23,7 @@ export interface SavedViewFilters {
   dateStart?: string;
   dateEnd?: string;
   isRead?: boolean;
-  isStarred?: boolean;
   hasAttachment?: true;
-  labelId?: string;
 }
 
 export interface SavedViewSort {
@@ -63,13 +60,7 @@ export function savedViewSearchParams(
     ...(filters.isRead !== undefined
       ? { is_read: String(filters.isRead) }
       : {}),
-    ...(filters.isStarred !== undefined
-      ? { is_starred: String(filters.isStarred) }
-      : {}),
     ...(filters.hasAttachment ? { has_attachment: "true" } : {}),
-    // Never omit an unknown label ID. The mailbox query deliberately returns
-    // no matches for unknown or removed IDs instead of broadening the view.
-    ...(filters.labelId ? { label_id: filters.labelId } : {}),
     ...(!filters.useDefaultSearchOrder
       ? { sortColumn: sort.column, sortDirection: sort.direction }
       : {}),

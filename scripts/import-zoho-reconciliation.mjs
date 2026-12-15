@@ -40,7 +40,7 @@ export function mapLocalZohoFolder(sourceFolder) {
 	if (segments.some((segment) => DROP_FOLDERS.has(segment))) return null;
 	if (segments.length === 1 && segments[0] === "inbox") return "inbox";
 	if (segments.length === 1 && segments[0] === "sent") return "sent";
-	return "archive";
+	return "done";
 }
 
 function normalizedMailbox(mailboxId) {
@@ -158,7 +158,7 @@ export class ImportReconciliation {
 			return;
 		}
 		if (
-			!(["inbox", "sent", "archive"].includes(expectedFolder)) ||
+			!(["inbox", "sent", "done"].includes(expectedFolder)) ||
 			result.folder !== expectedFolder
 		) {
 			this.#error += 1;

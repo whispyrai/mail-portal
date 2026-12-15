@@ -10,6 +10,7 @@ import {
 	pendingAttachmentsToRows,
 	serializeOutboundSnapshot,
 } from "./outbound-storage.ts";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
 test("active outbox timestamps require exact canonical UTC milliseconds", () => {
 	assert.equal(isCanonicalUtcTimestamp("2026-07-11T10:00:10.000Z"), true);
@@ -482,7 +483,7 @@ test("pending rows preserve inline CID and erase ordinary legacy CID", () => {
 });
 
 test("outbound attachment projection includes CID only for authoritative inline metadata", () => {
-	const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+	const source = mailboxDOSource();
 	assert.match(
 		source,
 		/identity\.disposition === "inline" && identity\.contentId[\s\S]*?\{ contentId: identity\.contentId \}/,
@@ -490,10 +491,10 @@ test("outbound attachment projection includes CID only for authoritative inline 
 });
 
 test("the Durable Object validates authoritative inline mappings before outbox mutation", () => {
-	const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+	const source = mailboxDOSource();
 	assert.match(
 		source,
-		/async #enqueueOutboundInternal\([\s\S]*?validateResolvedInlineImages\([\s\S]*?if \(!inlineMapping\.ok\)[\s\S]*?this\.#outboxService\(attachments, emailId\)\.enqueue\(\s*command/,
+		/async _enqueueOutboundInternal\([\s\S]*?validateResolvedInlineImages\([\s\S]*?if \(!inlineMapping\.ok\)[\s\S]*?this\._outboxService\(attachments, emailId\)\.enqueue\(\s*command/,
 	);
 });
 

@@ -10,7 +10,8 @@ import { queryKeys } from "./keys";
 export function useMailboxes() {
 	return useQuery<Mailbox[]>({
 		queryKey: queryKeys.mailboxes.all,
-		queryFn: () => api.listMailboxes() as Promise<Mailbox[]>,
+		queryFn: ({ signal }) => api.listMailboxes({ signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]) }) as Promise<Mailbox[]>,
+		retry: false,
 	});
 }
 

@@ -1,3 +1,5 @@
+import type { AiLabel, ConversationListRow, MailCategory, MessageCopy } from "../../shared/conversation.ts";
+import type { Owed, Place } from "../../shared/conversation-state.ts";
 // Copyright (c) 2026 Cloudflare, Inc.
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
@@ -10,10 +12,7 @@ export interface SignatureSettings {
 
 export interface MailboxSettings {
 	fromName?: string;
-	forwarding?: { enabled: boolean; email: string };
 	signature?: SignatureSettings;
-	autoReply?: { enabled: boolean; subject: string; message: string };
-	agentSystemPrompt?: string;
 }
 
 export interface Mailbox {
@@ -21,17 +20,29 @@ export interface Mailbox {
 	email: string;
 	name: string;
 	type?: "PERSONAL" | "SHARED";
+	/** The person's own mailbox or a shared one they belong to; false for one only an admin opens. */
+	mine?: boolean;
 	settings?: MailboxSettings;
 }
 
 export interface Email {
+	classification?: string | null;
+	bulk_job_id?: string | null;
+	sender_trust?: ConversationListRow["sender_trust"];
+	urgent?: boolean;
+	/** The conversations a message that reached several mailboxes is in (the list shows it once; an action takes them all). */
+	copies?: MessageCopy[];
 	id: string;
 	/** Stable grouping key returned by threaded folder lists. */
 	conversation_id?: string | null;
 	thread_id?: string | null;
+	/** The message's kind: inbox (received), sent, draft or still sending (outbox). Where its conversation is, is `place`. */
 	folder_id?: string | null;
-	snooze_source_folder_id?: string | null;
-	snoozed_until?: string | null;
+	/** The conversation's state with the sequence it was read at (list rows and the open conversation). */
+	place?: Place | null;
+	owed?: Owed | null;
+	later_until?: string | null;
+	state_seq?: number | null;
 	subject: string;
 	sender: string;
 	sender_name?: string | null;
@@ -40,7 +51,6 @@ export interface Email {
 	bcc?: string;
 	date: string;
 	read: boolean;
-	starred: boolean;
 	body?: string | null;
 	body_external?: boolean;
 	in_reply_to?: string | null;
@@ -56,36 +66,20 @@ export interface Email {
 	thread_unread_count?: number;
 	participants?: string;
 	participant_names?: string;
-	needs_reply?: boolean;
 	has_draft?: boolean;
-	labels?: Label[];
-}
-
-export type LabelColor =
-	| "gray" | "red" | "orange" | "yellow" | "green"
-	| "teal" | "blue" | "purple" | "pink";
-
-export interface Label {
-	id: string;
-	name: string;
-	color: LabelColor;
-	createdAt?: string;
-	updatedAt?: string;
-}
-
-export interface LabelMutationTarget {
-	emailId: string;
-	folderId: string;
-	conversationId?: string;
-}
-
-export interface LabelMutationResult {
-	status: "completed";
-	results: Array<{
-		emailId: string;
-		status: "updated" | "not_found" | "outbound_delivery_active";
-		affectedCount: number;
-	}>;
+	/** People or Updates, decided on ingest. */
+	category?: MailCategory;
+	/** What the AI says the conversation needs; absent until it has looked. */
+	ai_label?: AiLabel | null;
+	/** The Brief's one line, while it still describes the newest message. */
+	brief_line?: string | null;
+	/** Who last replied in the conversation and when (shared mailboxes). */
+	last_handled_by?: string | null;
+	last_handled_name?: string | null;
+	last_handled_at?: string | null;
+	/** In a conversation: the teammate who wrote this message of ours, and whether that is the signed-in person. */
+	sent_by_name?: string | null;
+	sent_by_you?: boolean;
 }
 
 export interface Attachment {
@@ -123,47 +117,15 @@ export type AttachmentRef =
 	  };
 
 export interface Folder {
+	hasMail?: boolean;
 	id: string;
 	name: string;
 	unreadCount: number;
 }
 
-export type OutboundDeliveryStatus =
-	| "queued"
-	| "sending"
-	| "retrying"
-	| "sent"
-	| "bounced"
-	| "failed"
-	| "unknown"
-	| "cancelled";
-
-export interface OutboundDelivery {
-	id: string;
-	emailId: string;
-	/** Present on conversation-highlight lookups, including older thread messages. */
-	threadId?: string;
-	draftId?: string;
-	mailboxId: string;
-	status: OutboundDeliveryStatus;
-	kind: "compose" | "reply" | "forward" | "bulk";
-	createdAt: string;
-	updatedAt: string;
-	availableAt: string;
-	undoUntil: string;
-	scheduledFor?: string;
-	nextAttemptAt?: string;
-	attemptCount: number;
-	maxAttempts: number;
-	lastErrorCode?: string;
-	lastErrorMessage?: string;
-	sentAt?: string;
-	failedAt?: string;
-	unknownAt?: string;
-	cancelledAt?: string;
-	cancelRecoveryPending?: boolean;
-	storageIntegrityCode?: "outbound_delivery_record_invalid";
-}
+export type { OutboundDeliveryStatus } from "../../shared/delivery-status.ts";
+import type { OutboundDeliveryStatus } from "../../shared/delivery-status.ts";
+import type { Operation } from "../../shared/operation.ts";
 
 export interface OutboundEnqueueResponse {
 	deliveryId: string;
@@ -173,4 +135,6 @@ export interface OutboundEnqueueResponse {
 	scheduledFor: string | null;
 	replayed: boolean;
 	outcome: "enqueued" | "active_replay" | "terminal_replay";
+	/** The send's operation row: its toast and row show from this at once. */
+	operation: Operation | null;
 }

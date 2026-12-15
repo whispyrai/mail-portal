@@ -62,11 +62,11 @@ test("maps primary mail navigation and triage shortcuts", () => {
 	assert.deepEqual(shortcut("r"), { command: "reply" });
 	assert.deepEqual(shortcut("a"), { command: "reply-all" });
 	assert.deepEqual(shortcut("f"), { command: "forward" });
-	assert.deepEqual(shortcut("e"), { command: "archive" });
+	assert.deepEqual(shortcut("e"), { command: "done" });
 	assert.deepEqual(shortcut("#"), { command: "trash" });
 	assert.deepEqual(shortcut("u"), { command: "toggle-unread" });
-	assert.deepEqual(shortcut("s"), { command: "toggle-star" });
-	assert.deepEqual(shortcut("z"), { command: "snooze" });
+	assert.deepEqual(shortcut("s"), {});
+	assert.deepEqual(shortcut("h"), { command: "later" });
 	assert.deepEqual(shortcut("?"), { command: "show-shortcuts" });
 });
 
@@ -81,8 +81,8 @@ test("supports g-prefixed folder navigation", () => {
 	assert.deepEqual(shortcut("d", { pendingPrefix: "g" }), {
 		command: "go-drafts",
 	});
-	assert.deepEqual(shortcut("a", { pendingPrefix: "g" }), {
-		command: "go-archive",
+	assert.deepEqual(shortcut("e", { pendingPrefix: "g" }), {
+		command: "go-done",
 	});
 	assert.deepEqual(shortcut("x", { pendingPrefix: "g" }), {});
 });

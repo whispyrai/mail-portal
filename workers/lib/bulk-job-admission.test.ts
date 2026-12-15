@@ -2,20 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	BulkRecipientAttachmentUnavailableError,
-	BULK_LIMITS,
 	BULK_RESERVATION_TTL_MS,
 	BULK_STALE_WRITER_VERIFY_MS,
 	bulkAttachmentPreparationKey,
 	bulkAdmissionFingerprint,
 	bulkHtmlValidationError,
 	bulkPersonalizedHtmlValidationError,
-	bulkNextUtcDayAt,
-	bulkUtcDay,
 	completeBulkAdmission,
 	ensureBulkQueueMembership,
 	failBulkAdmission,
-	planBulkDailyAdmission,
-	planBulkDailyReservation,
 	planBulkAdmissionReservation,
 	planBulkRecipientEnqueueDisposition,
 	planBulkAdmissionClaim,
@@ -108,72 +103,6 @@ test("content-free reservation closes the pre-admission recovery race", () => {
 		now: first.record.expiresAt,
 	});
 	assert.equal(expired.status, "expired");
-});
-
-test("fresh bulk admissions share one bounded UTC-day ledger", () => {
-	assert.equal(
-		bulkUtcDay(Date.parse("2026-07-14T23:59:59.999Z")),
-		"2026-07-14",
-	);
-	assert.equal(
-		bulkNextUtcDayAt(Date.parse("2026-07-14T23:59:59.999Z")),
-		Date.parse("2026-07-15T00:00:00.000Z"),
-	);
-	assert.deepEqual(
-		planBulkDailyAdmission(null, Date.parse("2026-07-14T10:00:00.000Z"), 120),
-		{
-			status: "accepted",
-			record: { utcDay: "2026-07-14", jobs: 1, recipients: 120 },
-		},
-	);
-	assert.deepEqual(
-		planBulkDailyAdmission(
-			{ utcDay: "2026-07-14", jobs: 1, recipients: 120 },
-			Date.parse("2026-07-14T12:00:00.000Z"),
-			81,
-		),
-		{ status: "capacity" },
-	);
-	assert.deepEqual(
-		planBulkDailyAdmission(
-			{ utcDay: "2026-07-13", jobs: 20, recipients: 200 },
-			Date.parse("2026-07-14T00:00:00.000Z"),
-			1,
-		),
-		{
-			status: "accepted",
-			record: { utcDay: "2026-07-14", jobs: 1, recipients: 1 },
-		},
-	);
-});
-
-test("fresh content-free reservations have an independent daily ceiling", () => {
-	const now = Date.parse("2026-07-14T12:00:00.000Z");
-	assert.deepEqual(planBulkDailyReservation(null, now), {
-		status: "accepted",
-		record: { utcDay: "2026-07-14", reservations: 1 },
-	});
-	assert.deepEqual(
-		planBulkDailyReservation(
-			{
-				utcDay: "2026-07-14",
-				reservations: BULK_LIMITS.maxReservationsPerUtcDay,
-			},
-			now,
-		),
-		{ status: "capacity" },
-	);
-	assert.deepEqual(
-		planBulkDailyReservation(
-			{
-				utcDay: "2026-07-14",
-				reservations: BULK_LIMITS.maxReservationsPerActorPerUtcDay,
-			},
-			now,
-			BULK_LIMITS.maxReservationsPerActorPerUtcDay,
-		),
-		{ status: "capacity" },
-	);
 });
 
 test("the same bulk operation has one stable fingerprint and one claimed job", async () => {

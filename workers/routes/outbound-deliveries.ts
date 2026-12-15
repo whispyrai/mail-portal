@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { actorFromSession } from "../lib/activity.ts";
 import type { MailboxContext } from "../lib/mailbox.ts";
+import { getMailboxStub } from "../lib/email-helpers.ts";
 
 type AppContext = Context<MailboxContext>;
 
@@ -37,17 +38,6 @@ function deliveryError(c: AppContext, error: unknown) {
 	) {
 		return c.json({ error: message }, 409);
 	}
-	if (name === "OutboundRetryCapacityError") {
-		c.header("Retry-After", "60");
-		return c.json(
-			{
-				error:
-					"This Mailbox has the maximum safe bulk backlog. Wait for current jobs to progress.",
-				code: "bulk_capacity_reached",
-			},
-			429,
-		);
-	}
 	if (name === "OutboundDeliveryIntegrityError") {
 		return c.json(
 			{
@@ -70,45 +60,19 @@ function deliveryError(c: AppContext, error: unknown) {
 	throw error;
 }
 
-export async function handleListOutboundDeliveries(c: AppContext) {
-	const emailIds = (c.req.query("emailIds") ?? "")
-		.split(",")
-		.map((id) => id.trim())
-		.filter(Boolean)
-		.slice(0, 100);
-	const threadIds = (c.req.query("threadIds") ?? "")
-		.split(",")
-		.map((id) => id.trim())
-		.filter(Boolean)
-		.slice(0, 100);
-	const deliveries = threadIds.length
-		? await c.var.mailboxStub.listOutboundDeliveryHighlights(
-				emailIds,
-				threadIds,
-			)
-		: emailIds.length
-			? await c.var.mailboxStub.listOutboundDeliveriesForEmailIds(emailIds)
-		: await c.var.mailboxStub.listOutboundDeliveries();
-	return c.json({ deliveries });
-}
-
-export async function handleGetOutboundDelivery(c: AppContext) {
-	const delivery = await c.var.mailboxStub.getOutboundDelivery(
-		c.req.param("deliveryId")!,
-	);
-	return delivery
-		? c.json({ delivery })
-		: c.json({ error: "Outbound delivery not found" }, 404);
-}
-
-export async function handleCancelOutboundDelivery(c: AppContext) {
+/** Undo of one send, by its delivery (which is its operation's id). */
+export async function cancelDelivery(c: AppContext, deliveryId: string) {
 	try {
 		const result = await c.var.mailboxStub.cancelOutboundDelivery(
-			c.req.param("deliveryId")!,
+			deliveryId,
 			actorFromSession(c.get("session")),
 		);
+		// A reply sent from a teammate's conversation leaves it with the send.
+		const copiedTo = result.delivery.status === "cancelled" ? await c.var.mailboxStub.teammateReplyCopy(result.delivery.id) : null;
+		if (copiedTo) await getMailboxStub(c.env, copiedTo).removeTeammateReply(result.delivery.emailId);
 		return c.json({
 			delivery: result.delivery,
+			operation: await c.var.mailboxStub.getOperation(deliveryId),
 			...(result.retryCancellationRestored
 				? { retryCancellationRestored: true as const }
 				: {}),
@@ -122,16 +86,17 @@ export async function handleCancelOutboundDelivery(c: AppContext) {
 	}
 }
 
-export async function handleRetryOutboundDelivery(c: AppContext) {
-	const { acknowledgeDuplicateRisk } = RetryBody.parse(await c.req.json());
+export async function retryDelivery(c: AppContext, deliveryId: string) {
+	const { acknowledgeDuplicateRisk } = RetryBody.parse(await c.req.json().catch(() => ({})));
 	try {
 		const result = await c.var.mailboxStub.retryOutboundDelivery(
-			c.req.param("deliveryId")!,
+			deliveryId,
 			actorFromSession(c.get("session")),
 			acknowledgeDuplicateRisk,
 		);
 		return c.json({
 			delivery: result.delivery,
+			operation: await c.var.mailboxStub.getOperation(deliveryId),
 			...(result.alarmRecoveryPending
 				? { recoveryPending: true as const }
 				: {}),

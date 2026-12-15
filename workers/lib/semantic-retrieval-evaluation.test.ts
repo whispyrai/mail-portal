@@ -187,16 +187,16 @@ test("the frozen Search v2 baseline executes through its production SQLite plan"
 	applySqliteMigrations(database, mailboxMigrations);
 	database.exec(`
 		INSERT OR REPLACE INTO folders (id, name) VALUES ('inbox', 'Inbox');
-		INSERT INTO emails (id, folder_id, subject, sender, recipient, date, read, starred, body, thread_id)
+		INSERT INTO emails (id, folder_id, subject, sender, recipient, date, read, body, thread_id)
 		VALUES
 			('message-renewal', 'inbox', 'Renewal documents', 'vendor@example.test', 'legal@portal.test',
-			 '2026-07-01T10:00:00.000Z', 0, 0, 'Please review the attached agreement.', 't1'),
+			 '2026-07-01T10:00:00.000Z', 0, 'Please review the attached agreement.', 't1'),
 			('message-q3-forecast', 'inbox', 'Regional forecast', 'analyst@example.test', 'finance@portal.test',
-			 '2026-07-02T10:00:00.000Z', 0, 0, 'The detailed figures are in the attached workbook.', 't2'),
+			 '2026-07-02T10:00:00.000Z', 0, 'The detailed figures are in the attached workbook.', 't2'),
 			('message-loading-window', 'inbox', 'Dock schedule', 'warehouse@example.test', 'ops@portal.test',
-			 '2026-07-03T10:00:00.000Z', 0, 0, 'The loading window closes at 14:30.', 't3'),
+			 '2026-07-03T10:00:00.000Z', 0, 'The loading window closes at 14:30.', 't3'),
 			('message-arabic-delivery', 'inbox', 'Delivery note', 'carrier@example.test', 'ops@portal.test',
-			 '2026-07-04T10:00:00.000Z', 0, 0, 'The translated delivery detail is attached.', 't4');
+			 '2026-07-04T10:00:00.000Z', 0, 'The translated delivery detail is attached.', 't4');
 		INSERT INTO attachments (id, email_id, filename, mimetype, size) VALUES
 			('attachment-renewal-pdf', 'message-renewal', 'renewal.pdf', 'application/pdf', 1024),
 			('attachment-q3-xlsx', 'message-q3-forecast', 'q3-cairo-east.xlsx', 'application/vnd.ms-excel', 2048),

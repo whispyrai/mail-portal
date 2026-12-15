@@ -3,7 +3,6 @@ export const SEARCH_PAGE_SIZE = 25;
 export interface SearchRequestInput {
 	query: string;
 	page: number;
-	labelId?: string;
 	sortColumn?: string;
 	sortDirection?: string;
 }
@@ -13,7 +12,6 @@ export function searchRequestParams(input: SearchRequestInput): Record<string, s
 		...(input.query.trim() ? { q: input.query.trim() } : {}),
 		page: String(input.page),
 		limit: String(SEARCH_PAGE_SIZE),
-		...(input.labelId ? { label_id: input.labelId } : {}),
 		...(input.sortColumn ? { sortColumn: input.sortColumn } : {}),
 		...(input.sortColumn && input.sortDirection
 			? { sortDirection: input.sortDirection }

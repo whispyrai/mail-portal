@@ -1,34 +1,67 @@
 @import "@cloudflare/kumo/styles/tailwind";
 @import "tailwindcss";
+@import "../public/mail-house.css";
 @source "../node_modules/@cloudflare/kumo/dist/**/*.{js,jsx,ts,tsx}";
 
-/* Whispyr brand font — Kamerik 105, self-hosted from /public/fonts. */
-@font-face { font-family: "Kamerik 105"; src: url("/fonts/Kamerik105-Light.woff2") format("woff2"); font-weight: 300; font-display: swap; }
-@font-face { font-family: "Kamerik 105"; src: url("/fonts/Kamerik105-Book.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "Kamerik 105"; src: url("/fonts/Kamerik105-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+/* ============================================================
+   The house scales. One type scale (2xs to 2xl; Kumo sets xs 12,
+   sm 13, base 14, lg 16) and one control scale: control-sm is
+   Kumo's small Button (26px), control is its base Button (36px).
+   Hand-built controls take these heights, so nothing is thin next
+   to thick, and nothing has a 44px minimum (law 10.5).
+   ============================================================ */
+@theme {
+  --text-2xs: 11px;
+  --text-2xs--line-height: calc(1 / 0.6875);
+  --text-xl: 18px;
+  --text-xl--line-height: calc(1.5 / 1.125);
+  --text-2xl: 22px;
+  --text-2xl--line-height: calc(1.75 / 1.375);
 
-/* Wiser brand font — Inter, self-hosted from /public/fonts (WISER-238).
-   Faces are always declared but only load when --font-sans references them
-   (i.e. under data-brand="wiser"), so this is inert for Whispyr. */
-@font-face { font-family: "Inter"; src: url("/fonts/Inter-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "Inter"; src: url("/fonts/Inter-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
-@font-face { font-family: "Inter"; src: url("/fonts/Inter-SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
-@font-face { font-family: "Inter"; src: url("/fonts/Inter-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+  --spacing-control-sm: 1.625rem;
+  --spacing-control: 2.25rem;
 
-/* 1997 brand font — Manrope (variable), self-hosted from /public/fonts.
-   Inert unless --font-sans references it (data-brand="1997visuals"). */
-@font-face { font-family: "Manrope"; src: url("/fonts/Manrope-Variable.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+  /* A skeleton for what usually lands within a frame or two (a conversation opened again): it shows only if the
+     wait lasts, so a quick return never flashes one (law 8.1). */
+  --animate-skeleton-late: skeleton-late 0s linear 160ms both;
+  @keyframes skeleton-late {
+    from { visibility: hidden; }
+    to { visibility: visible; }
+  }
+
+  /* The one bottom-inset token (law 10.7): what the home indicator really
+     covers (about 16px of iOS's 34px inset; Android's whole bar), and
+     nothing while the keyboard is up. Use pb-safe, never local maths. */
+  --spacing-inset-bottom: max(calc(env(safe-area-inset-bottom, 0px) - 18px - env(keyboard-inset-height, 0px)), 0px);
+
+  /* Text on a brand or status fill, in both modes; kumo-inverse is the ink on kumo-contrast (a ticked box). */
+  --text-color-kumo-on-brand: #ffffff;
+
+  /* Every AI affordance wears this one purple (law 3.6); light and dark from the mode. */
+  --color-ai: light-dark(#5b3fc4, #b9a6ff);
+
+  /* Label hues, readable as text on their own 12% wash in both modes. */
+  --color-label-gray: light-dark(#5f5a53, #c9c1b5);
+  --color-label-red: light-dark(#b42318, #f39b90);
+  --color-label-orange: light-dark(#a8430f, #f4a876);
+  --color-label-yellow: light-dark(#8a5a12, #e8c068);
+  --color-label-green: light-dark(#1e6b43, #86d3a6);
+  --color-label-teal: light-dark(#0f6b6b, #7fd1cf);
+  --color-label-blue: light-dark(#1f56b8, #9ab8ff);
+  --color-label-purple: light-dark(#5b3fc4, #b9a6ff);
+  --color-label-pink: light-dark(#a3245e, #f29cc4);
+}
 
 /* ============================================================
    Whispyr enterprise theme
    White-dominant surfaces, charcoal text + primary actions, warm-tan
    interaction tint. Re-skins @cloudflare/kumo to match the Whispyr CRM
-   dashboard (interior app, not the marketing site). Forced warm-light:
-   the OS dark scheme never wins.
+   dashboard (interior app, not the marketing site). The dark theme
+   further down is the same tokens; data-mode on <html> picks it.
    ============================================================ */
 @theme {
   /* Map Tailwind's font-sans token to the brand font so kumo inherits it. */
-  --font-sans: "Kamerik 105", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Kamerik 105", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, -apple-system, sans-serif;
 
   /* Radius — kumo runs one step tight; lift to the dashboard scale
      (sm .5 / md .625 / lg .75 / xl 1rem). */
@@ -54,247 +87,73 @@
   --color-kumo-neutral-975: #1a1a1a;
 }
 
-/* Semantic kumo tokens. Declared on :root AND :root[data-mode="light"] so
-   they outrank kumo's own [data-mode] / [data-theme] blocks regardless of
-   source order. */
-:root,
-:root[data-mode="light"] {
-  color-scheme: light;
-
-  /* Surfaces — white dominant, barely-warm canvas behind white panels. */
-  --color-kumo-surface: #ffffff;
-  --color-kumo-base: #ffffff;
-  --color-kumo-recessed: #fbfaf8;
-  --color-kumo-elevated: #ffffff;
-  --color-kumo-overlay: #ffffff;
-  --color-kumo-control: #ffffff;
-
-  /* Interaction tint — warm tan, hover → selected. */
-  --color-kumo-tint: #f7f3ec;
-  --color-kumo-fill: #f1ebe1;
-  --color-kumo-fill-hover: #ece4d7;
-  --color-kumo-interact: #e6dece;
-  --color-kumo-contrast: #1a1a1a;
-
-  /* Brand → charcoal (primary actions). */
-  --color-kumo-brand: #1a1a1a;
-  --color-kumo-brand-hover: #000000;
-
-  /* Hairlines + focus ring. */
-  --color-kumo-line: rgba(26, 26, 26, 0.12);
-  --color-kumo-ring: rgba(26, 26, 26, 0.32);
-
-  /* Text. */
-  --text-color-kumo-default: #1a1a1a;
-  --text-color-kumo-strong: #3a352f;
-  --text-color-kumo-subtle: #6b6b6b;
-  --text-color-kumo-inactive: #a39a8b;
-  --text-color-kumo-inverse: #ffffff;
-  --text-color-kumo-brand: #1a1a1a;
-  --text-color-kumo-link: #1a1a1a;
-
-  /* Semantic — muted, enterprise. */
-  --color-kumo-success: #1e6b43;
-  --color-kumo-success-tint: #d9ece0;
-  --color-kumo-danger: #b42318;
-  --color-kumo-danger-tint: #f7ded9;
-  --color-kumo-warning: #b7791f;
-  --color-kumo-warning-tint: #f3e6cb;
-  --color-kumo-info: #3a352f;
-  --color-kumo-info-tint: #ece8e2;
-  --text-color-kumo-success: #1e6b43;
-  --text-color-kumo-danger: #b42318;
-  --text-color-kumo-warning: #b7791f;
-
-  /* Tooltip surface. */
-  --color-kumo-tip-shadow: rgba(26, 26, 26, 0.12);
-  --color-kumo-tip-stroke: rgba(26, 26, 26, 0.08);
-}
-
-/* ============================================================
-   Wiser skin (WISER-238) — olive + cream identity, Inter type.
-   Layered AFTER the Whispyr block so equal-specificity token
-   overrides win on source order. Only brand-identity tokens are
-   re-declared; status colors (success/danger/warning/info) inherit
-   from above. Gated on data-brand="wiser" (SSR'd in root.tsx), so
-   Whispyr renders byte-identical. Palette mirrors the Worker-page
-   olive/cream in workers/routes/brand.ts.
-   ============================================================ */
-:root[data-brand="wiser"] {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
-
-  /* Surfaces — warm cream canvas behind near-white panels. */
-  --color-kumo-surface: hsl(40 33% 98.5%);
-  --color-kumo-base: hsl(40 33% 98.5%);
-  --color-kumo-recessed: hsl(38 35% 95%);
-  --color-kumo-elevated: hsl(40 33% 98.5%);
-  --color-kumo-overlay: hsl(40 33% 98.5%);
-  --color-kumo-control: hsl(40 33% 98.5%);
-
-  /* Interaction tint — warm olive-cream, hover → selected. */
-  --color-kumo-tint: hsl(45 30% 92%);
-  --color-kumo-fill: hsl(46 28% 89%);
-  --color-kumo-fill-hover: hsl(48 26% 86%);
-  --color-kumo-interact: hsl(50 24% 82%);
-  --color-kumo-contrast: hsl(30 18% 12%);
-
-  /* Brand → olive (primary actions). */
-  --color-kumo-brand: hsl(70 28% 38%);
-  --color-kumo-brand-hover: hsl(70 28% 31%);
-
-  /* Hairlines + focus ring (olive). */
-  --color-kumo-line: hsl(30 18% 12% / 0.12);
-  --color-kumo-ring: hsl(70 28% 38% / 0.40);
-
-  /* Text — warm near-black ink; links + brand text olive. */
-  --text-color-kumo-default: hsl(30 18% 12%);
-  --text-color-kumo-strong: hsl(30 20% 20%);
-  --text-color-kumo-subtle: hsl(35 12% 40%);
-  --text-color-kumo-inactive: hsl(40 14% 58%);
-  --text-color-kumo-inverse: hsl(38 35% 97%);
-  --text-color-kumo-brand: hsl(70 28% 34%);
-  --text-color-kumo-link: hsl(70 28% 34%);
-
-  /* Tooltip surface. */
-  --color-kumo-tip-shadow: hsl(30 18% 12% / 0.12);
-  --color-kumo-tip-stroke: hsl(70 28% 38% / 0.10);
-}
-
-/* ============================================================
-   Marquista skin — marquista.co's black-and-white identity,
-   Helvetica type (system font, nothing self-hosted). Layered after
-   the Whispyr block like the Wiser skin; gated on
-   data-brand="marquista". Neutral greys replace Whispyr's warm tan.
-   Palette mirrors the Worker pages in workers/routes/brand.ts.
-   ============================================================ */
-:root[data-brand="marquista"] {
-  --font-sans: "Helvetica Neue", Helvetica, Arial, ui-sans-serif, system-ui, sans-serif;
-
-  /* Surfaces — white panels on a near-white neutral canvas. */
-  --color-kumo-surface: #ffffff;
-  --color-kumo-base: #ffffff;
-  --color-kumo-recessed: #fafafa;
-  --color-kumo-elevated: #ffffff;
-  --color-kumo-overlay: #ffffff;
-  --color-kumo-control: #ffffff;
-
-  /* Interaction tint — neutral grey, hover → selected. */
-  --color-kumo-tint: #f4f4f5;
-  --color-kumo-fill: #ececee;
-  --color-kumo-fill-hover: #e4e4e7;
-  --color-kumo-interact: #d9d9dd;
-  --color-kumo-contrast: #0a0a0a;
-
-  /* Brand → black (primary actions). */
-  --color-kumo-brand: #0a0a0a;
-  --color-kumo-brand-hover: #000000;
-
-  /* Hairlines + focus ring. */
-  --color-kumo-line: rgba(10, 10, 10, 0.10);
-  --color-kumo-ring: rgba(10, 10, 10, 0.32);
-
-  /* Text — black ink, zinc greys. */
-  --text-color-kumo-default: #0a0a0a;
-  --text-color-kumo-strong: #27272a;
-  --text-color-kumo-subtle: #71717a;
-  --text-color-kumo-inactive: #a1a1aa;
-  --text-color-kumo-inverse: #ffffff;
-  --text-color-kumo-brand: #0a0a0a;
-  --text-color-kumo-link: #0a0a0a;
-  --color-kumo-info: #27272a;
-  --color-kumo-info-tint: #ececee;
-
-  /* Tooltip surface. */
-  --color-kumo-tip-shadow: rgba(10, 10, 10, 0.12);
-  --color-kumo-tip-stroke: rgba(10, 10, 10, 0.08);
-}
-
-/* ============================================================
-   1997 skin — 1997visuals.com's identity: white and near-black,
-   the logo's blue as the one accent (primary actions, links, focus),
-   Manrope type. Layered after the Whispyr block like the other
-   skins; gated on data-brand="1997visuals". Greys are pure neutral,
-   as on the site. Palette mirrors the Worker pages in
-   workers/routes/brand.ts.
-   ============================================================ */
-:root[data-brand="1997visuals"] {
-  --font-sans: "Manrope", ui-sans-serif, system-ui, -apple-system, sans-serif;
-
-  /* The wordmark is sized to the text beside it, not to a symbol's 30px. */
-  --mark-height: 18px;
-
-  /* Surfaces — white panels on a near-white neutral canvas. */
-  --color-kumo-surface: #ffffff;
-  --color-kumo-base: #ffffff;
-  --color-kumo-recessed: #fafafa;
-  --color-kumo-elevated: #ffffff;
-  --color-kumo-overlay: #ffffff;
-  --color-kumo-control: #ffffff;
-
-  /* Interaction tint — the site's panel grey, hover → selected. */
-  --color-kumo-tint: #f4f4f4;
-  --color-kumo-fill: #ececec;
-  --color-kumo-fill-hover: #e4e4e4;
-  --color-kumo-interact: #d9d9d9;
-  --color-kumo-contrast: #0a0a0a;
-
-  /* Brand → the logo blue (primary actions). */
-  --color-kumo-brand: #0b3db7;
-  --color-kumo-brand-hover: #092f8f;
-
-  /* Hairlines + focus ring (blue). */
-  --color-kumo-line: rgba(10, 10, 10, 0.12);
-  --color-kumo-ring: rgba(11, 61, 183, 0.40);
-
-  /* Text — near-black ink, neutral greys; links + brand text blue. */
-  --text-color-kumo-default: #0a0a0a;
-  --text-color-kumo-strong: #2b2b2b;
-  --text-color-kumo-subtle: #6e6e6e;
-  --text-color-kumo-inactive: #a3a3a3;
-  --text-color-kumo-inverse: #ffffff;
-  --text-color-kumo-brand: #0b3db7;
-  --text-color-kumo-link: #0b3db7;
-  --color-kumo-info: #2b2b2b;
-  --color-kumo-info-tint: #ececec;
-
-  /* Tooltip surface. */
-  --color-kumo-tip-shadow: rgba(10, 10, 10, 0.12);
-  --color-kumo-tip-stroke: rgba(10, 10, 10, 0.08);
-}
 
 html,
 body {
   margin: 0;
-  color-scheme: light;
   font-family: var(--font-sans);
 }
 
-/* Kumo leaves dialog portals unlayered. Give the whole portal a stacking
-   context so its backdrop and surface stay above sticky app chrome. */
-body > [data-base-ui-portal]:has(> [role="dialog"]) {
-  position: relative;
-  z-index: 60;
+/* A surface's own padding, or the bottom inset when that is larger. */
+@utility pb-safe {
+  padding-bottom: max(var(--spacing-inset-bottom), 0.75rem);
 }
 
-/* Toast outcomes must remain visible while a dialog stays open. */
-body > [data-base-ui-portal]:has(> [role="region"][aria-label="Notifications"]) {
+/* Touch inputs are 16px so iOS never zooms (law 10.2). */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  [contenteditable="true"] {
+    font-size: max(16px, 1em);
+  }
+}
+
+/* Scrollbars are thin and blended everywhere, portals included (law 3.6). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-kumo-interact) transparent;
+}
+
+
+/* The frame paints its own page: designed mail on a white card, plain mail on the app's own surface. */
+iframe[aria-label="Email content"] {
+  border-radius: 0.375rem;
+}
+
+/* A touch screen has no hover: a tooltip opened by a tap would stay over what it describes. */
+@media (hover: none) {
+  .kumo-tooltip-popup { display: none; }
+}
+
+body:has([data-mail-shell]) {
+  background-color: var(--color-kumo-base);
+}
+
+/* The one overlay layer: every portal (dialog, sheet, menu, popover, listbox, tooltip) stacks above the app's chrome, and a later one above an earlier one, by document order. */
+body > [data-base-ui-portal] {
   position: relative;
-  z-index: 70;
+  z-index: 60;
 }
 
 /* TipTap list styles */
 .ProseMirror ul {
   list-style-type: disc;
-  padding-left: 1.5em;
+  padding-inline-start: 1.5em;
   margin-top: 0.5em;
   margin-bottom: 0.5em;
 }
 
 .ProseMirror ol {
   list-style-type: decimal;
-  padding-left: 1.5em;
+  padding-inline-start: 1.5em;
   margin-top: 0.5em;
   margin-bottom: 0.5em;
+}
+
+/* Each line aligns to its own start: its direction is set by the composer from the one rule (shared/bidi.ts), so
+   an Arabic line sits on the right as it is typed. */
+.ProseMirror > * {
+  text-align: start;
 }
 
 .ProseMirror li {
@@ -314,5 +173,24 @@ body > [data-base-ui-portal]:has(> [role="region"][aria-label="Notifications"]) 
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+@media (width < 48rem) {
+  [role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 0.5rem;
+  }
+  [role="region"][aria-label="Notifications"] [data-toast-title],
+  [role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) > p {
+    grid-column: 1;
+    padding-block: 0;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+  [role="region"][aria-label="Notifications"] div:has(> [data-toast-title]) > div {
+    grid-column: 2;
+    grid-row: 1 / span 2;
   }
 }

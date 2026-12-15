@@ -120,7 +120,6 @@ test(
 							EMAIL_ADDRESSES: [],
 							AWS_REGION: "eu-west-2",
 							SES_CONFIGURATION_SET: "mail-portal-events",
-							AI_MODEL: "test",
 							AI_CHEAP_MODEL: "test",
 							AI_STRONG_MODEL: "test",
 							AI_COST_ALERT_USD: "25",
@@ -456,15 +455,17 @@ test(
 			);
 			await control.delete("fail-get");
 			await rpc(runtimeMailbox.mailboxId, "/alarm", {});
-			const completedJob = await waitFor(
+			const queuedJob = await waitFor(
 				() =>
 					rpc<JsonRecord>(runtimeMailbox.mailboxId, "/job", {
 						jobId,
 					}),
-				(value) => value.status === "done",
+				(value) => value.enqueued === 1,
 			);
-			assert.equal(completedJob.enqueued, 1);
-			assert.equal(completedJob.failed, 0);
+			assert.equal(queuedJob.status, "running");
+			assert.equal(queuedJob.queued, 1);
+			assert.equal(queuedJob.sent, 0);
+			assert.equal(queuedJob.failed, 0);
 			const recipientObjects = await innerBucket.list({ prefix: "attachments/" });
 			assert.equal(recipientObjects.objects.length, 1);
 			assert.ok(

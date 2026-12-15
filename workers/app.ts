@@ -6,7 +6,7 @@
 // Access gate with hand-rolled email+password sessions and per-mailbox / role
 // authorization (locked-decisions D-20..25, D-62..64).
 
-import { routeAgentRequest } from "agents";
+import { quizFeatureOn } from "./lib/features.ts";
 import { Hono, type Context } from "hono";
 import { createRequestHandler } from "react-router";
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
@@ -25,9 +25,7 @@ import {
 } from "./lib/emergency-forward.ts";
 import { EmailMCP } from "./mcp";
 import { adminApp } from "./routes/admin";
-import { bulkPage } from "./routes/bulk";
 import { resolveBrand } from "./routes/brand";
-import { quizApp } from "./quiz/rep-routes";
 import {
   loginPage,
   handleLogin,
@@ -58,11 +56,8 @@ import {
   type SessionClaims,
 } from "./lib/auth";
 import {
-  agentMailboxFromPath,
-  isAcceptedAgentWebSocket,
   resolveLiveSessionUser,
 } from "./lib/live-session.ts";
-import { hasExactLiveMailboxAccess } from "./lib/live-mailbox-authorization.ts";
 import { handleSesEvent } from "./routes/ses-events";
 import {
   credentialRecoveryPage,
@@ -81,10 +76,11 @@ import {
   withPrivateNoStore,
 } from "./lib/response-privacy";
 import { runScheduledMaintenance } from "./lib/scheduled-maintenance.ts";
+import { raiseAlert, sweepAdminAlerts } from "./lib/admin-alerts.ts";
+import { prefetchMailImages } from "./lib/mail-images.ts";
 import type { Env } from "./types";
 
 export { MailboxDO } from "./durableObject";
-export { EmailAgent } from "./agent";
 export { EmailMCP } from "./mcp";
 
 declare module "react-router" {
@@ -93,6 +89,8 @@ declare module "react-router" {
       env: Env;
       ctx: ExecutionContext;
     };
+    /** The signed-in person, so the first paint already carries their name. */
+    session?: SessionClaims;
   }
 }
 
@@ -127,11 +125,11 @@ function isAppHost(host: string): boolean {
 
 /** Paths that never require a session: auth pages and static assets. */
 function isPublicPath(path: string): boolean {
-  // API and agent routes are ALWAYS session-gated. Never treat them as public:
+  // API routes are ALWAYS session-gated. Never treat them as public:
   // a mailbox id in the path is an email address ending in ".com", which would
   // otherwise match the static-asset extension heuristic below and silently skip
   // auth, leaving requireMailbox with no session and returning 401.
-  if (path.startsWith("/api/") || path.startsWith("/agents/")) return false;
+  if (path.startsWith("/api/")) return false;
   return (
     path === "/login" ||
     path === "/login/passkey" ||
@@ -140,7 +138,6 @@ function isPublicPath(path: string): boolean {
     path === "/webhooks/ses" ||
     path === "/account/recover" ||
     path === "/account/recover/request" ||
-    path === "/landing" ||
     path === "/favicon.ico" ||
     path === "/favicon.svg" ||
     path.startsWith("/assets/") ||
@@ -167,7 +164,6 @@ app.post("/login", handleLogin);
 app.post("/login/passkey/options", passkeyLoginStart);
 app.post("/login/passkey", handlePasskeyLogin);
 app.post("/logout", handleLogout);
-app.get("/landing", landingPage);
 app.post("/webhooks/ses", handleSesEvent);
 app.get("/account/recover", credentialRecoveryPage);
 app.post("/account/recover", handleCredentialRecovery);
@@ -181,13 +177,17 @@ app.use("*", async (c, next) => {
   const path = url.pathname;
   const host = c.req.header("host") || url.host;
 
-  if (isPublicPath(path)) return next();
+  const quizPath = /^\/(?:quizzes|team\/quizzes|api\/v1\/(?:admin\/)?quizzes|admin\/quizzes)(?:\/|\.data$|$)/.test(path);
+  if (quizPath && !quizFeatureOn(c.env)) {
+    return path.startsWith("/api/") ? c.json({ error: "Quizzes are unavailable." }, 404) : c.notFound();
+  }
+  if (!quizPath && isPublicPath(path)) return next();
   if (path === "/" && !isAppHost(host)) return next(); // apex landing
 
   const returnTo =
     c.req.method === "GET" ? safeReturnTo(path + url.search) : null;
   const respondUnauthorized = () =>
-    path.startsWith("/api/") || path.startsWith("/agents/")
+    path.startsWith("/api/")
       ? c.json({ error: "Unauthorized" }, 401)
       : c.redirect(
           returnTo && returnTo !== "/"
@@ -215,13 +215,6 @@ app.use("*", async (c, next) => {
   c.set("session", liveClaims);
 
   await next();
-  if (
-    isAcceptedAgentWebSocket(
-      path,
-      c.req.header("upgrade"),
-      c.res.status,
-    )
-  ) return;
   // Sliding renewal, set once the response exists: a page is a raw Response,
   // which drops any header staged before its handler ran.
   if (shouldRenewSession(liveClaims.exp, Math.floor(Date.now() / 1000))) {
@@ -249,24 +242,6 @@ app.use("*", async (c, next) => {
       );
       return;
     }
-    if (path.startsWith("/agents/")) {
-      const agentMailbox = agentMailboxFromPath(path);
-      if (
-        !agentMailbox ||
-        !(await hasExactLiveMailboxAccess(
-          c.env,
-          agentMailbox,
-          liveClaims.sub,
-          liveClaims.sessionVersion,
-        ))
-      ) {
-        replaceWithPrivateResponse(
-          c,
-          c.json({ error: "Forbidden" }, 403),
-        );
-        return;
-      }
-    }
   } catch (error) {
     console.error("[auth] live session check failed", {
       operation: "session_authorization_check",
@@ -291,68 +266,12 @@ app.use("*", async (c, next) => {
 app.post("/api/v1/passkey/options", passkeySetupStart);
 app.post("/api/v1/passkey", handlePasskeySetup);
 
-// ── Bulk send (mail merge) page, with API authorization per mailbox ──
-app.get("/bulk", bulkPage);
-
-// ── Quiz tool (any authed rep; role-gating for admin routes lives in adminApp) ──
-app.route("/quizzes", quizApp);
 
 // ── Admin console (ADMIN only; role enforced inside adminApp) ──
 app.route("/admin", adminApp);
 
 // ── API routes (per-mailbox authz enforced in requireMailbox) ──
 app.route("/", apiApp);
-
-// ── Agent WebSocket routing, scoped to the caller's mailbox ──
-app.all("/agents/*", async (c) => {
-  const session = c.get("session");
-  // Agent instances are named by mailbox address: /agents/<class>/<name>/...
-  const agentName = agentMailboxFromPath(new URL(c.req.url).pathname) ?? "";
-  if (
-    !session ||
-    !agentName ||
-    !(await hasExactLiveMailboxAccess(
-      c.env,
-      agentName,
-      session.sub,
-      session.sessionVersion,
-    ))
-  ) {
-    return c.json({ error: "Forbidden" }, 403);
-  }
-  const headers = new Headers(c.req.raw.headers);
-  headers.set("X-Mail-Actor-User-Id", session.sub);
-  headers.set("X-Mail-Actor-Email", session.email);
-  headers.set("X-Mail-Actor-Session-Version", String(session.sessionVersion ?? 1));
-  const agentRequest = new Request(c.req.raw, { headers });
-  const response = await routeAgentRequest(agentRequest, c.env, {
-    // Per Cloudflare Agents' connection lifecycle, this runs immediately before
-    // the Durable Object accepts the WebSocket. The DO also guards every frame.
-    onBeforeConnect: async () => {
-      try {
-        const currentUser = await resolveLiveSessionUser(c.env, session);
-        if (
-          !currentUser ||
-          !(await hasExactLiveMailboxAccess(
-            c.env,
-            agentName,
-            session.sub,
-            session.sessionVersion,
-          ))
-        ) {
-          return Response.json({ error: "Forbidden" }, { status: 403 });
-        }
-      } catch {
-        return Response.json(
-          { error: "Authorization unavailable" },
-          { status: 500 },
-        );
-      }
-    },
-  });
-  if (response) return response;
-  return c.text("Agent not found", 404);
-});
 
 // ── Catch-all: apex landing page, otherwise the React SPA ──
 app.all("*", (c) => {
@@ -361,6 +280,7 @@ app.all("*", (c) => {
   if (path === "/" && !isAppHost(host)) return landingPage(c);
   return requestHandler(c.req.raw, {
     cloudflare: { env: c.env, ctx: c.executionCtx as ExecutionContext },
+    session: c.get("session"),
   });
 });
 
@@ -433,6 +353,9 @@ async function fetchWithBranding(
       const brand = resolveBrand(env.BRAND);
       const brandedMetadata = {
         ...metadata,
+        ...(Array.isArray((metadata as { scopes_supported?: unknown }).scopes_supported) && !quizFeatureOn(env)
+          ? { scopes_supported: (metadata as { scopes_supported: unknown[] }).scopes_supported.filter((scope) => scope !== "quiz.read" && scope !== "quiz.write") }
+          : {}),
         logo_uri: `${new URL(request.url).origin}${brand.pwaIcon512}`,
         resource_name: brand.appName,
       };
@@ -449,6 +372,13 @@ async function fetchWithBranding(
   return res;
 }
 
+/** Every batch on these queues is incoming mail that did not land; an admin hears of it. */
+async function alertInboundFailed(env: Env, batch: MessageBatch<unknown>, what: string) {
+	await raiseAlert(env, "inbound_failed", batch.queue, `${batch.messages.length} incoming message(s) ${what} ${batch.queue}.`).catch((error) =>
+		console.error("[admin-alerts] raise failed", { kind: "inbound_failed", errorName: error instanceof Error ? error.name : "UnknownError" }),
+	);
+}
+
 export default {
   fetch: fetchWithBranding,
   async scheduled(controller: ScheduledController, env: Env) {
@@ -458,26 +388,35 @@ export default {
 		const results = await Promise.allSettled([
 			reconcileInboundArchives(env),
 			reconcileEmergencyForwardMarkers(env),
+			sweepAdminAlerts(env),
 		]);
 		const failures = results
 			.filter((result): result is PromiseRejectedResult => result.status === "rejected")
 			.map((result) => result.reason);
 		if (failures.length > 0) {
+			for (const failure of failures) {
+				console.error("[scheduled] inbound maintenance lane failed", { errorName: failure instanceof Error ? failure.name : "UnknownError", error: failure instanceof Error ? failure.message.slice(0, 300) : String(failure) });
+			}
 			throw new AggregateError(failures, "Inbound recovery maintenance failed");
 		}
 		return;
 	}
 	await runScheduledMaintenance(env, controller);
   },
-  async queue(batch: MessageBatch<unknown>, env: Env) {
+  async queue(batch: MessageBatch<unknown>, env: Env, ctx: ExecutionContext) {
 	if (batch.queue === env.INBOUND_QUEUE_NAME) {
-		await processInboundBatch(batch, env);
+		// A new message's pictures are fetched as it arrives, so its sender never learns when it is read.
+		await processInboundBatch(batch, env, {
+			now: () => new Date(),
+			afterProjection: (parsed) => ctx.waitUntil(prefetchMailImages(env.BUCKET, parsed.html).catch(() => undefined)),
+		});
 		return;
 	}
 	if (
 		batch.queue === env.INBOUND_DLQ_NAME ||
 		batch.queue === env.INBOUND_PARKING_NAME
 	) {
+		await alertInboundFailed(env, batch, "failed every retry and reached");
 		await processInboundDeadLetterBatch(batch, env);
 		return;
 	}
@@ -490,6 +429,7 @@ export default {
 		batch.queue === env.EMERGENCY_FORWARD_QUEUE_NAME ||
 		batch.queue === env.EMERGENCY_FORWARD_PARKING_NAME
 	) {
+		await alertInboundFailed(env, batch, "could not be stored in their mailbox and are being forwarded through");
 		await processEmergencyForwardBatch(batch, env, {
 			now: () => new Date(),
 			retryDelaySeconds:

@@ -1,6 +1,7 @@
+import { attachmentsApi } from "../../services/attachments-api.ts";
 import { useEffect, useRef, useState } from "react";
 import type { MailboxAttachmentItem } from "../../../shared/mailbox-attachments.ts";
-import api, { ApiError } from "../../services/api.ts";
+import { ApiError } from "../../services/api-request.ts";
 import { createObjectUrlLease } from "./attachment-preview.ts";
 
 interface DownloadEnvironment {
@@ -51,14 +52,14 @@ export function useAttachmentDownload(mailboxId: string) {
 		controller?.abort();
 	}, []);
 
-	const download = async (attachment: MailboxAttachmentItem) => {
+	const download = async (attachment: Pick<MailboxAttachmentItem, "id" | "emailId" | "filename">) => {
 		controllerRef.current?.abort();
 		const controller = new AbortController();
 		controllerRef.current = controller;
 		setDownloadingId(attachment.id);
 		setError(null);
 		try {
-			const blob = await api.getAttachment(
+			const blob = await attachmentsApi.getAttachment(
 				mailboxId,
 				attachment.emailId,
 				attachment.id,

@@ -56,7 +56,7 @@ export function recipientSeparatorPositions(text: string): number[] {
 			commentDepth = 1;
 		} else if (character === "<") {
 			bracketed = true;
-		} else if (/[,;\r\n]/.test(character)) {
+		} else if (",;\r\n".includes(character)) {
 			positions.push(index);
 		}
 	}

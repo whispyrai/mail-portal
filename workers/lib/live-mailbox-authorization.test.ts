@@ -4,9 +4,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "../types.ts";
 import {
-	currentAgentActorSessionVersion,
 	hasExactLiveMailboxAccess,
-	isAgentMailboxActive,
 	loadExactLiveMailboxRoster,
 	listExactLiveMailboxes,
 	listStableLiveMailboxes,
@@ -95,7 +93,6 @@ test("live mailbox authorization reads the current generation only for active gr
 		(await listExactLiveMailboxes(env, "user-1", 7)).map((mailbox) => mailbox.id),
 		["one@example.com", "team@example.com"],
 	);
-	assert.equal(await currentAgentActorSessionVersion(env, "TEAM@EXAMPLE.COM", "user-1"), 7);
 	db.prepare(
 		"DELETE FROM mailbox_memberships WHERE mailbox_id = 'team@example.com' AND user_id = 'user-1'",
 	).run();
@@ -107,9 +104,8 @@ test("live mailbox authorization reads the current generation only for active gr
 		(await listExactLiveMailboxes(env, "user-1", 7)).map((mailbox) => mailbox.id),
 		["one@example.com"],
 	);
-	assert.equal(await currentAgentActorSessionVersion(env, "team@example.com", "user-1"), null);
 	db.prepare("UPDATE users SET is_active = 0 WHERE id = 'user-1'").run();
-	assert.equal(await currentAgentActorSessionVersion(env, "one@example.com", "user-1"), null);
+	assert.equal(await hasExactLiveMailboxAccess(env, "one@example.com", "user-1", 7), false);
 	db.close();
 });
 
@@ -139,10 +135,6 @@ test("an active administrator is member-equivalent on every active mailbox", asy
 		(await loadExactLiveMailboxRoster(env, "admin-1", 3))?.mailboxIds,
 		["admin@example.com", "one@example.com", "team@example.com"],
 	);
-	assert.equal(
-		await currentAgentActorSessionVersion(env, "one@example.com", "admin-1"),
-		3,
-	);
 
 	// The allowance is still bound to the exact live credential generation.
 	assert.equal(await hasExactLiveMailboxAccess(env, "one@example.com", "admin-1", 2), false);
@@ -158,10 +150,6 @@ test("an active administrator is member-equivalent on every active mailbox", asy
 	db.prepare("UPDATE users SET is_active = 0 WHERE id = 'admin-1'").run();
 	assert.equal(await hasExactLiveMailboxAccess(env, "one@example.com", "admin-1", 3), false);
 	assert.deepEqual(await listExactLiveMailboxes(env, "admin-1", 3), []);
-	assert.equal(
-		await currentAgentActorSessionVersion(env, "one@example.com", "admin-1"),
-		null,
-	);
 	db.close();
 });
 
@@ -180,10 +168,6 @@ test("an administrator never reaches a deactivated mailbox", async () => {
 	assert.deepEqual(
 		(await listExactLiveMailboxes(env, "admin-1", 3)).map((mailbox) => mailbox.id),
 		["one@example.com"],
-	);
-	assert.equal(
-		await currentAgentActorSessionVersion(env, "team@example.com", "admin-1"),
-		null,
 	);
 	db.close();
 });
@@ -233,15 +217,6 @@ test("legacy generation-one MCP grants retain exact live mail access", async () 
 		).map((mailbox) => mailbox.id),
 		["one@example.com", "team@example.com"],
 	);
-	db.close();
-});
-
-test("mailbox reconciliation preserves only active mailboxes", async () => {
-	const { db, env } = fixture();
-	assert.equal(await isAgentMailboxActive(env, "TEAM@EXAMPLE.COM"), true);
-	db.prepare("UPDATE mailboxes SET is_active = 0 WHERE id = 'team@example.com'").run();
-	assert.equal(await isAgentMailboxActive(env, "team@example.com"), false);
-	assert.equal(await isAgentMailboxActive(env, "missing@example.com"), false);
 	db.close();
 });
 
@@ -384,4 +359,20 @@ test("global disclosure permits stable ordering and an active empty roster, but 
 		LiveReadSessionAuthorizationError,
 	);
 	db.close();
+});
+
+test("a deactivated person's mailbox stays active for the administrator and closed to them; an inactive mailbox is closed to all", async () => {
+	const { db, env } = fixture();
+	db.prepare(`INSERT INTO users
+		(id, email, password_hash, password_salt, session_version, role, is_active, mailbox_address, created_at, updated_at)
+		VALUES ('admin', 'admin@example.com', 'hash', 'salt', 3, 'ADMIN', 1, 'admin@example.com', 1, 1)`).run();
+	db.exec(`UPDATE users SET is_active = 0, session_version = 8 WHERE id = 'user-1';
+		UPDATE mailboxes SET is_active = 0 WHERE id = 'team@example.com'`);
+	assert.equal(await hasExactLiveMailboxAccess(env, "one@example.com", "admin", 3), true);
+	assert.equal(await hasExactLiveMailboxAccess(env, "team@example.com", "admin", 3), false);
+	assert.equal(await hasExactLiveMailboxAccess(env, "one@example.com", "admin", 2), false);
+	assert.equal(await hasExactLiveMailboxAccess(env, "one@example.com", "user-1", 7), false);
+	assert.equal(await hasExactLiveMailboxAccess(env, "one@example.com", "user-1", 8), false);
+	assert.deepEqual(await loadExactLiveMailboxRoster(env, "admin", 3), { mailboxIds: ["one@example.com"] });
+	assert.deepEqual((await listStableLiveMailboxes(env, "admin", 3)).map((box) => box.id), ["one@example.com"]);
 });

@@ -13,7 +13,7 @@ function database() {
 		PRAGMA foreign_keys = ON;
 		CREATE TABLE emails (
 			id TEXT PRIMARY KEY, folder_id TEXT NOT NULL, sender TEXT,
-			recipient TEXT, cc TEXT, bcc TEXT, date TEXT,
+			recipient TEXT, cc TEXT, bcc TEXT, date TEXT, thread_id TEXT,
 			recipient_memory_origin TEXT CHECK(
 				recipient_memory_origin IN ('live_inbound', 'accepted_outbound', 'admin_import')
 			)
@@ -34,6 +34,7 @@ function database() {
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		);
+		CREATE TABLE conversation_state (conversation_id TEXT PRIMARY KEY, place TEXT NOT NULL);
 	`);
 	return {
 		db,
@@ -190,13 +191,17 @@ test("recipient seed learns outbound recipients and inbound senders from eligibl
 		date: "2026-07-10T10:00:00.000Z",
 		origin: "live_inbound",
 	});
-	for (const folder of ["draft", "outbox", "_cancelled_outbound", "spam", "trash"]) {
+	for (const folder of ["draft", "outbox", "_cancelled_outbound"]) {
 		email(db, {
 			id: `excluded-${folder}`,
 			folder,
 			sender: `excluded-${folder}@example.com`,
 			date: "2026-07-09T10:00:00.000Z",
 		});
+	}
+	for (const place of ["junk", "trash"]) {
+		email(db, { id: `excluded-${place}`, sender: `excluded-${place}@example.com`, date: "2026-07-09T10:00:00.000Z", origin: "live_inbound" });
+		db.prepare("INSERT INTO conversation_state VALUES (?, ?)").run(`excluded-${place}`, place);
 	}
 	assert.deepEqual(seedRecipientInteractions(sql, "team@example.com"), {
 		seeded: true,

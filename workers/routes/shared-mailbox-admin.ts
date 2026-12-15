@@ -1,4 +1,5 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { requestRestore, restoreRecordKey, type RestoreAnswer } from "../durableObject/migrate-mailbox.ts";
 import { z } from "zod";
 import type { SessionClaims } from "../lib/auth.ts";
 import {
@@ -9,7 +10,8 @@ import {
 	type SharedMailboxManagementAccess,
 } from "../lib/mailbox-access.ts";
 import { normalizeMailAddress } from "../lib/mail-address.ts";
-import { requireAgentConnectionReconciliation } from "../lib/agent-connection-revocation-outbox.ts";
+import { recordTeamActivity } from "../lib/team-activity.ts";
+import { getUserById } from "../lib/users.ts";
 import type { Env } from "../types.ts";
 
 export type SharedMailboxAdminContext = {
@@ -20,11 +22,16 @@ export type SharedMailboxAdminContext = {
 export type SharedMailboxAdminDependencies = {
 	access: (env: Env) => SharedMailboxManagementAccess;
 	mailboxMetadataExists: (env: Env, address: string) => Promise<boolean>;
+	recordActivity?: typeof recordTeamActivity;
+	memberEmail?: (env: Env, id: string) => Promise<string | undefined>;
 	revokeMemberSideEffects?: (
 		env: Env,
 		mailboxId: string,
 		userId: string,
 	) => Promise<void>;
+	warmMailbox?: (env: Env, address: string) => Promise<void>;
+	restoreMailbox?: (env: Env, address: string, by: string) => Promise<RestoreAnswer>;
+	releaseMailbox?: (env: Env, address: string) => Promise<void>;
 };
 
 const RegisterSharedMailboxBody = z.object({
@@ -69,30 +76,30 @@ function memberMetadata(member: MailboxMember) {
 
 const productionDependencies: SharedMailboxAdminDependencies = {
 	access: mailboxAccess,
+	recordActivity: recordTeamActivity,
+	memberEmail: async (env, id) => (await getUserById(env, id))?.email,
 	async mailboxMetadataExists(env, address) {
 		return Boolean(await env.BUCKET.head(`mailboxes/${address}.json`));
 	},
 	async revokeMemberSideEffects(env, mailboxId, userId) {
 		const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId));
-		const [agentResult, pushResult] = await Promise.allSettled([
-			requireAgentConnectionReconciliation(env, {
-				mailboxId,
-				userId,
-				scope: "ACTOR",
-			}),
-			stub.removePushSubscriptionsForUser(userId),
-		]);
-		if (pushResult.status === "rejected") {
+		try {
+			await stub.removePushSubscriptionsForUser(userId);
+		} catch (error) {
 			console.error("[shared-mailbox] push cleanup failed after revocation", {
 				mailboxId,
 				userId,
-				errorName:
-					pushResult.reason instanceof Error
-						? pushResult.reason.name
-						: "UnknownError",
+				errorName: error instanceof Error ? error.name : "UnknownError",
 			});
 		}
-		if (agentResult.status === "rejected") throw agentResult.reason;
+
+	},
+	async warmMailbox(env, address) {
+		await env.MAILBOX.get(env.MAILBOX.idFromName(address)).getFolders();
+	},
+	restoreMailbox: requestRestore,
+	async releaseMailbox(env, address) {
+		await env.BUCKET.delete(restoreRecordKey(env.MAILBOX.idFromName(address).toString()));
 	},
 };
 
@@ -131,6 +138,37 @@ export function createSharedMailboxAdminApp(
 		return c.json({ mailboxes: read.rows.map(mailboxMetadata) });
 	});
 
+	// A mailbox migrates when it first wakes after a deploy. scripts/warm-mailboxes.mjs wakes each registered mailbox
+	// through this route so no one's first open pays for it; it answers how long the wake took and nothing of the mailbox.
+	const managedAddress = async (c: Context<SharedMailboxAdminContext>) => {
+		const address = normalizeMailAddress(c.req.param("address") ?? "");
+		const registered = await dependencies.access(c.env).listManagedMailboxes(c.get("session")!.sub);
+		return address && registered.some((mailbox) => mailbox.address === address) ? address : null;
+	};
+
+	app.post("/mailboxes/:address/warm", async (c) => {
+		const address = await managedAddress(c);
+		if (!address) return c.json({ error: "Mailbox not found" }, 404);
+		const started = Date.now();
+		await dependencies.warmMailbox?.(c.env, address);
+		return c.json({ address, ms: Date.now() - started });
+	});
+
+	// Rollback of a release (durableObject/migrate-mailbox.ts, scripts/restore-mailboxes.mjs): the mailbox goes back to just
+	// before the release's migrations ran and is held there until it is released, once the release is fixed.
+	app.post("/mailboxes/:address/restore", async (c) => {
+		const address = await managedAddress(c);
+		if (!address || !dependencies.restoreMailbox) return c.json({ error: "Mailbox not found" }, 404);
+		return c.json({ address, ...(await dependencies.restoreMailbox(c.env, address, c.get("session")!.sub)) });
+	});
+
+	app.delete("/mailboxes/:address/restore", async (c) => {
+		const address = await managedAddress(c);
+		if (!address || !dependencies.releaseMailbox) return c.json({ error: "Mailbox not found" }, 404);
+		await dependencies.releaseMailbox(c.env, address);
+		return c.json({ address, released: true });
+	});
+
 	app.post("/shared-mailboxes", async (c) => {
 		const parsed = RegisterSharedMailboxBody.safeParse(await c.req.json());
 		const address = parsed.success
@@ -147,6 +185,7 @@ export function createSharedMailboxAdminApp(
 		}
 
 		const mailbox = await access.registerSharedMailbox(session.sub, address);
+		await dependencies.recordActivity?.(c.env, session.sub, mailbox.address, "Registered shared mailbox");
 		return c.json(registeredMailboxMetadata(mailbox), 201);
 	});
 
@@ -177,6 +216,7 @@ export function createSharedMailboxAdminApp(
 				c.req.param("mailboxId")!,
 				parsed.data.userId,
 			);
+		await dependencies.recordActivity?.(c.env, session.sub, c.req.param("mailboxId")!, `Added ${member.email} to shared mailbox`);
 		return c.json(memberMetadata(member), 201);
 	});
 
@@ -193,6 +233,8 @@ export function createSharedMailboxAdminApp(
 			);
 		await dependencies
 			.revokeMemberSideEffects?.(c.env, mailboxId, userId);
+		const member = await dependencies.memberEmail?.(c.env, userId);
+		await dependencies.recordActivity?.(c.env, session.sub, mailboxId, member ? `Removed ${member} from shared mailbox` : "Removed shared mailbox member");
 		return c.body(null, 204);
 	});
 

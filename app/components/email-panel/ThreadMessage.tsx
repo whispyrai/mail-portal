@@ -2,40 +2,47 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { Badge, Button, DropdownMenu, Tooltip } from "@cloudflare/kumo";
+import { Badge, Button, Tooltip } from "@cloudflare/kumo";
 import {
 	ArrowBendDoubleUpLeftIcon,
 	ArrowBendUpLeftIcon,
 	ArrowBendUpRightIcon,
-	CaretDownIcon,
 	CaretUpIcon,
+	CheckIcon,
 	CodeIcon,
-	DotsThreeVerticalIcon,
+	DotsThreeIcon,
 	PaperPlaneTiltIcon,
 	PencilSimpleIcon,
+	TranslateIcon,
+	WarningOctagonIcon,
 	TrashIcon,
 } from "@phosphor-icons/react";
+import { useEffect, useMemo, useState } from "react";
 import EmailAttachmentList from "~/components/EmailAttachmentList";
-import { normalizedAddress } from "shared/recipient-addresses";
-import {
-	formatDetailDate,
-	formatShortDate,
-	stripHtml,
-} from "~/lib/utils";
+import { Moment } from "~/components/ui/Moment";
+import { Address } from "~/components/ui/Address";
+import { useNotice } from "~/components/ui/notice";
+import { Initials, PersonChip } from "~/components/ui/PersonChip";
+import { SnippetLine } from "~/components/SnippetLine";
+import { BidiText } from "~/components/ui/BidiText";
+import { toIsoDate } from "~/lib/utils";
+import { isAiHeld, useTranslation } from "~/queries/ai";
 import type { Email } from "~/types";
-import EmailMessageBody, {
-	type EmailBodyLoadState,
-} from "~/components/email-panel/EmailMessageBody";
+import { htmlToSnippet } from "../../../shared/html-text.ts";
+import { needsTranslation, readerLanguage } from "./conversation-facts";
+import DeliveryFailureNotice from "./DeliveryFailureNotice";
+import EmailMessageBody, { type EmailBodyLoadState } from "./EmailMessageBody";
+import MessageTrust, { useMessageTrust, useReportPhishing } from "./MessageTrust";
+import PanelMenu, { type PanelMenuItem } from "./PanelMenu";
+
+export type MessageAction = "reply" | "reply-all" | "forward";
 
 interface ThreadMessageProps {
 	email: Email;
 	mailboxId?: string;
-	mailboxEmail?: string;
+	isSelf: boolean;
 	isLast: boolean;
-	/**
-	 * The only message in this conversation. It never collapses (there would be
-	 * nothing left to read) and its attachments carry a heading.
-	 */
+	/** The only message in this conversation: it never collapses and its attachments carry a heading. */
 	isSoleMessage?: boolean;
 	isDraft?: boolean;
 	isSending?: boolean;
@@ -45,37 +52,36 @@ interface ThreadMessageProps {
 	onEditDraft?: () => void;
 	onDeleteDraft?: () => void;
 	onViewSource?: () => void;
-	/** Answer this particular message rather than the newest one. */
-	onReply?: () => void;
-	/** Absent when nobody but the sender would get the reply. */
-	onReplyAll?: () => void;
-	onForward?: () => void;
-	/** Why Forward is waiting, while this message's complete body loads. */
-	forwardUnavailableReason?: string;
-	onPreviewImage?: (url: string, filename: string) => void;
+	/** Reply, Reply all or Forward answering this message. */
+	onAction?: (action: MessageAction) => void;
+	/** The reader clicked, focused or typed in this message: it is the one being read. */
+	onActivate?: () => void;
+	/** Report phishing moved this message to Junk. */
+	onReported?: () => void;
+	/** Set on a message we sent: Fix and resend opens the composer on its content with this address selected. */
+	onFixDelivery?: (badAddress: string) => void;
 	bodyState?: EmailBodyLoadState;
+	/** A reply this person just sent has left: said quietly beside its time. */
+	sent?: boolean;
+	/** The open body has its final height. */
+	onSized?: () => void;
 }
 
-function Avatar({ isDraft, isSelf, sender }: { isDraft?: boolean; isSelf: boolean; sender: string }) {
-	return (
-		<div
-			className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-				isDraft
-					? "bg-kumo-fill text-kumo-subtle"
-					: isSelf
-						? "bg-kumo-brand text-kumo-inverse"
-						: "bg-kumo-fill text-kumo-default"
-			}`}
-		>
-			{isDraft ? "D" : sender.charAt(0).toUpperCase()}
-		</div>
-	);
+
+function MessageTime({ date, sent }: { date: string; sent?: boolean }) {
+	const iso = toIsoDate(date);
+	return <>
+		{sent && <span className="inline-flex shrink-0 items-center gap-1 text-xs text-kumo-subtle"><CheckIcon size={12} weight="bold" aria-hidden="true" />Sent ·</span>}
+		{iso ? <Moment date={new Date(iso)} className="text-xs text-kumo-subtle" /> : null}
+	</>;
 }
+
+const FOCUS_RING = "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring";
 
 export default function ThreadMessage({
 	email,
 	mailboxId,
-	mailboxEmail,
+	isSelf,
 	isLast,
 	isSoleMessage,
 	isDraft,
@@ -86,247 +92,176 @@ export default function ThreadMessage({
 	onEditDraft,
 	onDeleteDraft,
 	onViewSource,
-	onReply,
-	onReplyAll,
-	onForward,
-	forwardUnavailableReason,
-	onPreviewImage,
+	onAction,
+	onActivate,
+	onReported,
+	onFixDelivery,
 	bodyState,
+	sent,
+	onSized,
 }: ThreadMessageProps) {
-	const normalizedMailbox = normalizedAddress(mailboxEmail ?? "");
-	const isSelf = normalizedMailbox !== "" &&
-		normalizedAddress(email.sender) === normalizedMailbox;
-	const containerClassName = `${!isLast ? "border-b border-kumo-line" : ""} ${isDraft ? "border-l-2 border-l-kumo-warning bg-kumo-warning/[0.02]" : ""}`;
-	const senderName = email.sender_name?.trim().replace(/^"(.*)"$/, "$1").trim();
-	const senderLabel = isDraft
-		? "Draft reply"
-		: isSelf
-			? "You"
-			: senderName || email.sender;
+	const [translated, setTranslated] = useState(false);
+	const reader = readerLanguage();
+	const readerLanguageName = reader === "ar" ? "Arabic" : "English";
+	const translation = useTranslation(mailboxId, email.id, translated, reader);
+	const notice = useNotice();
+	// Mail that may be phishing says so above its body; any other message can still be reported from its menu.
+	const reportPhishing = useReportPhishing(mailboxId ?? "", email, onReported);
+	// Phishing can't be answered or followed: no reply actions, no working links.
+	const { unsafe } = useMessageTrust(mailboxId ?? "", email, !isDraft && !isSelf);
+	useEffect(() => {
+		if (!translation.isError) return;
+		notice.failed("Couldn't translate this message", translation.error);
+		setTranslated(false);
+	}, [translation.isError]);
+	const containerClassName = `${FOCUS_RING} ${isLast ? "" : "border-b border-kumo-line"}`;
+	// A shared mailbox signs our sends "Youssef Tarek | WiserChat"; the person is the part before the bar.
+	const senderName = email.sender_name?.trim().replace(/^"(.*)"$/, "$1").split(" | ")[0]!.trim();
+	const senderLabel = isDraft || email.sent_by_you ? "You" : email.sent_by_name || senderName || email.sender;
 	const showsSenderAddress = !isDraft && senderLabel !== email.sender;
+	const text = useMemo(() => htmlToSnippet(email.body || email.snippet || "", 400), [email.body, email.snippet]);
+	const anchor = {
+		"data-conversation-message-id": email.id,
+		tabIndex: -1,
+		"aria-label": `Message from ${senderLabel}`,
+		onPointerDownCapture: onActivate,
+		onFocusCapture: onActivate,
+	};
+
+	const failure = mailboxId && onFixDelivery && <DeliveryFailureNotice mailboxId={mailboxId} email={email} onFix={onFixDelivery} />;
 
 	if (!isExpanded && !isSoleMessage) {
 		return (
-			<div
-				className={containerClassName}
-				data-intelligence-message-id={email.id}
-				tabIndex={-1}
-				aria-label={`Message from ${senderLabel}, ${formatDetailDate(email.date)}`}
-			>
-				<button
-					type="button"
-					onClick={onToggleExpand}
-					className="w-full flex items-center gap-3 px-4 py-3 hover:bg-kumo-tint rounded-lg text-left"
-				>
-					<Avatar isDraft={isDraft} isSelf={isSelf} sender={email.sender} />
-					<div className="flex-1 min-w-0">
-						<div className="flex items-center justify-between">
-							<span className="text-sm font-medium text-kumo-default truncate">
-								{senderLabel}
-							</span>
-							<span className="text-xs text-kumo-subtle shrink-0">
-								{formatDetailDate(email.date)}
-							</span>
-						</div>
-						<p className="text-xs text-kumo-subtle truncate">
-							{stripHtml(email.body || "").slice(0, 80)}
-						</p>
-					</div>
-					<CaretDownIcon size={14} className="text-kumo-subtle shrink-0" />
-				</button>
+			<div className={containerClassName} {...anchor}>
+				{/* The whole row, edge to edge, opens the message and lights up; only the time keeps its own popover. */}
+				<div className="relative flex items-center gap-2 pe-4 hover:bg-kumo-tint md:pe-6">
+					<button
+						type="button"
+						onClick={onToggleExpand}
+						aria-expanded={false}
+						className={`flex min-w-0 flex-1 items-center gap-3 py-2.5 ps-4 text-start after:absolute after:inset-0 md:ps-6 ${FOCUS_RING}`}
+					>
+						<Initials name={senderLabel} />
+						<BidiText text={senderLabel} className="w-40 shrink-0 truncate text-sm font-medium text-kumo-default max-sm:w-auto max-sm:max-w-[45%]" />
+						<SnippetLine text={text} highlight={(part) => <BidiText text={part} />} className="flex flex-1 text-sm text-kumo-subtle" />
+					</button>
+					<span className="relative flex shrink-0 items-center gap-2"><MessageTime date={email.date} sent={sent} /></span>
+				</div>
+				{failure && <div className="px-4 md:ps-17 md:pe-6">{failure}</div>}
 			</div>
 		);
 	}
 
+	const held = translated && translation.data && isAiHeld(translation.data) ? translation.data.message : null;
+	const shownTranslation = translated && translation.data?.state === "ready" ? translation.data.text : null;
+	const canTranslate = !isDraft && Boolean(mailboxId) && (isSelf ? reader === "en" && /\p{Script=Arabic}/u.test(text) && needsTranslation(text, reader) : needsTranslation(`${email.subject} ${text}`, reader));
+	const actions: PanelMenuItem[] = [
+		...(onAction && !unsafe
+			? [
+					{ key: "reply", label: "Reply", icon: <ArrowBendUpLeftIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => onAction("reply") },
+					{ key: "reply-all", label: "Reply all", icon: <ArrowBendDoubleUpLeftIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => onAction("reply-all") },
+					{ key: "forward", label: "Forward", icon: <ArrowBendUpRightIcon size={16} className="rtl:-scale-x-100" />, onSelect: () => onAction("forward") },
+				]
+			: []),
+		...(onViewSource ? [{ key: "source", label: "View source", icon: <CodeIcon size={16} />, onSelect: onViewSource }] : []),
+		...(mailboxId && !isSelf && !isDraft ? [{ key: "phishing", label: "Report phishing", icon: <WarningOctagonIcon size={16} />, onSelect: reportPhishing }] : []),
+	];
+
 	return (
-		<div
-			className={`group/thread-msg ${containerClassName}`}
-			data-intelligence-message-id={email.id}
-			tabIndex={-1}
-			aria-label={`Message from ${senderLabel}, ${formatDetailDate(email.date)}`}
-		>
-			<div className="px-4 py-4 md:px-6">
-				<div className="flex items-center justify-between gap-3">
-					<div className="flex items-center gap-2.5 min-w-0">
+		<div className={containerClassName} {...anchor}>
+			<div className="px-4 py-3 md:px-6">
+				<div className="flex items-center justify-between gap-2">
+					<div className="flex min-w-0 items-center gap-2.5">
 						{isSoleMessage ? (
-							<Avatar isDraft={isDraft} isSelf={isSelf} sender={email.sender} />
+							<Initials name={senderLabel} />
 						) : (
-							<button
-								type="button"
-								onClick={onToggleExpand}
-								className="shrink-0"
-								aria-label="Collapse message"
-							>
-								<div className="cursor-pointer hover:ring-2 hover:ring-kumo-brand/30 transition-shadow rounded-full">
-									<Avatar isDraft={isDraft} isSelf={isSelf} sender={email.sender} />
-								</div>
+							<button type="button" onClick={onToggleExpand} aria-expanded aria-label={`Collapse message from ${senderLabel}`} className={`rounded-full ${FOCUS_RING}`}>
+								<Initials name={senderLabel} />
 							</button>
 						)}
-						<div className="min-w-0">
-							<div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-								<span className="text-sm font-medium text-kumo-default truncate">
-									{senderLabel}
-								</span>
-								{showsSenderAddress && (
-									<span className="truncate text-xs text-kumo-subtle">
-										{email.sender}
-									</span>
-								)}
-								{isDraft && <Badge variant="outline">Draft</Badge>}
-							</div>
-						</div>
+						<Sender label={senderLabel} address={!isDraft ? email.sender : null} showAddress={showsSenderAddress} mailboxId={mailboxId} isSelf={isSelf} isDraft={isDraft} />
 					</div>
-					<div className="flex items-center gap-1 shrink-0">
-						<span className="text-xs text-kumo-subtle">
-							{formatShortDate(email.date)}
-						</span>
-						{onReply && (
-							<Tooltip content="Reply to this message" side="bottom" asChild>
+					<div className="flex shrink-0 items-center gap-0.5">
+						{canTranslate && (
+							<Tooltip content={shownTranslation ? `Hide the ${readerLanguageName} translation` : `Translate to ${readerLanguageName}`} side="bottom" asChild>
 								<Button
 									variant="ghost"
-									shape="square"
 									size="sm"
-									icon={<ArrowBendUpLeftIcon size={16} />}
-									onClick={onReply}
-									aria-label="Reply to this message"
-								/>
+									icon={<TranslateIcon size={16} />}
+									onClick={() => setTranslated((on) => !on)}
+									loading={translation.isFetching}
+									disabled={Boolean(held)}
+									className="text-ai"
+								>
+									<span className="max-sm:text-xs">{shownTranslation ? "Hide translation" : "Translate"}</span>
+								</Button>
 							</Tooltip>
 						)}
-						{(onReplyAll || onForward) && (
-							<DropdownMenu>
-								<DropdownMenu.Trigger
-									render={
-										<Button
-											variant="ghost"
-											shape="square"
-											size="sm"
-											icon={<DotsThreeVerticalIcon size={16} weight="bold" />}
-											aria-label="More actions for this message"
-										/>
-									}
-								/>
-								<DropdownMenu.Content>
-									{onReplyAll && (
-										<DropdownMenu.Item
-											icon={ArrowBendDoubleUpLeftIcon}
-											className="min-h-11"
-											onClick={onReplyAll}
-										>
-											Reply all
-										</DropdownMenu.Item>
-									)}
-									{onForward && (
-										<DropdownMenu.Item
-											icon={ArrowBendUpRightIcon}
-											className="min-h-11"
-											disabled={Boolean(forwardUnavailableReason)}
-											onClick={onForward}
-										>
-											{forwardUnavailableReason
-												? `Forward (${forwardUnavailableReason.toLowerCase()})`
-												: "Forward"}
-										</DropdownMenu.Item>
-									)}
-								</DropdownMenu.Content>
-							</DropdownMenu>
-						)}
-						{onViewSource && (
-							<Tooltip content="View source" side="bottom" asChild>
-								<Button
-									variant="ghost"
-									shape="square"
-									size="sm"
-									icon={<CodeIcon size={14} />}
-									onClick={onViewSource}
-									aria-label="View source"
-									className="transition-opacity !h-6 !w-6"
-								/>
-							</Tooltip>
+						<MessageTime date={email.date} sent={sent} />
+						{actions.length > 0 && (
+							<PanelMenu label="Message actions" hint="More for this message" icon={<DotsThreeIcon size={16} weight="bold" />} title="This Message" items={actions} />
 						)}
 						{!isSoleMessage && (
-							<button
-								type="button"
-								onClick={onToggleExpand}
-								className="ml-1"
-								aria-label="Collapse message"
-							>
-								<CaretUpIcon
-									size={14}
-									className="text-kumo-subtle hover:text-kumo-default transition-colors"
-								/>
-							</button>
+							<Tooltip content="Collapse" side="bottom" asChild>
+								<Button variant="ghost" shape="square" size="sm" icon={<CaretUpIcon size={14} />} onClick={onToggleExpand} aria-label="Collapse message" className="max-sm:hidden" />
+							</Tooltip>
 						)}
 					</div>
 				</div>
 
-				{/* Everyone the message went to, on its own full-width rows so a long
-				    Cc list never squeezes against the actions. */}
-				<dl className="mt-1 mb-3 grid grid-cols-[auto_1fr] gap-x-1.5 text-xs text-kumo-subtle md:ml-[42px]">
+				<dl className="mt-1 mb-3 grid grid-cols-[auto_1fr] gap-x-1.5 text-xs text-kumo-subtle md:ms-10.5">
+					{showsSenderAddress && (
+						<>
+							<dt className="sm:hidden">From:</dt>
+							<dd dir="ltr" className="min-w-0 text-start sm:hidden"><Address address={email.sender} /></dd>
+						</>
+					)}
 					{email.recipient && (
 						<>
 							<dt>To:</dt>
-							<dd className="min-w-0 break-words">{email.recipient}</dd>
+							<Addresses list={email.recipient} />
 						</>
 					)}
 					{email.cc && (
 						<>
 							<dt>Cc:</dt>
-							<dd className="min-w-0 break-words">{email.cc}</dd>
+							<Addresses list={email.cc} />
 						</>
 					)}
 					{isSelf && email.bcc && (
 						<>
 							<dt>Bcc:</dt>
-							<dd className="min-w-0 break-words">{email.bcc}</dd>
+							<Addresses list={email.bcc} />
 						</>
 					)}
 				</dl>
 
-				<div className="md:ml-[42px]">
-					<EmailMessageBody
-						email={email}
-						mailboxId={mailboxId}
-						bodyState={bodyState}
-						senderLabel={senderLabel}
-						autoSize
-					/>
+				<div className="md:ms-10.5">
+					{failure}
+					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} email={email} sender={email.sender} onReported={onReported} />}
+					<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} onActivate={onActivate} linksOff={unsafe} onSized={onSized} />
+					{held && <p role="status" className="mt-3 text-xs text-ai">{held}</p>}
+					{/* The translation sits under the message as written; the original never leaves the screen. */}
+					{shownTranslation !== null && (
+						<section aria-label={`${readerLanguageName} translation`} className="mt-3 rounded-lg border border-ai/25 bg-ai/5 px-3 py-2.5">
+							<p className="mb-1 text-xs font-medium text-ai">Translated to {readerLanguageName}</p>
+							<BidiText block as="p" text={shownTranslation} className="text-sm text-kumo-default" />
+						</section>
+					)}
 				</div>
 
 				{isDraft && (onSendDraft || onEditDraft || onDeleteDraft) && (
-					<div className="flex gap-2 mt-3 md:ml-[42px]">
+					<div className="mt-3 flex gap-2 md:ms-10.5">
 						{onSendDraft && (
-							<Button
-								variant="primary"
-								size="sm"
-								icon={<PaperPlaneTiltIcon size={14} />}
-								onClick={onSendDraft}
-								loading={isSending}
-								disabled={isSending}
-							>
+							<Button variant="primary" size="sm" icon={<PaperPlaneTiltIcon size={14} className="rtl:-scale-x-100" />} onClick={onSendDraft} loading={isSending} disabled={isSending}>
 								{isSending ? "Sending…" : "Send"}
 							</Button>
 						)}
 						{onEditDraft && (
-							<Button
-								variant="secondary"
-								size="sm"
-								icon={<PencilSimpleIcon size={14} />}
-								onClick={onEditDraft}
-								disabled={isSending}
-							>
-								Edit
-							</Button>
+							<Button variant="secondary" size="sm" icon={<PencilSimpleIcon size={14} />} onClick={onEditDraft} disabled={isSending}>Edit</Button>
 						)}
 						{onDeleteDraft && (
-							<Button
-								variant="ghost"
-								size="sm"
-								icon={<TrashIcon size={14} />}
-								onClick={onDeleteDraft}
-								disabled={isSending}
-							>
-								Discard
-							</Button>
+							<Button variant="ghost" size="sm" icon={<TrashIcon size={14} />} onClick={onDeleteDraft} disabled={isSending}>Discard</Button>
 						)}
 					</div>
 				)}
@@ -335,11 +270,42 @@ export default function ThreadMessage({
 					mailboxId={mailboxId}
 					emailId={email.id}
 					attachments={email.attachments}
-					onPreviewImage={onPreviewImage}
-					className="mt-3 md:ml-[42px]"
+					className="mt-3 md:ms-10.5"
 					showHeading={isSoleMessage}
 				/>
 			</div>
 		</div>
+	);
+}
+
+function Sender({ label, address, mailboxId, showAddress, isSelf, isDraft }: { label: string; address: string | null; mailboxId: string | undefined; showAddress: boolean; isSelf: boolean; isDraft?: boolean }) {
+	return (
+		<span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+			{address && !isSelf ? (
+				<PersonChip name={label} address={address} mailboxId={mailboxId} withInitials={false} className="text-sm font-medium text-kumo-default" />
+			) : (
+				<BidiText as="span" text={label} className="truncate text-sm font-medium text-kumo-default" />
+			)}
+			{/* Shown whole: the domain is what tells a lookalike apart, so it is never cut. A phone gives it its own "From" line below. */}
+			{showAddress && address && <Address address={address} className="min-w-0 max-w-full text-xs text-kumo-subtle max-sm:hidden" />}
+			{isDraft && <Badge variant="outline">Draft</Badge>}
+		</span>
+	);
+}
+
+/** Who a message went to: three addresses, then a "+N" that opens the rest (law 5.8). */
+function Addresses({ list }: { list: string }) {
+	const [open, setOpen] = useState(false);
+	const all = list.split(",").map((address) => address.trim()).filter(Boolean);
+	const shown = open ? all : all.slice(0, 3);
+	return (
+		<dd dir="ltr" className="min-w-0 text-start">
+			{shown.map((address, index) => <span key={index} className="me-1 inline-block max-w-full align-bottom"><Address address={address} />{index < shown.length - 1 ? "," : ""}</span>)}
+			{!open && all.length > 3 && (
+				<button type="button" onClick={() => setOpen(true)} className="ms-1 rounded-sm font-medium text-kumo-default hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-ring">
+					+{all.length - 3} more
+				</button>
+			)}
+		</dd>
 	);
 }

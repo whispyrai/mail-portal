@@ -14,7 +14,7 @@ import { applySqliteMigrations } from "../testing/sqlite-migrations.test.ts";
 import { htmlToSnippet } from "./push/payload.ts";
 import {
 	hasAttachmentsSql,
-	SENDER_DISPLAY_SQL,
+	senderDisplaySql,
 	SNIPPET_LENGTH,
 	snippetSourceSql,
 } from "./list-projection.ts";
@@ -88,7 +88,7 @@ test("sender_name is projected and only counted when it holds a real name", () =
 	assert.equal(rows[1].sender_name, null);
 
 	const display = database()
-		.prepare(`SELECT id, ${SENDER_DISPLAY_SQL} as display FROM emails ORDER BY id`)
+		.prepare(`SELECT id, ${senderDisplaySql("emails")} as display FROM emails ORDER BY id`)
 		.all() as Array<{ display: string }>;
 	assert.deepEqual(display.map((row) => row.display), [
 		"Shop Notifications",
@@ -108,7 +108,7 @@ test("conversation-wide attachment and participant aggregates", () => {
 	const rows = database()
 		.prepare(
 			`SELECT thread_id,
-				GROUP_CONCAT(DISTINCT ${SENDER_DISPLAY_SQL}) as participant_names,
+				GROUP_CONCAT(DISTINCT ${senderDisplaySql("emails")}) as participant_names,
 				SUM(CASE WHEN EXISTS(
 					SELECT 1 FROM attachments a WHERE a.email_id = emails.id
 				) THEN 1 ELSE 0 END) as attachment_count

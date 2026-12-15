@@ -19,7 +19,7 @@ const definition = {
 		operator: "is_any_of" as const,
 		values: ["vendor.test"],
 	}],
-	actions: [{ kind: "star" as const }],
+	actions: [{ kind: "move_to_folder" as const, folderId: "done" as const }],
 	stopProcessing: false,
 };
 const rule = {
@@ -38,7 +38,6 @@ const rule = {
 	updatedAt: "2026-07-12T10:00:00.000Z",
 	archivedBy: null,
 	archivedAt: null,
-	targetHealth: "ready" as const,
 	lastRunAt: null,
 	lastMatchedAt: null,
 };
@@ -237,7 +236,7 @@ test("Run history resolves current links without copying mail bodies or action t
 				triggerMessageId: "message-1",
 				message: {
 					emailId: "message-1",
-					folderId: "project",
+					folderId: "done",
 					conversationId: "thread-1",
 					sender: "sender@example.com",
 					subject: "Invoice",
@@ -261,8 +260,8 @@ test("Run history resolves current links without copying mail bodies or action t
 					ruleVersion: 1,
 					outcome: "applied",
 					matchedConditionIndexes: [0],
-					plannedActions: ["apply_labels"],
-					actionResults: [{ action: "apply_labels", status: "applied", targetId: "private-label-id" }],
+					plannedActions: ["move_to_folder"],
+					actionResults: [{ action: "move_to_folder", status: "applied", targetId: "private-target-id" }],
 					failureCategory: null,
 					attemptCount: 1,
 					createdAt: "2026-07-12T10:00:01.000Z",
@@ -273,13 +272,13 @@ test("Run history resolves current links without copying mail bodies or action t
 	const response = await app.request(`${base}/automation-runs/automation%3Amessage-1`);
 	assert.equal(response.status, 200);
 	const text = await response.text();
-	assert.doesNotMatch(text, /private-label-id|body|raw_headers/i);
+	assert.doesNotMatch(text, /private-target-id|body|raw_headers/i);
 	const payload = JSON.parse(text);
 	assert.equal(payload.run.message.messageId, "message-1");
 	assert.equal("emailId" in payload.run.message, false);
 	assert.equal(payload.run.message.href, `/mailbox/team%40wiserchat.ai/open/message-1`);
 	assert.deepEqual(payload.run.results[0].actionResults, [
-		{ action: "apply_labels", status: "applied" },
+		{ action: "move_to_folder", status: "applied" },
 	]);
 });
 
@@ -398,7 +397,7 @@ test("dry run derives one scoped test winner and distinguishes fresh creation fr
 test("serialized Durable Object error names retain stable conflict mapping", async () => {
 	const app = appWith({
 		async createAutomationRuleDraft() {
-			const error = new Error("Automation Rule changed; refresh and try again");
+			const error = new Error("This rule changed. Refresh and try again.");
 			error.name = "AutomationRuleError:CONFLICT";
 			throw error;
 		},
@@ -410,7 +409,7 @@ test("serialized Durable Object error names retain stable conflict mapping", asy
 	});
 	assert.equal(response.status, 409);
 	assert.deepEqual(await response.json(), {
-		error: "Automation Rule changed; refresh and try again",
+		error: "This rule changed. Refresh and try again.",
 		code: "CONFLICT",
 	});
 });

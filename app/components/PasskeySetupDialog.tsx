@@ -1,47 +1,18 @@
 import { Button, Dialog, useKumoToastManager } from "@cloudflare/kumo";
-import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { accountKey } from "~/queries/shell";
+import { useState } from "react";
 import api from "~/services/api";
-import { PASSKEY_OFFER_KEY } from "../../shared/passkey";
 
-export const PASSKEY_SETUP_OPEN_EVENT = "mail:passkey-setup-open";
-
-/** True on a device with its own Face ID or fingerprint that the browser can use. */
-export function usePasskeyDevice(): boolean {
-	const [capable, setCapable] = useState(false);
-	useEffect(() => {
-		if (!window.PublicKeyCredential?.parseCreationOptionsFromJSON) return;
-		void PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(
-			setCapable,
-		);
-	}, []);
-	return capable;
-}
-
-/**
- * Turns on Face ID or fingerprint sign-in for this device. Opens by itself once
- * after a password sign-in, and from the account menus after that.
- */
-export default function PasskeySetupDialog() {
-	const [open, setOpen] = useState(false);
+export default function PasskeySetupDialog({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) {
 	const [waiting, setWaiting] = useState(false);
 	const [failed, setFailed] = useState(false);
 	const toast = useKumoToastManager();
-
-	useEffect(() => {
-		const show = () => {
-			setFailed(false);
-			setOpen(true);
-		};
-		if (sessionStorage.getItem(PASSKEY_OFFER_KEY)) {
-			sessionStorage.removeItem(PASSKEY_OFFER_KEY);
-			show();
-		}
-		window.addEventListener(PASSKEY_SETUP_OPEN_EVENT, show);
-		return () => window.removeEventListener(PASSKEY_SETUP_OPEN_EVENT, show);
-	}, []);
+	const cache = useQueryClient();
 
 	const turnedOn = () => {
-		setOpen(false);
+		onOpenChange(false);
+		void cache.invalidateQueries({ queryKey: accountKey });
 		toast.add({ title: "Face ID or fingerprint sign-in is on for this device" });
 	};
 
@@ -67,13 +38,13 @@ export default function PasskeySetupDialog() {
 	};
 
 	return (
-		<Dialog.Root open={open} onOpenChange={setOpen}>
+		<Dialog.Root open={open} onOpenChange={(next) => { if (!next) setFailed(false); onOpenChange(next); }}>
 			<Dialog size="sm" className="w-[calc(100vw-1rem)] p-5 sm:w-auto sm:p-6">
 				<Dialog.Title className="text-base font-semibold text-kumo-default">
-					Sign in faster next time
+					Sign In Faster with a Passkey
 				</Dialog.Title>
 				<Dialog.Description className="mt-2 text-sm text-kumo-subtle">
-					Use Face ID or your fingerprint on this device instead of typing your
+					Sign in with your face, fingerprint, or device PIN instead of typing your
 					password.
 				</Dialog.Description>
 				{failed && (
@@ -85,18 +56,18 @@ export default function PasskeySetupDialog() {
 				<div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
 					<Dialog.Close
 						render={(props) => (
-							<Button {...props} variant="secondary" className="min-h-11 w-full justify-center sm:w-auto">
+							<Button {...props} variant="secondary" className="w-full justify-center sm:w-auto">
 								Not now
 							</Button>
 						)}
 					/>
 					<Button
 						variant="primary"
-						className="min-h-11 w-full justify-center sm:w-auto"
+						className="w-full justify-center sm:w-auto"
 						onClick={turnOn}
 						disabled={waiting}
 					>
-						{waiting ? "Waiting for your device…" : "Turn it on"}
+						{waiting ? "Waiting for your device…" : "Add passkey"}
 					</Button>
 				</div>
 			</Dialog>

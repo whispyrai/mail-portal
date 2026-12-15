@@ -406,7 +406,7 @@ test("D1 keeps personal saved views after shared mailbox access is revoked", asy
     "support@example.com",
     {
       name: "Urgent",
-      filters: { labelId: "label_missing", isRead: false },
+      filters: { folder: "inbox", isRead: false },
       sort: { column: "date", direction: "DESC" },
     },
     "9a5e7bd2-52df-4f4d-b8a9-27a42c7e3147",
@@ -921,5 +921,51 @@ test("D1 expires the exact terminal operation even beyond the bounded prune batc
       .get()!.count,
     1,
   );
+  db.close();
+});
+
+test("migration 0024 removes views that filtered on Star or a label and sorts starred views by date", async () => {
+  const db = savedViewDatabase();
+  const insert = db.prepare(
+    `INSERT INTO saved_views
+     (id, owner_user_id, mailbox_address, name, filter_json, sort_column, sort_direction, created_at, updated_at)
+     VALUES (?, 'usr_1', 'support@example.com', ?, ?, ?, 'DESC', 1, 1)`,
+  );
+  insert.run("starred", "Starred", '{"isStarred":true}', "date");
+  insert.run("labelled", "VIP", '{"folder":"inbox","labelId":"label_vip"}', "date");
+  insert.run("grammar", "Flagged", '{"searchQuery":"renewal IS:Starred"}', "date");
+  insert.run("by-star", "Unread", '{"isRead":false}', "starred");
+  insert.run("kept", "Inbox", '{"folder":"inbox"}', "sender");
+  db.prepare(
+    `INSERT INTO saved_view_create_operations
+     (operation_key, fingerprint, owner_user_id, mailbox_address, view_id, state, updated_at)
+     VALUES (?, ?, 'usr_1', 'support@example.com', ?, 'active', 1)`,
+  ).run("a".repeat(64), "f".repeat(64), "starred");
+  db.prepare(
+    `INSERT INTO saved_view_create_operations
+     (operation_key, fingerprint, owner_user_id, mailbox_address, view_id, state, updated_at)
+     VALUES (?, ?, 'usr_1', 'support@example.com', ?, 'active', 1)`,
+  ).run("b".repeat(64), "f".repeat(64), "kept");
+
+  db.exec(
+    readFileSync(
+      new URL("../../migrations/0024_saved_views_without_star_or_labels.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+
+  assert.deepEqual(
+    db.prepare("SELECT id, sort_column AS sort FROM saved_views ORDER BY id").all().map((row) => ({ ...row })),
+    [{ id: "by-star", sort: "date" }, { id: "kept", sort: "sender" }],
+  );
+  assert.deepEqual(
+    db.prepare("SELECT view_id AS viewId, state FROM saved_view_create_operations ORDER BY view_id").all().map((row) => ({ ...row })),
+    [{ viewId: "kept", state: "active" }, { viewId: "starred", state: "unavailable" }],
+  );
+  const service = createSavedViewService({
+    store: savedViewD1Store({ DB: d1(db) } as unknown as Env),
+    canAccessMailbox: async () => true,
+  });
+  assert.equal((await service.list("usr_1", "support@example.com")).length, 2);
   db.close();
 });

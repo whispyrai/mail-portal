@@ -75,7 +75,6 @@ test(
 					EMAIL_ADDRESSES: [],
 					AWS_REGION: "eu-west-2",
 					SES_CONFIGURATION_SET: "mail-portal-events",
-					AI_MODEL: "test",
 					AI_CHEAP_MODEL: "test",
 					AI_STRONG_MODEL: "test",
 					AI_COST_ALERT_USD: "25",
@@ -147,7 +146,7 @@ test(
 			await request("/seed", {
 				deliveryId: "delivery-user-moved",
 				emailId: "email-user-moved",
-				folderId: "archive",
+				folderId: "sent",
 			});
 			await request("/seed", {
 				deliveryId: "delivery-invalid",
@@ -481,7 +480,8 @@ test(
 				acceptedActivities: number;
 				recipientInteractions: number;
 			}>("/state?delivery=delivery-user-moved");
-			assert.equal(userMoved.folderId, "archive");
+			// Recovery changes only a message's kind; where its conversation is belongs to apply() alone.
+			assert.equal(userMoved.folderId, "sent");
 			assert.equal(userMoved.acceptedActivities, 1);
 			assert.equal(userMoved.recipientInteractions, 1);
 			assert.deepEqual(
@@ -582,6 +582,14 @@ test(
 			assert.equal(reparking.state, "parked");
 			assert.equal(reparking.generation, 3);
 			assert.equal(reparking.parkedActivities, 2);
+
+			// One row after Send: the draft is consumed with the send, and Undo brings it back as a draft.
+			assert.deepEqual(await request("/exercise-send-consumes-draft"), {
+				status: "queued",
+				draftsWhileSending: [],
+				recoveredDraftId: "draft_recovered_email-draft-send",
+				draftsAfterUndo: ["draft_recovered_email-draft-send"],
+			});
 
 			const cancelled = await request<{
 				delivery: { lastErrorCode?: string };

@@ -23,19 +23,17 @@ export function useSearchEmails(
 	mailboxId: string | undefined,
 	query: string,
 	page: number,
-	labelId = "",
 	sortColumn = "",
 	sortDirection = "",
 ) {
 	return useQuery<{ results: Email[]; totalCount: number }>({
-		queryKey: mailboxId && (query || labelId)
-			? [...queryKeys.search.results(mailboxId, query, page, labelId), sortColumn, sortDirection]
+		queryKey: mailboxId && query
+			? [...queryKeys.search.results(mailboxId, query, page), sortColumn, sortDirection]
 			: ["search", "_disabled"],
 		queryFn: async ({ signal }) => {
 			const params = searchRequestParams({
 				query,
 				page,
-				labelId,
 				sortColumn,
 				sortDirection,
 			});
@@ -51,7 +49,7 @@ export function useSearchEmails(
 			const arr = Array.isArray(data) ? data : [];
 			return { results: arr, totalCount: arr.length };
 		},
-		enabled: !!mailboxId && !!(query || labelId),
+		enabled: !!mailboxId && !!query,
 		retry: shouldRetrySearch,
 	});
 }

@@ -10,7 +10,6 @@ test("search request sends the exact grammar to the authoritative server parser"
 		searchRequestParams({
 			query: 'renewal "signed proposal" from:alice from:bob filename:terms.pdf',
 			page: 2,
-			labelId: "vip",
 			sortColumn: "sender",
 			sortDirection: "ASC",
 		}),
@@ -18,7 +17,6 @@ test("search request sends the exact grammar to the authoritative server parser"
 			q: 'renewal "signed proposal" from:alice from:bob filename:terms.pdf',
 			page: "2",
 			limit: "25",
-			label_id: "vip",
 			sortColumn: "sender",
 			sortDirection: "ASC",
 		},

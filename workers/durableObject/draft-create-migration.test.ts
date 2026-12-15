@@ -3,6 +3,7 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { mailboxMigrations } from "./migrations.ts";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
 test("migration 19 stores one indexed authoritative replay identity per first draft create", () => {
 	const migration = mailboxMigrations.find(
@@ -26,10 +27,7 @@ test("migration 19 stores one indexed authoritative replay identity per first dr
 });
 
 test("first draft insert persists its replay identity and later updates preserve it", () => {
-	const source = readFileSync(
-		new URL("./index.ts", import.meta.url),
-		"utf8",
-	);
+	const source = mailboxDOSource();
 	const updateBranch = source.slice(
 		source.indexOf("if (existing) {", source.indexOf("async upsertDraft(")),
 		source.indexOf("} else {", source.indexOf("async upsertDraft(")),

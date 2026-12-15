@@ -18,6 +18,9 @@ export type LiveMailboxAccessAuthorizer = (
 	sessionVersion: number | undefined,
 ) => Promise<boolean>;
 
+/** A mailbox the person may open; `mine` is 1 for their own and the shared ones they belong to, 0 for one only an admin sees. */
+export type LiveMailbox = MailboxRow & { mine: 0 | 1 };
+
 export type ExactLiveMailboxRoster = {
 	mailboxIds: readonly string[];
 };
@@ -27,6 +30,9 @@ export type ExactLiveMailboxRosterLoader = (
 	userId: string,
 	sessionVersion: number | undefined,
 ) => Promise<ExactLiveMailboxRoster | null>;
+
+// Deactivating a person stops their sign-in only: their mailbox stays active, keeps receiving mail, and admins open it.
+const browserMailboxAvailable = "m.is_active = 1";
 
 export async function hasExactLiveMailboxAccess(
 	env: Env,
@@ -43,7 +49,7 @@ export async function hasExactLiveMailboxAccess(
 			 WHERE u.id = ?
 			   AND u.is_active = 1
 			   AND u.session_version = ?
-			   AND m.is_active = 1
+			   AND ${browserMailboxAvailable}
 			   AND (
 			     u.role = 'ADMIN'
 			     OR (m.type = 'PERSONAL' AND m.owner_user_id = u.id)
@@ -94,7 +100,7 @@ export async function loadExactLiveMailboxRoster(
 		`SELECT u.id AS user_id, m.id AS mailbox_id
 		 FROM users u
 		 LEFT JOIN mailboxes m
-		   ON m.is_active = 1
+		   ON ${browserMailboxAvailable}
 		  AND (
 		    u.role = 'ADMIN'
 		    OR (m.type = 'PERSONAL' AND m.owner_user_id = u.id)
@@ -147,13 +153,18 @@ export async function listExactLiveMailboxes(
 	env: Env,
 	userId: string,
 	sessionVersion: number | undefined,
-): Promise<MailboxRow[]> {
+): Promise<LiveMailbox[]> {
 	if (sessionVersion === undefined) return [];
 	const result = await env.DB.prepare(
 		`SELECT m.id, m.address, m.type, m.owner_user_id, m.is_active,
-		        m.created_at, m.updated_at
+		        m.created_at, m.updated_at,
+		        CASE WHEN (m.type = 'PERSONAL' AND m.owner_user_id = u.id)
+		          OR (m.type = 'SHARED' AND EXISTS (
+		            SELECT 1 FROM mailbox_memberships mm
+		            WHERE mm.mailbox_id = m.id AND mm.user_id = u.id
+		          )) THEN 1 ELSE 0 END AS mine
 		 FROM users u
-		 JOIN mailboxes m ON m.is_active = 1
+		 JOIN mailboxes m ON ${browserMailboxAvailable}
 		 WHERE u.id = ?
 		   AND u.is_active = 1
 		   AND u.session_version = ?
@@ -168,7 +179,7 @@ export async function listExactLiveMailboxes(
 		 ORDER BY m.address ASC`,
 	)
 		.bind(userId, sessionVersion)
-		.all<MailboxRow>();
+		.all<LiveMailbox>();
 	return result.results;
 }
 
@@ -177,57 +188,10 @@ export async function listStableLiveMailboxes(
 	userId: string,
 	sessionVersion: number | undefined,
 	load: typeof listExactLiveMailboxes = listExactLiveMailboxes,
-): Promise<MailboxRow[]> {
+): Promise<LiveMailbox[]> {
 	const listed = await load(env, userId, sessionVersion);
 	const currentIds = new Set(
 		(await load(env, userId, sessionVersion)).map((mailbox) => mailbox.id),
 	);
 	return listed.filter((mailbox) => currentIds.has(mailbox.id));
-}
-
-export async function currentAgentActorSessionVersion(
-	env: Env,
-	mailboxId: string,
-	userId: string,
-): Promise<number | null> {
-	const current = await env.DB.prepare(
-		`SELECT u.is_active AS user_active, u.session_version,
-		        m.is_active AS mailbox_active,
-		        CASE
-		          WHEN u.role = 'ADMIN' THEN 1
-		          WHEN m.type = 'PERSONAL' AND m.owner_user_id = u.id THEN 1
-		          WHEN m.type = 'SHARED' AND EXISTS (
-		            SELECT 1 FROM mailbox_memberships mm
-		            WHERE mm.mailbox_id = m.id AND mm.user_id = u.id
-		          ) THEN 1
-		          ELSE 0
-		        END AS authorized
-		 FROM users u
-		 LEFT JOIN mailboxes m ON m.id = ?
-		 WHERE u.id = ?`,
-	)
-		.bind(mailboxId.toLowerCase(), userId)
-		.first<{
-			user_active: number;
-			session_version: number;
-			mailbox_active: number | null;
-			authorized: number;
-		}>();
-	return current?.user_active === 1 &&
-		current.mailbox_active === 1 &&
-		current.authorized === 1
-		? current.session_version
-		: null;
-}
-
-export async function isAgentMailboxActive(
-	env: Env,
-	mailboxId: string,
-): Promise<boolean> {
-	const mailbox = await env.DB.prepare(
-		"SELECT is_active FROM mailboxes WHERE id = ?",
-	)
-		.bind(mailboxId.toLowerCase())
-		.first<{ is_active: number }>();
-	return mailbox?.is_active === 1;
 }

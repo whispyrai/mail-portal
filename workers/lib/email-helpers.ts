@@ -10,11 +10,13 @@
  */
 import type { MailboxDO } from "../durableObject/index.ts";
 import type { EmailFull } from "./schemas.ts";
+import { OWNER_BLANK_ATTRIBUTE, type OwnerBlank } from "../../shared/owner-blanks.ts";
 import { Folders } from "../../shared/folders.ts";
 export { buildThreadToken, extractThreadToken } from "./thread-token.ts";
 import { extractThreadTokens } from "./thread-token.ts";
 import type { Env } from "../types.ts";
 import { formatQuotedDate } from "../../shared/dates.ts";
+import { decodeHtmlEntities } from "../../shared/html-entities.ts";
 
 // ── DO Stub ────────────────────────────────────────────────────────
 
@@ -241,11 +243,13 @@ export function escapeHtml(text: string): string {
  * Paragraph breaks (2+ newlines) become separate <p> elements; single
  * newlines within a paragraph become <br> hard-breaks. This is the shape
  * TipTap's ProseMirror parser natively understands, so spacing, greetings,
- * and sign-offs survive the round-trip into the editor.
+ * and sign-offs survive the round-trip into the editor. Text from a model or an
+ * agent often carries entities ("&nbsp;", "&#39;"); they are read as the
+ * characters they stand for, so they are escaped once, never twice.
  */
 export function textToHtml(text: string): string {
 	if (!text) return "";
-	const paragraphs = text.split(/\n{2,}/);
+	const paragraphs = decodeHtmlEntities(text).split(/\n{2,}/);
 	return paragraphs
 		.map((p) => {
 			const trimmed = p.trim();
@@ -255,6 +259,25 @@ export function textToHtml(text: string): string {
 		})
 		.filter(Boolean)
 		.join("");
+}
+
+/** Editor paragraphs have no margins. A nonbreaking space preserves each authored blank line on screen and in sent mail. */
+export function draftBodyHtml(text: string, blanks: readonly OwnerBlank[] = []): string {
+	const escape = (value: string) => escapeHtml(decodeHtmlEntities(value)).replace(/\r\n?|\n/g, "<br>");
+	return [...text.matchAll(/[^\r\n]+(?:(?:\r\n?|\n)(?=[^\r\n])[^\r\n]+)*/gu)].flatMap((paragraph) => {
+		const trimmed = paragraph[0].trim();
+		if (!trimmed) return [];
+		let cursor = paragraph.index + paragraph[0].indexOf(trimmed);
+		const end = cursor + trimmed.length;
+		let html = "";
+		for (const blank of blanks) {
+			if (blank.start < cursor || blank.end > end) continue;
+			html += escape(text.slice(cursor, blank.start));
+			html += `<span ${OWNER_BLANK_ATTRIBUTE}="${escapeHtml(blank.label)}">${escapeHtml(blank.label)}</span>`;
+			cursor = blank.end;
+		}
+		return `<p>${html}${escape(text.slice(cursor, end))}</p>`;
+	}).join("<p>&nbsp;</p>");
 }
 
 /**
@@ -292,11 +315,16 @@ export function buildQuotedReplyBlock(original: {
 	const originalSender = escapeHtml(original.sender || "unknown");
 	const originalDate = escapeHtml(formatEmailDate(original.date || ""));
 
-	// Sanitize the body to plain text to prevent stored XSS.
-	// The original HTML renders safely in the sandboxed iframe, but quoted
-	// reply blocks are injected into the compose editor and outgoing emails
-	// where raw HTML would execute. Convert to escaped plain text instead.
-	const plainBody = stripHtmlToText(original.body);
+	// Quote the original as escaped plain text (raw HTML would execute in the editor and outgoing mail), keeping its
+	// line breaks and decoding its entities first so "&lt;" is quoted as "<", not as the literal "&lt;".
+	const plainBody = decodeHtmlEntities(original.body
+		.replace(/<(style|script|head)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+		.replace(/<br\s*\/?>|<\/(?:p|div|li|tr|h[1-6]|blockquote|pre)\s*>/gi, "\n")
+		.replace(/<[^>]+>/g, ""))
+		.replace(/[^\S\n]+/g, " ")
+		.replace(/ *\n */g, "\n")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
 	const bodyToQuote = escapeHtml(plainBody).replace(/\n/g, "<br>");
 
 	return `<br><blockquote style="border-left: 2px solid #ccc; margin: 0; padding-left: 1em; color: #666;">On ${originalDate}, ${originalSender} wrote:<br><br>${bodyToQuote}</blockquote>`;
@@ -315,8 +343,9 @@ type MailboxThreadReaderStub = {
 export async function getFullEmail(
 	stub: DurableObjectStub<MailboxDO>,
 	emailId: string,
+	viewer?: string,
 ) {
-	const email = (await stub.getEmail(emailId)) as EmailFull | null;
+	const email = (await stub.getEmail(emailId, viewer)) as EmailFull | null;
 	if (!email) return null;
 
 	const textBody = email.body ? stripHtmlToText(email.body) : "";

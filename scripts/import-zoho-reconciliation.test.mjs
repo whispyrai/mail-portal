@@ -34,8 +34,8 @@ test("valid imported, duplicate, excluded, and in-progress contracts reconcile",
 		id: rawIdentity.portalId,
 		identitySource: "raw-sha256",
 		rawSha256,
-		folder: "archive",
-	}, "archive");
+		folder: "done",
+	}, "done");
 	reconciliation.record(rawIdentity, {
 		httpStatus: 200,
 		status: "skipped",
@@ -43,8 +43,8 @@ test("valid imported, duplicate, excluded, and in-progress contracts reconcile",
 		id: rawIdentity.portalId,
 		identitySource: "raw-sha256",
 		rawSha256,
-		folder: "archive",
-	}, "archive");
+		folder: "done",
+	}, "done");
 	reconciliation.record(null, {
 		httpStatus: 200,
 		status: "skipped",
@@ -77,8 +77,8 @@ test("local no-Message-ID identity rejects a spoofed server Message-ID identity"
 			status: "imported",
 			id: rawIdentity.portalId,
 			identitySource: "message-id",
-			folder: "archive",
-		}, "archive"),
+			folder: "done",
+		}, "done"),
 		/contradicted local exact identity/i,
 	);
 	assert.equal(reconciliation.summary().error, 1);
@@ -89,7 +89,7 @@ test("no-Message-ID success requires echoed persistent digest and exact derived 
 		{
 			httpStatus: 201,
 			status: "imported",
-			folder: "archive",
+			folder: "done",
 			id: "f".repeat(32),
 			identitySource: "raw-sha256",
 			rawSha256,
@@ -97,7 +97,7 @@ test("no-Message-ID success requires echoed persistent digest and exact derived 
 		{
 			httpStatus: 201,
 			status: "imported",
-			folder: "archive",
+			folder: "done",
 			id: rawIdentity.portalId,
 			identitySource: "raw-sha256",
 			rawSha256: "3".repeat(64),
@@ -105,7 +105,7 @@ test("no-Message-ID success requires echoed persistent digest and exact derived 
 	]) {
 		const reconciliation = new ImportReconciliation(1, mailbox);
 		assert.throws(
-			() => reconciliation.record(rawIdentity, result, "archive"),
+			() => reconciliation.record(rawIdentity, result, "done"),
 			/identity evidence/i,
 		);
 		assert.equal(reconciliation.summary().error, 1);
@@ -121,8 +121,8 @@ test("Message-ID results require the locally derived id", () => {
 			reason: "duplicate",
 			id: "a".repeat(32),
 			identitySource: "message-id",
-			folder: "archive",
-		}, "archive"),
+			folder: "done",
+		}, "done"),
 		/local exact identity/i,
 	);
 });
@@ -136,7 +136,7 @@ test("identity conflict is a hard persistent collision verdict", () => {
 			reason: "identity_conflict",
 			id: rawIdentity.portalId,
 			identitySource: "raw-sha256",
-		}, "archive"),
+		}, "done"),
 		ImportIdentityCollisionError,
 	);
 	assert.equal(reconciliation.summary().identityCollisions, 1);
@@ -155,7 +155,7 @@ test("HTTP and result status must match the exact endpoint contract", () => {
 		{ httpStatus: 204, status: "success" },
 	];
 	const reconciliation = new ImportReconciliation(mismatches.length, mailbox);
-	for (const result of mismatches) reconciliation.record(messageIdentity, result, "archive");
+	for (const result of mismatches) reconciliation.record(messageIdentity, result, "done");
 	assert.equal(reconciliation.summary().error, mismatches.length);
 	assert.equal(reconciliation.summary().resultTotal, mismatches.length);
 });
@@ -166,12 +166,12 @@ test("the driver owns the exact Zoho folder mapping", () => {
 	}
 	assert.equal(mapLocalZohoFolder("Inbox"), "inbox");
 	assert.equal(mapLocalZohoFolder("Sent"), "sent");
-	assert.equal(mapLocalZohoFolder("Receipts"), "archive");
+	assert.equal(mapLocalZohoFolder("Receipts"), "done");
 	assert.equal(mapLocalZohoFolder("Trash/2024"), null);
 	assert.equal(mapLocalZohoFolder("Projects/Spam/Recovered"), null);
-	assert.equal(mapLocalZohoFolder("Projects/2024"), "archive");
-	assert.equal(mapLocalZohoFolder("Projects/Inbox"), "archive");
-	assert.equal(mapLocalZohoFolder("Exports/Sent"), "archive");
+	assert.equal(mapLocalZohoFolder("Projects/2024"), "done");
+	assert.equal(mapLocalZohoFolder("Projects/Inbox"), "done");
+	assert.equal(mapLocalZohoFolder("Exports/Sent"), "done");
 });
 
 test("local and server folder contracts classify exact and nested paths identically", () => {
@@ -182,12 +182,12 @@ test("local and server folder contracts classify exact and nested paths identica
 		["Sent", "sent"],
 		[" sent ", "sent"],
 		["SeNt", "sent"],
-		["Projects/Inbox", "archive"],
-		[" projects / INBOX ", "archive"],
-		["Exports/Sent", "archive"],
-		[" exports / sEnT ", "archive"],
-		["Inbox/2024", "archive"],
-		["Sent/2024", "archive"],
+		["Projects/Inbox", "done"],
+		[" projects / INBOX ", "done"],
+		["Exports/Sent", "done"],
+		[" exports / sEnT ", "done"],
+		["Inbox/2024", "done"],
+		["Sent/2024", "done"],
 		["Trash/Inbox", null],
 		["Projects/JuNk/Sent", null],
 	]);
@@ -243,7 +243,7 @@ test("folder lies cannot turn included mail into excluded mail or move stored ma
 			reason: "duplicate",
 			id: messageIdentity.portalId,
 			identitySource: "message-id",
-			folder: "archive",
+			folder: "done",
 		}, null),
 		/local folder mapping/i,
 	);

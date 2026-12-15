@@ -1,3 +1,5 @@
+import { htmlToParts } from "../../shared/message-parts.ts";
+
 const SUBJECT_SCAN_LIMIT = 500;
 const BODY_SCAN_LIMIT = 20_000;
 const BODY_HTML_SCAN_LIMIT = BODY_SCAN_LIMIT * 10;
@@ -46,53 +48,10 @@ function decodeCommonEntities(value: string): string {
 		.replace(/&#(?:39|8217);|&#x(?:27|2019);|&apos;|&rsquo;/gi, "'");
 }
 
-function hasVersionedAttribute(token: string, expectedName: string): boolean {
-	const opening = token.match(/^<\s*\/?\s*[a-z][a-z0-9-]*\b/i);
-	if (!opening) return false;
-	let index = opening[0].length;
-
-	while (index < token.length) {
-		while (/\s/.test(token[index] ?? "")) index += 1;
-		if (token[index] === ">" || token[index] === "/") break;
-
-		const nameStart = index;
-		while (index < token.length && !/[\s=/>]/.test(token[index] ?? "")) {
-			index += 1;
-		}
-		if (index === nameStart) {
-			index += 1;
-			continue;
-		}
-		const name = token.slice(nameStart, index).toLowerCase();
-		while (/\s/.test(token[index] ?? "")) index += 1;
-
-		let value: string | null = null;
-		if (token[index] === "=") {
-			index += 1;
-			while (/\s/.test(token[index] ?? "")) index += 1;
-			const quote = token[index];
-			if (quote === '"' || quote === "'") {
-				index += 1;
-				const valueStart = index;
-				while (index < token.length && token[index] !== quote) index += 1;
-				value = token.slice(valueStart, index);
-				if (token[index] === quote) index += 1;
-			} else {
-				const valueStart = index;
-				while (index < token.length && !/[\s/>]/.test(token[index] ?? "")) {
-					index += 1;
-				}
-				value = token.slice(valueStart, index);
-			}
-		}
-
-		if (name === expectedName && value?.toLowerCase() === "v1") return true;
-	}
-	return false;
-}
-
+/** What the writer wrote for this message (greeting and body): never the signature or a forwarded message. */
 function boundedAuthoredText(bodyHtml: string): string {
-	const source = bodyHtml.slice(0, BODY_HTML_SCAN_LIMIT);
+	const { greeting, body } = htmlToParts(bodyHtml.slice(0, BODY_HTML_SCAN_LIMIT));
+	const source = `<p>${greeting}</p>${body}`;
 	const stack: Array<{ tagName: string; ignored: boolean }> = [];
 	let ignoredDepth = 0;
 	let visible = "";
@@ -134,19 +93,11 @@ function boundedAuthoredText(bodyHtml: string): string {
 			continue;
 		}
 
-		if (
-			ignoredDepth === 0 &&
-			tagName === "div" &&
-			hasVersionedAttribute(token, "data-mail-forwarded-message")
-		) break;
 		const ignored =
 			tagName === "blockquote" ||
 			tagName === "script" ||
 			tagName === "style" ||
-			tagName === "template" ||
-			(tagName === "div" &&
-				(hasVersionedAttribute(token, "data-mail-signature") ||
-					hasVersionedAttribute(token, "data-mail-quoted")));
+			tagName === "template";
 		if (ignored) ignoredDepth += 1;
 		if (ignoredDepth === 0 && (tagName === "br" || BLOCK_TAGS.has(tagName))) {
 			appendVisible(" ");

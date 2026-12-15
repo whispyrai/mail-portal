@@ -1,15 +1,17 @@
 import { z } from "zod";
+import { MAX_RULE_TEST_SELECTION } from "./automation-rule-selection-limit.ts";
+import { Folders } from "./folders.ts";
 
 export const AUTOMATION_RULE_LIMITS = {
 	definitionBytes: 16 * 1024,
 	nameChars: 80,
 	conditionCount: 10,
-	actionCount: 5,
 	addressValues: 20,
-	labelIds: 20,
 	filenameSuffixes: 10,
 	conditionValueChars: 320,
 	dryRunMessages: 100,
+	/** A test of a rule made from a selection checks those conversations, up to this many. */
+	dryRunSelection: MAX_RULE_TEST_SELECTION,
 	dryRunSamples: 20,
 	liveRuns: 5_000,
 	dryRuns: 500,
@@ -54,10 +56,6 @@ const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z
 function normalizeText(value: string): string {
 	return value.normalize("NFC").trim().replace(/\s+/gu, " ");
 }
-
-const identifier = z.string().trim().min(1).max(300).refine(
-	(value) => !CONTROL_TEXT.test(value) && value === value.normalize("NFC"),
-);
 
 const boundedText = z.string().transform(normalizeText).pipe(
 	z.string().min(1).max(AUTOMATION_RULE_LIMITS.conditionValueChars).refine(
@@ -134,25 +132,11 @@ export const AutomationRuleConditionSchema = z.union([
 	EveryIncomingCondition,
 ]);
 
-const ApplyLabelsAction = z.object({
-	kind: z.literal("apply_labels"),
-	labelIds: z.array(identifier)
-		.min(1)
-		.max(AUTOMATION_RULE_LIMITS.labelIds)
-		.refine(uniqueValues, "Label IDs must be unique"),
-}).strict();
-
-const StarAction = z.object({ kind: z.literal("star") }).strict();
-const MoveAction = z.object({
+/** The one thing a rule does: move the message out of the Inbox into Done. */
+export const AutomationRuleActionSchema = z.object({
 	kind: z.literal("move_to_folder"),
-	folderId: identifier,
+	folderId: z.literal(Folders.DONE),
 }).strict();
-
-export const AutomationRuleActionSchema = z.discriminatedUnion("kind", [
-	ApplyLabelsAction,
-	StarAction,
-	MoveAction,
-]);
 
 export const AutomationRuleDefinitionSchema = z.object({
 	schemaVersion: z.literal(1),
@@ -165,9 +149,7 @@ export const AutomationRuleDefinitionSchema = z.object({
 	conditions: z.array(AutomationRuleConditionSchema)
 		.min(1)
 		.max(AUTOMATION_RULE_LIMITS.conditionCount),
-	actions: z.array(AutomationRuleActionSchema)
-		.min(1)
-		.max(AUTOMATION_RULE_LIMITS.actionCount),
+	actions: z.array(AutomationRuleActionSchema).length(1),
 	stopProcessing: z.boolean(),
 }).strict().superRefine((definition, context) => {
 	const everyIndexes = definition.conditions.flatMap((condition, index) =>
@@ -180,16 +162,6 @@ export const AutomationRuleDefinitionSchema = z.object({
 			message: "Every incoming Message must be the only condition",
 		});
 	}
-	const actionKinds = definition.actions.map((action) => action.kind);
-	for (const [index, kind] of actionKinds.entries()) {
-		if (actionKinds.indexOf(kind) !== index) {
-			context.addIssue({
-				code: "custom",
-				path: ["actions", index],
-				message: "Each Automation action type may appear only once",
-			});
-		}
-	}
 });
 
 export type AutomationRuleCondition = z.infer<typeof AutomationRuleConditionSchema>;
@@ -197,7 +169,7 @@ export type AutomationRuleAction = z.infer<typeof AutomationRuleActionSchema>;
 export type AutomationRuleDefinition = z.infer<typeof AutomationRuleDefinitionSchema>;
 
 export class AutomationRuleContractError extends Error {
-	constructor(message = "Automation Rule definition is invalid") {
+	constructor(message = "This rule could not be read.") {
 		super(message);
 		this.name = "AutomationRuleContractError";
 	}
@@ -208,7 +180,7 @@ export function parseAutomationRuleDefinition(input: unknown): AutomationRuleDef
 	if (!result.success) throw new AutomationRuleContractError();
 	const canonical = JSON.stringify(result.data);
 	if (new TextEncoder().encode(canonical).byteLength > AUTOMATION_RULE_LIMITS.definitionBytes) {
-		throw new AutomationRuleContractError("Automation Rule definition is too large");
+		throw new AutomationRuleContractError("This rule is too long.");
 	}
 	return result.data;
 }

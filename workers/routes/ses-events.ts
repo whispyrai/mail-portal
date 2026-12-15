@@ -5,6 +5,7 @@ import {
 	normalizeMailAddress,
 } from "../lib/mail-address.ts";
 import type { Env } from "../types.ts";
+import { bounceDetail, type BounceDetail } from "../../shared/delivery-failure.ts";
 
 type SesContext = Context<{ Bindings: Env }>;
 
@@ -61,6 +62,20 @@ function eventRecipients(
 		const address = typeof value === "string" ? normalizeMailAddress(value) : null;
 		return address ? [address] : [];
 	}))].sort();
+}
+
+/** What the other side said about a bounce: invalid domain, unknown mailbox, full mailbox or a plain refusal. */
+function bounceReport(detail: Record<string, unknown>): BounceDetail {
+	const bounce = detail.bounce && typeof detail.bounce === "object" ? (detail.bounce as Record<string, unknown>) : {};
+	const recipients = Array.isArray(bounce.bouncedRecipients)
+		? bounce.bouncedRecipients.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+		: [];
+	return bounceDetail({
+		bounceType: bounce.bounceType,
+		bounceSubType: bounce.bounceSubType,
+		statuses: recipients.map((entry) => entry.status),
+		diagnostics: recipients.map((entry) => entry.diagnosticCode),
+	});
 }
 
 async function recipientHash(address: string): Promise<string> {
@@ -320,6 +335,7 @@ export async function handleSesEvent(c: SesContext) {
 		recipientHashes: await Promise.all(
 			eventRecipients(detail, rawType).map(recipientHash),
 		),
+		...(rawType === "bounce" ? { bounceDetail: bounceReport(detail) } : {}),
 		occurredAt,
 		receivedAt,
 	});

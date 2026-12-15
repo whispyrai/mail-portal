@@ -31,7 +31,6 @@ const AutomationRuleSchema = z.object({
 	updatedAt: timestamp,
 	archivedBy: id.nullable(),
 	archivedAt: nullableTimestamp,
-	targetHealth: z.enum(["ready", "needs_attention"]),
 	lastRunAt: nullableTimestamp,
 	lastMatchedAt: nullableTimestamp,
 }).strict();
@@ -118,7 +117,7 @@ const AvailableRunMessageSchema = z.object({
 const UnavailableRunMessageSchema = z.object({
 	state: z.literal("unavailable"),
 	messageId: id,
-	label: z.literal("Message no longer available"),
+	label: z.literal("Message deleted"),
 }).strict();
 
 const AutomationRunSchema = z.object({
@@ -153,6 +152,7 @@ const RuleMutationResponseSchema = z.object({
 	rulesetGeneration: nonnegativeInteger,
 	orderRevision: nonnegativeInteger,
 	canManage: z.literal(true),
+	updatedAt: timestamp.optional(),
 }).strict();
 
 const RuleDetailResponseSchema = z.object({
@@ -259,7 +259,7 @@ async function requestJson<T>(input: {
 			response.status,
 			typeof record.error === "string" && record.error.trim()
 				? record.error.trim()
-				: "Automations are unavailable",
+				: "Rules could not load. Try again.",
 			typeof record.code === "string" ? record.code : null,
 		);
 	}
@@ -374,9 +374,10 @@ export function dryRunAutomationRule(
 	mailboxId: string,
 	input: {
 		definition: AutomationRuleDefinition;
-		ruleId: string;
-		ruleVersion: number;
+		ruleId?: string;
+		ruleVersion?: number;
 		acknowledgedZero: boolean;
+		emailIds?: string[];
 		operationId: string;
 	},
 	fetcher?: FetchLike,

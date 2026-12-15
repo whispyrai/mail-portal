@@ -22,6 +22,7 @@ export const quizzes = sqliteTable("quizzes", {
 	description_en: text("description_en").notNull().default(""),
 	description_ar: text("description_ar").notNull().default(""),
 	status: text("status", { enum: QUIZ_STATUSES }).notNull().default("draft"),
+	results_released_at: integer("results_released_at"),
 	created_at: integer("created_at").notNull(),
 	updated_at: integer("updated_at").notNull(),
 });
@@ -38,6 +39,7 @@ export const quizQuestions = sqliteTable("quiz_questions", {
 	prompt_ar: text("prompt_ar").notNull(),
 	options_json: text("options_json"), // JSON [{id,en,ar}]; null for short
 	correct_json: text("correct_json"), // JSON ["b"]; null for short
+	also_accept_json: text("also_accept_json"),
 	explanation_en: text("explanation_en").notNull().default(""),
 	explanation_ar: text("explanation_ar").notNull().default(""),
 	rubric_en: text("rubric_en").notNull().default(""),

@@ -43,7 +43,7 @@ export function normalizeZohoFolderPath(sourceFolder: string): string {
 /**
  * Map a Zoho export folder name to a portal folder. Inbox→inbox, Sent→sent,
  * Trash/Spam (and common aliases) are dropped (null), and every other
- * meaningful folder — Archive, Drafts, custom labels — lands in Archive. The
+ * meaningful folder — Archive, Drafts, custom labels — lands in Done. The
  * ticket excludes only Trash and Spam, so nothing else is discarded.
  */
 export function mapZohoFolder(sourceFolder: string): FolderId | null {
@@ -53,7 +53,7 @@ export function mapZohoFolder(sourceFolder: string): FolderId | null {
 	if (segments.some((segment) => DROP_FOLDERS.has(segment))) return null;
 	if (segments.length === 1 && segments[0] === "inbox") return "inbox";
 	if (segments.length === 1 && segments[0] === "sent") return "sent";
-	return "archive";
+	return "done";
 }
 
 /**

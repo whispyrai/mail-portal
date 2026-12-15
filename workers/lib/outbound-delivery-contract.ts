@@ -10,19 +10,9 @@
  * agent, and bulk sender must share before the current send paths are replaced.
  */
 
-export const OUTBOUND_DELIVERY_STATUSES = [
-	"queued",
-	"sending",
-	"retrying",
-	"sent",
-	"bounced",
-	"failed",
-	"unknown",
-	"cancelled",
-] as const;
+import { OUTBOUND_DELIVERY_STATUSES, type OutboundDeliveryStatus } from "../../shared/delivery-status.ts";
 
-export type OutboundDeliveryStatus =
-	(typeof OUTBOUND_DELIVERY_STATUSES)[number];
+export { OUTBOUND_DELIVERY_STATUSES, type OutboundDeliveryStatus };
 
 export type OutboundDeliveryKind = "compose" | "reply" | "forward" | "bulk";
 export type OutboundDeliverySource =
@@ -85,6 +75,7 @@ export interface EnqueueOutboundCommand {
 	actor: OutboundDeliveryActor;
 	snapshot: OutboundMessageSnapshot;
 	requestedAt: string;
+	correctsEmailId?: string;
 	/** The initial undo snackbar deadline. */
 	undoUntil: string;
 	/** Optional Send Later time. */
@@ -130,6 +121,7 @@ export type DeliveryTransition =
 	| "ambiguous_outcome"
 	| "lease_expired"
 	| "cancel"
+	| "stop_before_provider"
 	| "retry_failed"
 	| "force_retry_unknown";
 
@@ -151,6 +143,8 @@ const TRANSITIONS: Record<
 		// A worker disappearing while the SES request may have been in flight is
 		// ambiguous. It must never silently return to the automatic retry queue.
 		lease_expired: "unknown",
+		// Stopped (its campaign was) while still being prepared: nothing reached the provider.
+		stop_before_provider: "cancelled",
 	},
 	retrying: {
 		retry_ready: "queued",
@@ -206,7 +200,8 @@ export function canCancelDelivery(status: OutboundDeliveryStatus): boolean {
 	return status === "queued" || status === "retrying";
 }
 
-const NON_RETRYABLE_LOCAL_FAILURE_CODES = new Set([
+/** Local failures sending the same snapshot again cannot fix. */
+export const NON_RETRYABLE_LOCAL_FAILURE_CODES = [
 	"attachment_integrity_unverifiable",
 	"attachment_metadata_mismatch",
 	"attachment_size_mismatch",
@@ -215,10 +210,11 @@ const NON_RETRYABLE_LOCAL_FAILURE_CODES = new Set([
 	"snapshot_missing",
 	"outbound_snapshot_invalid",
 	"outbound_dispatch_metadata_invalid",
-]);
+] as const;
+const NON_RETRYABLE = new Set<string>(NON_RETRYABLE_LOCAL_FAILURE_CODES);
 
 export function canRetryFailedDelivery(errorCode?: string): boolean {
-	return !errorCode || !NON_RETRYABLE_LOCAL_FAILURE_CODES.has(errorCode);
+	return !errorCode || !NON_RETRYABLE.has(errorCode);
 }
 
 /**
@@ -235,7 +231,7 @@ export function shouldRetainSourceDraft(
 
 export type SesObservedOutcome =
 	| { kind: "accepted"; messageId: string }
-	| { kind: "http_error"; status: number; detail?: string }
+	| { kind: "http_error"; status: number; detail?: string; retryAfterMs?: number }
 	| { kind: "not_dispatched"; detail?: string }
 	| { kind: "transport_ambiguous"; detail?: string }
 	| { kind: "invalid_success_response"; detail?: string };

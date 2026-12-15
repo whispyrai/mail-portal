@@ -15,37 +15,33 @@ function appliedSearchSql(params: Record<string, string>): string {
 	return buildMailSearchPlan(searchOptionsFromUrl(url)).dataSql;
 }
 
-test("folder views preserve label and sort filters", () => {
+test("folder views preserve the folder and sort", () => {
   const definition = definitionFromFolderView({
     folder: "inbox",
-    searchParams: new URLSearchParams(
-      "label_id=label_vip&sortColumn=sender&sortDirection=ASC",
-    ),
+    searchParams: new URLSearchParams("sortColumn=sender&sortDirection=ASC"),
   });
   assert.deepEqual(definition, {
-    filters: { folder: "inbox", labelId: "label_vip" },
+    filters: { folder: "inbox" },
     sort: { column: "sender", direction: "ASC" },
   });
 });
 
-test("search views preserve the exact strict grammar without dropping labels", () => {
+test("search views preserve the exact strict grammar", () => {
 	const query =
-		'renewal "signed proposal" from:client@example.com from:legal@example.com filename:terms.pdf in:inbox is:unread is:starred has:attachment after:2026-01-01 before:2026-02-01';
+		'renewal "signed proposal" from:client@example.com from:legal@example.com filename:terms.pdf in:inbox is:unread has:attachment after:2026-01-01 before:2026-02-01';
   const definition = definitionFromSearchView({
     query,
-    searchParams: new URLSearchParams("label_id=label_vip"),
+    searchParams: new URLSearchParams(),
   });
   assert.equal(definition.filters.searchQuery, query);
-  assert.equal(definition.filters.labelId, "label_vip");
 	assert.equal(definition.filters.useDefaultSearchOrder, true);
 	const appliedParams = savedViewSearchParams(definition);
 	assert.deepEqual(appliedParams, {
 		q: query,
-		label_id: "label_vip",
 	});
 	assert.match(
 		appliedSearchSql(appliedParams),
-		/ORDER BY relevance DESC, e\.date DESC, e\.id ASC/,
+		/ORDER BY emails_fts\.rowid DESC/,
 	);
 });
 
@@ -88,7 +84,7 @@ test("saved views project the same row columns as folder lists", () => {
 	// surfaces render EmailRow with the sender name and the paperclip intact.
 	const sql = appliedSearchSql(
 		savedViewSearchParams({
-			filters: { folder: "inbox", labelId: "label_vip" },
+			filters: { folder: "inbox" },
 			sort: { column: "date", direction: "DESC" },
 		}),
 	);

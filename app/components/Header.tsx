@@ -1,394 +1,130 @@
-// Copyright (c) 2026 Cloudflare, Inc.
-// Licensed under the Apache 2.0 license found in the LICENSE file or at:
-//     https://opensource.org/licenses/Apache-2.0
-
-import { Button, DropdownMenu, Input, Tooltip } from "@cloudflare/kumo";
-import { CommandIcon, DotsThreeIcon, ExamIcon, FingerprintIcon, GearSixIcon, ListIcon, MagnifyingGlassIcon, PaperPlaneTiltIcon, RobotIcon, ShieldCheckIcon, SignOutIcon, SparkleIcon, XIcon } from "@phosphor-icons/react";
-import { type KeyboardEvent, useEffect, useState } from "react";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { useCurrentActor } from "~/queries/push";
+import { Button } from "@cloudflare/kumo";
+import { Popover } from "@cloudflare/kumo/primitives/popover";
+import { ListIcon, MagnifyingGlassIcon, XIcon } from "@phosphor-icons/react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useLocation, useNavigate, useParams } from "react-router";
+import { MAIL_FOCUS_SEARCH_EVENT, publish } from "~/components/MailKeyboardController";
 import { useUIStore } from "~/hooks/useUIStore";
-import { useBrand } from "~/hooks/useBrand";
-import { MAIL_FOCUS_SEARCH_EVENT } from "~/components/MailKeyboardController";
-import { MAIL_COMMAND_PALETTE_OPEN_EVENT } from "~/components/MailCommandPalette";
-import { PASSKEY_SETUP_OPEN_EVENT, usePasskeyDevice } from "~/components/PasskeySetupDialog";
-import WorkspaceViewControl from "~/components/WorkspaceViewControl";
+import { commandBarEntries, matchesEntry, type BarEntry } from "~/lib/command-bar";
+import { laterPresets, laterWhen, pickLater } from "~/lib/later-time";
+import { listOfPath, scopeOf, searchPath } from "~/lib/mail-path";
+import { useMailboxes } from "~/queries/mailboxes";
+import { useCurrentActor } from "~/queries/shell";
+import { BidiText } from "~/components/ui/BidiText";
 
+/** How many entries show at once: the bar is a short list to pick from, not a menu to read. */
+const SHOWN = 8;
+const noChange = () => () => {};
+/** The key that focuses the bar, as this computer writes it; nothing until the browser says which. */
+const focusKey = () => /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
+
+/**
+ * The one command bar. Focused, it offers what can be done here; typed into, the actions whose names start with the
+ * words come first and searching the mail for them is always the last entry. Every entry is a command of the one map
+ * (the keys the guide lists), a view's URL, or Later at a time (lib/command-bar.ts).
+ */
 export default function Header() {
-	const [searchQuery, setSearchQuery] = useState("");
-	const [isSearchExpanded, setIsSearchExpanded] = useState(false);
-	const { mailboxId } = useParams<{ mailboxId: string }>();
-	const navigate = useNavigate();
+	const toggleSidebar = useUIStore((state) => state.toggleSidebar);
+	const open = useUIStore((state) => state.isSidebarOpen);
 	const location = useLocation();
-	const [searchParams] = useSearchParams();
-	const { toggleSidebar, toggleAgentPanel, isAgentPanelOpen } = useUIStore();
-	const { quizEnabled } = useBrand();
-	const passkeyDevice = usePasskeyDevice();
-	const openPasskeySetup = () =>
-		window.dispatchEvent(new Event(PASSKEY_SETUP_OPEN_EVENT));
-	// Identity drives the admin link and the account shown on sign-out
-	// (see /api/v1/me). Shared query, so a failure retries on refocus instead
-	// of silently pretending nobody is signed in.
-	const { data: me, isError: identityUnavailable } = useCurrentActor();
-	const signOutLabel = me
-		? `Sign out (${me.email})`
-		: identityUnavailable
-			? "Sign out (account details unavailable)"
-			: "Sign out";
+	const navigate = useNavigate();
+	const { conversationId } = useParams();
+	const scope = scopeOf(location.search);
+	const { data: mailboxes = [] } = useMailboxes();
+	const { data: actor } = useCurrentActor();
+	const input = useRef<HTMLInputElement>(null);
+	const field = useRef<HTMLFormElement>(null);
+	const clearInProgress = useRef(false);
+	const picked = useRef(false);
+	const [typed, setTyped] = useState("");
+	const [focused, setFocused] = useState(false);
+	const [active, setActive] = useState(0);
+	const shortcut = useSyncExternalStore(noChange, focusKey, () => "");
 
 	useEffect(() => {
-		const focusSearch = () => {
-			setIsSearchExpanded(true);
-			requestAnimationFrame(() => {
-				const input = document.querySelector<HTMLInputElement>(
-					'input[aria-label="Search emails"]',
-				);
-				input?.focus();
-			});
+		const onKey = (event: KeyboardEvent) => {
+			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+				event.preventDefault();
+				input.current?.focus();
+				input.current?.select();
+			}
 		};
-		window.addEventListener(MAIL_FOCUS_SEARCH_EVENT, focusSearch);
-		return () =>
-			window.removeEventListener(MAIL_FOCUS_SEARCH_EVENT, focusSearch);
+		const focus = () => input.current?.focus();
+		window.addEventListener("keydown", onKey);
+		window.addEventListener(MAIL_FOCUS_SEARCH_EVENT, focus);
+		return () => { window.removeEventListener("keydown", onKey); window.removeEventListener(MAIL_FOCUS_SEARCH_EVENT, focus); };
 	}, []);
 
-	// /logout is a POST endpoint; submit a throwaway form to hit it.
-	const signOut = () => {
-		const form = document.createElement("form");
-		form.method = "POST";
-		form.action = "/logout";
-		document.body.appendChild(form);
-		form.submit();
-	};
-
-	// Sync search input with URL query param so it stays populated
-	const urlQuery = searchParams.get("q") || "";
-	const navigationDraft =
-		typeof (location.state as { aiSearchDraft?: unknown } | null)?.aiSearchDraft === "string"
-			? (location.state as { aiSearchDraft: string }).aiSearchDraft
-			: "";
+	const query = location.pathname.split("/")[1] === "search" ? new URLSearchParams(location.search).get("q") ?? "" : "";
 	useEffect(() => {
-		setSearchQuery(
-			location.pathname.includes("/search") ? urlQuery || navigationDraft : "",
-		);
-	}, [mailboxId, urlQuery, navigationDraft, location.pathname]);
+		if (!query && clearInProgress.current) clearInProgress.current = false;
+		else if (input.current) input.current.value = query;
+	}, [query]);
 
-	const performSearch = () => {
-		if (mailboxId && searchQuery.trim()) {
-			const q = searchQuery.trim();
-			navigate(`/mailbox/${mailboxId}/search?q=${encodeURIComponent(q)}`);
-			setIsSearchExpanded(false);
-		}
+	const entries = focused ? commandBarEntries({
+		target: Boolean(conversationId) || new URLSearchParams(location.search).has("sel"),
+		conversationOpen: Boolean(conversationId),
+		admin: actor?.role === "ADMIN",
+		list: listOfPath(location.pathname),
+		scope,
+		mailboxes,
+		laterPresets: laterPresets().map((preset) => ({ ...preset, when: laterWhen(preset.at) })),
+	}) : [];
+	const words = typed.trim();
+	const options: BarEntry[] = words
+		? [...entries.filter((entry) => matchesEntry(entry, words)).slice(0, SHOWN - 1), { id: "search", label: `Search mail for “${words}”`, run: { navigate: searchPath(words, scope) } }]
+		: entries.slice(0, SHOWN);
+	const showing = focused && options.length > 0;
+	const run = (entry: BarEntry | undefined) => {
+		if (!entry) return;
+		input.current?.blur();
+		if ("command" in entry.run) publish(entry.run.command);
+		else if ("navigate" in entry.run) navigate(entry.run.navigate);
+		else { pickLater(entry.run.later); publish("later"); }
 	};
-
-	const openAiSearch = () => {
-		if (!mailboxId) return;
-		navigate(`/mailbox/${mailboxId}/search`, {
-			state: { aiSearchDraft: searchQuery.trim() },
-		});
-		setIsSearchExpanded(false);
-	};
-
-	const clearSearch = () => {
-		setSearchQuery("");
-		if (location.pathname.includes("/search") && mailboxId) {
-			navigate(`/mailbox/${mailboxId}/emails/inbox`);
-		}
-	};
-
-	const handleKeyDown = (e: KeyboardEvent) => {
-		if (e.key === "Enter") {
-			performSearch();
-		}
-		if (e.key === "Escape") {
-			if (searchQuery) {
-				clearSearch();
-			} else {
-				setIsSearchExpanded(false);
-			}
-		}
-	};
-
-	const isSettingsActive = location.pathname.includes("/settings");
-
 	return (
-		<header className="flex items-center gap-2 px-3 py-2.5 bg-kumo-base border-b border-kumo-line sticky top-0 z-10 md:px-5 md:gap-4">
-			{/* Hamburger menu - mobile only */}
-			<Button
-				variant="ghost"
-				shape="square"
-				size="sm"
-				icon={<ListIcon size={20} />}
-				onClick={toggleSidebar}
-				aria-label="Toggle sidebar"
-				className={`${isSearchExpanded ? "hidden" : "shrink-0"} md:hidden`}
-			/>
-
-			{/* Search - full on desktop, collapsible on mobile */}
-			<div
-				className={`flex-1 max-w-2xl transition-all flex items-center gap-1 ${
-					isSearchExpanded ? "flex" : "hidden md:flex"
-				}`}
-			>
-				<div className="flex-1 relative flex items-center">
-					<Input
-						className="w-full"
-						aria-label="Search emails"
-						placeholder="Search emails… (try from:name, is:unread, has:attachment)"
-						value={searchQuery}
-						onChange={(e) => setSearchQuery(e.target.value)}
-						onKeyDown={handleKeyDown}
-					/>
-					{searchQuery && (
-						<button
-							type="button"
-							onClick={clearSearch}
-							className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-kumo-subtle hover:text-kumo-default hover:bg-kumo-tint transition-colors"
-							aria-label="Clear search"
-						>
-							<XIcon size={14} />
-						</button>
-					)}
-				</div>
-				<Tooltip content="Search" side="bottom" asChild>
-					<Button
-						variant="ghost"
-						shape="square"
-						icon={<MagnifyingGlassIcon size={20} />}
-						onClick={performSearch}
-						aria-label="Search"
-					/>
-				</Tooltip>
-				<Tooltip content="Translate an ordinary-language request into mail filters" side="bottom" asChild>
-					<Button
-						variant="secondary"
-						size="sm"
-						icon={<SparkleIcon size={18} />}
-						onClick={openAiSearch}
-						aria-label="AI search"
-						className="min-h-11 shrink-0 px-2"
-					>
-						<span className="hidden xl:inline">AI search</span>
-					</Button>
-				</Tooltip>
-			</div>
-
-			{/* Search toggle button - mobile only, hidden when search is expanded */}
-			{!isSearchExpanded && (
-				<Button
-					variant="ghost"
-					shape="square"
-					size="sm"
-					icon={<MagnifyingGlassIcon size={20} />}
-					onClick={() => setIsSearchExpanded(true)}
-					aria-label="Search"
-					className="md:hidden shrink-0"
-				/>
-			)}
-
-			<Tooltip content="Commands (⌘K)" side="bottom" asChild>
-				<Button
-					variant="ghost"
-					size="sm"
-					icon={<CommandIcon size={20} />}
-					onClick={() => window.dispatchEvent(new Event(MAIL_COMMAND_PALETTE_OPEN_EVENT))}
-					aria-label="Open command palette"
-					className="hidden min-h-11 shrink-0 px-2 xl:inline-flex"
-				>
-					<span className="hidden lg:inline">Commands</span>
-				</Button>
-			</Tooltip>
-			<div className={`shrink-0 ${isSearchExpanded ? "hidden md:block" : ""}`}>
-				<WorkspaceViewControl />
-			</div>
-
-			<div className="ml-auto hidden shrink-0 items-center gap-1 xl:flex">
-				<Tooltip content={isAgentPanelOpen ? "Hide agent panel" : "Show agent panel"} side="bottom" asChild>
-					<Button
-						variant={isAgentPanelOpen ? "secondary" : "ghost"}
-						shape="square"
-						icon={<RobotIcon size={20} />}
-						onClick={toggleAgentPanel}
-						aria-label="Toggle agent panel"
-						className="shrink-0"
-					/>
-				</Tooltip>
-				<Tooltip content="Settings" side="bottom" asChild>
-					<Button
-						variant={isSettingsActive ? "secondary" : "ghost"}
-						shape="square"
-						icon={<GearSixIcon size={20} />}
-						onClick={() =>
-							navigate(
-								isSettingsActive
-									? `/mailbox/${mailboxId}/emails/inbox`
-									: `/mailbox/${mailboxId}/settings`,
-							)
-						}
-						aria-label="Settings"
-					/>
-				</Tooltip>
-				{/* Quizzes is a Whispyr-only module — hidden where FEATURES omits it, e.g.
-				    Wiser (WISER-239). quizEnabled is SSR'd via the root loader so the
-				    button never flashes on. The routes also 404 server-side. */}
-				{quizEnabled && (
-					<Tooltip content="Quizzes" side="bottom" asChild>
-						<Button
-							variant="ghost"
-							shape="square"
-							icon={<ExamIcon size={20} />}
-							onClick={() => {
-								// Worker-rendered pages (outside the SPA) — full-page nav. Admins land on
-								// the management console; everyone else on their quiz list.
-								window.location.href = me?.role === "ADMIN" ? "/admin/quizzes" : "/quizzes";
-							}}
-							aria-label="Quizzes"
-						/>
-					</Tooltip>
-				)}
-				<Tooltip content="Bulk send" side="bottom" asChild>
-					<Button
-						variant="ghost"
-						shape="square"
-						icon={<PaperPlaneTiltIcon size={20} />}
-						onClick={() => {
-							window.location.href = "/bulk";
-						}}
-						aria-label="Bulk send"
-					/>
-				</Tooltip>
-				{me?.role === "ADMIN" && (
-					<Tooltip content="Admin" side="bottom" asChild>
-						<Button
-							variant="ghost"
-							shape="square"
-							icon={<ShieldCheckIcon size={20} />}
-							onClick={() => {
-								window.location.href = "/admin/users";
-							}}
-							aria-label="Admin"
-						/>
-					</Tooltip>
-				)}
-				{passkeyDevice && (
-					<Tooltip content="Sign in with Face ID or fingerprint" side="bottom" asChild>
-						<Button
-							variant="ghost"
-							shape="square"
-							icon={<FingerprintIcon size={20} />}
-							onClick={openPasskeySetup}
-							aria-label="Sign in with Face ID or fingerprint"
-						/>
-					</Tooltip>
-				)}
-				<Tooltip content={signOutLabel} side="bottom" asChild>
-					<Button
-						variant="ghost"
-						shape="square"
-						icon={<SignOutIcon size={20} />}
-						onClick={signOut}
-						aria-label="Sign out"
-					/>
-				</Tooltip>
-			</div>
-
-			<div className={`${isSearchExpanded ? "hidden md:block" : "ml-auto shrink-0"} xl:hidden`}>
-				<DropdownMenu>
-					<DropdownMenu.Trigger
-						render={
-							<Button
-								variant="ghost"
-								shape="square"
-								className="min-h-11 min-w-11"
-								icon={<DotsThreeIcon size={20} weight="bold" />}
-								aria-label="More mail actions"
-							/>
-						}
-					/>
-					<DropdownMenu.Content align="end">
-						<DropdownMenu.Group>
-							<DropdownMenu.Label>Mail actions</DropdownMenu.Label>
-							{/* The ⌘K trigger is xl-only, so keep the palette reachable here. */}
-							<DropdownMenu.Item
-								icon={CommandIcon}
-								className="min-h-11"
-								onClick={() =>
-									window.dispatchEvent(new Event(MAIL_COMMAND_PALETTE_OPEN_EVENT))
-								}
-							>
-								Command palette
-							</DropdownMenu.Item>
-							<DropdownMenu.Item
-								icon={RobotIcon}
-								className="min-h-11"
-								onClick={toggleAgentPanel}
-							>
-								{isAgentPanelOpen ? "Hide agent panel" : "Show agent panel"}
-							</DropdownMenu.Item>
-							<DropdownMenu.Item
-								icon={GearSixIcon}
-								className="min-h-11"
-								onClick={() =>
-									navigate(
-										isSettingsActive
-											? `/mailbox/${mailboxId}/emails/inbox`
-											: `/mailbox/${mailboxId}/settings`,
-									)
-								}
-							>
-								{isSettingsActive ? "Back to inbox" : "Settings"}
-							</DropdownMenu.Item>
-							{quizEnabled && (
-								<DropdownMenu.Item
-									icon={ExamIcon}
-									className="min-h-11"
-									onClick={() => {
-										window.location.href = me?.role === "ADMIN" ? "/admin/quizzes" : "/quizzes";
-									}}
-								>
-									Quizzes
-								</DropdownMenu.Item>
-							)}
-							<DropdownMenu.Item
-								icon={PaperPlaneTiltIcon}
-								className="min-h-11"
-								onClick={() => {
-									window.location.href = "/bulk";
-								}}
-							>
-								Bulk send
-							</DropdownMenu.Item>
-							{me?.role === "ADMIN" && (
-								<DropdownMenu.Item
-									icon={ShieldCheckIcon}
-									className="min-h-11"
-									onClick={() => {
-										window.location.href = "/admin/users";
-									}}
-								>
-									Admin
-								</DropdownMenu.Item>
-							)}
-							{passkeyDevice && (
-								<DropdownMenu.Item
-									icon={FingerprintIcon}
-									className="min-h-11"
-									onClick={openPasskeySetup}
-								>
-									Sign in with Face ID or fingerprint
-								</DropdownMenu.Item>
-							)}
-						</DropdownMenu.Group>
-						<DropdownMenu.Separator />
-						<DropdownMenu.Item
-							icon={SignOutIcon}
-							className="min-h-11"
-							onClick={signOut}
-						>
-							Sign out
-						</DropdownMenu.Item>
-					</DropdownMenu.Content>
-				</DropdownMenu>
-			</div>
+		<header className="z-10 flex min-w-0 shrink-0 items-center gap-2 border-b border-kumo-line bg-kumo-base px-3 py-2 md:px-6">
+			<Button className="md:hidden" shape="square" variant="ghost" icon={<ListIcon size={20} />} aria-label="Mail menu" aria-expanded={open} aria-controls="mail-navigation" onClick={toggleSidebar} />
+			<form ref={field} role="search" className="relative flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-kumo-recessed px-2 md:max-w-xl" onSubmit={(event) => {
+				event.preventDefault();
+				run(options[Math.min(active, options.length - 1)]);
+			}}>
+				<MagnifyingGlassIcon size={17} className="shrink-0 text-kumo-subtle" aria-hidden="true" />
+				<input ref={input} name="q" dir="auto" defaultValue={query} aria-label="Search mail or run a command" placeholder="Search mail or type a command"
+					role="combobox" aria-expanded={showing} aria-controls="mail-commands" aria-activedescendant={showing ? `command-${options[active]?.id}` : undefined} autoComplete="off"
+					onChange={(event) => { setTyped(event.currentTarget.value); setActive(0); }}
+					onKeyDown={(event) => {
+						if (!showing) return;
+						if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+							event.preventDefault();
+							setActive((current) => (current + (event.key === "ArrowDown" ? 1 : options.length - 1)) % options.length);
+						} else if (event.key === "Escape") input.current?.blur();
+					}}
+					// Coming back to the box picks the whole old query, so what is typed next replaces it instead of landing inside it.
+					onFocus={(event) => { event.currentTarget.select(); picked.current = true; setFocused(true); setActive(0); setTyped(event.currentTarget.value === query ? "" : event.currentTarget.value); }}
+					// Leaving the box drops a half-typed command: the field shows what the URL searches, nothing else.
+					onBlur={(event) => { setFocused(false); setTyped(""); event.currentTarget.value = query; }}
+					onMouseUp={(event) => { if (picked.current) event.preventDefault(); picked.current = false; }} className="min-w-0 flex-1 bg-transparent rounded-sm py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kumo-ring md:text-sm" />
+				{query && <Button variant="ghost" shape="square" size="sm" type="button" aria-label="Clear search" icon={<XIcon size={14} />} onMouseDown={(event) => event.preventDefault()} onClick={() => { clearInProgress.current = true; if (input.current) input.current.value = ""; setTyped(""); input.current?.focus(); navigate(searchPath("", scope)); }} />}
+				{shortcut && <kbd aria-hidden="true" className="hidden shrink-0 text-xs text-kumo-subtle md:block">{shortcut}</kbd>}
+				{/* The list floats in the overlay layer under the field; focus stays in the field. */}
+				<Popover.Root open={showing} modal={false}>
+					<Popover.Portal>
+						<Popover.Positioner anchor={field} side="bottom" align="start" sideOffset={4} className="w-(--anchor-width)">
+							<Popover.Popup id="mail-commands" role="listbox" aria-label="Commands" initialFocus={false} finalFocus={false}
+								className="grid overflow-hidden rounded-lg border border-kumo-line bg-kumo-base py-1 shadow-lg">
+								{options.map((option, index) => <div key={option.id} id={`command-${option.id}`} role="option" aria-selected={index === active} data-command={option.id}
+									onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActive(index)} onClick={() => run(option)}
+									className={`flex cursor-pointer items-baseline gap-3 px-3 py-1.5 text-sm ${index === active ? "bg-kumo-tint text-kumo-default" : "text-kumo-strong"}`}>
+									<BidiText as="span" text={option.label} className="min-w-0 flex-1 truncate" />
+									{option.detail && <span className="shrink-0 text-xs text-kumo-subtle">{option.detail}</span>}
+									{option.keys && <kbd className="hidden shrink-0 font-sans text-xs text-kumo-subtle md:inline">{option.keys}</kbd>}
+								</div>)}
+							</Popover.Popup>
+						</Popover.Positioner>
+					</Popover.Portal>
+				</Popover.Root>
+			</form>
 		</header>
 	);
 }

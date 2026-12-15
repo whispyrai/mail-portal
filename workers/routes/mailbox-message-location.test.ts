@@ -20,7 +20,7 @@ function app(input: {
 		await next();
 	});
 	root.route("/", createMailboxMessageLocationRoutes({
-		read: input.read ?? (async () => ({ emailId: "message-1", folderId: "archive" })),
+		read: input.read ?? (async () => ({ emailId: "message-1", folderId: "done", conversationId: "c-1" })),
 		revalidateAccess: input.revalidate ?? (async () => true),
 	}));
 	return root;
@@ -33,7 +33,8 @@ test("Message location returns only the exact current coordinate", async () => {
 	assert.equal(response.status, 200);
 	assert.deepEqual(await response.json(), {
 		emailId: "message-1",
-		folderId: "archive",
+		folderId: "done",
+		conversationId: "c-1",
 	});
 });
 
@@ -44,7 +45,7 @@ test("post-read revocation and malformed storage disclose no coordinate", async 
 	assert.equal(revoked.status, 403);
 	assert.deepEqual(await revoked.json(), { error: "Forbidden" });
 	const malformed = await app({
-		read: async () => ({ emailId: "message-1", folderId: "archive", subject: "secret" }),
+		read: async () => ({ emailId: "message-1", folderId: "done", conversationId: "c-1", subject: "secret" }),
 	}).request(
 		"https://mail.example/api/v1/mailboxes/team%40example.com/emails/message-1/location",
 	);

@@ -1,89 +1,62 @@
-import { Folders } from "../../shared/folders.ts";
-import type { Email } from "../types/index.ts";
-
-type ConversationKeyboardCommand = "toggle-unread" | "archive" | "trash";
-
-export type PlannedKeyboardConversationAction =
-	| { kind: "conversation-read"; conversationId: string; folderId: string; read: boolean }
-	| {
-		kind: "conversation-archive";
-		conversationId: string;
-		folderId: string;
-		representativeEmailId: string;
-	}
-	| {
-		kind: "conversation-trash";
-		conversationId: string;
-		folderId: string;
-		representativeEmailId: string;
-	}
-	| { kind: "email-read"; emailId: string; read: boolean }
-	| { kind: "email-archive"; emailId: string }
-	| { kind: "email-trash"; emailId: string };
+import type { ConversationCommand, Place } from "../../shared/conversation-state.ts";
 
 /**
- * Names the write that failed so a reverted optimistic update is never silent.
- * Every star/read toggle routes through one mutation, so the copy is derived
- * from the patch rather than repeated at each call site.
+ * The one action set. A row's menu, its hover buttons and swipes, the bulk bar, the open conversation's bar, the keys and
+ * the command bar all offer these, worded the same, for the same conversations: what applies is decided by where the
+ * conversation is, here and nowhere else.
  */
-export function updateEmailFailureTitle(data: unknown): string {
-	const patch = (data ?? {}) as { starred?: unknown; read?: unknown };
-	if (typeof patch.starred === "boolean") {
-		return patch.starred
-			? "Couldn’t star the conversation"
-			: "Couldn’t remove the star";
-	}
-	if (typeof patch.read === "boolean") {
-		return patch.read
-			? "Couldn’t mark the conversation as read"
-			: "Couldn’t mark the conversation as unread";
-	}
-	return "Couldn’t update the conversation";
+export type ActionId = "done" | "inbox" | "later" | "read" | "unread" | "trash";
+
+export const ACTIONS: Record<ActionId, { label: string; done: string }> = {
+	done: { label: "Done", done: "Done" },
+	inbox: { label: "Move to Inbox", done: "Moved to Inbox" },
+	later: { label: "Later", done: "Later" },
+	read: { label: "Mark read", done: "Marked read" },
+	unread: { label: "Mark unread", done: "Marked unread" },
+	trash: { label: "Move to Trash", done: "Moved to Trash" },
+};
+
+/**
+ * Where a conversation is, as its actions see it: its place, or for mail we wrote, Sent (ours, listed under Sent) and
+ * Waiting (ours, in the Inbox waiting on them). A draft and a send on its way have no conversation actions.
+ */
+export type Where = Place | "sent" | "waiting" | "draft" | "outbox";
+
+const BY_WHERE: Record<Where, readonly ActionId[]> = {
+	inbox: ["done", "later", "read", "unread", "trash"],
+	waiting: ["done", "later", "trash"],
+	later: ["inbox", "done", "read", "unread", "trash"],
+	done: ["inbox", "later", "read", "unread", "trash"],
+	junk: ["inbox", "read", "unread", "trash"],
+	trash: ["inbox", "read", "unread"],
+	sent: ["later", "trash"],
+	draft: [],
+	outbox: [],
+};
+
+export const actionsFor = (where: Where): readonly ActionId[] => BY_WHERE[where];
+
+/** Every action any of these conversations can take, in the set's order: a bulk bar over a mixed selection (a search). */
+export const actionsForAll = (wheres: Iterable<Where>): ActionId[] => {
+	const any = new Set([...wheres].flatMap((where) => [...actionsFor(where)]));
+	return (Object.keys(ACTIONS) as ActionId[]).filter((id) => any.has(id));
+};
+
+/** Where a row's conversation is, from its place and the kind of message the row shows. */
+export function whereOf(row: { place?: Place | null; folder_id?: string | null }, waiting = false): Where {
+	if (row.folder_id === "draft" || row.folder_id === "outbox") return row.folder_id;
+	if (waiting) return "waiting";
+	const place = row.place ?? "inbox";
+	if (place === "inbox" && row.folder_id === "sent") return "sent";
+	return place;
 }
 
-export function planKeyboardConversationAction(
-	command: ConversationKeyboardCommand,
-	email: Email,
-	folderId: string,
-): PlannedKeyboardConversationAction | null {
-	if (folderId === Folders.OUTBOX || folderId === Folders.DRAFT) return null;
-	if (command === "toggle-unread" && folderId === Folders.SENT) return null;
-	if (
-		command === "archive" &&
-		(folderId === Folders.SENT ||
-			folderId === Folders.TRASH ||
-			folderId === Folders.ARCHIVE)
-	) {
-		return null;
+/** The G1 command an action is. Later carries its time. */
+export function commandOf(action: ActionId, until?: Date): ConversationCommand {
+	if (action === "later") {
+		if (!until) throw new Error("Later needs a time");
+		return { kind: "later", until: until.toISOString() };
 	}
-	if (command === "trash" && folderId === Folders.TRASH) return null;
-
-	const conversationId = email.conversation_id ?? email.thread_id ?? undefined;
-	const isConversation = Boolean(conversationId) && (email.thread_count ?? 1) > 1;
-	if (command === "toggle-unread") {
-		const read = email.thread_unread_count !== undefined
-			? email.thread_unread_count > 0
-			: !email.read;
-		return isConversation
-			? { kind: "conversation-read", conversationId: conversationId!, folderId, read }
-			: { kind: "email-read", emailId: email.id, read };
-	}
-	if (command === "archive") {
-		return isConversation
-			? {
-				kind: "conversation-archive",
-				conversationId: conversationId!,
-				folderId,
-				representativeEmailId: email.id,
-			}
-			: { kind: "email-archive", emailId: email.id };
-	}
-	return isConversation
-		? {
-			kind: "conversation-trash",
-			conversationId: conversationId!,
-			folderId,
-			representativeEmailId: email.id,
-		}
-		: { kind: "email-trash", emailId: email.id };
+	if (action === "read" || action === "unread") return { kind: "read", read: action === "read" };
+	return { kind: "place", place: action };
 }

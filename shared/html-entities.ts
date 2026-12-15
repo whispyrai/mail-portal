@@ -30,7 +30,57 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
 	copy: "©",
 	reg: "®",
 	trade: "™",
+	lsaquo: "‹",
+	rsaquo: "›",
+	laquo: "«",
+	raquo: "»",
+	ensp: " ",
+	emsp: " ",
+	thinsp: " ",
+	zwnj: "",
+	zwj: "",
+	shy: "",
+	lrm: "",
+	rlm: "",
+	euro: "€",
+	pound: "£",
+	yen: "¥",
+	cent: "¢",
+	times: "×",
+	divide: "÷",
+	deg: "°",
+	plusmn: "±",
+	sect: "§",
+	para: "¶",
+	larr: "←",
+	rarr: "→",
+	uarr: "↑",
+	darr: "↓",
+	iexcl: "¡",
+	iquest: "¿",
+	szlig: "ß",
+	aelig: "æ",
+	oslash: "ø",
 };
+
+/** Accented Latin letters ("&eacute;", "&Uuml;") are a letter and one combining mark; the letter keeps its case. */
+const ACCENTS: Readonly<Record<string, string>> = {
+	grave: "\u0300",
+	acute: "\u0301",
+	circ: "\u0302",
+	tilde: "\u0303",
+	uml: "\u0308",
+	ring: "\u030a",
+	cedil: "\u0327",
+};
+const ACCENTED = /^([a-zA-Z])(grave|acute|circ|tilde|uml|ring|cedil)$/;
+
+function namedEntity(name: string): string | undefined {
+	const accented = ACCENTED.exec(name);
+	if (accented) return `${accented[1]}${ACCENTS[accented[2]!]}`.normalize("NFC");
+	const key = name.toLowerCase();
+	return Object.hasOwn(NAMED_ENTITIES, key) ? NAMED_ENTITIES[key] : undefined;
+}
 
 /** Reject anything String.fromCodePoint would throw on or render as a lone surrogate. */
 function decodedCodePoint(digits: string, radix: number): string | null {
@@ -48,10 +98,18 @@ function decodedCodePoint(digits: string, radix: number): string | null {
 export function decodeHtmlEntities(value: string): string {
 	return value
 		.replace(/&([a-zA-Z][a-zA-Z0-9]*);/g, (match, name: string) =>
-			NAMED_ENTITIES[name.toLowerCase()] ?? match,
+			namedEntity(name) ?? match,
 		)
 		.replace(/&#(?:([0-9]{1,7})|[xX]([0-9a-fA-F]{1,6}));/g, (match, dec, hex) =>
 			(dec ? decodedCodePoint(dec, 10) : decodedCodePoint(hex, 16)) ?? match,
 		)
 		.replace(/&amp;/g, "&");
+}
+
+/**
+ * Mail we wrote before our builders were fixed can carry an entity escaped twice ("you&amp;#39;re"), which shows as
+ * "you&#39;re". In our own mail such an entity is always that fault, so it is unescaped once when the mail is read.
+ */
+export function withoutDoubleEscapes(html: string): string {
+	return html.replace(/&amp;((?:[a-zA-Z][a-zA-Z0-9]{1,30}|#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6});)/g, "&$1");
 }

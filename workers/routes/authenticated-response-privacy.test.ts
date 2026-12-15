@@ -3,6 +3,7 @@ import test from "node:test";
 import { Hono } from "hono";
 import {
 	isSensitiveAuthenticationPath,
+	PRIVATE_FOR_A_DAY,
 	privateNoStore,
 	withPrivateNoStore,
 } from "../lib/response-privacy.ts";
@@ -25,6 +26,15 @@ test("API responses are private and non-cacheable while public assets stay unaff
 	const manifestResponse = await app.request("/manifest.webmanifest");
 	assert.equal(manifestResponse.status, 200);
 	assert.equal(manifestResponse.headers.get("cache-control"), null);
+});
+
+test("only a mail picture stays in the reader's own browser cache, for a day", async () => {
+	const app = new Hono();
+	app.use("/api/*", privateNoStore);
+	app.get("/api/picture", () => new Response("gif", { headers: { "Cache-Control": PRIVATE_FOR_A_DAY } }));
+	app.get("/api/public", () => new Response("mail", { headers: { "Cache-Control": "public, max-age=86400" } }));
+	assert.equal((await app.request("/api/picture")).headers.get("cache-control"), "private, max-age=86400");
+	assert.equal((await app.request("/api/public")).headers.get("cache-control"), "private, no-store");
 });
 
 test("private response middleware covers empty, error, and missing API responses", async () => {

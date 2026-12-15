@@ -4,6 +4,11 @@ export interface ThreadReferenceRow {
 	threadId: string | null;
 }
 
+// SES stores a bare provider ID on Sent; replies reference its full RFC Message-ID.
+export function sesProviderMessageId(reference: string) {
+	return /^([a-f0-9]{16}-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-[a-f0-9]{6})@[a-z0-9-]+\.amazonses\.com$/i.exec(reference)?.[1];
+}
+
 export function resolveUnambiguousThreadReference(
 	orderedReferences: string[],
 	rows: ThreadReferenceRow[],
@@ -21,7 +26,7 @@ export function resolveUnambiguousThreadReference(
 	}
 	const canonicalThreads = new Set<string>();
 	for (const reference of orderedReferences) {
-		const values = references.get(reference);
+		const values = references.get(reference) ?? references.get(sesProviderMessageId(reference) ?? "");
 		if (!values) continue;
 		if (values.size !== 1) return null;
 		canonicalThreads.add([...values][0]!);

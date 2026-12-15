@@ -4,12 +4,12 @@ import {
 	composeDraftFingerprint,
 	composeDraftLifecycle,
 	composeDraftSaveKey,
-	composeDraftIsEmpty,
 	composeDraftTransition,
 	planComposeClose,
 	shouldCaptureProgrammaticComposeChange,
 	type ComposeDraftLifecycle,
 } from "./compose-draft-lifecycle.ts";
+import { composeDraftIsEmpty, composeReplyIsUnwritten } from "./compose-delivery.ts";
 
 test("Draft save keys survive exact recovery and isolate content revisions", async () => {
 	const baseline = await composeDraftSaveKey({
@@ -303,4 +303,13 @@ test("close policy preserves dirty drafts and closes clean surfaces immediately"
 		}),
 		"save-then-close",
 	);
+});
+
+test("a reply with nothing added is unwritten, whatever it opened with", () => {
+	const reply = { to: "sara@example.com", cc: "", bcc: "", subject: "Re: Pricing", attachments: [] };
+	const signed = '<p data-mail-part="sign-off">Best regards,</p><div data-mail-part="signature"><div>Rawan</div></div>';
+	assert.equal(composeReplyIsUnwritten({ ...reply, body: "<p><br></p>" + signed }), true);
+	assert.equal(composeReplyIsUnwritten({ ...reply, body: "<p>Thanks</p>" + signed }), false);
+	assert.equal(composeReplyIsUnwritten({ ...reply, body: '<p><img src="cid:a"></p>' + signed }), false);
+	assert.equal(composeReplyIsUnwritten({ ...reply, body: signed, attachments: [{ filename: "a.pdf" }] as never }), false);
 });

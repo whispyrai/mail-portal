@@ -28,9 +28,6 @@ function testEnvironment(options?: {
 	}> = [];
 	let replayLookups = 0;
 	const stub = {
-		async checkSendRateLimit() {
-			return null;
-		},
 		async getEmail(id: string) {
 			return id === "original-1" ? options?.original ?? null : null;
 		},

@@ -20,17 +20,16 @@ test("Send Draft shares the authoritative enqueue policy and renews definitive t
 test("Send Draft keeps blocked terminal outcomes open and only exposes policy-approved Undo", () => {
 	assert.match(
 		panel,
-		/enqueuePlan\.action !== "finish"[\s\S]*?variant: "error"[\s\S]*?return;[\s\S]*?enqueuePlan\.title/,
+		/enqueuePlan\.action !== "finish"[\s\S]*?variant: "error"[\s\S]*?return;/,
 	);
-	assert.match(panel, /canUndo: enqueuePlan\.canUndo/);
 	assert.match(
 		panel,
-		/trackSend\(\{[\s\S]*?deliveryId: result\.deliveryId[\s\S]*?emailId: result\.id[\s\S]*?mailboxId,/,
-		"the draft-send path must hand the send to the mailbox-level watcher",
+		/learnOperations\(queryClient, mailboxId, \[result\.operation\]\)/,
+		"the draft-send path must hand the send's operation to the one store its toast reads",
 	);
 	assert.doesNotMatch(
 		panel,
-		/useCancelOutboundDelivery/,
+		/useCancelOperation|useCancelOutboundDelivery/,
 		"this panel closes on send, so it must not own the undo callbacks",
 	);
 	assert.match(

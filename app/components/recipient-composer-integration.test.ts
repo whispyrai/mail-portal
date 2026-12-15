@@ -23,33 +23,11 @@ const richTextEditor = readFileSync(
 	"utf8",
 );
 
-test("compose mounts the accessible mailbox-scoped recipient combobox for To, Cc, and Bcc", () => {
-	assert.match(compose, /import RecipientCombobox from "\.\/RecipientCombobox"/);
-	assert.equal((compose.match(/<RecipientCombobox/g) ?? []).length, 3);
-	for (const field of ["to", "cc", "bcc"]) {
-		assert.match(
-			compose,
-			new RegExp(
-				`<RecipientCombobox[\\s\\S]*?field="${field}"[\\s\\S]*?mailboxId=\\{originMailboxId \\?\\? ""\\}`,
-			),
-		);
-	}
-	assert.match(compose, /const recipientValues = useMemo\(\(\) => \(\{ to, cc, bcc \}\)/);
-	assert.equal((compose.match(/recipients=\{recipientValues\}/g) ?? []).length, 3);
-	assert.match(compose, /field="to"[\s\S]*?autoFocus[\s\S]*?required/);
-	// Cc and Bcc open separately and stay open once they hold anyone.
-	assert.match(compose, /\{!showCc && \(/);
-	assert.match(compose, /\{!showBcc && \(/);
-	assert.match(compose, /if \(cc\.trim\(\)\) setOpenedCc\(true\)/);
-	assert.match(compose, /if \(bcc\.trim\(\)\) setOpenedBcc\(true\)/);
-});
-
-test("initial editor normalization does not steal focus from the To field", () => {
-	assert.match(richTextEditor, /const initialValueRef = useRef\(value\)/);
-	assert.match(
-		richTextEditor,
-		/const shouldRestoreEditorFocus = value !== initialValueRef\.current;[\s\S]*?if \(!shouldRestoreEditorFocus\) return;[\s\S]*?editor\.commands\.focus\('start'\)/,
-	);
+test("external editor updates leave recipient and subject focus where the writer put it", () => {
+	const update = richTextEditor.slice(richTextEditor.indexOf("export function replaceEditorBody"), richTextEditor.indexOf("export default function RichTextEditor"));
+	assert.match(update, /setContent\(html, \{ emitUpdate: false/);
+	assert.match(update, /tr\.setSelection\(selection\)/);
+	assert.doesNotMatch(update, /\.focus\(/);
 });
 
 test("compose recipient behavior preserves free-form input and isolates mailbox sessions", () => {
@@ -93,7 +71,7 @@ test("compose recipient behavior preserves free-form input and isolates mailbox 
 test("Reply-All self exclusion uses the pinned origin before mailbox settings hydrate", () => {
 	assert.match(
 		composeForm,
-		/buildInitialComposeFields\(\{[\s\S]*?composeOptions,[\s\S]*?mailboxEmail: composeMailboxId,[\s\S]*?signature: signatureSnapshotRef\.current/,
+		/buildInitialComposeFields\(\{[\s\S]*?composeOptions,[\s\S]*?mailboxEmail: composeMailboxId,[\s\S]*?signature: signature\.signatureRef\.current/,
 	);
 	assert.doesNotMatch(
 		composeForm,

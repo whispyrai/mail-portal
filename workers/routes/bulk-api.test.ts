@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Hono } from "hono";
 import type { MailboxContext } from "../lib/mailbox.ts";
-import { BULK_LIMITS } from "../lib/bulk-job-admission.ts";
 import {
 	handleCancelBulkReservation,
 	handleCreateBulkJob,
@@ -83,6 +82,7 @@ test("an exact bulk admission replay returns the one authoritative job", async (
 			body: JSON.stringify({
 				operationId: "9a5e7bd2-52df-4f4d-b8a9-27a42c7e3147",
 				subject: "Hello {{company}}",
+				displaySubject: "Hello [Company]",
 				text: "Hi {{first_name}}",
 				recipients: [
 					{ email: "a@example.com", company: "A", first_name: "Ada" },
@@ -115,6 +115,17 @@ test("an exact bulk admission replay returns the one authoritative job", async (
 	assert.equal(calls[0]?.operationId, "9a5e7bd2-52df-4f4d-b8a9-27a42c7e3147");
 	assert.equal(calls[0]?.fromEmail, "team@example.com");
 	assert.equal(settingsKey, "mailboxes/team@example.com.json");
+});
+
+test("a subject that differs per recipient is refused without the words it is listed by", async () => {
+	const { app, calls } = appWithResult({ status: "accepted", jobId: "job", total: 1, replayed: false, admissionStatus: "queued" });
+	const response = await app.request("http://mail.example.com/api/v1/mailboxes/team@example.com/bulk", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ operationId: "9a5e7bd2-52df-4f4d-b8a9-27a42c7e3147", subject: "Hello {{company}}", text: "Hi", recipients: [{ email: "a@example.com", company: "A" }] }),
+	}, { BUCKET: { get: async () => null } } as never);
+	assert.equal(response.status, 400);
+	assert.equal(calls.length, 0);
 });
 
 test("bulk reservation rejects malformed HTML before creating durable state", async () => {
@@ -406,24 +417,18 @@ test("mailbox settings uncertainty is a retryable admission failure", async () =
 	assert.equal(calls.length, 0);
 });
 
-test("bulk requests are byte-bounded before JSON parsing or storage", async () => {
+test("the route accepts more than the old recipient and byte limits", async () => {
 	const { app, calls } = appWithResult({ status: "accepted" });
+	const recipients = Array.from({ length: 10_000 }, (_, i) => ({ email: `person-${i}@example.com`, name: "Recipient" }));
+	const body = JSON.stringify({ operationId: "9a5e7bd2-52df-4f4d-b8a9-27a42c7e3147", subject: "Hello", text: "Body", recipients });
+	assert.ok(body.length > 256 * 1024);
 	const response = await app.request(
 		"http://mail.example.com/api/v1/mailboxes/team@example.com/bulk",
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: "x".repeat(BULK_LIMITS.requestBytes + 1),
-		},
-		{ BUCKET: {} } as never,
+		{ method: "POST", headers: { "content-type": "application/json" }, body },
+		{ BUCKET: { async get() { return { async json() { return {}; } }; } } } as never,
 	);
-
-	assert.equal(response.status, 413);
-	assert.equal(
-		((await response.json()) as { code: string }).code,
-		"bulk_request_too_large",
-	);
-	assert.equal(calls.length, 0);
+	assert.equal(response.status, 202);
+	assert.equal(calls.length, 1);
 });
 
 test("missing operation identity is a definitive invalid request", async () => {
@@ -444,48 +449,6 @@ test("missing operation identity is a definitive invalid request", async () => {
 
 	assert.equal(response.status, 400);
 	assert.equal(calls.length, 0);
-});
-
-test("bounded mailbox backlog returns a retryable capacity result", async () => {
-	const retryAt = Date.now() + 60_000;
-	const { app } = appWithResult({
-		status: "capacity",
-		code: "bulk_capacity_reached",
-		error: "Wait for current jobs to finish.",
-		reason: "active_backlog",
-		retryAt,
-	});
-	const response = await app.request(
-		"http://mail.example.com/api/v1/mailboxes/team@example.com/bulk",
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({
-				operationId: "9a5e7bd2-52df-4f4d-b8a9-27a42c7e3147",
-				subject: "Hello",
-				text: "Body",
-				recipients: [{ email: "a@example.com" }],
-			}),
-		},
-		{
-			BUCKET: {
-				async get() {
-					return null;
-				},
-			},
-		} as never,
-	);
-
-	assert.equal(response.status, 429);
-	assert.ok(Number(response.headers.get("retry-after")) <= 60);
-	const body = (await response.json()) as {
-		code: string;
-		reason: string;
-		retryAt: string;
-	};
-	assert.equal(body.code, "bulk_capacity_reached");
-	assert.equal(body.reason, "active_backlog");
-	assert.equal(body.retryAt, new Date(retryAt).toISOString());
 });
 
 test("bulk progress rejects malformed job identities before Durable Object work", async () => {

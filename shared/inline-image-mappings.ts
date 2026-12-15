@@ -1,3 +1,4 @@
+import { MESSAGE_PART_ATTRIBUTE } from "./message-parts.ts";
 import {
 	isCanonicalContentId,
 	isInlineImageMimeType,
@@ -5,7 +6,6 @@ import {
 
 export const MANAGED_INLINE_IMAGE_ATTRIBUTE = "data-mail-inline-image";
 export const MANAGED_INLINE_IMAGE_VERSION = "v1";
-export const FORWARDED_MESSAGE_ATTRIBUTE = "data-mail-forwarded-message";
 export const INLINE_IMAGE_HTML_MAX_BYTES = 1_048_576;
 
 export interface InlineImageMappingAttachment {
@@ -48,7 +48,7 @@ type HtmlProjection = {
 const RELEVANT_ATTRIBUTES = new Set([
 	"src",
 	MANAGED_INLINE_IMAGE_ATTRIBUTE,
-	FORWARDED_MESSAGE_ATTRIBUTE,
+	MESSAGE_PART_ATTRIBUTE,
 ]);
 const VOID_ELEMENTS = new Set([
 	"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
@@ -265,8 +265,7 @@ function projectHtml(html: string):
 			forwardedStart === null &&
 			name === "div" &&
 			startTag.depth === 0 &&
-			startTag.attributes[FORWARDED_MESSAGE_ATTRIBUTE]?.toLowerCase() ===
-				MANAGED_INLINE_IMAGE_VERSION
+			startTag.attributes[MESSAGE_PART_ATTRIBUTE]?.toLowerCase() === "quoted"
 		) {
 			forwardedStart = index;
 		}

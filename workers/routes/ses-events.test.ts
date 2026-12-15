@@ -102,7 +102,7 @@ test("SES event callback requires its dedicated bearer secret", async () => {
 	assert.equal(response.status, 401);
 });
 
-test("authenticated bounce is correlated to the tagged mailbox and delivery", async () => {
+test("authenticated bounce is correlated to the tagged mailbox and delivery, and says why it bounced", async () => {
 	const { app, env, recorded } = testApp();
 	const response = await app.request(
 		"http://local/webhooks/ses",
@@ -127,7 +127,9 @@ test("authenticated bounce is correlated to the tagged mailbox and delivery", as
 					},
 					bounce: {
 						bounceType: "Permanent",
-						bouncedRecipients: [{ emailAddress: "Customer@Example.com" }],
+						bouncedRecipients: [
+							{ emailAddress: "Customer@Example.com", status: "5.1.2", diagnosticCode: "smtp; 550 5.1.2 Host or domain name not found" },
+						],
 					},
 				},
 			}),
@@ -137,6 +139,7 @@ test("authenticated bounce is correlated to the tagged mailbox and delivery", as
 	assert.equal(response.status, 202);
 	assert.equal(recorded.length, 1);
 	assert.deepEqual(recorded[0], {
+		bounceDetail: "domain_not_found",
 		eventId: "event-1",
 		deliveryId: "delivery-1",
 		attemptId: "attempt-1",

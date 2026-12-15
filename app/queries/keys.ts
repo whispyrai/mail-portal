@@ -40,22 +40,12 @@ export const queryKeys = {
 		timeline: (mailboxId: string, personId: string) =>
 			["people", mailboxId, "timeline", personId] as const,
 	},
-	folders: {
-		list: (mailboxId: string) => ["folders", mailboxId] as const,
-	},
-	labels: {
-		list: (mailboxId: string) => ["labels", mailboxId] as const,
-	},
 	search: {
-		results: (mailboxId: string, query: string, page: number, labelId = "") =>
-			["search", mailboxId, query, page, labelId] as const,
+		results: (mailboxId: string, query: string, page: number) =>
+			["search", mailboxId, query, page] as const,
 	},
 	push: {
 		health: pushHealthKey,
-	},
-	outbound: {
-		list: (mailboxId: string, emailIdsKey = "") =>
-			["outbound", mailboxId, emailIdsKey] as const,
 	},
 	automations: {
 		all: (mailboxId: string) => ["automations", mailboxId] as const,

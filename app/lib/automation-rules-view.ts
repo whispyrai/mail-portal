@@ -1,8 +1,8 @@
 import type {
-	AutomationRuleAction,
 	AutomationRuleCondition,
 	AutomationRuleDefinition,
 	AutomationRuleState,
+	AutomationRunResultOutcome,
 	AutomationRunState,
 } from "../../shared/automation-rules.ts";
 
@@ -43,17 +43,35 @@ const RULE_STATE_LABELS: Record<AutomationRuleState, string> = {
 	enabled: "Enabled",
 	disabled: "Disabled",
 	needs_attention: "Needs attention",
-	archived: "Archived",
+	archived: "Removed",
 };
 
 const RUN_STATE_LABELS: Record<AutomationRunState, string> = {
-	pending: "Pending",
-	processing: "Processing",
-	no_match: "No match",
-	applied: "Applied",
-	applied_with_skips: "Applied with skips",
+	pending: "Waiting",
+	processing: "Running",
+	no_match: "No rule matched",
+	applied: "Marked Done",
+	applied_with_skips: "Marked Done, some rules skipped",
 	failed: "Failed",
 };
+
+const RUN_OUTCOME_LABELS: Record<AutomationRunResultOutcome, string> = {
+	not_matched: "No match",
+	applied: "Marked Done",
+	already_satisfied: "Already Done",
+	skipped_conflict: "Skipped because the conversation changed at the same moment",
+	skipped_invalid_target: "Skipped because this version of the rule could not be used",
+	skipped_scope_changed: "Skipped because the conversation had left the Inbox",
+	stopped: "Skipped because an earlier rule stops later rules",
+};
+
+const RUN_FAILURES = new Map([
+	["attempts_exhausted", "It stopped after several tries."],
+	["capture_failed", "The message could not be read when it arrived."],
+	["invalid_captured_definition", "A rule could not be used as it was saved."],
+	["inbox_scope_changed", "The conversation had left the Inbox."],
+	["scope_or_definition_invalid", "The conversation had left the Inbox, or a rule could not be used as it was saved."],
+]);
 
 export function automationRuleStateLabel(state: AutomationRuleState): string {
 	return RULE_STATE_LABELS[state];
@@ -63,9 +81,12 @@ export function automationRunStateLabel(state: AutomationRunState): string {
 	return RUN_STATE_LABELS[state];
 }
 
-export interface AutomationTargetNames {
-	labels?: Readonly<Record<string, string>>;
-	folders?: Readonly<Record<string, string>>;
+export function automationRunOutcomeLabel(outcome: AutomationRunResultOutcome): string {
+	return RUN_OUTCOME_LABELS[outcome];
+}
+
+export function automationRunFailure(category: string): string {
+	return RUN_FAILURES.get(category) ?? "It could not finish.";
 }
 
 function quotedList(values: readonly string[]): string {
@@ -103,55 +124,12 @@ export function describeAutomationCondition(
 	throw new Error("Unsupported Automation condition");
 }
 
-export function describeAutomationAction(
-	action: AutomationRuleAction,
-	targets: AutomationTargetNames = {},
-): string {
-	switch (action.kind) {
-		case "apply_labels":
-			return `Apply ${action.labelIds.map((id) => targets.labels?.[id] ?? "Unavailable label").join(", ")}`;
-		case "star":
-			return "Star the incoming message";
-		case "move_to_folder":
-			return `Move the Inbox conversation to ${targets.folders?.[action.folderId] ?? "Unavailable folder"}`;
-	}
-	throw new Error("Unsupported Automation action");
-}
-
 export function describeAutomationDefinition(
 	definition: AutomationRuleDefinition,
-	targets: AutomationTargetNames = {},
 ): string {
 	const joiner = definition.match === "all" ? " and " : " or ";
 	const conditions = definition.conditions
 		.map((condition) => describeAutomationCondition(condition))
 		.join(joiner);
-	const actions = definition.actions
-		.map((action) => describeAutomationAction(action, targets))
-		.join("; ");
-	return `When ${conditions}, ${actions}.`;
-}
-
-export function relativeAutomationTime(
-	value: string | null | undefined,
-	now = Date.now(),
-): string {
-	if (!value) return "Never";
-	const timestamp = Date.parse(value);
-	if (!Number.isFinite(timestamp)) return "Unavailable";
-	const elapsed = Math.max(0, now - timestamp);
-	const minutes = Math.floor(elapsed / 60_000);
-	if (minutes < 1) return "Just now";
-	if (minutes < 60) return `${minutes}m ago`;
-	const hours = Math.floor(minutes / 60);
-	if (hours < 24) return `${hours}h ago`;
-	const days = Math.floor(hours / 24);
-	if (days < 30) return `${days}d ago`;
-	return new Intl.DateTimeFormat(undefined, {
-		month: "short",
-		day: "numeric",
-		year: timestamp < new Date(now).setFullYear(new Date(now).getFullYear() - 1)
-			? "numeric"
-			: undefined,
-	}).format(timestamp);
+	return `When ${conditions}, mark the Inbox conversation Done.`;
 }

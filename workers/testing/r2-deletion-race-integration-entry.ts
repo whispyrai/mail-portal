@@ -211,7 +211,7 @@ export class R2DeletionRaceTestMailboxDO extends MailboxDO {
     rawSha256?: string;
   }): Promise<unknown> {
     return this.createImportedEmail(
-      Folders.ARCHIVE,
+      Folders.DONE,
       {
         id: input.emailId,
         subject: "Imported Message",
@@ -473,8 +473,6 @@ export class R2DeletionRaceTestMailboxDO extends MailboxDO {
         message_id: `<${input.emailId}@example.com>`,
         raw_headers: "[]",
         recipient_memory_origin: "live_inbound",
-        snooze_wake_thread_id: null,
-        follow_up_reply_mailbox_address: null,
         automation_trigger: "live_inbound",
         push_notification: {
           title: "New email",
@@ -546,8 +544,6 @@ export class R2DeletionRaceTestMailboxDO extends MailboxDO {
         message_id: `<${input.emailId}@example.com>`,
         raw_headers: "[]",
         recipient_memory_origin: "live_inbound",
-        snooze_wake_thread_id: null,
-        follow_up_reply_mailbox_address: null,
         automation_trigger: "live_inbound",
         push_notification: {
           title: "New email",

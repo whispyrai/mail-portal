@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
 import { decodeHtmlEntities } from "./html-entities.ts";
+import { htmlToSnippet as listSnippet } from "./html-text.ts";
+import { htmlToSnippet as pushSnippet } from "../workers/lib/push/payload.ts";
 
 test("named punctuation entities decode", () => {
 	assert.equal(decodeHtmlEntities("a &mdash; b"), "a — b");
@@ -38,25 +39,10 @@ test("ampersand decodes last so an escaped entity survives one pass", () => {
 	assert.equal(decodeHtmlEntities("a &amp; b"), "a & b");
 });
 
-test("both runtimes decode through this module, so they cannot drift again", () => {
-	// The worker builds the snippet and the browser re-decodes it when it renders
-	// the row. A second private table in either place is how "&mdash;" shipped.
-	const consumers = [
-		"../app/lib/utils.ts",
-		"../workers/lib/push/payload.ts",
-	];
-	for (const consumer of consumers) {
-		const source = readFileSync(new URL(consumer, import.meta.url), "utf8");
-		assert.match(
-			source,
-			/import \{ decodeHtmlEntities \} from "(\.\.\/)+shared\/html-entities\.ts"/,
-			`${consumer} must decode through the shared module`,
-		);
-		assert.doesNotMatch(
-			source,
-			/&mdash;|&nbsp;/,
-			`${consumer} must not keep its own entity table`,
-		);
+test("mail rows and push previews render entities as readable text", () => {
+	for (const snippet of [listSnippet, pushSnippet]) {
+		assert.equal(snippet("<p>Now open &mdash; caf&#233; &amp; tea.</p>"), "Now open — café & tea.");
+		assert.equal(snippet("a&nbsp;b &#x2014; c"), "a b — c");
 	}
 });
 

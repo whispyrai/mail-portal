@@ -107,21 +107,14 @@ export type AutomationActionPlan = {
 	matchedCount: number;
 	appliedCount: number;
 	stoppedByRuleId: string | null;
-	applyLabels: Array<{ labelId: string; ruleId: string; ruleVersion: number }>;
-	star: { ruleId: string; ruleVersion: number } | null;
 	move: { folderId: string; ruleId: string; ruleVersion: number } | null;
 	results: AutomationPlannedRuleResult[];
 };
 
 export type AutomationPlanningContext = {
 	snapshot: AutomationMessageSnapshot;
-	currentInboxScope: null | {
-		conversationMessageIds: string[];
-		existingLabelIds: string[];
-		triggerIsStarred: boolean;
-	};
-	availableLabelIds: string[];
-	availableMoveFolderIds: string[];
+	/** Whether the message's conversation is in the Inbox, the only place a rule moves mail from. */
+	inInbox: boolean;
 };
 
 export type AutomationRunClaim = {
@@ -190,7 +183,6 @@ export type AutomationRuleErrorCode =
 	| "NOT_FOUND"
 	| "CONFLICT"
 	| "DRY_RUN_IDEMPOTENCY_CONFLICT"
-	| "RULE_TARGET_IN_USE"
 	| "ACTIVATION_TEST_REQUIRED";
 
 export class AutomationRuleError extends Error {
@@ -275,7 +267,7 @@ function versionFromRow(row: VersionRow): AutomationRuleVersionRecord {
 	try {
 		parsed = JSON.parse(row.definitionJson);
 	} catch {
-		throw new AutomationRuleError("INVALID", "Stored Automation Rule version is invalid");
+		throw new AutomationRuleError("INVALID", "This rule's saved version could not be read.");
 	}
 	return {
 		ruleId: row.ruleId,
@@ -368,11 +360,6 @@ export function planAutomationRun(
 	rules: readonly AutomationRuleVersionSnapshot[],
 	context: AutomationPlanningContext,
 ): AutomationActionPlan {
-	const availableLabels = new Set(context.availableLabelIds);
-	const availableFolders = new Set(context.availableMoveFolderIds);
-	const satisfiedLabels = new Set(context.currentInboxScope?.existingLabelIds ?? []);
-	const applyLabels: AutomationActionPlan["applyLabels"] = [];
-	let star: AutomationActionPlan["star"] = null;
 	let move: AutomationActionPlan["move"] = null;
 	let stoppedByRuleId: string | null = null;
 	let matchedCount = 0;
@@ -432,7 +419,7 @@ export function planAutomationRun(
 		}
 
 		matchedCount += 1;
-		if (!context.currentInboxScope) {
+		if (!context.inInbox) {
 			hasSkip = true;
 			results.push({
 				ordinal: rule.ordinal,
@@ -448,83 +435,16 @@ export function planAutomationRun(
 			if (definition.stopProcessing) stoppedByRuleId = rule.ruleId;
 			continue;
 		}
-		const missingTargets = definition.actions.flatMap((action) => {
-			if (action.kind === "apply_labels") {
-				return action.labelIds.filter((labelId) => !availableLabels.has(labelId));
-			}
-			if (action.kind === "move_to_folder" && !availableFolders.has(action.folderId)) {
-				return [action.folderId];
-			}
-			return [];
-		});
-		if (missingTargets.length > 0) {
-			hasSkip = true;
-			results.push({
-				ordinal: rule.ordinal,
-				ruleId: rule.ruleId,
-				ruleName: rule.ruleName,
-				ruleVersion: rule.version,
-				outcome: "skipped_invalid_target",
-				matchedConditionIndexes: evaluation.matchedConditionIndexes,
-				plannedActions: definition.actions.map(actionCode),
-				actionResults: missingTargets.map((targetId) => ({
-					action: "target",
-					status: "skipped_invalid_target",
-					targetId,
-				})),
-				failureCategory: "target_unavailable",
-			});
-			continue;
-		}
 		const actionResults: AutomationActionResult[] = [];
 		let ruleApplied = false;
-		let ruleConflict = false;
-		let invalidTarget = false;
 		for (const action of definition.actions) {
-			if (action.kind === "apply_labels") {
-				for (const labelId of action.labelIds) {
-					if (!availableLabels.has(labelId)) {
-						invalidTarget = true;
-						hasSkip = true;
-						actionResults.push({ action: action.kind, status: "skipped_invalid_target", targetId: labelId });
-						continue;
-					}
-					if (satisfiedLabels.has(labelId)) {
-						actionResults.push({ action: action.kind, status: "already_satisfied", targetId: labelId });
-						continue;
-					}
-					satisfiedLabels.add(labelId);
-					applyLabels.push({ labelId, ruleId: rule.ruleId, ruleVersion: rule.version });
-					actionResults.push({ action: action.kind, status: "applied", targetId: labelId });
-					appliedCount += 1;
-					ruleApplied = true;
-				}
-			} else if (action.kind === "star") {
-				if (context.currentInboxScope.triggerIsStarred || star) {
-					actionResults.push({ action: action.kind, status: "already_satisfied", targetId: null });
-				} else {
-					star = { ruleId: rule.ruleId, ruleVersion: rule.version };
-					actionResults.push({ action: action.kind, status: "applied", targetId: null });
-					appliedCount += 1;
-					ruleApplied = true;
-				}
-			} else if (!availableFolders.has(action.folderId)) {
-				invalidTarget = true;
-				hasSkip = true;
-				actionResults.push({ action: action.kind, status: "skipped_invalid_target", targetId: action.folderId });
-			} else if (action.folderId === context.snapshot.folderId) {
+			if (move) {
 				actionResults.push({ action: action.kind, status: "already_satisfied", targetId: action.folderId });
-			} else if (!move) {
+			} else {
 				move = { folderId: action.folderId, ruleId: rule.ruleId, ruleVersion: rule.version };
 				actionResults.push({ action: action.kind, status: "applied", targetId: action.folderId });
 				appliedCount += 1;
 				ruleApplied = true;
-			} else if (move.folderId === action.folderId) {
-				actionResults.push({ action: action.kind, status: "already_satisfied", targetId: action.folderId });
-			} else {
-				ruleConflict = true;
-				hasSkip = true;
-				actionResults.push({ action: action.kind, status: "skipped_conflict", targetId: action.folderId });
 			}
 		}
 
@@ -533,17 +453,11 @@ export function planAutomationRun(
 			ruleId: rule.ruleId,
 			ruleName: rule.ruleName,
 			ruleVersion: rule.version,
-			outcome: ruleApplied
-				? "applied"
-				: ruleConflict
-					? "skipped_conflict"
-					: invalidTarget
-						? "skipped_invalid_target"
-						: "already_satisfied",
+			outcome: ruleApplied ? "applied" : "already_satisfied",
 			matchedConditionIndexes: evaluation.matchedConditionIndexes,
 			plannedActions: definition.actions.map(actionCode),
 			actionResults,
-			failureCategory: invalidTarget ? "target_unavailable" : null,
+			failureCategory: null,
 		});
 		if (definition.stopProcessing) stoppedByRuleId = rule.ruleId;
 	}
@@ -558,24 +472,9 @@ export function planAutomationRun(
 		matchedCount,
 		appliedCount,
 		stoppedByRuleId,
-		applyLabels,
-		star,
 		move,
 		results,
 	};
-}
-
-function definitionTargets(definition: AutomationRuleDefinition) {
-	const labelIds = new Set<string>();
-	const folderIds = new Set<string>();
-	for (const action of definition.actions) {
-		if (action.kind === "apply_labels") {
-			for (const labelId of action.labelIds) labelIds.add(labelId);
-		} else if (action.kind === "move_to_folder") {
-			folderIds.add(action.folderId);
-		}
-	}
-	return { labelIds: [...labelIds], folderIds: [...folderIds] };
 }
 
 function stateRow(sql: AutomationRulesSql): AutomationRulesState {
@@ -588,7 +487,7 @@ function stateRow(sql: AutomationRulesSql): AutomationRulesState {
 		        order_revision AS orderRevision, updated_at AS updatedAt
 		 FROM automation_rule_state WHERE id = 1`,
 	);
-	if (!row) throw new AutomationRuleError("INVALID", "Automation Rule state is unavailable");
+	if (!row) throw new AutomationRuleError("INVALID", "This rule could not be read.");
 	return row;
 }
 
@@ -602,13 +501,13 @@ function ruleRow(sql: AutomationRulesSql, ruleId: string): RuleRow {
 		 FROM automation_rules WHERE id = ?`,
 		ruleId,
 	);
-	if (!row) throw new AutomationRuleError("NOT_FOUND", "Automation Rule was not found");
+	if (!row) throw new AutomationRuleError("NOT_FOUND", "This rule was removed.");
 	return row;
 }
 
 function assertRevision(rule: RuleRow, expectedRevision: number): void {
 	if (!Number.isSafeInteger(expectedRevision) || rule.revision !== expectedRevision) {
-		throw new AutomationRuleError("CONFLICT", "Automation Rule changed; refresh and try again");
+		throw new AutomationRuleError("CONFLICT", "This rule changed. Refresh and try again.");
 	}
 }
 
@@ -626,7 +525,7 @@ function insertVersion(
 	if (input.version > AUTOMATION_RUNTIME_LIMITS.maxVersionsPerRule) {
 		throw new AutomationRuleError(
 			"INVALID",
-			"This Automation Rule has reached its retained version limit",
+			"This rule has reached the limit of saved versions.",
 		);
 	}
 	const retainedVersions = Number(first<{ count: number }>(sql,
@@ -635,37 +534,10 @@ function insertVersion(
 	if (retainedVersions >= AUTOMATION_RUNTIME_LIMITS.maxRetainedVersions) {
 		throw new AutomationRuleError(
 			"INVALID",
-			"This Mailbox has reached its retained Automation Rule version limit",
+			"This mailbox has reached the limit of saved rule versions.",
 		);
 	}
 	const definitionJson = canonicalAutomationRuleDefinition(input.definition);
-	const targets = definitionTargets(input.definition);
-	for (const labelId of targets.labelIds) {
-		if (!first<{ found: number }>(sql,
-			"SELECT 1 AS found FROM labels WHERE id = ? LIMIT 1",
-			labelId,
-		)) {
-			throw new AutomationRuleError(
-				"INVALID",
-				"An Automation Rule label target is no longer available",
-			);
-		}
-	}
-	for (const folderId of targets.folderIds) {
-		const folder = first<{ id: string; isDeletable: number }>(sql,
-			"SELECT id, is_deletable AS isDeletable FROM folders WHERE id = ? LIMIT 1",
-			folderId,
-		);
-		if (
-			!folder ||
-			(folder.id !== "archive" && (folder.isDeletable !== 1 || folder.id.startsWith("_")))
-		) {
-			throw new AutomationRuleError(
-				"INVALID",
-				"Automation Rules may move mail only to Archive or a custom folder",
-			);
-		}
-	}
 	sql.exec(
 		`INSERT INTO automation_rule_versions
 		 (rule_id, version, schema_version, definition_json, definition_fingerprint, created_by, created_at)
@@ -676,47 +548,6 @@ function insertVersion(
 		input.fingerprint,
 		input.actorId,
 		input.now,
-	);
-	for (const labelId of targets.labelIds) {
-		sql.exec(
-			"INSERT INTO automation_rule_label_refs(rule_id, version, label_id) VALUES (?, ?, ?)",
-			input.ruleId,
-			input.version,
-			labelId,
-		);
-	}
-	for (const folderId of targets.folderIds) {
-		sql.exec(
-			"INSERT INTO automation_rule_folder_refs(rule_id, version, folder_id) VALUES (?, ?, ?)",
-			input.ruleId,
-			input.version,
-			folderId,
-		);
-	}
-}
-
-function removeInactiveReferences(sql: AutomationRulesSql, ruleId: string): void {
-	sql.exec(
-		`DELETE FROM automation_rule_label_refs
-		 WHERE rule_id = ? AND version NOT IN (
-		   SELECT active_version FROM automation_rules WHERE id = ? AND active_version IS NOT NULL
-		   UNION
-		   SELECT draft_version FROM automation_rules WHERE id = ? AND draft_version IS NOT NULL
-		 )`,
-		ruleId,
-		ruleId,
-		ruleId,
-	);
-	sql.exec(
-		`DELETE FROM automation_rule_folder_refs
-		 WHERE rule_id = ? AND version NOT IN (
-		   SELECT active_version FROM automation_rules WHERE id = ? AND active_version IS NOT NULL
-		   UNION
-		   SELECT draft_version FROM automation_rules WHERE id = ? AND draft_version IS NOT NULL
-		 )`,
-		ruleId,
-		ruleId,
-		ruleId,
 	);
 }
 
@@ -756,7 +587,7 @@ function parseStoredDryRunResult(value: unknown): AutomationDryRunRecord["result
 		!Number.isSafeInteger(record.conflicts) || Number(record.conflicts) < 0 ||
 		!Array.isArray(record.samples) ||
 		record.samples.length > AUTOMATION_RULE_LIMITS.dryRunSamples
-	) throw new AutomationRuleError("INVALID", "Stored Automation Rule test is invalid");
+	) throw new AutomationRuleError("INVALID", "This rule's saved test could not be read.");
 	const samples = record.samples.map((value) => {
 		const sample = storedRecord(value);
 		const matchedConditionIndexes = storedIntegerArray(sample?.matchedConditionIndexes);
@@ -774,7 +605,7 @@ function parseStoredDryRunResult(value: unknown): AutomationDryRunRecord["result
 			!plannedActions ||
 			!noOpActions ||
 			!conflicts
-		) throw new AutomationRuleError("INVALID", "Stored Automation Rule test sample is invalid");
+		) throw new AutomationRuleError("INVALID", "This rule's saved test could not be read.");
 		return {
 			messageId: sample.messageId,
 			conversationId: sample.conversationId,
@@ -800,7 +631,7 @@ function automationTestFromRow(row: AutomationTestRow): AutomationDryRunRecord {
 	try {
 		rawResult = JSON.parse(row.resultJson);
 	} catch {
-		throw new AutomationRuleError("INVALID", "Stored Automation Rule test is invalid");
+		throw new AutomationRuleError("INVALID", "This rule's saved test could not be read.");
 	}
 	return {
 		id: row.id,
@@ -848,16 +679,10 @@ export function createAutomationRulesModule(input: {
 		} catch (error) {
 			if (error instanceof AutomationRuleError) throw error;
 			const message = error instanceof Error ? error.message : String(error);
-			if (message.includes("FOREIGN KEY constraint failed")) {
-				throw new AutomationRuleError(
-					"INVALID",
-					"An Automation Rule label or folder target is no longer available",
-				);
-			}
 			if (message.includes("UNIQUE constraint failed")) {
 				throw new AutomationRuleError(
 					"CONFLICT",
-					"An Automation Rule with this name already exists",
+					"A rule with this name already exists.",
 				);
 			}
 			throw error;
@@ -990,7 +815,7 @@ export function createAutomationRulesModule(input: {
 
 	function listTests(ruleId: string | null, limit = 50): AutomationDryRunRecord[] {
 		if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-			throw new AutomationRuleError("INVALID", "Automation Rule test history limit is invalid");
+			throw new AutomationRuleError("INVALID", "This request could not be read.");
 		}
 		const rows = [...storage.sql.exec<AutomationTestRow>(
 			`SELECT id, actor_id AS actorId, rule_id AS ruleId, rule_version AS ruleVersion,
@@ -1010,7 +835,7 @@ export function createAutomationRulesModule(input: {
 
 	function getTest(testId: string): AutomationDryRunRecord {
 		const row = automationTestRow(testId);
-		if (!row) throw new AutomationRuleError("NOT_FOUND", "Automation Rule test was not found");
+		if (!row) throw new AutomationRuleError("NOT_FOUND", "This test was removed.");
 		return automationTestFromRow(row);
 	}
 
@@ -1038,7 +863,7 @@ export function createAutomationRulesModule(input: {
 		return ruleWrite(() => {
 			const state = stateRow(storage.sql);
 			if (state.orderRevision !== command.expectedOrderRevision) {
-				throw new AutomationRuleError("CONFLICT", "Automation Rule order changed; refresh and try again");
+				throw new AutomationRuleError("CONFLICT", "The order of rules changed. Refresh and try again.");
 			}
 			const retainedCount = Number(first<{ count: number }>(storage.sql,
 				"SELECT COUNT(*) AS count FROM automation_rules",
@@ -1046,14 +871,14 @@ export function createAutomationRulesModule(input: {
 			if (retainedCount >= AUTOMATION_RUNTIME_LIMITS.maxRetainedRules) {
 				throw new AutomationRuleError(
 					"INVALID",
-					"This Mailbox has reached its retained Automation Rule limit",
+					"This mailbox has reached the limit of saved rules.",
 				);
 			}
 			const count = Number(first<{ count: number }>(storage.sql,
 				"SELECT COUNT(*) AS count FROM automation_rules WHERE state <> 'archived'",
 			)?.count ?? 0);
 			if (count >= AUTOMATION_RUNTIME_LIMITS.maxRules) {
-				throw new AutomationRuleError("INVALID", "This Mailbox has reached its Automation Rule limit");
+				throw new AutomationRuleError("INVALID", "You have reached the limit of rules.");
 			}
 			const position = Number(first<{ position: number }>(storage.sql,
 				"SELECT COALESCE(MAX(position), -1) + 1 AS position FROM automation_rules WHERE state <> 'archived'",
@@ -1101,7 +926,7 @@ export function createAutomationRulesModule(input: {
 			const current = ruleRow(storage.sql, command.ruleId);
 			assertRevision(current, command.expectedRevision);
 			if (current.state === "archived") {
-				throw new AutomationRuleError("CONFLICT", "Archived Automation Rules cannot be edited");
+				throw new AutomationRuleError("CONFLICT", "A removed rule cannot be edited.");
 			}
 			const version = current.nextVersion;
 			insertVersion(storage.sql, {
@@ -1127,7 +952,6 @@ export function createAutomationRulesModule(input: {
 				current.id,
 				command.expectedRevision,
 			);
-			removeInactiveReferences(storage.sql, current.id);
 			return ruleFromRow(ruleRow(storage.sql, current.id));
 		});
 	}
@@ -1157,7 +981,7 @@ export function createAutomationRulesModule(input: {
 			const current = ruleRow(storage.sql, command.ruleId);
 			assertRevision(current, command.expectedRevision);
 			if (current.state === "archived" || current.draftVersion === null) {
-				throw new AutomationRuleError("CONFLICT", "Automation Rule has no draft to activate");
+				throw new AutomationRuleError("CONFLICT", "This rule has no changes to turn on.");
 			}
 			const version = first<VersionRow>(storage.sql,
 				`SELECT rule_id AS ruleId, version, definition_json AS definitionJson,
@@ -1167,7 +991,7 @@ export function createAutomationRulesModule(input: {
 				current.id,
 				current.draftVersion,
 			);
-			if (!version) throw new AutomationRuleError("INVALID", "Automation Rule draft is unavailable");
+			if (!version) throw new AutomationRuleError("INVALID", "This rule's changes could not be read.");
 			const test = latestPassingTest(
 				current.id,
 				version.definitionFingerprint,
@@ -1180,7 +1004,7 @@ export function createAutomationRulesModule(input: {
 			) {
 				throw new AutomationRuleError(
 					"ACTIVATION_TEST_REQUIRED",
-					"Test this Automation Rule before enabling it",
+					"Test this rule before turning it on.",
 				);
 			}
 			const enabledCount = Number(first<{ count: number }>(storage.sql,
@@ -1188,7 +1012,7 @@ export function createAutomationRulesModule(input: {
 				current.id,
 			)?.count ?? 0);
 			if (enabledCount >= AUTOMATION_RUNTIME_LIMITS.maxEnabledRules) {
-				throw new AutomationRuleError("INVALID", "This Mailbox has reached its enabled Automation Rule limit");
+				throw new AutomationRuleError("INVALID", "You have reached the limit of rules that can be on.");
 			}
 			storage.sql.exec(
 				`UPDATE automation_rules
@@ -1200,7 +1024,6 @@ export function createAutomationRulesModule(input: {
 				current.id,
 				command.expectedRevision,
 			);
-			removeInactiveReferences(storage.sql, current.id);
 			storage.sql.exec(
 				`UPDATE automation_rule_state
 				 SET ruleset_generation = ruleset_generation + 1, updated_at = ? WHERE id = 1`,
@@ -1221,7 +1044,7 @@ export function createAutomationRulesModule(input: {
 			const current = ruleRow(storage.sql, command.ruleId);
 			assertRevision(current, command.expectedRevision);
 			if (current.state === "archived" || current.activeVersion === null) {
-				throw new AutomationRuleError("CONFLICT", "Automation Rule has no active version");
+				throw new AutomationRuleError("CONFLICT", "This rule is not on.");
 			}
 			if (command.enabled && current.state === "enabled") return current;
 			if (!command.enabled && current.state === "disabled") return current;
@@ -1264,8 +1087,6 @@ export function createAutomationRulesModule(input: {
 				current.id,
 				command.expectedRevision,
 			);
-			storage.sql.exec("DELETE FROM automation_rule_label_refs WHERE rule_id = ?", current.id);
-			storage.sql.exec("DELETE FROM automation_rule_folder_refs WHERE rule_id = ?", current.id);
 			storage.sql.exec(
 				`UPDATE automation_rule_state SET ruleset_generation = ruleset_generation + 1,
 				 order_revision = order_revision + 1, updated_at = ? WHERE id = 1`,
@@ -1282,7 +1103,7 @@ export function createAutomationRulesModule(input: {
 		expectedRevision: number;
 	}): Promise<AutomationRuleRecord> {
 		const source = listVersions(command.ruleId).find((version) => version.version === command.version);
-		if (!source) throw new AutomationRuleError("NOT_FOUND", "Automation Rule version was not found");
+		if (!source) throw new AutomationRuleError("NOT_FOUND", "This version of the rule was removed.");
 		return updateDraft({
 			ruleId: command.ruleId,
 			definition: source.definition,
@@ -1297,18 +1118,18 @@ export function createAutomationRulesModule(input: {
 		actorId: string;
 	}): AutomationRulesState {
 		if (new Set(command.orderedRuleIds).size !== command.orderedRuleIds.length) {
-			throw new AutomationRuleError("INVALID", "Automation Rule order is invalid");
+			throw new AutomationRuleError("INVALID", "This order of rules could not be read.");
 		}
 		const timestamp = canonicalIso(now());
 		return storage.transactionSync(() => {
 			const state = stateRow(storage.sql);
 			if (state.orderRevision !== command.expectedOrderRevision) {
-				throw new AutomationRuleError("CONFLICT", "Automation Rule order changed; refresh and try again");
+				throw new AutomationRuleError("CONFLICT", "The order of rules changed. Refresh and try again.");
 			}
 			const currentIds = listRules(false).map((rule) => rule.id);
 			if (currentIds.length !== command.orderedRuleIds.length ||
 				currentIds.some((id) => !command.orderedRuleIds.includes(id))) {
-				throw new AutomationRuleError("CONFLICT", "Automation Rule list changed; refresh and try again");
+				throw new AutomationRuleError("CONFLICT", "The list of rules changed. Refresh and try again.");
 			}
 			for (const [position, ruleId] of command.orderedRuleIds.entries()) {
 				storage.sql.exec(
@@ -1394,7 +1215,7 @@ export function createAutomationRulesModule(input: {
 			validatedRules = rules.map((rule) => {
 				const definition = parseAutomationRuleDefinition(JSON.parse(rule.definitionJson));
 				if (!/^[a-f0-9]{64}$/u.test(rule.definitionFingerprint)) {
-					throw new AutomationRuleError("INVALID", "Stored Automation Rule fingerprint is invalid");
+					throw new AutomationRuleError("INVALID", "This rule's saved version could not be read.");
 				}
 				return { ...rule, activeName: definition.name };
 			});
@@ -1429,22 +1250,6 @@ export function createAutomationRulesModule(input: {
 				rule.definitionJson,
 				rule.definitionFingerprint,
 			);
-			storage.sql.exec(
-				`INSERT OR IGNORE INTO automation_run_label_refs(run_id, label_id)
-				 SELECT ?, label_id FROM automation_rule_label_refs
-				 WHERE rule_id = ? AND version = ?`,
-				runId,
-				rule.id,
-				rule.version,
-			);
-			storage.sql.exec(
-				`INSERT OR IGNORE INTO automation_run_folder_refs(run_id, folder_id)
-				 SELECT ?, folder_id FROM automation_rule_folder_refs
-				 WHERE rule_id = ? AND version = ?`,
-				runId,
-				rule.id,
-				rule.version,
-			);
 		}
 		const runState: AutomationRunState = validatedRules.length === 0 ? "no_match" : "pending";
 		storage.sql.exec(
@@ -1472,14 +1277,6 @@ export function createAutomationRulesModule(input: {
 				timestamp,
 				timestamp,
 				AUTOMATION_RUNTIME_LIMITS.maxAttempts,
-			);
-			storage.sql.exec(
-				`DELETE FROM automation_run_label_refs
-				 WHERE run_id IN (SELECT id FROM automation_runs WHERE state = 'failed')`,
-			);
-			storage.sql.exec(
-				`DELETE FROM automation_run_folder_refs
-				 WHERE run_id IN (SELECT id FROM automation_runs WHERE state = 'failed')`,
 			);
 			storage.sql.exec(
 				`UPDATE automation_runs SET state = 'pending', next_attempt_at = ?, updated_at = ?,
@@ -1547,8 +1344,6 @@ export function createAutomationRulesModule(input: {
 						due.id,
 						token,
 					);
-					storage.sql.exec("DELETE FROM automation_run_label_refs WHERE run_id = ?", due.id);
-					storage.sql.exec("DELETE FROM automation_run_folder_refs WHERE run_id = ?", due.id);
 					continue;
 				}
 				return {
@@ -1620,8 +1415,6 @@ export function createAutomationRulesModule(input: {
 				claim.id,
 				claim.leaseToken,
 			);
-			storage.sql.exec("DELETE FROM automation_run_label_refs WHERE run_id = ?", claim.id);
-			storage.sql.exec("DELETE FROM automation_run_folder_refs WHERE run_id = ?", claim.id);
 			pruneHistory(timestampMs);
 			return true;
 		});
@@ -1659,10 +1452,6 @@ export function createAutomationRulesModule(input: {
 				claim.id,
 				claim.leaseToken,
 			);
-			if (!canRetry) {
-				storage.sql.exec("DELETE FROM automation_run_label_refs WHERE run_id = ?", claim.id);
-				storage.sql.exec("DELETE FROM automation_run_folder_refs WHERE run_id = ?", claim.id);
-			}
 			return true;
 		});
 	}
@@ -1766,12 +1555,11 @@ export function createAutomationRulesModule(input: {
 			if (replay) return replay;
 		}
 		const timestampMs = now();
-		const cutoff = timestampMs - AUTOMATION_RUNTIME_LIMITS.testRetentionMs;
 		if (
 			!Number.isSafeInteger(command.proposedOrdinal) ||
 			command.proposedOrdinal < 0 ||
 			command.proposedOrdinal > command.orderedRules.length
-		) throw new AutomationRuleError("INVALID", "Automation Rule test position is invalid");
+		) throw new AutomationRuleError("INVALID", "This request could not be read.");
 		const proposalId = command.ruleId ?? "dry_run_proposal";
 		const existingRules = command.orderedRules.filter((rule) => rule.ruleId !== proposalId);
 		const proposedOrdinal = Math.min(command.proposedOrdinal, existingRules.length);
@@ -1786,16 +1574,11 @@ export function createAutomationRulesModule(input: {
 		const orderedRules = [...existingRules];
 		orderedRules.splice(proposedOrdinal, 0, proposal);
 		const normalizedRules = orderedRules.map((rule, ordinal) => ({ ...rule, ordinal }));
-		const contexts = command.contexts
-			.filter((context) => {
-				const date = Date.parse(context.snapshot.date);
-				return Number.isFinite(date) && date >= cutoff && date <= timestampMs;
-			})
-			.sort((left, right) =>
-				right.snapshot.date.localeCompare(left.snapshot.date) ||
-				right.snapshot.messageId.localeCompare(left.snapshot.messageId)
-			)
-			.slice(0, AUTOMATION_RULE_LIMITS.dryRunMessages);
+		// The caller chose which messages to check (recent mail, or a person's selection); newest first for the samples.
+		const contexts = [...command.contexts].sort((left, right) =>
+			right.snapshot.date.localeCompare(left.snapshot.date) ||
+			right.snapshot.messageId.localeCompare(left.snapshot.messageId)
+		);
 		const evaluations = contexts.map((context) => {
 			const plan = planAutomationRun(normalizedRules, context);
 			return {
@@ -1931,20 +1714,6 @@ export function createAutomationRulesModule(input: {
 		);
 	}
 
-	function rulesUsingTarget(target: { labelId?: string; folderId?: string }) {
-		const table = target.labelId ? "automation_rule_label_refs" : "automation_rule_folder_refs";
-		const column = target.labelId ? "label_id" : "folder_id";
-		const targetId = target.labelId ?? target.folderId;
-		if (!targetId) throw new AutomationRuleError("INVALID", "Automation Rule target is invalid");
-		return [...storage.sql.exec<{ id: string; name: string }>(
-			`SELECT DISTINCT r.id, r.name
-			 FROM automation_rules r JOIN ${table} ref ON ref.rule_id = r.id
-			 WHERE ref.${column} = ? AND r.state <> 'archived'
-			 ORDER BY r.position ASC, r.id ASC LIMIT 20`,
-			targetId,
-		)];
-	}
-
 	return {
 		state: () => stateRow(storage.sql),
 		listRules,
@@ -1973,6 +1742,5 @@ export function createAutomationRulesModule(input: {
 		dryRunPrepared,
 		dryRun,
 		pruneHistory,
-		rulesUsingTarget,
 	};
 }

@@ -1,5 +1,5 @@
 import { MutationCache, QueryClient } from "@tanstack/react-query";
-import { ApiError } from "../services/api.ts";
+import { ApiError } from "../services/api-request.ts";
 
 export function createMailQueryClient() {
 	return new QueryClient({

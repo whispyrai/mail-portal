@@ -1,9 +1,9 @@
 // Sign-in with the device's Face ID, Touch ID or fingerprint (WebAuthn passkeys).
 //
 // A passkey belongs to the credential generation it was enrolled under
-// (users.session_version). A password reset or a deactivation moves the user to
-// the next generation, which ends the passkey along with every session, so there
-// is no second revocation path to keep in step.
+// (users.session_version). A voluntary password change or device sign-out
+// advances existing keys with the new generation. Recovery and deactivation
+// revoke them by leaving the keys in the old generation.
 //
 // The challenge is not stored: it travels in a signed ten-minute transaction
 // that names the ceremony it was issued for.
@@ -163,4 +163,14 @@ export async function passkeySession(
 		mailbox: row.mailbox,
 		sessionVersion: row.sessionVersion,
 	};
+}
+
+export function carryPasskeysToNextSession(db: D1Database, userId: string, version?: number) {
+	return db.prepare(
+		`UPDATE passkeys SET session_version = session_version + 1
+		 WHERE user_id = ? AND session_version = (
+		   SELECT session_version FROM users
+		   WHERE id = ? AND is_active = 1 AND (? IS NULL OR session_version = ?)
+		 )`,
+	).bind(userId, userId, version ?? null, version ?? null);
 }

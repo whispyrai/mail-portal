@@ -35,6 +35,7 @@ export async function outboundCommandFingerprint(
 		attachments: [...stableAttachmentReferences],
 		bcc: snapshot.bcc.map(normalizeAddress),
 		cc: snapshot.cc.map(normalizeAddress),
+		...(command.correctsEmailId ? { correctsEmailId: command.correctsEmailId } : {}),
 		draft: snapshot.draftId
 			? { id: snapshot.draftId, version: snapshot.draftVersion }
 			: null,

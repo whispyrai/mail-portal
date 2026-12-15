@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
 	fetchRecipientSuggestions,
 } from "../services/recipient-suggestions.ts";
+import { rememberRecipientName } from "../lib/recipient-input.ts";
 
 export const RECIPIENT_SUGGESTION_DEBOUNCE_MS = 175;
 
@@ -22,8 +23,14 @@ export function recipientSuggestionQueryOptions(
 ) {
 	return {
 		queryKey: recipientSuggestionKeys.list(mailboxId, token, limit),
-		queryFn: ({ signal }: { signal: AbortSignal }) =>
-			request(mailboxId, token, limit, signal),
+		queryFn: async ({ signal }: { signal: AbortSignal }) => {
+			const suggestions = await request(mailboxId, token, limit, signal);
+			// A suggestion carries the person's name once the server sends it; the chip then shows both.
+			for (const suggestion of suggestions as Array<(typeof suggestions)[number] & { name?: string | null }>) {
+				rememberRecipientName(suggestion.address, suggestion.name);
+			}
+			return suggestions;
+		},
 		enabled: enabled && Boolean(mailboxId),
 		staleTime: 0,
 		retry: 1,

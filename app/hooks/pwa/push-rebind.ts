@@ -10,21 +10,11 @@ type ExistingPushSubscription = {
 	};
 };
 
-type PushRegistration = {
-	pushManager: {
-		getSubscription(): Promise<ExistingPushSubscription | null>;
-	};
-};
-
-/**
- * Re-associate a browser-held Web Push capability with the current live user.
- * This never requests notification permission or creates a new subscription.
- */
-export async function rebindExistingPushSubscription(
-	registration: PushRegistration,
+/** Bind an existing browser capability without prompting or subscribing. */
+export async function rebindPushSubscription(
+	subscription: ExistingPushSubscription | null,
 	register: (payload: PushRegistrationPayload) => Promise<unknown>,
 ): Promise<"rebound" | "skipped"> {
-	const subscription = await registration.pushManager.getSubscription();
 	if (!subscription) return "skipped";
 	const json = subscription.toJSON();
 	const endpoint = json.endpoint ?? "";

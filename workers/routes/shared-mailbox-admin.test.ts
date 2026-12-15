@@ -60,6 +60,8 @@ function testApp(input?: {
 	access?: SharedMailboxManagementAccess;
 	mailboxExists?: boolean;
 	revokeMemberSideEffects?: (mailboxId: string, userId: string) => Promise<void>;
+	warmMailbox?: (address: string) => Promise<void>;
+	restored?: string[];
 }) {
 	const app = new Hono<SharedMailboxAdminContext>();
 	app.use("*", async (c, next) => {
@@ -77,6 +79,12 @@ function testApp(input?: {
 				? async (_env, mailboxId, userId) =>
 					input.revokeMemberSideEffects!(mailboxId, userId)
 				: undefined,
+			warmMailbox: input?.warmMailbox ? async (_env, address) => input.warmMailbox!(address) : undefined,
+			restoreMailbox: async (_env, address, by) => {
+				input?.restored?.push(`restore ${address} by ${by}`);
+				return { status: "restored", at: "2026-12-14T09:00:00.000Z", undo: "undo-bookmark" };
+			},
+			releaseMailbox: async (_env, address) => void input?.restored?.push(`release ${address}`),
 		}),
 	);
 	return app;
@@ -476,4 +484,51 @@ test("Removing a user who is not a member returns not found", async () => {
 	assert.deepEqual(await response.json(), {
 		error: "Shared Mailbox member was not found",
 	});
+});
+
+test("Warming wakes only a registered mailbox, only for a live administrator, and answers only how long it took", async () => {
+	const woken: string[] = [];
+	const registered = managementAccess({ async listManagedMailboxes() {
+		return [{ id: "sales@wiserchat.ai", address: "sales@wiserchat.ai", type: "SHARED", owner_user_id: null, is_active: 1, created_at: 1, updated_at: 1, member_count: 0 }];
+	} });
+	const warm = (input: Parameters<typeof testApp>[0]) =>
+		jsonRequest(testApp({ ...input, warmMailbox: async (address) => { woken.push(address); } }), "/api/v1/admin/mailboxes/Sales%40Wiserchat.ai/warm", { method: "POST" });
+
+	const response = await warm({ access: registered });
+	assert.equal(response.status, 200);
+	const body = await response.json() as Record<string, unknown>;
+	assert.deepEqual(Object.keys(body).sort(), ["address", "ms"]);
+	assert.equal(body.address, "sales@wiserchat.ai");
+	assert.deepEqual(woken, ["sales@wiserchat.ai"]);
+
+	const forbidden = await warm({ access: managementAccess({ async listManagedMailboxes() {
+		throw new MailboxAccessError("FORBIDDEN", "Only an active administrator can manage mailboxes");
+	} }) });
+	assert.equal(forbidden.status, 403);
+	assert.equal((await warm({})).status, 404);
+	assert.equal((await warm({ session: null })).status, 401);
+	assert.deepEqual(woken, ["sales@wiserchat.ai"]);
+});
+
+test("Restoring and releasing a mailbox is for a live administrator and a registered mailbox only", async () => {
+	const restored: string[] = [];
+	const registered = managementAccess({ async listManagedMailboxes() {
+		return [{ id: "sales@wiserchat.ai", address: "sales@wiserchat.ai", type: "SHARED", owner_user_id: null, is_active: 1, created_at: 1, updated_at: 1, member_count: 0 }];
+	} });
+	const call = (input: Parameters<typeof testApp>[0], method: string) =>
+		jsonRequest(testApp({ ...input, restored }), "/api/v1/admin/mailboxes/Sales%40Wiserchat.ai/restore", { method });
+
+	const response = await call({ access: registered }, "POST");
+	assert.equal(response.status, 200);
+	assert.deepEqual(await response.json(), { address: "sales@wiserchat.ai", status: "restored", at: "2026-12-14T09:00:00.000Z", undo: "undo-bookmark" });
+	assert.equal((await call({ access: registered }, "DELETE")).status, 200);
+	assert.deepEqual(restored, [`restore sales@wiserchat.ai by ${adminSession.sub}`, "release sales@wiserchat.ai"]);
+
+	const forbidden = managementAccess({ async listManagedMailboxes() {
+		throw new MailboxAccessError("FORBIDDEN", "Only an active administrator can manage mailboxes");
+	} });
+	assert.equal((await call({ access: forbidden }, "POST")).status, 403);
+	assert.equal((await call({}, "POST")).status, 404);
+	assert.equal((await call({ session: null }, "DELETE")).status, 401);
+	assert.equal(restored.length, 2);
 });

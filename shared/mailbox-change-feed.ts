@@ -1,3 +1,5 @@
+import type { ConversationEvent } from "./conversation-state.ts";
+import type { Operation } from "./operation.ts";
 import { decodeBase64Url } from "./base64url.ts";
 
 export const MAILBOX_CHANGE_LIMITS = {
@@ -12,12 +14,12 @@ export const MAILBOX_CHANGE_RESOURCES = [
 	"message",
 	"attachment",
 	"folder",
-	"label",
-	"message_label",
+	"conversation",
 	"delivery",
 	"delivery_attempt",
 	"automation_rule",
 	"automation_run",
+	"operation",
 ] as const;
 
 export const MAILBOX_CHANGE_OPERATIONS = ["created", "updated", "deleted"] as const;
@@ -125,39 +127,6 @@ export function validateNormalizedMailboxChangeQuery(
 	};
 }
 
-function one(params: URLSearchParams, key: string): string | null {
-	const values = params.getAll(key);
-	if (values.length > 1) {
-		throw new MailboxChangeQueryError(`${key} cannot be repeated`);
-	}
-	return values[0] ?? null;
-}
-
-export function normalizeMailboxChangeQuery(
-	params: URLSearchParams,
-): NormalizedMailboxChangeQuery {
-	for (const key of params.keys()) {
-		if (key !== "after" && key !== "limit") {
-			throw new MailboxChangeQueryError(`Unsupported mailbox change query parameter: ${key}`);
-		}
-	}
-	const rawLimit = one(params, "limit");
-	if (rawLimit !== null && !/^[1-9]\d*$/.test(rawLimit)) {
-		throw new MailboxChangeQueryError("limit must be a whole number from 1 through 100");
-	}
-	const limit = rawLimit === null
-		? MAILBOX_CHANGE_LIMITS.defaultPageSize
-		: Number(rawLimit);
-	if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAILBOX_CHANGE_LIMITS.maxPageSize) {
-		throw new MailboxChangeQueryError("limit must be a whole number from 1 through 100");
-	}
-	const rawAfter = one(params, "after");
-	return validateNormalizedMailboxChangeQuery({
-		after: rawAfter === null ? null : decodeMailboxChangeCursor(rawAfter),
-		limit,
-	});
-}
-
 function invalidPage(): never {
 	throw new MailboxChangeQueryError("Mailbox change page is invalid");
 }
@@ -233,4 +202,52 @@ export function validateMailboxChangePage(
 		invalidPage();
 	}
 	return { changes, nextCursor: record.nextCursor };
+}
+
+/** Someone with a conversation open right now; `replying` while their reply is open. */
+export interface PresenceEntry {
+	userId: string;
+	email: string;
+	conversationId: string;
+	state: "viewing" | "replying";
+}
+
+/**
+ * What a teammate did in a conversation on a shared mailbox, read from its event log: opened it in the last day, has an
+ * unsent draft in it, or replied in it in the last week.
+ */
+export interface TeammateActivity {
+	conversationId: string;
+	email: string;
+	name: string;
+	kind: "opened" | "draft" | "replied";
+	at: string;
+}
+
+/** What the client says about itself on each feed call. */
+export interface PresenceHeartbeat {
+	mailboxId: string;
+	conversationId: string;
+	state: "viewing" | "replying";
+}
+
+/** One mailbox's slice of the unified feed. */
+export interface MailboxFeed {
+	changes: MailboxChange[];
+	/** The conversation events the changes name, so the app's copy of each conversation follows the mailbox's. */
+	events?: ConversationEvent[];
+	/** The operations the changes name (every live one on the first answer), so the app's copy follows the mailbox's. */
+	operations?: Operation[];
+	nextCursor: string;
+	presence: PresenceEntry[];
+	/** Teammate activity on a shared mailbox, sent when it differs from the version the client holds. */
+	activity?: { version: string; entries: TeammateActivity[] };
+}
+
+/** POST /api/v1/changes request: the last cursor per mailbox (null on first call) and the optional heartbeat. */
+export interface FeedRequest {
+	cursors: Record<string, string | null>;
+	presence?: PresenceHeartbeat | null;
+	/** The teammate activity version held per shared mailbox. */
+	activity?: Record<string, string>;
 }

@@ -100,3 +100,14 @@ export function formatSenderLabel(email: {
 		title: title || labels.join(", "),
 	};
 }
+
+/** Who a message went to: each recipient by their name when the address carries one, else by the address. */
+export function recipientOf(value: string) {
+	const people = [...value.matchAll(/(?:"?([^",<]*?)"?\s*<)?([^\s<>,"]+@[^\s<>,"]+)>?/g)].map(([, name, address]) => ({ address, name: name?.trim() || address }));
+	const first = people[0];
+	if (!first) return { address: "", name: value };
+	return {
+		address: first.address,
+		name: people.map((person) => person.name).join(", "),
+	};
+}

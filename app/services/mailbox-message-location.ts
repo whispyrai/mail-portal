@@ -39,8 +39,8 @@ export async function fetchMailboxMessageLocation(
 			typeof record.error === "string" && record.error.trim()
 				? record.error.trim()
 				: response.status === 404
-					? "Message no longer available"
-					: "Message location is unavailable",
+					? "Message deleted"
+					: "This message could not load.",
 		);
 	}
 	return validateMailboxMessageLocation(body, emailId);

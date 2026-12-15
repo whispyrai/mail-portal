@@ -8,33 +8,14 @@ import {
 	clearComposeRecovery,
 	hasComposeRecovery,
 } from "../lib/compose-recovery.ts";
-import {
-	DEFAULT_WORKSPACE_PREFERENCES,
-	WORKSPACE_PREFERENCES_VERSION,
-	normalizeListPaneWidth,
-	readWorkspacePreferences,
-	writeWorkspacePreferences,
-	type MailDensity,
-} from "../lib/workspace-preferences.ts";
-
 export type ComposeMode = "new" | "reply" | "reply-all" | "forward";
-
-/** One accepted send being watched through to a truthful outcome. */
-export type PendingSend = {
-	deliveryId: string;
-	/** The message the delivery places in Sent; scopes the outcome poll. */
-	emailId: string;
-	mailboxId: string;
-	scheduledFor?: string;
-	/** Replay copy from the enqueue policy, when it supersedes "Sending…". */
-	title?: string;
-	canUndo: boolean;
-};
 
 /** A reply or forward asked for from the list, answered once its thread loads. */
 export type ThreadAction = {
 	emailId: string;
 	action: "reply" | "reply-all" | "forward";
+	/** The reply starts with an AI draft of this kind. */
+	aiDraft?: ComposeOptions["aiDraft"];
 };
 
 export interface ComposeOptions {
@@ -44,11 +25,17 @@ export interface ComposeOptions {
 	originalEmail?: Email | null;
 	/** When editing a draft, this holds the draft email to pre-fill the composer */
 	draftEmail?: Email | null;
+	/** The mailbox that draft lives in and sends from, when it is not the conversation's (Undo of a reply sent as yourself). */
+	draftMailboxId?: string;
+	/** Start the composer with Draft with AI already running (the brief's next step, Draft follow-up). */
+	aiDraft?: "reply" | "follow-up";
+	/** Open on "To many people": one message, each person gets their own copy. */
+	bulk?: boolean;
+	/** Fix and resend: the address that bounced, selected in the recipients so it can be corrected. */
+	highlightRecipient?: string;
+	/** Existing failed message this send replaces once accepted. */
+	correctsEmailId?: string;
 }
-
-// Brand-neutral: both brands run this portal, so the key never names one.
-// Renamed from the old brand-prefixed key, which drops the stored choice once.
-const AGENT_PANEL_STORAGE_KEY = "mail-portal.agent-panel-open";
 
 /** Two compose requests aim at the same thing when mode and both anchors match. */
 function isSameComposeTarget(a: ComposeOptions, b: ComposeOptions): boolean {
@@ -59,7 +46,8 @@ function isSameComposeTarget(a: ComposeOptions, b: ComposeOptions): boolean {
 		a.mode === b.mode &&
 		(a.originalEmail?.id ?? null) === (b.originalEmail?.id ?? null) &&
 		(a.draftEmail?.id ?? null) === (b.draftEmail?.id ?? null) &&
-		(a.initialTo ?? "") === (b.initialTo ?? "")
+		(a.initialTo ?? "") === (b.initialTo ?? "") &&
+		Boolean(a.bulk) === Boolean(b.bulk)
 	);
 }
 
@@ -94,6 +82,8 @@ interface UIState {
 	selectEmail: (id: string | null) => void;
 	startCompose: (options?: ComposeOptions) => void;
 	closePanel: () => void;
+	/** Counts every request to close the open conversation, so the route closes it whatever the selection says. */
+	panelCloses: number;
 	closeCompose: (restorePreviousSelection?: boolean) => void;
 
 	// Compose options
@@ -110,81 +100,24 @@ interface UIState {
 	requestThreadAction: (action: ThreadAction) => void;
 	clearThreadAction: () => void;
 
-	// Accepted sends still waiting on a provider outcome. Held here, outside the
-	// composer, because the composer unmounts the moment a send is accepted.
-	pendingSends: PendingSend[];
-	trackSend: (send: PendingSend) => void;
-	resolveSend: (deliveryId: string) => void;
-
 	// Mobile sidebar
 	isSidebarOpen: boolean;
 	openSidebar: () => void;
 	closeSidebar: () => void;
 	toggleSidebar: () => void;
 
-	// Agent panel (collapsible + persisted; see hydrateAgentPanel for SSR-safe load)
-	isAgentPanelOpen: boolean;
-	toggleAgentPanel: () => void;
-	setAgentPanelOpen: (open: boolean) => void;
-	hydrateAgentPanel: () => void;
-
-	// Mail workspace preferences (SSR-safe defaults; hydrated client-side).
-	mailDensity: MailDensity;
-	listPaneWidth: number;
-	conversationIntelligenceExpanded: boolean;
-	setMailDensity: (density: MailDensity) => void;
-	setListPaneWidth: (width: number) => void;
-	setConversationIntelligenceExpanded: (expanded: boolean) => void;
-	hydrateWorkspacePreferences: () => void;
-}
-
-/** Persist the agent-panel open/closed choice so it survives reloads. */
-function persistAgentPanel(open: boolean) {
-	if (typeof window === "undefined") return;
-	try {
-		window.localStorage.setItem(AGENT_PANEL_STORAGE_KEY, open ? "1" : "0");
-	} catch {
-		// localStorage unavailable (private mode etc.) — non-fatal.
-	}
-}
-
-function persistWorkspacePreferences(
-	state: Pick<
-		UIState,
-		| "mailDensity"
-		| "listPaneWidth"
-		| "conversationIntelligenceExpanded"
-	>,
-) {
-	writeWorkspacePreferences({
-		version: WORKSPACE_PREFERENCES_VERSION,
-		mailDensity: state.mailDensity,
-		listPaneWidth: state.listPaneWidth,
-		conversationIntelligenceExpanded:
-			state.conversationIntelligenceExpanded,
-	});
 }
 
 export const useUIStore = create<UIState>((set, get) => ({
 	selectedEmailId: null,
 	isComposing: false,
 	_previousEmailId: null,
+	panelCloses: 0,
 	composeOptions: { mode: "new", originalEmail: null },
 	queuedCompose: null,
 	pendingThreadAction: null,
-	pendingSends: [],
 	isSidebarOpen: false,
-	// Start collapsed so the panel never hides content on first paint. The real
-	// preference is loaded client-side via hydrateAgentPanel() to avoid an SSR
-	// hydration mismatch.
-	isAgentPanelOpen: false,
-	mailDensity: DEFAULT_WORKSPACE_PREFERENCES.mailDensity,
-	listPaneWidth: DEFAULT_WORKSPACE_PREFERENCES.listPaneWidth,
-	conversationIntelligenceExpanded:
-		DEFAULT_WORKSPACE_PREFERENCES.conversationIntelligenceExpanded,
 
-	// Opening anything else drops a keyboard reply still waiting on its thread,
-	// so it can never fire later on a conversation the reader left.
 	selectEmail: (id) =>
 		set((state) => ({
 			selectedEmailId: id,
@@ -221,32 +154,7 @@ export const useUIStore = create<UIState>((set, get) => ({
 
 	clearThreadAction: () => set({ pendingThreadAction: null }),
 
-	trackSend: (send) =>
-		set((state) =>
-			state.pendingSends.some((held) => held.deliveryId === send.deliveryId)
-				? {}
-				: { pendingSends: [...state.pendingSends, send] },
-		),
-
-	resolveSend: (deliveryId) =>
-		set((state) => ({
-			pendingSends: state.pendingSends.filter(
-				(send) => send.deliveryId !== deliveryId,
-			),
-		})),
-
-	closePanel: () =>
-		set((state) =>
-			state.isComposing
-				? { selectedEmailId: null, pendingThreadAction: null }
-				: {
-						selectedEmailId: null,
-						pendingThreadAction: null,
-						isComposing: false,
-						_previousEmailId: null,
-						composeOptions: { mode: "new" as const, originalEmail: null },
-					},
-		),
+	closePanel: () => set((state) => ({ selectedEmailId: null, pendingThreadAction: null, panelCloses: state.panelCloses + 1 })),
 
 	closeCompose: (restorePreviousSelection = true) =>
 		set((state) => {
@@ -265,60 +173,4 @@ export const useUIStore = create<UIState>((set, get) => ({
 	closeSidebar: () => set({ isSidebarOpen: false }),
 	toggleSidebar: () => set({ isSidebarOpen: !get().isSidebarOpen }),
 
-	toggleAgentPanel: () =>
-		set(() => {
-			const next = !get().isAgentPanelOpen;
-			persistAgentPanel(next);
-			return { isAgentPanelOpen: next };
-		}),
-
-	setAgentPanelOpen: (open) =>
-		set(() => {
-			persistAgentPanel(open);
-			return { isAgentPanelOpen: open };
-		}),
-
-	hydrateAgentPanel: () => {
-		if (typeof window === "undefined") return;
-		try {
-			const stored = window.localStorage.getItem(AGENT_PANEL_STORAGE_KEY);
-			if (stored !== null) set({ isAgentPanelOpen: stored === "1" });
-		} catch {
-			// ignore
-		}
-	},
-
-	setMailDensity: (mailDensity) =>
-		set((state) => {
-			const next = { ...state, mailDensity };
-			persistWorkspacePreferences(next);
-			return { mailDensity };
-		}),
-
-	setListPaneWidth: (width) =>
-		set((state) => {
-			const listPaneWidth = normalizeListPaneWidth(width);
-			const next = { ...state, listPaneWidth };
-			persistWorkspacePreferences(next);
-			return { listPaneWidth };
-		}),
-
-	setConversationIntelligenceExpanded: (
-		conversationIntelligenceExpanded,
-	) =>
-		set((state) => {
-			const next = { ...state, conversationIntelligenceExpanded };
-			persistWorkspacePreferences(next);
-			return { conversationIntelligenceExpanded };
-		}),
-
-	hydrateWorkspacePreferences: () => {
-		const preferences = readWorkspacePreferences();
-		set({
-			mailDensity: preferences.mailDensity,
-			listPaneWidth: preferences.listPaneWidth,
-			conversationIntelligenceExpanded:
-				preferences.conversationIntelligenceExpanded,
-		});
-	},
 }));

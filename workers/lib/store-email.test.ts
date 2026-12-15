@@ -87,10 +87,8 @@ test("heuristic same-subject threading never gains Snooze wake authority", async
 		folder: "inbox",
 		date: "2026-07-11T10:00:00.000Z",
 		messageId: "mail_1",
-		wakeSnoozedOnReply: true,
 	});
 	assert.equal(state.created[0]!.thread_id, "mail_1");
-	assert.equal(state.created[0]!.snooze_wake_thread_id, null);
 });
 
 test("storeParsedEmail persists only normalized control-safe structured sender names", async () => {
@@ -150,7 +148,6 @@ test("live RFC reply identity may wake its exact stored thread", async () => {
 		}));
 		assert.equal(state.created[0]!.message_id, "raw-original@example.com");
 		assert.equal(state.created[1]!.thread_id, "internal-original");
-		assert.equal(state.created[1]!.snooze_wake_thread_id, "internal-original");
 		assert.equal(commands.length, 2);
 		assert.equal(commands[1]?.folder, "inbox");
 		assert.equal(commands[1]?.mailboxAddress, "team@example.com");
@@ -161,10 +158,6 @@ test("live RFC reply identity may wake its exact stored thread", async () => {
 		assert.equal(commands[1]?.email.read, false);
 		assert.equal(commands[1]?.email.recipient_memory_origin, "live_inbound");
 		assert.equal(commands[1]?.email.automation_trigger, "live_inbound");
-		assert.equal(
-			commands[1]?.email.follow_up_reply_mailbox_address,
-			"team@example.com",
-		);
 		assert.deepEqual(commands[1]?.email.push_notification.data, {
 			emailId: "internal-reply",
 			mailboxId: "team@example.com",
@@ -314,8 +307,6 @@ test("imports never wake Snoozed mail even when they carry a derived thread ID",
 		threadId: "import-thread",
 	});
 	assert.equal(state.created[0]!.thread_id, "import-thread");
-	assert.equal(state.created[0]!.snooze_wake_thread_id, null);
-	assert.equal(state.created[0]!.follow_up_reply_mailbox_address, null);
 });
 
 test("conflicting RFC References and direct parent fail closed", async () => {
@@ -334,10 +325,8 @@ test("conflicting RFC References and direct parent fail closed", async () => {
 		folder: "inbox",
 		date: "2026-07-11T10:00:00.000Z",
 		messageId: "reply",
-		wakeSnoozedOnReply: true,
 	});
 	assert.equal(state.created[2]!.thread_id, "reply");
-	assert.equal(state.created[2]!.snooze_wake_thread_id, null);
 });
 
 test("a direct parent survives a References chain longer than the lookup bound", async () => {
@@ -354,10 +343,8 @@ test("a direct parent survives a References chain longer than the lookup bound",
 		folder: "inbox",
 		date: "2026-07-11T10:00:00.000Z",
 		messageId: "reply",
-		wakeSnoozedOnReply: true,
 	});
 	assert.equal(state.created[1]!.thread_id, "parent");
-	assert.equal(state.created[1]!.snooze_wake_thread_id, "parent");
 });
 
 test("multiple distinct app thread tokens fail closed to a new conversation", async () => {
@@ -368,10 +355,8 @@ test("multiple distinct app thread tokens fail closed to a new conversation", as
 		folder: "inbox",
 		date: "2026-07-11T10:00:00.000Z",
 		messageId: "ambiguous",
-		wakeSnoozedOnReply: true,
 	});
 	assert.equal(state.created[0]!.thread_id, "ambiguous");
-	assert.equal(state.created[0]!.snooze_wake_thread_id, null);
 });
 
 test("ingest preserves legitimate inline CID and erases ordinary CID", async () => {

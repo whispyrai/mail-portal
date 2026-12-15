@@ -1,6 +1,9 @@
-import { Button, Loader } from "@cloudflare/kumo";
+import { Button } from "@cloudflare/kumo";
 import { WarningCircleIcon } from "@phosphor-icons/react";
+import { useEffect } from "react";
+import { Folders } from "shared/folders";
 import EmailIframe from "~/components/EmailIframe";
+import { messageMime } from "../../../shared/message-parts.ts";
 import type { Email } from "~/types";
 
 export type EmailBodyLoadState = {
@@ -14,7 +17,10 @@ type EmailMessageBodyProps = {
 	mailboxId?: string;
 	bodyState?: EmailBodyLoadState;
 	senderLabel: string;
-	autoSize?: boolean;
+	onActivate?: () => void;
+	linksOff?: boolean;
+	/** The body has its room: its words are fitted, or it is still on its way and its notice holds a fixed room. */
+	onSized?: () => void;
 };
 
 export default function EmailMessageBody({
@@ -22,9 +28,16 @@ export default function EmailMessageBody({
 	mailboxId,
 	bodyState,
 	senderLabel,
-	autoSize,
+	onActivate,
+	linksOff,
+	onSized,
 }: EmailMessageBodyProps) {
 	const authoritativeBody = email.body_external ? bodyState?.data : email.body ?? "";
+	// A body still being fetched (or that failed) shows a notice in a fixed room: the thread is not held for the network.
+	const notYet = Boolean(email.body_external) && authoritativeBody === undefined;
+	useEffect(() => {
+		if (notYet) onSized?.();
+	}, [notYet]);
 
 	if (email.body_external && authoritativeBody === undefined) {
 		if (bodyState?.isError) {
@@ -54,22 +67,18 @@ export default function EmailMessageBody({
 						variant="secondary"
 						onClick={() => void bodyState.refetch()}
 						aria-label={`Retry loading complete message from ${senderLabel}`}
-						className="min-h-11 shrink-0 self-start sm:self-center"
+						className="shrink-0 self-start sm:self-center"
 					>
-						Retry
+						Try again
 					</Button>
 				</div>
 			);
 		}
 
 		return (
-			<div
-				className="flex min-h-28 items-center gap-3 py-5 text-sm text-kumo-subtle"
-				role="status"
-				aria-live="polite"
-			>
-				<Loader size="sm" />
-				<span className="break-words">Loading complete message from {senderLabel}…</span>
+			<div className="grid min-h-28 content-center gap-3 py-5" role="status" aria-live="polite">
+				<span className="sr-only">Loading complete message from {senderLabel}…</span>
+				{["92%", "84%", "61%"].map((width) => <span key={width} aria-hidden="true" className="h-3 animate-pulse rounded bg-kumo-fill" style={{ width }} />)}
 			</div>
 		);
 	}
@@ -77,12 +86,17 @@ export default function EmailMessageBody({
 	return (
 		<EmailIframe
 			messageId={email.id}
-			body={authoritativeBody ?? ""}
+			// A draft reads as it will be sent.
+			body={email.folder_id === Folders.DRAFT ? messageMime(authoritativeBody ?? "").html : authoritativeBody ?? ""}
 			mailboxId={mailboxId}
 			folderId={email.folder_id}
 			bodyExternal={email.body_external ?? false}
 			inlineAttachments={email.attachments}
-			autoSize={autoSize}
+			received={email.folder_id !== Folders.SENT && email.folder_id !== Folders.DRAFT && email.folder_id !== Folders.OUTBOX &&
+				!(mailboxId && email.sender?.toLowerCase() === mailboxId.toLowerCase())}
+			onActivate={onActivate}
+			linksOff={linksOff}
+			onSized={onSized}
 		/>
 	);
 }

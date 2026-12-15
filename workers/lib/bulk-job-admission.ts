@@ -1,15 +1,16 @@
+import { ownerBlankMessage } from "../../shared/owner-blanks.ts";
+import { htmlToParts, partsBlankCount } from "../../shared/message-parts.ts";
 import { validateInlineImageMappings } from "../../shared/inline-image-mappings.ts";
 import { escapeHtml } from "./email-helpers.ts";
 import { InlineImageMappingError } from "./inline-image-authority.ts";
 import { stableJson } from "./stable-json.ts";
+import { renderBulkTemplate } from "../../shared/bulk-template.ts";
 
 export const BULK_PREPARATION_MAX_AGE_MS = 10 * 60_000;
 export const BULK_STALE_WRITER_VERIFY_MS = 2 * BULK_PREPARATION_MAX_AGE_MS;
 export const BULK_RESERVATION_TTL_MS = 10 * 60_000;
 
 export const BULK_LIMITS = {
-	requestBytes: 256 * 1_024,
-	maxRecipients: 200,
 	maxColumns: 50,
 	columnNameChars: 64,
 	recipientValueChars: 1_024,
@@ -18,16 +19,9 @@ export const BULK_LIMITS = {
 	fromNameChars: 200,
 	subjectChars: 998,
 	bodyChars: 64 * 1_024,
-	maxActiveJobs: 3,
-	maxOutstandingRecipients: 400,
-	maxAdmissionsPerUtcDay: 20,
-	maxRecipientsPerUtcDay: 200,
-	maxCleanupJobs: 100,
 	maxPendingReservations: 20,
 	maxPendingReservationsPerActor: 3,
 	maxReservationRecords: 1_000,
-	maxReservationsPerActorPerUtcDay: 40,
-	maxReservationsPerUtcDay: 200,
 	terminalRetentionMs: 30 * 24 * 60 * 60_000,
 	cleanupLeaseMs: 60_000,
 	recipientCleanupDelayMs: 10 * 60_000,
@@ -89,25 +83,8 @@ export type BulkEnqueueResult =
 				| "bulk_reservation_expired";
 			error: string;
 			jobId?: string;
-	  }
-	| {
-			status: "capacity";
-			code: "bulk_capacity_reached";
-			error: string;
-			reason: "active_backlog" | "cleanup_backlog" | "daily_limit";
-			retryAt: number;
 	  };
 
-export type BulkDailyAdmissionRecord = {
-	utcDay: string;
-	jobs: number;
-	recipients: number;
-};
-
-export type BulkDailyReservationRecord = {
-	utcDay: string;
-	reservations: number;
-};
 
 export class BulkRecipientAttachmentUnavailableError extends Error {
 	constructor(filename: string) {
@@ -118,22 +95,10 @@ export class BulkRecipientAttachmentUnavailableError extends Error {
 
 export function bulkHtmlValidationError(html: string | undefined): string | null {
 	if (html === undefined) return null;
+	const blanks = partsBlankCount(htmlToParts(html));
+	if (blanks) return ownerBlankMessage(blanks);
 	const result = validateInlineImageMappings(html, []);
 	return result.ok ? null : result.error;
-}
-
-export function renderBulkTemplate(
-	template: string,
-	recipient: Readonly<Record<string, string>>,
-	escapeValues: boolean,
-): string {
-	return template.replace(
-		/\{\{\s*([\w.-]+)\s*\}\}/g,
-		(_full, key: string) => {
-			const value = recipient[key] ?? "";
-			return escapeValues ? escapeHtml(value) : value;
-		},
-	);
 }
 
 export function bulkPersonalizedHtmlValidationError(
@@ -143,7 +108,7 @@ export function bulkPersonalizedHtmlValidationError(
 	if (html === undefined) return null;
 	for (const recipient of recipients) {
 		const error = bulkHtmlValidationError(
-			renderBulkTemplate(html, recipient, true),
+			renderBulkTemplate(html, recipient, escapeHtml),
 		);
 		if (error) return error;
 	}
@@ -162,69 +127,10 @@ export function planBulkRecipientEnqueueDisposition(
 		: "retry";
 }
 
-export function bulkUtcDay(now: number): string {
-	return new Date(now).toISOString().slice(0, 10);
-}
-
-export function bulkNextUtcDayAt(now: number): number {
-	const current = new Date(now);
-	return Date.UTC(
-		current.getUTCFullYear(),
-		current.getUTCMonth(),
-		current.getUTCDate() + 1,
-	);
-}
-
-export function planBulkDailyAdmission(
-	existing: BulkDailyAdmissionRecord | null,
-	now: number,
-	recipients: number,
-):
-	| { status: "accepted"; record: BulkDailyAdmissionRecord }
-	| { status: "capacity" } {
-	const utcDay = bulkUtcDay(now);
-	const current =
-		existing?.utcDay === utcDay ? existing : { utcDay, jobs: 0, recipients: 0 };
-	if (
-		current.jobs + 1 > BULK_LIMITS.maxAdmissionsPerUtcDay ||
-		current.recipients + recipients > BULK_LIMITS.maxRecipientsPerUtcDay
-	) {
-		return { status: "capacity" };
-	}
-	return {
-		status: "accepted",
-		record: {
-			utcDay,
-			jobs: current.jobs + 1,
-			recipients: current.recipients + recipients,
-		},
-	};
-}
-
-export function planBulkDailyReservation(
-	existing: BulkDailyReservationRecord | null,
-	now: number,
-	limit: number = BULK_LIMITS.maxReservationsPerUtcDay,
-):
-	| { status: "accepted"; record: BulkDailyReservationRecord }
-	| { status: "capacity" } {
-	const utcDay = bulkUtcDay(now);
-	const current =
-		existing?.utcDay === utcDay
-			? existing
-			: { utcDay, reservations: 0 };
-	if (current.reservations >= limit) {
-		return { status: "capacity" };
-	}
-	return {
-		status: "accepted",
-		record: { utcDay, reservations: current.reservations + 1 },
-	};
-}
-
 type BulkFingerprintInput = {
 	actorUserId: string;
 	subject: string;
+	displaySubject?: string;
 	html?: string;
 	text?: string;
 	recipients: Record<string, string>[];
@@ -240,6 +146,7 @@ export async function bulkAdmissionFingerprint(
 		html: input.html ?? null,
 		recipients: input.recipients,
 		subject: input.subject,
+		...(input.displaySubject ? { displaySubject: input.displaySubject } : {}),
 		text: input.text ?? null,
 	});
 	const digest = await crypto.subtle.digest(

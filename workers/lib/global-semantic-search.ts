@@ -1,3 +1,6 @@
+import { buildAiCacheKey } from "./ai-cost-control.ts";
+import { getCachedAiResponse, putCachedAiResponse } from "./ai-cost-control-d1.ts";
+import { recordVectorize } from "./ai/projection.ts";
 import {
   SEMANTIC_SEARCH_LIMITS,
   parseSemanticSearchResponse,
@@ -85,6 +88,7 @@ export type GlobalSemanticSearchDependencies = {
     mailboxId: string;
     queryVector: number[];
     limit: number;
+    indexVersion?: number;
   }): Promise<Array<{ vectorId: string; score: number }>>;
   resolveCandidates(input: {
     mailboxId: string;
@@ -302,6 +306,7 @@ async function runAttempt(
         const vectorCandidates = await dependencies.queryIndex({
           mailboxId: item.mailbox.address,
           queryVector: embeddedQuery,
+          indexVersion: item.readiness.sourceCurrentThrough,
           limit: SEMANTIC_CANDIDATES_PER_MAILBOX,
         });
         if (expired()) throw new SemanticSearchTimeoutError();
@@ -468,7 +473,12 @@ export function createGlobalSemanticSearchDependencies(
       if (!vector) throw new Error("Semantic query embedding is unavailable");
       return vector;
     },
-    queryIndex: async ({ mailboxId, queryVector, limit }) => {
+    queryIndex: async ({ mailboxId, queryVector, limit, indexVersion }) => {
+      const feature = "vectorize_query";
+      const cacheKey = await buildAiCacheKey({ feature, mailboxId, tier: "cheap", model: "vectorize", promptVersion: "1",
+        sourceVersion: String(indexVersion), input: [queryVector, limit] });
+      const cached = await getCachedAiResponse<Array<{ vectorId: string; score: number }>>(env, { mailboxId, cacheKey });
+      if (cached) return cached;
       const namespace = await semanticMailboxNamespace(environment, mailboxId);
       // Vectorize namespace filters before similarity search. Request no values
       // or metadata so only opaque IDs and scores cross this boundary.
@@ -482,9 +492,12 @@ export function createGlobalSemanticSearchDependencies(
         returnMetadata: "none",
         returnValues: false,
       });
-      return matches.matches
+      await recordVectorize(env, feature, 1, mailboxId);
+      const candidates = matches.matches
         .filter((match) => Boolean(match.id) && Number.isFinite(match.score))
         .map((match) => ({ vectorId: match.id, score: match.score }));
+      await putCachedAiResponse(env, { mailboxId, cacheKey, feature, value: candidates });
+      return candidates;
     },
     resolveCandidates: ({ mailboxId, candidates }) => {
       const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId));

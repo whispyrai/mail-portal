@@ -27,28 +27,17 @@ function safeParse(dateStr: string | undefined | null): Date | null {
  * - This year: "Apr 15"
  * - Older: "Apr 15, 2024"
  */
+// Built once: a list formats a date per row on every render.
+const LIST_TIME = new Intl.DateTimeFormat(undefined, { numberingSystem: "latn", hour: "numeric", minute: "2-digit" });
+const LIST_DAY = new Intl.DateTimeFormat(undefined, { numberingSystem: "latn", month: "short", day: "numeric" });
+const LIST_DAY_YEAR = new Intl.DateTimeFormat(undefined, { numberingSystem: "latn", month: "short", day: "numeric", year: "numeric" });
+
 export function formatListDate(dateStr: string): string {
 	const date = safeParse(dateStr);
 	if (!date) return dateStr;
-
 	const now = new Date();
-	if (date.toDateString() === now.toDateString()) {
-		return date.toLocaleTimeString(undefined, {
-			hour: "numeric",
-			minute: "2-digit",
-		});
-	}
-	if (date.getFullYear() === now.getFullYear()) {
-		return date.toLocaleDateString(undefined, {
-			month: "short",
-			day: "numeric",
-		});
-	}
-	return date.toLocaleDateString(undefined, {
-		month: "short",
-		day: "numeric",
-		year: "numeric",
-	});
+	if (date.toDateString() === now.toDateString()) return LIST_TIME.format(date);
+	return (date.getFullYear() === now.getFullYear() ? LIST_DAY : LIST_DAY_YEAR).format(date);
 }
 
 /** Machine-readable value for `<time dateTime>`; undefined when unparseable. */
@@ -65,6 +54,7 @@ export function formatDetailDate(dateStr: string): string {
 	if (!date) return dateStr;
 
 	return date.toLocaleDateString(undefined, {
+		numberingSystem: "latn",
 		weekday: "short",
 		month: "short",
 		day: "numeric",
@@ -82,6 +72,7 @@ export function formatShortDate(dateStr: string): string {
 	if (!date) return dateStr;
 
 	return date.toLocaleTimeString(undefined, {
+		numberingSystem: "latn",
 		hour: "numeric",
 		minute: "2-digit",
 	});

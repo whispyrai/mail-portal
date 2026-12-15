@@ -162,9 +162,7 @@ export function createMailboxAccess(store: MailboxAccessStore) {
 			const user = await store.getUser(userId);
 			if (!user || user.is_active !== 1) return [];
 			if (user.role === "ADMIN") {
-				return (await store.listMailboxes()).filter(
-					(mailbox) => mailbox.is_active === 1,
-				);
+				return (await store.listMailboxes()).filter((mailbox) => mailbox.is_active === 1);
 			}
 
 			const rows = await store.listMailboxAccessRows(userId);

@@ -1,7 +1,5 @@
 const RECOVERY_TELEMETRY_ERROR_NAMES = new Set([
   "AbortError",
-  "AgentConnectionReconciliationError",
-  "AgentRpcUnavailableError",
   "AggregateError",
   "AiCacheRetentionBacklogError",
   "CredentialRecoveryKeyUnavailableError",

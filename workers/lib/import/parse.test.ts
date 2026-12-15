@@ -31,10 +31,10 @@ test("mapZohoFolder routes Sent → sent (case-insensitive)", () => {
 });
 
 test("mapZohoFolder routes any other meaningful folder → archive", () => {
-	assert.equal(mapZohoFolder("Archive"), "archive");
-	assert.equal(mapZohoFolder("Drafts"), "archive"); // ticket excludes only Trash/Spam
-	assert.equal(mapZohoFolder("Receipts"), "archive"); // custom label
-	assert.equal(mapZohoFolder("Notes"), "archive");
+	assert.equal(mapZohoFolder("Archive"), "done");
+	assert.equal(mapZohoFolder("Drafts"), "done"); // ticket excludes only Trash/Spam
+	assert.equal(mapZohoFolder("Receipts"), "done"); // custom label
+	assert.equal(mapZohoFolder("Notes"), "done");
 });
 
 test("mapZohoFolder drops Trash / Spam and their aliases → null", () => {
@@ -52,9 +52,9 @@ test("mapZohoFolder keeps excluded ancestors sticky across the full relative pat
 	]) {
 		assert.equal(mapZohoFolder(path), null, `${path} should be dropped`);
 	}
-	assert.equal(mapZohoFolder("Projects/2024"), "archive");
-	assert.equal(mapZohoFolder("Projects/Inbox"), "archive");
-	assert.equal(mapZohoFolder("Exports/Sent"), "archive");
+	assert.equal(mapZohoFolder("Projects/2024"), "done");
+	assert.equal(mapZohoFolder("Projects/Inbox"), "done");
+	assert.equal(mapZohoFolder("Exports/Sent"), "done");
 });
 
 test("only exact single-segment Inbox and Sent paths receive special routing", () => {
@@ -72,7 +72,7 @@ test("only exact single-segment Inbox and Sent paths receive special routing", (
 		"Inbox/2024",
 		"Sent/2024",
 	]) {
-		assert.equal(mapZohoFolder(path), "archive", path);
+		assert.equal(mapZohoFolder(path), "done", path);
 	}
 });
 

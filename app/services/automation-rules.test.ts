@@ -15,7 +15,7 @@ const definition = {
 	name: "Invoices",
 	match: "all" as const,
 	conditions: [{ kind: "sender_domain" as const, operator: "is_any_of" as const, values: ["vendor.test"] }],
-	actions: [{ kind: "star" as const }],
+	actions: [{ kind: "move_to_folder" as const, folderId: "done" as const }],
 	stopProcessing: false,
 };
 
@@ -35,7 +35,6 @@ const rule = {
 	updatedAt: "2026-07-12T10:00:00.000Z",
 	archivedBy: null,
 	archivedAt: null,
-	targetHealth: "ready",
 	lastRunAt: null,
 	lastMatchedAt: null,
 };

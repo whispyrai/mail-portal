@@ -51,13 +51,13 @@ function withImportClaims<
 					? {
 							status: "existing" as const,
 							id: existing.id,
-							folder: existing.folder_id ?? "archive",
+							folder: existing.folder_id ?? "done",
 							rawSha256: evidence,
 						}
 					: {
 							status: "existing" as const,
 							id: existing.id,
-							folder: existing.folder_id ?? "archive",
+							folder: existing.folder_id ?? "done",
 						};
 			}
 			if (active) return { status: "busy" as const };
@@ -165,25 +165,25 @@ test("importParsedEmail preserves metadata, attachments, threads, and idempotenc
 		],
 	};
 
-	const imported = await importParsedEmail({ bucket, mailbox }, parsed, "archive", "team@example.com");
-	const duplicate = await importParsedEmail({ bucket, mailbox }, parsed, "archive", "TEAM@EXAMPLE.COM");
+	const imported = await importParsedEmail({ bucket, mailbox }, parsed, "done", "team@example.com");
+	const duplicate = await importParsedEmail({ bucket, mailbox }, parsed, "done", "TEAM@EXAMPLE.COM");
 	const expectedThreadId = await deriveImportId({ messageId: "<root@zoho.example>" }, "team@example.com");
 
 	assert.deepEqual(imported, {
 		status: "imported",
 		id: await deriveImportId({ messageId: "<reply@zoho.example>" }, "team@example.com"),
-		folder: "archive",
+		folder: "done",
 		identitySource: "message-id",
 	});
 	assert.deepEqual(duplicate, {
 		status: "skipped",
 		reason: "duplicate",
 		id: imported.id,
-		folder: "archive",
+		folder: "done",
 		identitySource: "message-id",
 	});
 	assert.equal(createdEmails.length, 1);
-	assert.equal(createdEmails[0]?.folder, "archive");
+	assert.equal(createdEmails[0]?.folder, "done");
 	assert.equal(createdEmails[0]?.email.date, "2026-04-15T15:42:00.000Z");
 	assert.equal(createdEmails[0]?.email.read, true);
 	assert.equal(createdEmails[0]?.email.recipient_memory_origin, "admin_import");
@@ -241,7 +241,7 @@ test("no-Message-ID imports preserve distinct exact source messages", async () =
 				content: new Uint8Array([1]).buffer,
 			}],
 		},
-		"archive",
+		"done",
 		"team@example.com",
 		await sha256RawEmail(firstRaw),
 	);
@@ -255,7 +255,7 @@ test("no-Message-ID imports preserve distinct exact source messages", async () =
 				content: new Uint8Array([2]).buffer,
 			}],
 		},
-		"archive",
+		"done",
 		"team@example.com",
 		await sha256RawEmail(secondRaw),
 	);
@@ -297,10 +297,10 @@ test("byte-identical no-Message-ID imports are idempotent", async () => {
 		new TextEncoder().encode("exact original RFC822 bytes").buffer,
 	);
 	const first = await importParsedEmail(
-		{ bucket, mailbox }, parsed, "archive", "team@example.com", rawSha256,
+		{ bucket, mailbox }, parsed, "done", "team@example.com", rawSha256,
 	);
 	const rerun = await importParsedEmail(
-		{ bucket, mailbox }, parsed, "archive", "TEAM@EXAMPLE.COM", rawSha256,
+		{ bucket, mailbox }, parsed, "done", "TEAM@EXAMPLE.COM", rawSha256,
 	);
 
 	assert.equal(first.status, "imported");
@@ -308,7 +308,7 @@ test("byte-identical no-Message-ID imports are idempotent", async () => {
 		status: "skipped",
 		reason: "duplicate",
 		id: first.id,
-		folder: "archive",
+		folder: "done",
 		identitySource: "raw-sha256",
 		rawSha256,
 	});
@@ -424,7 +424,7 @@ test("an unexpected canonical import status fails closed", async () => {
 			headers: [],
 			headerLines: [],
 			attachments: [],
-		}, "archive", "team@example.com"),
+		}, "done", "team@example.com"),
 		/unexpected status/i,
 	);
 });
@@ -634,12 +634,12 @@ test("rerunning an import recognizes an existing legacy unscoped message without
 			async resolveCanonicalThreadId() { return null; },
 			async createEmail() { created = true; },
 		}),
-	}, parsed, "archive", "team@example.com");
+	}, parsed, "done", "team@example.com");
 	assert.deepEqual(result, {
 		status: "skipped",
 		reason: "duplicate",
 		id: legacyId,
-		folder: "archive",
+		folder: "done",
 		identitySource: "message-id",
 	});
 	assert.equal(created, false);
@@ -669,7 +669,7 @@ test("a legacy lossy no-Message-ID identity cannot suppress a distinct exact sou
 		headers: [],
 		headerLines: [],
 		attachments: [],
-	}, "archive", "team@example.com", "9".repeat(64));
+	}, "done", "team@example.com", "9".repeat(64));
 
 	assert.equal(result.status, "imported");
 	assert.equal(createdId, result.id);
@@ -701,7 +701,7 @@ test("a newly scoped reply joins an existing legacy thread even when its root ro
 			async resolveCanonicalThreadId() { return null; },
 			async createEmail(_folder: string, email: Record<string, unknown>) { stored = email; },
 		}),
-	}, parsed, "archive", "team@example.com");
+	}, parsed, "done", "team@example.com");
 	assert.equal(result.status, "imported");
 	assert.notEqual(result.id, legacyReplyId, "new writes remain mailbox-scoped");
 	assert.equal(stored?.id, result.id);
@@ -739,7 +739,7 @@ test("an importer that loses its fencing lease writes no canonical attachment by
 				mimeType: "application/pdf",
 				content: new Uint8Array([7]).buffer,
 			}],
-		}, "archive", "team@example.com"),
+		}, "done", "team@example.com"),
 		/claim was lost/i,
 	);
 	assert.equal(writes, 0);
@@ -802,7 +802,7 @@ test("a concurrent duplicate import cannot overwrite the winning attachment byte
 			mimeType: "application/pdf",
 			content: new Uint8Array([1, 2, 3]).buffer,
 		}],
-	}, "archive", "team@example.com");
+	}, "done", "team@example.com");
 	await firstWriteStarted;
 	const loser = await importParsedEmail({ bucket, mailbox }, {
 		...base,
@@ -811,7 +811,7 @@ test("a concurrent duplicate import cannot overwrite the winning attachment byte
 			mimeType: "application/pdf",
 			content: new Uint8Array([9, 9, 9]).buffer,
 		}],
-	}, "archive", "team@example.com");
+	}, "done", "team@example.com");
 	assert.deepEqual(loser, {
 		status: "skipped",
 		reason: "in_progress",
@@ -823,7 +823,7 @@ test("a concurrent duplicate import cannot overwrite the winning attachment byte
 			subject: base.subject,
 			content: base.text,
 		}, "team@example.com"),
-		folder: "archive",
+		folder: "done",
 		identitySource: "message-id",
 	});
 	assert.equal(writes, 1, "the losing request writes no canonical R2 object");
@@ -861,7 +861,7 @@ test("an expired in-flight writer cannot overwrite a successor generation", asyn
 				return {
 					status: "existing" as const,
 					id: existing.id,
-					folder: "archive",
+					folder: "done",
 				};
 			}
 			if (currentClaim) return { status: "busy" as const };
@@ -941,7 +941,7 @@ test("an expired in-flight writer cannot overwrite a successor generation", asyn
 			mimeType: "application/pdf",
 			content: new Uint8Array([1, 1, 1]).buffer,
 		}],
-	}, "archive", "team@example.com");
+	}, "done", "team@example.com");
 	await expiredWriteStarted;
 	currentClaim = null;
 	const successor = await importParsedEmail({ bucket, mailbox }, {
@@ -951,7 +951,7 @@ test("an expired in-flight writer cannot overwrite a successor generation", asyn
 			mimeType: "application/pdf",
 			content: new Uint8Array([9, 9, 9]).buffer,
 		}],
-	}, "archive", "team@example.com");
+	}, "done", "team@example.com");
 	assert.equal(successor.status, "imported");
 	releaseExpiredWrite();
 	await assert.rejects(expired, /claim was lost|duplicate email/i);
@@ -1001,7 +1001,7 @@ test("canonical import promotion rejects missing or wrong R2 size metadata befor
 					mimeType: "application/octet-stream",
 					content: new Uint8Array([7]).buffer,
 				}],
-			}, "archive", "team@example.com"),
+			}, "done", "team@example.com"),
 			(error) =>
 				Boolean(
 					error &&
@@ -1080,7 +1080,7 @@ test("promotion is sealed before the first R2 put and sealed failures use the du
 				mimeType: "application/octet-stream",
 				content: new Uint8Array([7]).buffer,
 			}],
-		}, "archive", "team@example.com"),
+		}, "done", "team@example.com"),
 		/controlled promotion failure/,
 	);
 	assert.deepEqual(events, [
@@ -1139,7 +1139,7 @@ test("import finalization budgets both validation and settlement passes", async 
 			mimeType: "application/octet-stream",
 			content: new Uint8Array([7]).buffer,
 		}],
-	}, "archive", "team@example.com");
+	}, "done", "team@example.com");
 
 	assert.equal(result.status, "imported");
 	assert.equal(finalizerCalls, 5);

@@ -142,24 +142,6 @@ export async function composeDraftSaveKey(input: {
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function composeDraftIsEmpty(snapshot: ComposeDraftSnapshot): boolean {
-	const hasVisibleEmbeddedContent =
-		/<(?:img|hr|table|iframe|video|audio|svg)\b/i.test(snapshot.body);
-	const bodyText = snapshot.body
-		.replace(/<[^>]*>/g, "")
-		.replace(/&nbsp;|&#160;/gi, " ")
-		.trim();
-	return (
-		!snapshot.to.trim() &&
-		!snapshot.cc.trim() &&
-		!snapshot.bcc.trim() &&
-		!snapshot.subject.trim() &&
-		!bodyText &&
-		!hasVisibleEmbeddedContent &&
-		snapshot.attachments.length === 0
-	);
-}
-
 export function planComposeClose(input: {
 	isDirty: boolean;
 	isSaving: boolean;

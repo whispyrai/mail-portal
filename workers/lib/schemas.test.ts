@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
 	AttachmentRefSchema,
 	PushSubscriptionSchema,
+	SaveDraftRequestSchema,
 	SendEmailRequestSchema,
 } from "./schemas.ts";
 
@@ -71,6 +72,25 @@ test("browser send requests require a stable idempotency key", () => {
 		}).success,
 		true,
 	);
+});
+
+test("a send or draft built from a stored draft accepts the nulls the draft keeps for empty fields", () => {
+	const empty = { cc: null, bcc: null, in_reply_to: null, thread_id: null, references: null, attachments: null, scheduled_for: null };
+	const send = SendEmailRequestSchema.safeParse({
+		to: "person@example.com",
+		from: "team@example.com",
+		subject: null,
+		html: "<p>Hello</p>",
+		idempotency_key: "logical-send-2",
+		...empty,
+	});
+	assert.equal(send.success, true, send.success ? "" : send.error.message);
+	assert.equal(send.data?.subject, "");
+	assert.equal(send.data?.cc, undefined);
+	assert.equal(send.data?.thread_id, undefined);
+
+	const draft = SaveDraftRequestSchema.safeParse({ to: null, cc: null, bcc: null, subject: null, body: "", in_reply_to: null, thread_id: null });
+	assert.equal(draft.success, true, draft.success ? "" : draft.error.message);
 });
 
 test("draft-backed sends require the captured draft version", () => {

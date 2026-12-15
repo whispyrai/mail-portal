@@ -19,6 +19,7 @@ import {
   type ImportPromotionObject,
   type ImportPromotionSql,
 } from "./import-promotion-intent.ts";
+import { mailboxDOSource } from "../testing/typescript-source.ts";
 
 const identity = {
   emailId: "0123456789abcdef0123456789abcdef",
@@ -384,10 +385,7 @@ test("Drizzle declares every durable import-ledger invariant", () => {
 });
 
 test("only explicit finalizer closure may promote writer_closed", () => {
-  const source = readFileSync(
-    new URL("../durableObject/index.ts", import.meta.url),
-    "utf8",
-  );
+  const source = mailboxDOSource();
   assert.deepEqual(source.match(/writer_closed\s*=(?!=)\s*[^,\n]+/g), [
     "writer_closed = CASE WHEN ? = 1 THEN 1 ELSE writer_closed END",
   ]);

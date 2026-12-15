@@ -52,3 +52,14 @@ test("delivery persistence identity is exact to draft revision and schedule", ()
 		"mail-send:team@example.com:draft-1:4:2026-08-01T09:00:00.000Z:reply:original-1",
 	);
 });
+
+
+test("structured blanks hold sending, while filled text and literal brackets can go out", () => {
+	const reply = { ...snapshot, subject: "Re: Review" };
+	const html = '<p>A reply by <span data-mail-owner-blank="date">date</span>.</p>';
+	assert.deepEqual(planComposeSend({ snapshot: { ...reply, body: html } }),
+		{ action: "error", message: "1 blank left. Fill it or delete it." });
+	assert.equal(planComposeSend({ snapshot: { ...reply, body: "<p>A reply by Thursday [Cairo time].</p>" } }).action, "send");
+	// A blank inside the forwarded history is someone else's words, not one of ours to fill.
+	assert.equal(planComposeSend({ snapshot: { ...reply, body: '<p>FYI.</p><div data-mail-part="quoted" data-mail-quoted="forward">' + html + '</div>' } }).action, "send");
+});

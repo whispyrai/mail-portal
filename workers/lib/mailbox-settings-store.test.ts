@@ -2,18 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	MailboxSettingsConflictError,
-	mailboxSettingsInForce,
+	withoutRetiredMailboxSettings,
 	mergeGeneralMailboxSettings,
 	mergeSignatureMailboxSettings,
 	updateMailboxSettings,
 	type MailboxSettingsBucket,
 } from "./mailbox-settings-store.ts";
-import {
-	SUPERSEDED_SYSTEM_PROMPTS,
-	WHISPYR_SYSTEM_PROMPT,
-	WISER_SYSTEM_PROMPT,
-} from "./prompts.ts";
-
 function racingBucket(
 	concurrentUpdate: (settings: Record<string, unknown>) => Record<string, unknown> =
 		(settings) => ({ ...settings, fromName: "Concurrent admin" }),
@@ -57,7 +51,6 @@ test("signature CAS retries against the latest ETag without erasing a concurrent
 	assert.deepEqual(fixture.read(), {
 		fromName: "Concurrent admin",
 		signature: { enabled: true, text: "New" },
-		forwarding: { enabled: true },
 	});
 });
 
@@ -82,7 +75,7 @@ test("settings CAS stops after the bounded retry budget with a stable conflict",
 	assert.equal(writes, 4);
 });
 
-test("general settings CAS preserves the latest signature and unrelated fields", async () => {
+test("general settings CAS preserves the latest signature and drops the retired forwarding field", async () => {
 	const fixture = racingBucket((settings) => ({
 		...settings,
 		signature: { enabled: true, text: "Concurrent signature" },
@@ -100,49 +93,14 @@ test("general settings CAS preserves the latest signature and unrelated fields",
 	assert.deepEqual(fixture.read(), {
 		fromName: "Updated display name",
 		signature: { enabled: true, text: "Concurrent signature" },
-		forwarding: { enabled: true },
 	});
 });
 
-test("served settings show the prompt in force, so the form can't display a superseded default", () => {
-	const served = mailboxSettingsInForce(
-		{
-			fromName: "Wiser team",
-			forwarding: { enabled: false, email: "" },
-			agentSystemPrompt: SUPERSEDED_SYSTEM_PROMPTS.wiser[0],
-		},
-		"wiser",
-	);
-
-	assert.deepEqual(served, {
-		fromName: "Wiser team",
-		forwarding: { enabled: false, email: "" },
-		agentSystemPrompt: WISER_SYSTEM_PROMPT,
+test("retired settings are neither returned nor written back", () => {
+	const old = { fromName: "Wiser", agentSystemPrompt: "Retired", autoReply: true, forwarding: true };
+	assert.deepEqual(withoutRetiredMailboxSettings(old), { fromName: "Wiser" });
+	assert.deepEqual(mergeGeneralMailboxSettings(old, { agentSystemPrompt: "Restore me" }), { fromName: "Wiser" });
+	assert.deepEqual(mergeSignatureMailboxSettings(old, { enabled: true, text: "Thanks" }), {
+		fromName: "Wiser", signature: { enabled: true, text: "Thanks" },
 	});
-});
-
-test("served settings never rewrite a prompt the user wrote", () => {
-	const stored = {
-		fromName: "Wiser team",
-		agentSystemPrompt: "  Always answer in Arabic and cc Omar.\n",
-	};
-
-	assert.deepEqual(mailboxSettingsInForce(stored, "wiser"), stored);
-	assert.deepEqual(
-		mailboxSettingsInForce(
-			{ agentSystemPrompt: WHISPYR_SYSTEM_PROMPT },
-			"whispyr",
-		),
-		{ agentSystemPrompt: WHISPYR_SYSTEM_PROMPT },
-	);
-});
-
-test("served settings leave an unset prompt unset, so the form keeps its placeholder", () => {
-	assert.deepEqual(mailboxSettingsInForce({ fromName: "Wiser team" }, "wiser"), {
-		fromName: "Wiser team",
-	});
-	assert.deepEqual(
-		mailboxSettingsInForce({ fromName: "Wiser team", agentSystemPrompt: "" }, "wiser"),
-		{ fromName: "Wiser team", agentSystemPrompt: "" },
-	);
 });

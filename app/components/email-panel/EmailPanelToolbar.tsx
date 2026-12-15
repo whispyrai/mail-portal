@@ -3,334 +3,61 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { Button, Tooltip } from "@cloudflare/kumo";
-import { useEffect, useRef, useState } from "react";
-import {
-	ArrowBendDoubleUpLeftIcon,
-	ArrowBendUpLeftIcon,
-	ArrowBendUpRightIcon,
-	ArrowCounterClockwiseIcon,
-	ArrowLeftIcon,
-	ClockIcon,
-	CodeIcon,
-	EnvelopeOpenIcon,
-	EnvelopeSimpleIcon,
-	FolderSimpleIcon,
-	PaperPlaneTiltIcon,
-	PencilSimpleIcon,
-	SparkleIcon,
-	StarIcon,
-	TrashIcon,
-	XIcon,
-} from "@phosphor-icons/react";
-import type { Folder, Email } from "~/types";
+import { DotsThreeIcon, XIcon } from "@phosphor-icons/react";
+import type { ReactNode } from "react";
+import { useIsPhone } from "~/components/ui/Sheet";
+import PanelMenu, { PHONE_TOOL, type PanelMenuItem } from "./PanelMenu";
+import { BackButton as HouseBackButton } from "~/components/ui/BackButton";
+import { BACK_TO_LIST } from "~/lib/concepts";
 
-interface EmailPanelToolbarProps {
-	email: Email;
-	isDraftFolder: boolean;
-	isOutboxFolder: boolean;
-	isSnoozedFolder: boolean;
-	canSnooze: boolean;
-	isUnsnoozing: boolean;
-	isSending: boolean;
-	isDrafting: boolean;
-	moveToFolders: Folder[];
-	onBack: () => void;
-	onSendDraft: () => void;
-	onEditDraft: () => void;
-	onReply: () => void;
-	/** Absent when nobody but the sender would get the reply. */
-	onReplyAll?: () => void;
-	onForward: () => void;
-	/** False while the conversation loads and its newest message is unknown. */
-	canReply: boolean;
-	canForward: boolean;
-	forwardUnavailableReason: string;
-	onAiDraft: () => void;
-	onToggleStar: () => void;
-	onToggleRead: () => void;
-	onMove: (folderId: string) => void;
-	onSnooze: () => void;
-	onUnsnooze: () => void;
-	onViewSource: () => void;
-	onDelete: () => void;
-	onRestore: () => void;
-	isTrashFolder: boolean;
+/** `waiting`: in its place from the first paint, pressable once what it acts on has loaded, so the bar never re-lays out. */
+export type ToolbarAction = { key: string; label: string; keyName?: string; icon: ReactNode; onClick(): void; waiting?: boolean };
+
+const withKey = (label: string, keyName?: string) =>
+	keyName ? <span>{label} <kbd className="ms-1 rounded-sm bg-kumo-fill px-1 text-xs">{keyName}</kbd></span> : label;
+
+/** The way back to the list on a phone, at the start of the conversation's title. */
+export function BackButton({ onClick }: { onClick(): void }) {
+	return <HouseBackButton label={BACK_TO_LIST} onClick={onClick} />;
 }
 
-export default function EmailPanelToolbar({
-	email,
-	isDraftFolder,
-	isOutboxFolder,
-	isSnoozedFolder,
-	canSnooze,
-	isUnsnoozing,
-	isSending,
-	isDrafting,
-	moveToFolders,
-	onBack,
-	onSendDraft,
-	onEditDraft,
-	onReply,
-	onReplyAll,
-	onForward,
-	canReply,
-	canForward,
-	forwardUnavailableReason,
-	onAiDraft,
-	onToggleStar,
-	onToggleRead,
-	onMove,
-	onSnooze,
-	onUnsnooze,
-	onViewSource,
-	onDelete,
-	onRestore,
-	isTrashFolder,
-}: EmailPanelToolbarProps) {
-	const destructiveActionLabel = isTrashFolder
-		? "Restore"
-		: isDraftFolder
-			? "Discard draft"
-			: "Move to Trash";
-	return (
-		<div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-kumo-line px-3 py-2 md:px-4">
-			<Button
-				variant="ghost"
-				shape="square"
-				size="sm"
-				icon={<ArrowLeftIcon size={18} />}
-				onClick={onBack}
-				aria-label="Back to list"
-				className="md:hidden shrink-0"
-			/>
-
-			{isOutboxFolder ? (
-				<span className="px-2 text-sm font-medium text-kumo-subtle">
-					Delivery details
-				</span>
-			) : isDraftFolder ? (
-				<>
-					<Button
-						variant="primary"
-						size="sm"
-						icon={<PaperPlaneTiltIcon size={16} />}
-						onClick={onSendDraft}
-						loading={isSending}
-					>
-						{isSending ? "Sending…" : "Send"}
-					</Button>
-					<Button
-						variant="secondary"
-						size="sm"
-						icon={<PencilSimpleIcon size={16} />}
-						onClick={onEditDraft}
-					>
-						Edit
-					</Button>
-				</>
-			) : (
-				<>
-					<Button
-						variant="ghost"
-						size="sm"
-						icon={<ArrowBendUpLeftIcon size={18} />}
-						onClick={onReply}
-						disabled={!canReply}
-						aria-keyshortcuts="R"
-						title={canReply ? "Reply (R)" : "Loading conversation"}
-						className="shrink-0"
-					>
-						<span className="max-sm:sr-only">Reply</span>
-					</Button>
-					{onReplyAll && (
-						<Button
-							variant="ghost"
-							size="sm"
-							icon={<ArrowBendDoubleUpLeftIcon size={18} />}
-							onClick={onReplyAll}
-							disabled={!canReply}
-							aria-keyshortcuts="A"
-							title={canReply ? "Reply all (A)" : "Loading conversation"}
-							className="shrink-0"
-						>
-							<span className="max-sm:sr-only">Reply all</span>
-						</Button>
-					)}
-					<Tooltip
-						content={canForward ? "Forward (F)" : forwardUnavailableReason}
-						side="bottom"
-						asChild
-					>
-						<Button
-							variant="ghost"
-							size="sm"
-							icon={<ArrowBendUpRightIcon size={18} />}
-							onClick={onForward}
-							disabled={!canForward}
-							aria-keyshortcuts="F"
-							aria-label={canForward
-								? "Forward"
-								: `Forward unavailable: ${forwardUnavailableReason}`}
-							className="shrink-0"
-						>
-							<span className="max-sm:sr-only">Forward</span>
-						</Button>
-					</Tooltip>
-					<div className="h-5 w-px bg-kumo-fill mx-0.5" />
-					<Tooltip content="Draft a reply with AI" side="bottom" asChild>
-						<Button
-							variant="secondary"
-							size="sm"
-							icon={<SparkleIcon size={16} weight="fill" />}
-							onClick={onAiDraft}
-							loading={isDrafting}
-							disabled={isDrafting}
-						>
-							{isDrafting ? "Drafting…" : "AI Reply"}
-						</Button>
-					</Tooltip>
-				</>
-			)}
-
-			<div className="h-5 w-px bg-kumo-fill mx-0.5" />
-
-			<Tooltip content={email.starred ? "Unstar" : "Star"} side="bottom" asChild>
-				<Button
-					variant="ghost"
-					shape="square"
-					size="sm"
-					icon={
-						<StarIcon
-							size={18}
-							weight={email.starred ? "fill" : "regular"}
-							className={email.starred ? "text-kumo-warning" : ""}
-						/>
-					}
-					onClick={onToggleStar}
-					aria-label={email.starred ? "Unstar" : "Star"}
-				/>
-			</Tooltip>
-
-			<Tooltip content={email.read ? "Mark as unread" : "Mark as read"} side="bottom" asChild>
-				<Button
-					variant="ghost"
-					shape="square"
-					size="sm"
-					icon={email.read ? <EnvelopeSimpleIcon size={18} /> : <EnvelopeOpenIcon size={18} />}
-					onClick={onToggleRead}
-					aria-label={email.read ? "Mark as unread" : "Mark as read"}
-				/>
-			</Tooltip>
-
-			{!isOutboxFolder && !isSnoozedFolder && (
-				<MoveToFolderMenu folders={moveToFolders} onMove={onMove} />
-			)}
-
-			{isSnoozedFolder ? (
-				<Tooltip content="Return now" side="bottom" asChild>
-					<Button
-						variant="ghost"
-						shape="square"
-						size="sm"
-						icon={<ArrowCounterClockwiseIcon size={18} />}
-						onClick={onUnsnooze}
-						disabled={isUnsnoozing}
-						aria-label="Return snoozed mail now"
-					/>
-				</Tooltip>
-			) : canSnooze ? (
-				<Tooltip content="Snooze" side="bottom" asChild>
-					<Button
-						variant="ghost"
-						shape="square"
-						size="sm"
-						icon={<ClockIcon size={18} />}
-						onClick={onSnooze}
-						aria-label="Snooze mail"
-					/>
-				</Tooltip>
-			) : null}
-
-			<div className="ml-auto flex items-center gap-0.5">
-				<Tooltip content="View source" side="bottom" asChild>
-					<Button
-						variant="ghost"
-						shape="square"
-						size="sm"
-						icon={<CodeIcon size={18} />}
-						onClick={onViewSource}
-						aria-label="View source"
-					/>
-				</Tooltip>
-				{!isOutboxFolder && !isSnoozedFolder && (
-				<Tooltip content={destructiveActionLabel} side="bottom" asChild>
-					<Button
-						variant="ghost"
-						shape="square"
-						size="sm"
-						icon={isTrashFolder ? <ArrowCounterClockwiseIcon size={18} /> : <TrashIcon size={18} />}
-						onClick={isTrashFolder ? onRestore : onDelete}
-						aria-label={destructiveActionLabel}
-					/>
-				</Tooltip>
-				)}
-				<Tooltip content="Close" side="bottom" asChild>
-					<Button
-						variant="ghost"
-						shape="square"
-						size="sm"
-						icon={<XIcon size={18} />}
-						onClick={onBack}
-						aria-label="Close"
-						className="hidden md:inline-flex"
-					/>
-				</Tooltip>
+/**
+ * The conversation's one action bar: its few actions as buttons, the rest under ⋯. On a phone it sits at the bottom,
+ * under the thumb, and gives way to a reply's own bar; elsewhere it heads the pane with Close at its end.
+ */
+export default function EmailPanelToolbar({ onClose, label, actions = [], more = [], composing }: {
+	onClose(): void;
+	/** Names the pane when it has no actions of its own (a message on its way out). */
+	label?: string;
+	actions?: ToolbarAction[];
+	more?: PanelMenuItem[];
+	composing?: boolean;
+}) {
+	const phone = useIsPhone();
+	const menu = more.length > 0 && <PanelMenu label="More actions" short="More" hint="More" title="This Conversation" icon={<DotsThreeIcon size={phone ? 20 : 18} weight="bold" />} items={more} />;
+	if (phone) {
+		if (composing || (actions.length === 0 && !menu)) return null;
+		return (
+			<div className="order-last flex shrink-0 items-center border-t border-kumo-line px-2 py-1 pb-safe">
+				{actions.map((action) => (
+					<Button key={action.key} variant="ghost" onClick={action.onClick} disabled={action.waiting} className={PHONE_TOOL}>{action.icon}<span>{action.label}</span></Button>
+				))}
+				{menu}
 			</div>
-		</div>
-	);
-}
-
-function MoveToFolderMenu({ folders, onMove }: { folders: Folder[]; onMove: (id: string) => void }) {
-	const [open, setOpen] = useState(false);
-	const ref = useRef<HTMLDivElement>(null);
-
-	useEffect(() => {
-		if (!open) return;
-		const handler = (e: MouseEvent) => {
-			if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-		};
-		document.addEventListener("mousedown", handler);
-		return () => document.removeEventListener("mousedown", handler);
-	}, [open]);
-
+		);
+	}
 	return (
-		<div ref={ref} className="relative">
-			<Tooltip content="Move to folder" side="bottom" asChild>
-				<Button
-					variant="ghost"
-					shape="square"
-					size="sm"
-					icon={<FolderSimpleIcon size={18} />}
-					onClick={() => setOpen((o) => !o)}
-					aria-label="Move to folder"
-				/>
+		<div className="flex shrink-0 items-center gap-1 border-b border-kumo-line px-4 py-1.5">
+			{label && <span className="px-2 text-sm font-medium text-kumo-subtle">{label}</span>}
+			{actions.map((action) => (
+				<Tooltip key={action.key} content={withKey(action.label, action.keyName)} side="bottom" asChild>
+					<Button variant="ghost" size="sm" icon={action.icon} onClick={action.onClick} disabled={action.waiting} aria-keyshortcuts={action.keyName}>{action.label}</Button>
+				</Tooltip>
+			))}
+			{menu}
+			<Tooltip content={withKey("Close", "Esc")} side="bottom" asChild>
+				<Button variant="ghost" shape="square" size="sm" icon={<XIcon size={18} />} onClick={onClose} aria-label="Close" aria-keyshortcuts="Esc" className="ms-auto" />
 			</Tooltip>
-			{open && (
-				<div className="absolute top-full left-0 z-50 mt-1 max-h-[min(22rem,calc(100vh-6rem))] min-w-[160px] overflow-y-auto rounded-lg border border-kumo-line bg-kumo-elevated shadow-lg py-1">
-					<div className="px-3 py-1.5 text-xs font-medium text-kumo-subtle">Move to</div>
-					<div className="h-px bg-kumo-line my-1" />
-					{folders.map((f) => (
-						<button
-							key={f.id}
-							type="button"
-							className="w-full text-left px-3 py-1.5 text-sm text-kumo-default hover:bg-kumo-overlay transition-colors"
-							onClick={() => { onMove(f.id); setOpen(false); }}
-						>
-							{f.name}
-						</button>
-					))}
-				</div>
-			)}
 		</div>
 	);
 }

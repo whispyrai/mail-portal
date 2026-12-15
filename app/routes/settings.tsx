@@ -1,264 +1,107 @@
-// Copyright (c) 2026 Cloudflare, Inc.
-// Licensed under the Apache 2.0 license found in the LICENSE file or at:
-//     https://opensource.org/licenses/Apache-2.0
-
-import { Badge, Button, Input, Loader, useKumoToastManager } from "@cloudflare/kumo";
-import {
-	ArrowCounterClockwiseIcon,
-	ArrowRightIcon,
-	LightningIcon,
-	RobotIcon,
-} from "@phosphor-icons/react";
+import { Button, ClipboardText, Input, useKumoToastManager } from "@cloudflare/kumo";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useBlocker, useNavigate, useParams } from "react-router";
-import { useMailbox, useUpdateMailbox } from "~/queries/mailboxes";
-import { PushNotificationsSection } from "~/components/settings/push-notifications/PushNotificationsSection";
+import { useState } from "react";
+import { useLoaderData, useNavigate, useParams, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { displaySignatureName } from "../../shared/mailbox-signature-settings";
+import { accountApi } from "../../shared/account-api";
+import { MailPage } from "~/components/global/MailPage";
+import { PASSKEY_SETUP_OPEN_EVENT } from "~/components/PasskeySetupOffer";
 import { SignatureSettingsCard } from "~/components/settings/SignatureSettingsCard";
-import {
-	exitRevokedMailbox,
-	resolveMailboxChangeFeedStorage,
-} from "~/queries/mailbox-change-feed";
+import { Section, SubmitForm } from "~/components/settings/SettingsFields";
+import { PushNotificationsSection } from "~/components/settings/push-notifications/PushNotificationsSection";
+import { useConfirm } from "~/components/ui/Confirm";
+import { ErrorState } from "~/components/ui/ErrorState";
+import { Moment } from "~/components/ui/Moment";
+import { SkeletonRows } from "~/components/ui/SkeletonRows";
+import { useMailbox, useUpdateMailbox } from "~/queries/mailboxes";
+import { MailboxScope } from "~/components/global/MailboxScope";
+import { pathOf, scopeOf, SETTINGS_TABS } from "~/lib/mail-path";
+import { Address } from "~/components/ui/Address";
+import { accountKey, useAccount, useCurrentActor } from "~/queries/shell";
+import Rules from "~/components/automations/Rules";
+import { BidiText } from "~/components/ui/BidiText";
 
-// Placeholder shown in the textarea when no custom prompt is set.
-// The authoritative default prompt lives in workers/agent/index.ts (DEFAULT_SYSTEM_PROMPT).
-const PROMPT_PLACEHOLDER = `You are an email assistant that helps manage this inbox. You read emails, draft replies, and help organize conversations.\n\nWrite like a real person. Short, direct, flowing prose. Plain text only.\n\n(Leave empty to use the full built-in default prompt)`;
+const TAB_NAMES: Record<(typeof SETTINGS_TABS)[number], string> = { you: "You", notifications: "Notifications", rules: "Rules" };
+const tabs = SETTINGS_TABS.map((value) => ({ value, label: TAB_NAMES[value] }));
 
-export default function SettingsRoute() {
-	const { mailboxId } = useParams<{ mailboxId: string }>();
+function Account({ own, email, signedInAs }: { own: string; email: string; signedInAs?: string | null }) {
+	const account = useAccount();
+	const box = useMailbox(own);
+	const update = useUpdateMailbox();
+	const cache = useQueryClient();
+	const ask = useConfirm();
+	const toast = useKumoToastManager();
+	const [editing, setEditing] = useState<"name" | "password" | null>(null);
+	const refresh = () => { void cache.invalidateQueries({ queryKey: accountKey }); };
+	const name = box.data?.settings?.fromName ?? signedInAs;
+	return <>
+		<Section heading="Name">
+			{box.isError ? <ErrorState title="Name Could Not Load" onRetry={() => void box.refetch()} /> : !box.data && !name ? <SkeletonRows lines count={1} label="Loading your name" /> : editing === "name" ? <SubmitForm cancel={() => setEditing(null)} saved="Name saved" submit={async (data) => {
+				await update.mutateAsync({ mailboxId: own, settings: { fromName: String(data.get("name")).trim() } });
+				void cache.invalidateQueries({ queryKey: ["mailbox-signature-settings", own] });
+				setEditing(null);
+			}}><Input name="name" label="Name on your email" defaultValue={name ? displaySignatureName(name) : ""} dir="auto" required maxLength={100} /></SubmitForm> :
+				<div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0">{name && <BidiText as="p" text={name} className="font-medium" />}<p className="text-start text-sm text-kumo-subtle"><Address address={email} /></p></div><Button variant="secondary" onClick={() => setEditing("name")}>Edit name</Button></div>}
+		</Section>
+		<Section heading="Password">
+			{editing === "password" ? <SubmitForm label="Change password" cancel={() => setEditing(null)} saved="Password changed" submit={async (data) => {
+				await accountApi.changePassword(String(data.get("current")), String(data.get("next")));
+				refresh();
+				setEditing(null);
+			}}>
+				<Input name="current" label="Current password" type="password" autoComplete="current-password" required />
+				<Input name="next" label="New password" type="password" autoComplete="new-password" minLength={8} required />
+			</SubmitForm> : <div><Button variant="secondary" onClick={() => setEditing("password")}>Change password</Button></div>}
+		</Section>
+		<Section heading="Passkeys" description="Sign in with your face, fingerprint, or device PIN.">
+			{account.isError ? <ErrorState title="Passkeys Could Not Load" onRetry={() => void account.refetch()} /> : account.isPending && <SkeletonRows lines count={1} label="Loading passkeys" />}
+			{account.data?.passkeys.map(({ id, createdAt }) => <div key={id} className="flex items-center justify-between gap-2">
+				<div className="text-sm">Added <Moment date={new Date(createdAt)} /></div>
+				<Button variant="ghost" onClick={() => ask({ title: "Remove Passkey?", description: "You can still sign in with your password.", confirmLabel: "Remove", destructive: true, action: async () => { await accountApi.removePasskey(id); refresh(); toast.add({ title: "Passkey removed" }); } })}>Remove</Button>
+			</div>)}
+			<div><Button variant="secondary" onClick={() => window.dispatchEvent(new Event(PASSKEY_SETUP_OPEN_EVENT))}>Add passkey</Button></div>
+		</Section>
+		<Section heading="Devices">
+			<div><Button variant="secondary" onClick={() => ask({ title: "Sign Out of Other Devices?", description: "You will stay signed in on this device.", confirmLabel: "Sign out", destructive: true, action: async () => { await accountApi.signOutOthers(); toast.add({ title: "Other devices signed out" }); } })}>Sign out of other devices</Button></div>
+		</Section>
+	</>;
+}
+
+function Connections() {
+	const { mcpUrl } = useLoaderData<typeof loader>();
+	return <Section heading="Connect an AI Assistant" description="Add this address to Claude or another assistant that supports MCP. It can read and search mail and leave drafts for you to review. Sending stays here.">
+		<ClipboardText className="max-w-xl" text={mcpUrl} />
+	</Section>;
+}
+
+export function loader({ request }: LoaderFunctionArgs) {
+	return { mcpUrl: `${new URL(request.url).origin}/mcp` };
+}
+
+export default function Settings() {
+	const { tab } = useParams();
+	const [params] = useSearchParams();
 	const navigate = useNavigate();
-	const queryClient = useQueryClient();
-	const toastManager = useKumoToastManager();
-	const { data: mailbox } = useMailbox(mailboxId);
-	const updateMailboxMutation = useUpdateMailbox();
-
-	const [displayName, setDisplayName] = useState("");
-	const [agentPrompt, setAgentPrompt] = useState("");
-	const [isSaving, setIsSaving] = useState(false);
-	const [revokedByFeature, setRevokedByFeature] = useState(false);
-	const revokedExitStartedRef = useRef(false);
-
-	const exitForRevokedAccess = useCallback((revokedMailboxId: string) => {
-		if (!mailboxId || revokedMailboxId !== mailboxId) {
-			exitRevokedMailbox({
-				queryClient,
-				mailboxId: revokedMailboxId,
-				storage: resolveMailboxChangeFeedStorage(() => window.localStorage),
-			});
-			return;
-		}
-		setRevokedByFeature(true);
-		if (revokedExitStartedRef.current) return;
-		revokedExitStartedRef.current = true;
-		exitRevokedMailbox({
-			queryClient,
-			mailboxId,
-			storage: resolveMailboxChangeFeedStorage(() => window.localStorage),
-			onExit: () => navigate("/", { replace: true }),
-		});
-	}, [mailboxId, navigate, queryClient]);
-
-	useEffect(() => {
-		revokedExitStartedRef.current = false;
-		setRevokedByFeature(false);
-	}, [mailboxId]);
-
-	const savedDisplayName = mailbox
-		? mailbox.settings?.fromName || mailbox.name || ""
-		: "";
-	const savedAgentPrompt = mailbox?.settings?.agentSystemPrompt || "";
-	// Save trims the prompt, so compare what would be sent, not what is typed.
-	const isDirty = Boolean(mailbox) &&
-		(displayName !== savedDisplayName ||
-			agentPrompt.trim() !== savedAgentPrompt.trim());
-
-	// Seed the form from the server, but never over edits in progress: the
-	// change feed refetches this mailbox while the user is typing. Switching
-	// mailbox always reseeds, because those edits belong to the other mailbox.
-	const seededMailboxRef = useRef<string | undefined>(undefined);
-	useEffect(() => {
-		if (!mailbox) return;
-		if (seededMailboxRef.current === mailbox.id && isDirty) return;
-		seededMailboxRef.current = mailbox.id;
-		setDisplayName(savedDisplayName);
-		setAgentPrompt(savedAgentPrompt);
-	}, [mailbox, isDirty, savedDisplayName, savedAgentPrompt]);
-
-	// Leaving with unsaved edits asks first, in-app and on a full unload.
-	const navigationBlocker = useBlocker(isDirty && !revokedByFeature);
-	useEffect(() => {
-		if (navigationBlocker.state !== "blocked") return;
-		if (window.confirm("Discard your unsaved settings changes?")) {
-			navigationBlocker.proceed();
-		} else {
-			navigationBlocker.reset();
-		}
-	}, [navigationBlocker]);
-	useEffect(() => {
-		if (!isDirty) return;
-		const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-			event.preventDefault();
-			event.returnValue = "";
-		};
-		window.addEventListener("beforeunload", warnBeforeUnload);
-		return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-	}, [isDirty]);
-
-	const handleSave = async () => {
-		if (!mailbox || !mailboxId) return;
-		setIsSaving(true);
-		const settings = {
-			fromName: displayName,
-			agentSystemPrompt: agentPrompt.trim(),
-		};
-		try {
-			await updateMailboxMutation.mutateAsync({ mailboxId, settings });
-			toastManager.add({ title: "Settings saved" });
-		} catch {
-			toastManager.add({
-				title: "Failed to save settings",
-				variant: "error",
-			});
-		} finally {
-			setIsSaving(false);
-		}
-	};
-
-	const handleResetPrompt = () => {
-		setAgentPrompt("");
-	};
-
-	if (revokedByFeature) {
-		return (
-			<div
-				className="flex h-full items-center justify-center gap-2 px-4 text-sm text-kumo-subtle"
-				role="status"
-				aria-live="assertive"
-			>
-				<Loader size="sm" />
-				<span>Mailbox access changed. Returning to Mailboxes…</span>
+	const actor = useCurrentActor();
+	// Signature and Rules are one mailbox's: the header says whose, the person's own unless they picked another.
+	const scope = scopeOf(params);
+	const mailboxId = scope ?? actor.data?.mailbox;
+	return <MailPage title="Settings" titleExtra={tab === "rules" ? <MailboxScope all={false} /> : undefined} tabs={tabs} active={tab} onTab={(next) => navigate(pathOf({ view: "settings", tab: next as "you", mailbox: scope }))}>
+		{actor.isError ? <ErrorState title="Settings Could Not Load" onRetry={() => void actor.refetch()} /> : !actor.data || !mailboxId ? <SkeletonRows lines count={5} /> : <>
+			{/* Rules brings its own edge padding, so every tab's content starts at the same left edge. */}
+			<div className={`mx-auto w-full max-w-3xl py-4 ${tab === "rules" ? "flex h-full min-h-0 flex-col" : "px-4 md:px-6"}`}>
+				{tab === "rules" && <>
+					<div className="min-h-0 flex-1"><Rules key={mailboxId} mailboxId={mailboxId} /></div>
+				</>}
+				{tab === "you" && <>
+					<Account own={actor.data.mailbox} email={actor.data.email} signedInAs={actor.data.name} />
+					{/* The signature is one mailbox's; which one is chosen right above it. */}
+					<MailboxScope all={false} label="Greeting and sign-off for" className="mt-5 max-w-sm" />
+					<SignatureSettingsCard key={mailboxId} mailboxId={mailboxId} />
+					{actor.data.role === "ADMIN" && <Connections />}
+				</>}
+				{tab === "notifications" && <PushNotificationsSection mailboxId={actor.data.mailbox} email={actor.data.email} />}
 			</div>
-		);
-	}
-
-	if (!mailbox) {
-		return (
-			<div className="max-w-2xl space-y-6 px-4 py-4 md:px-8 md:py-6 h-full overflow-y-auto">
-				<h1 className="text-lg font-semibold text-kumo-default">Settings</h1>
-				{mailboxId ? <SignatureSettingsCard mailboxId={mailboxId} /> : <Loader size="lg" />}
-			</div>
-		);
-	}
-
-	const isCustomPrompt = agentPrompt.trim().length > 0;
-
-	return (
-		<div className="max-w-2xl px-4 py-4 md:px-8 md:py-6 h-full overflow-y-auto">
-			<h1 className="text-lg font-semibold text-kumo-default mb-6">Settings</h1>
-
-			<div className="space-y-6">
-				{/* First-class destination; Settings provides a discoverability path. */}
-				<div className="rounded-lg border border-kumo-line bg-kumo-base p-5">
-					<div className="flex items-start justify-between gap-4">
-						<div className="flex min-w-0 gap-3">
-							<div className="grid size-10 shrink-0 place-items-center rounded-md bg-kumo-tint text-kumo-default">
-								<LightningIcon size={20} weight="duotone" aria-hidden="true" />
-							</div>
-							<div>
-								<div className="text-sm font-medium text-kumo-default">Automations</div>
-								<p className="mt-1 text-xs leading-5 text-kumo-subtle">
-									Organize future incoming mail with ordered, explainable rules.
-								</p>
-							</div>
-						</div>
-						<Button
-							variant="secondary"
-							icon={<ArrowRightIcon size={16} aria-hidden="true" />}
-							onClick={() => navigate(`/mailbox/${mailboxId}/automations`)}
-							className="min-h-11 shrink-0"
-						>
-							Open
-						</Button>
-					</div>
-				</div>
-
-				{/* Account */}
-				<div className="rounded-lg border border-kumo-line bg-kumo-base p-5">
-					<div className="text-sm font-medium text-kumo-default mb-4">
-						Account
-					</div>
-					<div className="space-y-3">
-						<Input
-							label="Display Name"
-							value={displayName}
-							onChange={(e) => setDisplayName(e.target.value)}
-						/>
-						<Input label="Email" type="email" value={mailbox.email} disabled />
-					</div>
-				</div>
-
-				<SignatureSettingsCard mailboxId={mailboxId ?? mailbox.id} />
-
-				{/* Push notifications (WISER-240) — self-managed, independent of Save. */}
-				<PushNotificationsSection
-					mailboxId={mailboxId}
-					onAccessRevoked={exitForRevokedAccess}
-				/>
-
-				{/* Agent System Prompt */}
-				<div className="rounded-lg border border-kumo-line bg-kumo-base p-5">
-					<div className="flex items-center justify-between mb-4">
-						<div className="flex items-center gap-2">
-							<RobotIcon size={16} weight="duotone" className="text-kumo-subtle" />
-							<span className="text-sm font-medium text-kumo-default">
-								AI Agent Prompt
-							</span>
-							{isCustomPrompt ? (
-								<Badge variant="primary">Custom</Badge>
-							) : (
-								<Badge variant="secondary">Default</Badge>
-							)}
-						</div>
-						{isCustomPrompt && (
-							<Button
-								variant="ghost"
-								size="xs"
-								icon={<ArrowCounterClockwiseIcon size={14} />}
-								onClick={handleResetPrompt}
-							>
-								Reset to default
-							</Button>
-						)}
-					</div>
-					<p className="text-xs text-kumo-subtle mb-3">
-						Customize how the AI agent behaves for this mailbox.
-						Leave empty to use the built-in default prompt.
-					</p>
-					<textarea
-						value={agentPrompt}
-						onChange={(e) => setAgentPrompt(e.target.value)}
-						placeholder={PROMPT_PLACEHOLDER}
-						rows={12}
-						className="w-full resize-y rounded-lg border border-kumo-line bg-kumo-recessed px-3 py-2 text-xs text-kumo-default placeholder:text-kumo-subtle focus:outline-none focus:ring-1 focus:ring-kumo-ring font-mono leading-relaxed"
-					/>
-					<p className="text-xs text-kumo-subtle mt-2">
-						The prompt is sent as the system message to the AI model.
-						It controls the agent’s personality, writing style, and behavior rules.
-					</p>
-				</div>
-
-				{/* Save */}
-				<div className="flex justify-end">
-					<Button
-						variant="primary"
-						onClick={handleSave}
-						loading={isSaving}
-						disabled={!isDirty || isSaving}
-					>
-						Save Changes
-					</Button>
-				</div>
-			</div>
-		</div>
-	);
+		</>}
+	</MailPage>;
 }
