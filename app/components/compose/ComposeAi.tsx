@@ -4,7 +4,7 @@ import type { Editor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Node as ProseNode } from "@tiptap/pm/model";
-import { docHasWriting, draftNodes, locateParts, PREVIEW_META, replaceDraft, restoreDocument, setSignature, writingEnd } from "~/lib/compose-document";
+import { docHasWriting, draftNodes, locateParts, PREVIEW_META, QUIET_META, replaceDraft, restoreDocument, setSignature, writingEnd } from "~/lib/compose-document";
 import { BidiText } from "~/components/ui/BidiText";
 import { Sheet, useIsPhone } from "~/components/ui/Sheet";
 import type { AiDraftParts } from "../../../shared/ai-draft-parts.ts";
@@ -168,9 +168,10 @@ export default function ComposeAi({
 			cancel();
 			setUndo(null);
 		};
-		// A draft streaming in updates the message too; only the writer's own change stops it.
+		// A draft streaming in updates the message too, and so does the mailbox's signature arriving after the composer
+		// opened (a quiet change); only the writer's own change stops it.
 		const updated = ({ transaction }: { transaction: { getMeta(key: string): unknown } }) => {
-			if (!transaction.getMeta(PREVIEW_META)) edited();
+			if (!transaction.getMeta(PREVIEW_META) && !transaction.getMeta(QUIET_META)) edited();
 		};
 		// Typing into a draft as it streams stops it: the message goes back to the writer's own words and the key lands
 		// there. Send stops it the same way (submit), and sends the writer's words.

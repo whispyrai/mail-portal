@@ -101,7 +101,7 @@ export async function sweepAdminAlerts(env: Env, now = new Date()) {
 			env,
 			"inbound_stuck",
 			"pending_review",
-			`${pending.length} incoming message(s) need review; the oldest since ${oldest.toISOString()}.`,
+			`${pending.length === 1 ? "1 incoming message needs" : `${pending.length} incoming messages need`} review, the oldest since ${oldest.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}.`,
 			now.getTime(),
 		);
 	}
