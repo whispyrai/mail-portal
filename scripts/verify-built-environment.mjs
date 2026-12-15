@@ -31,6 +31,7 @@ const ENVIRONMENTS = {
 	whispyr: {
 		name: "sales-mail-portal",
 		brand: "whispyr",
+		semanticIndex: "whispyr-mail-semantic",
 		domains: "whispyrcrm.com",
 		features: ["semantic_search", "quiz"],
 		databaseName: "sales_portal_users",
@@ -83,6 +84,7 @@ const ENVIRONMENTS = {
 	wiser: {
 		name: "wiser-mail-portal",
 		brand: "wiser",
+		semanticIndex: "wiser-mail-semantic",
 		domains: "wiserchat.ai",
 		features: ["semantic_search"],
 		databaseName: "wiser_mail_portal_users",
@@ -136,6 +138,7 @@ const ENVIRONMENTS = {
 	marquista: {
 		name: "marquista-mail-portal",
 		brand: "marquista",
+		semanticIndex: "marquista-mail-semantic",
 		domains: "marquista.co",
 		features: ["semantic_search"],
 		databaseName: "marquista_mail_portal_users",
@@ -188,6 +191,7 @@ const ENVIRONMENTS = {
 	"1997visuals": {
 		name: "1997visuals-mail-portal",
 		brand: "1997visuals",
+		semanticIndex: "visuals1997-mail-semantic",
 		domains: "1997visuals.com",
 		features: ["semantic_search"],
 		databaseName: "1997visuals_mail_portal_users",
@@ -518,7 +522,7 @@ export async function verifyBuiltEnvironment({
 		await checkEqual(
 			logger,
 			config.vectorize,
-			[{ binding: "SEMANTIC_INDEX", index_name: `${expected.brand}-mail-semantic` }],
+			[{ binding: "SEMANTIC_INDEX", index_name: expected.semanticIndex }],
 			"Vectorize bindings",
 		);
 		await checkEqual(

@@ -728,7 +728,7 @@
 				"binding": "AI"
 			},
 			"vectorize": [
-				{ "binding": "SEMANTIC_INDEX", "index_name": "1997visuals-mail-semantic" }
+				{ "binding": "SEMANTIC_INDEX", "index_name": "visuals1997-mail-semantic" }
 			],
 			"durable_objects": {
 				"bindings": [

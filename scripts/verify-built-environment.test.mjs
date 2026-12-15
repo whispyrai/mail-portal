@@ -211,7 +211,7 @@ function validArtifact(brand) {
 		},
 		workflows: [],
 		services: [],
-		vectorize: [{ binding: "SEMANTIC_INDEX", index_name: `${brand}-mail-semantic` }],
+		vectorize: [{ binding: "SEMANTIC_INDEX", index_name: brand === "1997visuals" ? "visuals1997-mail-semantic" : `${brand}-mail-semantic` }],
 		logfwdr: { bindings: [] },
 	};
 }
