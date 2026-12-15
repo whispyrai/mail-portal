@@ -29,7 +29,7 @@ const identities = {
 	wiser: {
 		name: "wiser-mail-portal",
 		domain: "wiserchat.ai",
-		features: [],
+		features: ["semantic_search"],
 		databaseName: "wiser_mail_portal_users",
 		databaseId: "87c3de98-d31b-4ec3-8e05-d26b4dc71d92",
 		bucket: "wiser-mail-portal",
@@ -48,7 +48,7 @@ const identities = {
 	marquista: {
 		name: "marquista-mail-portal",
 		domain: "marquista.co",
-		features: [],
+		features: ["semantic_search"],
 		databaseName: "marquista_mail_portal_users",
 		databaseId: "bccae6f0-05d2-48d6-b05f-309f0fcf6c24",
 		bucket: "marquista-mail-portal",
@@ -67,7 +67,7 @@ const identities = {
 	"1997visuals": {
 		name: "1997visuals-mail-portal",
 		domain: "1997visuals.com",
-		features: [],
+		features: ["semantic_search"],
 		databaseName: "1997visuals_mail_portal_users",
 		databaseId: "e05559a9-ab90-4e69-acc4-0470b0eb5521",
 		bucket: "1997visuals-mail-portal",
@@ -211,7 +211,7 @@ function validArtifact(brand) {
 		},
 		workflows: [],
 		services: [],
-		vectorize: [],
+		vectorize: [{ binding: "SEMANTIC_INDEX", index_name: `${brand}-mail-semantic` }],
 		logfwdr: { bindings: [] },
 	};
 }

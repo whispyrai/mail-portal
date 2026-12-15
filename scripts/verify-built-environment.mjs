@@ -84,7 +84,7 @@ const ENVIRONMENTS = {
 		name: "wiser-mail-portal",
 		brand: "wiser",
 		domains: "wiserchat.ai",
-		features: [],
+		features: ["semantic_search"],
 		databaseName: "wiser_mail_portal_users",
 		databaseId: "87c3de98-d31b-4ec3-8e05-d26b4dc71d92",
 		attachmentBucket: "wiser-mail-portal",
@@ -137,7 +137,7 @@ const ENVIRONMENTS = {
 		name: "marquista-mail-portal",
 		brand: "marquista",
 		domains: "marquista.co",
-		features: [],
+		features: ["semantic_search"],
 		databaseName: "marquista_mail_portal_users",
 		databaseId: "bccae6f0-05d2-48d6-b05f-309f0fcf6c24",
 		attachmentBucket: "marquista-mail-portal",
@@ -189,7 +189,7 @@ const ENVIRONMENTS = {
 		name: "1997visuals-mail-portal",
 		brand: "1997visuals",
 		domains: "1997visuals.com",
-		features: [],
+		features: ["semantic_search"],
 		databaseName: "1997visuals_mail_portal_users",
 		databaseId: "e05559a9-ab90-4e69-acc4-0470b0eb5521",
 		attachmentBucket: "1997visuals-mail-portal",
@@ -251,7 +251,6 @@ const EMPTY_RESOURCE_COLLECTIONS = [
 	"services",
 	"tail_consumers",
 	"unsafe_hello_world",
-	"vectorize",
 	"vpc_services",
 	"worker_loaders",
 	"workflows",
@@ -516,6 +515,12 @@ export async function verifyBuiltEnvironment({
 			"KV bindings",
 		);
 		await checkEqual(logger, config.ai, { binding: "AI" }, "Workers AI binding");
+		await checkEqual(
+			logger,
+			config.vectorize,
+			[{ binding: "SEMANTIC_INDEX", index_name: `${expected.brand}-mail-semantic` }],
+			"Vectorize bindings",
+		);
 		await checkEqual(
 			logger,
 			config.durable_objects?.bindings,
