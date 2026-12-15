@@ -32,9 +32,7 @@ export const composeApi = {
 				typeof response.attachment_save_scope !== "string" ||
 				!response.attachment_save_scope.trim()
 			) {
-				throw new ApiError(502, {
-					error: "The saved draft attachment identity could not be confirmed.",
-				});
+				throw new ApiError(502, "The saved draft attachment identity could not be confirmed.");
 			}
 			return response as Email & {
 				replayed?: boolean;

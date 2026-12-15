@@ -1,5 +1,6 @@
 import type { ConversationListRow } from "../../shared/conversation.ts";
-import { signedByTeammate } from "../lib/imported-mail-handler.ts";
+import { signedByTeammate } from "./imported-mail-handler.ts";
+import { mailboxDisplayName } from "./mailbox-display-name.ts";
 import type { Env } from "../types.ts";
 
 type HandlerEvidence = Pick<ConversationListRow, "last_handled_by" | "last_handled_at"> & {
@@ -7,12 +8,6 @@ type HandlerEvidence = Pick<ConversationListRow, "last_handled_by" | "last_handl
 	imported_sent_at?: string | null;
 	imported_signature_candidate?: string | null;
 };
-
-async function mailboxDisplayName(env: Env, address: string) {
-	const document = await env.BUCKET.get(`mailboxes/${address}.json`);
-	const settings = await document?.json<{ fromName?: string }>();
-	return settings?.fromName?.trim();
-}
 
 export async function teammateName(env: Env, user: { email: string; mailbox_address: string }) {
 	return await mailboxDisplayName(env, user.mailbox_address) || user.email.split("@")[0];

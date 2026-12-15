@@ -1,12 +1,14 @@
-/** A failed API call: the status and the server's `{error, code}`. */
+/** A failed API call: the status and the server's `{error, code}`, and its whole JSON body. Both clients throw this one class. */
 export class ApiError extends Error {
 	readonly status: number;
 	readonly code?: string;
-	constructor(status: number, message: string, code?: string) {
+	readonly body: Record<string, unknown>;
+	constructor(status: number, message: string, code?: string, body: Record<string, unknown> = {}) {
 		super(message);
 		this.name = "ApiError";
 		this.status = status;
 		this.code = code;
+		this.body = body;
 	}
 }
 
@@ -21,7 +23,7 @@ export async function apiRequest<T>(method: "GET" | "POST" | "PUT" | "DELETE", p
 	});
 	if (!response.ok) {
 		const failure = (await response.json().catch(() => null)) as { error?: string; code?: string } | null;
-		throw new ApiError(response.status, failure?.error ?? response.statusText, failure?.code);
+		throw new ApiError(response.status, failure?.error ?? response.statusText, failure?.code, failure ?? {});
 	}
 	return (response.status === 204 ? undefined : await response.json()) as T;
 }

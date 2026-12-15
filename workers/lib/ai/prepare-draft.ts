@@ -9,6 +9,7 @@ import { personalHistory } from "./voice-history.ts";
 import { isPracticeWriting, mailWritingText, readCompanyNotes, type SentWriting } from "./writing.ts";
 import { conversationSubject, runAiOperation } from "./operation.ts";
 import type { CompanyNotes } from "../prompts.ts";
+import { mailboxDisplayName } from "../mailbox-display-name.ts";
 
 type MailStub = ReturnType<typeof getMailboxStub>;
 export type DraftMailbox = { id: string; shared: boolean; owner: string | null };
@@ -80,14 +81,14 @@ async function writeMailboxDraft(env: Env, box: DraftMailbox, request: DraftRequ
 	const stub = getMailboxStub(env, id);
 	const threadMailboxId = "threadMailboxId" in request ? request.threadMailboxId?.toLowerCase() : undefined;
 	const source = threadMailboxId && threadMailboxId !== id ? getMailboxStub(env, threadMailboxId) : stub;
-	const [examples, settings, ledger, greeting] = await Promise.all([
+	const [examples, fromName, ledger, greeting] = await Promise.all([
 		request.kind === "refine" ? [] : readDraftVoice(env, stub, box),
-		env.BUCKET.get(`mailboxes/${id}.json`).then((o) => o?.json<{ fromName?: string }>()),
+		mailboxDisplayName(env, id),
 		"conversationId" in request ? source.getConversationLedger(request.conversationId) : null,
 		request.kind === "refine" ? null : readDraftGreeting(env, id),
 	]);
 	const sent = [...thread].reverse().filter((mail) => sentByMailbox(mail, id) && emailAddress(mail.sender) === id);
-	const senderName = settings?.fromName?.trim() || (ledger?.mailbox === id ? ledger.persona : null) || sent.find((m) => m.senderName)?.senderName;
+	const senderName = fromName || (ledger?.mailbox === id ? ledger.persona : null) || sent.find((m) => m.senderName)?.senderName;
 	const input = {
 		request, mailboxId: id, actorUserId: shared ? id : owner ?? id, shared, company, senderName, examples, greeting: greeting ?? undefined,
 		thread, threadMailboxId, signal, alreadyNeedsReply, progress, onStart, ledger, defer, mode,

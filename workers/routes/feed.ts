@@ -5,7 +5,7 @@ import { getMailboxStub } from "../lib/email-helpers.ts";
 import { listStableLiveMailboxes } from "../lib/live-mailbox-authorization.ts";
 import type { Env } from "../types.ts";
 import type { ActivityRow } from "../durableObject/events.ts";
-import { teammateName } from "./mail-lists.ts";
+import { teammateName } from "../lib/handler-names.ts";
 
 export const feedRoutes = new Hono<{ Bindings: Env; Variables: { session?: SessionClaims } }>();
 

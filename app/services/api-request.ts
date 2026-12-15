@@ -1,16 +1,13 @@
-const REQUEST_TIMEOUT_MS = 30_000;
+import { ApiError } from "../../shared/api-request.ts";
 
-export class ApiError extends Error {
-	status: number;
-	body: Record<string, unknown>;
+export { ApiError };
 
-	constructor(status: number, body: Record<string, unknown>) {
-		super((body.error as string) || `Request failed: ${status}`);
-		this.name = "ApiError";
-		this.status = status;
-		this.body = body;
-	}
+/** The ApiError for a failed response whose JSON body is `{error?, code?, ...}`. */
+export function apiErrorFrom(status: number, body: Record<string, unknown>) {
+	return new ApiError(status, typeof body.error === "string" && body.error ? body.error : `Request failed: ${status}`, typeof body.code === "string" ? body.code : undefined, body);
 }
+
+const REQUEST_TIMEOUT_MS = 30_000;
 
 async function request<T>(
 	url: string,
@@ -35,8 +32,8 @@ async function request<T>(
 		});
 
 		if (!res.ok) {
-			const body = await res.json().catch(() => ({}));
-			throw new ApiError(res.status, body as Record<string, unknown>);
+			const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+			throw apiErrorFrom(res.status, body);
 		}
 
 		if (res.status === 204) return undefined as T;

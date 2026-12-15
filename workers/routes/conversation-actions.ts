@@ -5,7 +5,7 @@ import { Folders } from "../../shared/folders.ts";
 import { normalizedAddress } from "../../shared/recipient-addresses.ts";
 import { actorFromSession } from "../lib/activity.ts";
 import type { MailboxContext } from "../lib/mailbox.ts";
-import { withHandlerNames } from "./mail-lists.ts";
+import { withHandlerNames } from "../lib/handler-names.ts";
 
 type AppContext = Context<MailboxContext>;
 

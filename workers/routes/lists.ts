@@ -8,7 +8,7 @@ import { readGroupsPage, readRowsPage, type Judged, type ReadMailbox, type RowsP
 import type { ListAnswer, ListRequest } from "../durableObject/list-engine.ts";
 import type { Env } from "../types.ts";
 import { copiesReader, filesOf, searchPage, searchReader } from "../lib/search-merge.ts";
-import { withHandlerNames } from "./mail-lists.ts";
+import { withHandlerNames } from "../lib/handler-names.ts";
 
 type ListContext = { Bindings: Env; Variables: { session?: SessionClaims } };
 

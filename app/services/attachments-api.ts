@@ -1,4 +1,4 @@
-import { ApiError, get } from "./api-request.ts";
+import { ApiError, apiErrorFrom, get } from "./api-request.ts";
 import { decodeMailboxAttachmentCursor } from "../../shared/mailbox-attachments.ts";
 import {
 	MailboxAttachmentResponseError,
@@ -59,7 +59,7 @@ export const attachmentsApi = {
 		);
 		if (!res.ok) {
 			const body = await res.json().catch(() => ({}));
-			throw new ApiError(res.status, body as Record<string, unknown>);
+			throw apiErrorFrom(res.status, body as Record<string, unknown>);
 		}
 		const body: unknown = await res.json().catch(() => null);
 		if (
@@ -71,9 +71,7 @@ export const attachmentsApi = {
 			!("size" in body) || body.size !== file.size ||
 			!("replayed" in body) || typeof body.replayed !== "boolean"
 		) {
-			throw new ApiError(502, {
-				error: "The attachment upload response could not be confirmed.",
-			});
+			throw new ApiError(502, "The attachment upload response could not be confirmed.");
 		}
 		return body as {
 			uploadId: string;
