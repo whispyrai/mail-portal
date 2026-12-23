@@ -4,6 +4,7 @@ import { vapidConfig } from "../lib/push/transport";
 import { ALERT_PUSH_CLICK_URL, ALERT_PUSH_PREFIX } from "../lib/push/types";
 import { enqueuePushNotification, readPushHealth } from "../lib/push/outbox.ts";
 import { AUTOMATION_RUN_STATES } from "../../shared/automation-rules.ts";
+import { mailIcons } from "../../shared/mail-icons.ts";
 import { AutomationRuleError, type AutomationRuleVersionRecord, type AutomationRuleRecord, type AutomationDryRunRecord, type AutomationRunRecord } from "../lib/automation-rules/index.ts";
 import { readAutomationDryRunContexts } from "../lib/automation-rules/mailbox-runtime.ts";
 import { resolveBrand } from "../routes/brand.ts";
@@ -449,8 +450,8 @@ export abstract class MailboxAutomation extends MailboxOperations {
       payload: {
         title: alert.title.slice(0, 120),
         body: alert.body.slice(0, 400),
-        icon: brand.pwaIcon192,
-        badge: brand.notificationBadge,
+        icon: mailIcons(brand.id).app192,
+        badge: mailIcons(brand.id).badge,
         clickUrl: ALERT_PUSH_CLICK_URL,
         data: { emailId, mailboxId },
       },

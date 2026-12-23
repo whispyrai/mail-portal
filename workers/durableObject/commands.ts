@@ -19,6 +19,8 @@ import { latestLiveSql, owedFactsOf, readOf, stateOf, waitingTouchedBy } from ".
 
 export type Applied = { conversationId: string; seq: number; before: ConversationState | null; after: ConversationState | null };
 export type ApplyResult = { batch: string; applied: Applied[] };
+/** What a command answers: each conversation it changed, with the event's seq. */
+export const changedBy = ({ applied }: ApplyResult) => applied.flatMap(({ conversationId, seq, after }) => (after ? [{ conversationId, seq, state: after }] : []));
 export type ApplyInput = { actor: ActivityActor; command: EventCommand; conversationIds: string[]; batch?: string; at?: string; mailboxAddress?: string };
 
 /** A teammate's open of a conversation is recorded once per this long. */
@@ -30,7 +32,7 @@ type Entry = {
 };
 
 const same = (a: ConversationState, b: ConversationState) =>
-	a.place === b.place && a.owed === b.owed && a.read === b.read && a.laterUntil === b.laterUntil;
+	a.place === b.place && a.owed === b.owed && a.read === b.read;
 
 /**
  * The one way conversations change. Each conversation a command touches gets one event (who, what, the state
@@ -64,7 +66,7 @@ export function apply(sql: SqlStorage, input: ApplyInput, historicalAutomatic?: 
 		const before = stateOf(sql, conversationId);
 		if (!before) return;
 		if (change.kind === "read") {
-			const flipped = flipRead(sql, conversationId, change.read, change.emailIds);
+			const flipped = flipRead(sql, conversationId, change);
 			if (!flipped.length) return;
 			commit({ conversationId, kind: "read", command: change, before, after: { ...before, read: readOf(sql, conversationId) }, inverse: inverseOf(before, change, flipped), undoes });
 			return;
@@ -76,7 +78,6 @@ export function apply(sql: SqlStorage, input: ApplyInput, historicalAutomatic?: 
 	const ids = [...new Set(input.conversationIds)];
 	switch (command.kind) {
 		case "place":
-		case "later":
 		case "read":
 			for (const id of ids) person(id, command);
 			break;
@@ -92,11 +93,10 @@ export function apply(sql: SqlStorage, input: ApplyInput, historicalAutomatic?: 
 			for (const id of ids) {
 				decided(id);
 				const before = stateOf(sql, id);
-				const place = placeOnArrival(before?.place ?? null, command.arrival, command.place);
 				commit({
 					conversationId: id, kind: "arrive", command, emailId: command.emailId, before,
 					after: {
-						place, laterUntil: place === "later" ? before?.laterUntil ?? null : null,
+						place: placeOnArrival(before?.place ?? null, command.arrival, command.place),
 						owed: decideOwed(owedFactsOf(sql, id)), read: readOf(sql, id),
 					},
 				});
@@ -105,13 +105,6 @@ export function apply(sql: SqlStorage, input: ApplyInput, historicalAutomatic?: 
 			break;
 		case "settle":
 			for (const id of ids) settle(id, command.reason);
-			break;
-		case "due":
-			for (const id of ids) {
-				const before = stateOf(sql, id);
-				if (before?.place !== "later" || !before.laterUntil || before.laterUntil > at) continue;
-				commit({ conversationId: id, kind: "due", command, before, after: { ...before, place: "inbox", laterUntil: null } });
-			}
 			break;
 		case "open":
 			for (const id of ids) {
@@ -128,7 +121,7 @@ export function apply(sql: SqlStorage, input: ApplyInput, historicalAutomatic?: 
 	}
 	// Where each touched conversation is listed follows from the change, in the same transaction.
 	if (command.kind !== "read" && command.kind !== "open" && command.kind !== "draft") {
-		placeInLists(sql, [...ids, ...applied.map((entry) => entry.conversationId)], at);
+		placeInLists(sql, [...ids, ...applied.map((entry) => entry.conversationId)]);
 	}
 	return { batch, applied };
 }
@@ -147,18 +140,18 @@ export function settleQueued(sql: SqlStorage, reason: "delivery" | "label" | "me
 /** The only write to conversation_state. The guard trigger checks it against the event just appended. */
 function write(sql: SqlStorage, conversationId: string, state: ConversationState, seq: number) {
 	sql.exec(
-		`INSERT INTO conversation_state (conversation_id, place, owed, read, later_until, seq) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(conversation_id) DO UPDATE SET place = excluded.place, owed = excluded.owed, read = excluded.read,
-				later_until = excluded.later_until, seq = excluded.seq`,
-		conversationId, state.place, state.owed, state.read ? 1 : 0, state.laterUntil, seq,
+		`INSERT INTO conversation_state (conversation_id, place, owed, read, seq) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(conversation_id) DO UPDATE SET place = excluded.place, owed = excluded.owed, read = excluded.read, seq = excluded.seq`,
+		conversationId, state.place, state.owed, state.read ? 1 : 0, seq,
 	);
 }
 
 /**
  * Mark a conversation's messages read or unread and return the ones that changed. Read covers every message; unread
- * covers what they sent (our own send when there is nothing from them). Undo passes back the exact messages.
+ * covers what they sent (our own send when there is nothing from them). Undo passes back the exact messages; Mark All
+ * Read passes `through`, so mail that arrived after the click stays unread.
  */
-function flipRead(sql: SqlStorage, conversationId: string, read: boolean, emailIds?: string[]): string[] {
+function flipRead(sql: SqlStorage, conversationId: string, { read, emailIds, through }: Extract<ConversationCommand, { kind: "read" }>): string[] {
 	const ids = emailIds ?? sql.exec<{ id: string }>(
 		read
 			? "SELECT id FROM emails WHERE COALESCE(thread_id, id) = ?1 AND folder_id NOT IN ('draft', '_cancelled_outbound')"
@@ -168,8 +161,10 @@ function flipRead(sql: SqlStorage, conversationId: string, read: boolean, emailI
 	).toArray().map((row) => row.id);
 	return sql.exec<{ id: string }>(
 		`UPDATE emails SET read = ?2 WHERE id IN (SELECT value FROM json_each(?3)) AND COALESCE(thread_id, id) = ?1
-			AND COALESCE(read, 0) <> ?2 RETURNING id`,
-		conversationId, read ? 1 : 0, JSON.stringify(ids.filter(Boolean)),
+			AND COALESCE(read, 0) <> ?2 AND (?4 IS NULL OR NOT EXISTS (SELECT 1 FROM mailbox_changes arrived
+				WHERE arrived.sequence > ?4 AND arrived.resource = 'message' AND arrived.operation = 'created' AND arrived.entity_id = emails.id))
+			RETURNING id`,
+		conversationId, read ? 1 : 0, JSON.stringify(ids.filter(Boolean)), through ?? null,
 	).toArray().map((row) => row.id);
 }
 

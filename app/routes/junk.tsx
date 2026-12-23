@@ -33,7 +33,7 @@ export default function Junk() {
 			</>}
 		{list.moreError && <ErrorState title="More Junk Could Not Load" onRetry={list.loadMore} />}
 		{list.loadingMore && <SkeletonRows count={3} label="Loading more junk" />}
-		<MoreRows enabled={list.hasMore && !list.loadingMore && !list.moreError} load={list.loadMore} />
+		<MoreRows enabled={list.canLoadMore} load={list.loadMore} />
 		{rows.dialogs}
 	</MailListPage>;
 }

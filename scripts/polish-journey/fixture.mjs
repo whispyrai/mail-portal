@@ -228,10 +228,8 @@ export async function installFixture(page, counters) {
 		await route.fulfill({ status: 204 });
 	});
 
-	// The Inbox's first pages as the list engine answers them: the fixture rows under Needs You.
-	const needsYou = conversations.map((row) => ({ ...row, mailboxId, latest_at: row.date, rank: 1 }));
-	await page.route("**/api/v1/inbox*", (route) => route.fulfill({
-		json: { "needs-you": { items: needsYou, total: needsYou.length, nextCursor: null }, waiting: { items: [], total: 0, nextCursor: null }, "new-senders": { items: [], total: 0, nextCursor: null }, senders: { items: [], nextCursor: null } },
+	await page.route("**/api/v1/lists/inbox*", (route) => route.fulfill({
+		json: { items: conversations.map((row) => ({ ...row, mailboxId, latest_at: row.date })), total: conversations.length, nextCursor: null },
 	}));
 	await page.route("**/api/v1/search*", (route) => route.fulfill({
 		json: { items: conversations.map((email) => ({ mailboxId, email, rank: 0 })), total: conversations.length, filters: null, nextCursor: null },

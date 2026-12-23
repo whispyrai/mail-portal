@@ -1,6 +1,6 @@
 import { apiRequest, mailboxPath } from "./api-request.ts";
 import type { CrossMailboxRow } from "./conversation.ts";
-import type { InboxPages, ListName, ListPage, SearchPage } from "./lists.ts";
+import type { ListName, ListPage, SearchPage } from "./lists.ts";
 import type { ConversationCommand, ConversationState } from "./conversation-state.ts";
 import type { FeedRequest, MailboxFeed } from "./mailbox-change-feed.ts";
 import type { Operation } from "./operation.ts";
@@ -15,23 +15,17 @@ const query = (params: Record<string, string | number | null | undefined>) => {
 
 /** Every list (through the one list engine), conversation commands, delivery failures and the one change feed. */
 export const mailApi = {
-	/** The first page of each Inbox section, in one answer; `mailbox` narrows it to one mailbox. */
-	inbox: (mailbox: string | null, signal?: AbortSignal) =>
-		apiRequest<InboxPages<CrossMailboxRow>>("GET", `/api/v1/inbox${query({ mailbox })}`, undefined, signal),
-	/** A page of any list after `cursor`; `group` narrows Everything Else to one sender's line. */
-	list: (list: ListName, params: { mailbox?: string | null; cursor?: string | null; group?: string | null; limit?: number }, signal?: AbortSignal) =>
+	/** A page of any list after `cursor`; `mailbox` narrows it to one mailbox. */
+	list: (list: ListName, params: { mailbox?: string | null; cursor?: string | null; limit?: number }, signal?: AbortSignal) =>
 		apiRequest<ListPage<CrossMailboxRow>>("GET", `/api/v1/lists/${list}${query(params)}`, undefined, signal),
-	/** Everything Else's sender lines after `cursor`. */
-	senders: (params: { mailbox?: string | null; cursor?: string | null }, signal?: AbortSignal) =>
-		apiRequest<InboxPages<CrossMailboxRow>["senders"]>("GET", `/api/v1/lists/everything-else/senders${query(params)}`, undefined, signal),
 	/** A merged page of a search over the person's mailboxes (or `mailbox`): conversations, or with `files` their files. */
 	search: <Hit>(input: { query: string; timezone: string; files?: boolean; cursor?: string | null }, mailbox: string | null, signal?: AbortSignal) =>
 		apiRequest<SearchPage<Hit>>("POST", `/api/v1/search${query({ mailbox })}`, input, signal),
-	/** Allow or Block a new sender for good, under the client's batch; `decision: null` with the same batch is its Undo. */
-	decideSender: (input: { address: string; decision: "allowed" | "blocked" | null; batch: string }) =>
-		apiRequest<{ batch: string }>("POST", "/api/v1/senders", input),
+	/** Block a sender for good in the person's own and shared mailboxes, under the client's batch, answered with the conversations it moved in each; `decision: null` with the same batch is its Undo. */
+	decideSender: (input: { address: string; decision: "blocked" | null; batch: string }) =>
+		apiRequest<{ batch: string; mailboxes: Record<string, CommandResult["conversations"]> }>("POST", "/api/v1/senders", input),
 
-	/** One command over some of a mailbox's conversations (Done, Later, Inbox, Junk, Trash, read), or the Undo of a batch. */
+	/** One command over some of a mailbox's conversations (Done, Inbox, Junk, Trash, read), or the Undo of a batch. */
 	command: (mailboxId: string, input: { command: ConversationCommand | { kind: "undo"; batch: string }; conversationIds: string[]; batch?: string }) =>
 		apiRequest<CommandResult>("POST", `${mailboxPath(mailboxId)}/commands`, input),
 

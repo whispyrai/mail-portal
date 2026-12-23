@@ -1,4 +1,5 @@
 import { apply } from "./commands.ts";
+import { identityHash, messageIdentitySql } from "../../shared/message-identity.ts";
 import { classifyMessage } from "../lib/classify-message.ts";
 import { mailWritingText } from "../lib/ai/writing.ts";
 import { eq, and, or, sql } from "drizzle-orm";
@@ -708,6 +709,7 @@ export abstract class MailboxCreate extends MailboxArrivals {
           });
         }
         if (!suspicious && email.push_notification !== undefined) {
+          const { identity } = this.ctx.storage.sql.exec<{ identity: string }>(`SELECT ${messageIdentitySql("e")} AS identity FROM emails e WHERE e.id = ?`, email.id).one();
           if (
             folderId !== Folders.INBOX ||
             email.recipient_memory_origin !==
@@ -720,7 +722,10 @@ export abstract class MailboxCreate extends MailboxArrivals {
           pushTargetCount = enqueuePushNotification(this.ctx.storage.sql, {
             emailId: email.id,
             mailboxId: mailboxAddress,
-            payload: email.push_notification,
+            payload: {
+              ...email.push_notification,
+              data: { ...email.push_notification.data, message: identityHash(identity) },
+            },
             now: email.date,
           }).targetCount;
         }

@@ -108,7 +108,7 @@ export default function PlaceList() {
 			</>}
 		{list.moreError && <ErrorState title="More Conversations Could Not Load" onRetry={list.loadMore} />}
 		{list.loadingMore && <SkeletonRows count={3} label="Loading more conversations" />}
-		<MoreRows enabled={list.hasMore && !list.loadingMore && !list.moreError} load={list.loadMore} />
+		<MoreRows enabled={list.canLoadMore} load={list.loadMore} />
 		{cross.dialogs}
 	</MailListPage>;
 }

@@ -1,8 +1,8 @@
 export const THEMES = ["system", "light", "dark"] as const;
 export type Theme = (typeof THEMES)[number];
 
-/** Which mail one device is pushed for one mailbox. `needs_reply` is People mail only. */
-export const NOTIFICATION_SCOPES = ["all", "needs_reply", "off"] as const;
+/** Which mail one device is pushed for one mailbox. Mail alerts it unless it is `off`. */
+export const NOTIFICATION_SCOPES = ["all", "off"] as const;
 export type NotificationScope = (typeof NOTIFICATION_SCOPES)[number];
 
 /** Local wall-clock window, HH:MM 24-hour, in an IANA time zone. May cross midnight. */

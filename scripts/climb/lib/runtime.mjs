@@ -25,7 +25,10 @@ export const portBase = Number(process.env.CLIMB_GATES_PORT ?? 5321);
 export const templatePort = Number(process.env.CLIMB_GATES_TEMPLATE_PORT ?? 5338);
 export const tree = join(work, "tree");
 export const brand = process.env.CLIMB_BRAND ?? "wiser";
-export const admin = { email: "gates-admin@wiserchat.ai", password: "GatesLocal!2026" };
+const brandEnv = new Function(`return (${readFileSync(join(repo, "wrangler.jsonc"), "utf8")})`)().env[brand];
+/** The brand's mail domain, for the addresses a local world makes. */
+export const domain = brandEnv.vars.DOMAINS.split(",")[0].trim();
+export const admin = { email: `gates-admin@${domain}`, password: "GatesLocal!2026" };
 const configPath = join(work, "wrangler.gates.jsonc");
 const treeSkip = new Set(["node_modules", "build", ".git", "script-logs", "graft", ".wrangler", ".react-router", ".playwright-mcp", ".vite"]);
 
@@ -70,8 +73,7 @@ function sourceHash() {
 }
 
 function configText() {
-	const source = readFileSync(join(repo, "wrangler.jsonc"), "utf8");
-	const env = new Function(`return (${source})`)().env[brand];
+	const env = brandEnv;
 	const config = {
 		name: env.name,
 		compatibility_date: "2025-11-28",
@@ -166,7 +168,7 @@ export function fakeOutbound() {
 }
 
 /** Serve the production build (build/server) in workerd with persisted state on 127.0.0.1:<port>. */
-export async function startApp({ stateDir, port, outbound = fakeOutbound(), aiProxy, snapshotJwtSecret, snapshotBuckets }) {
+export async function startApp({ stateDir, port, outbound = fakeOutbound(), aiProxy, snapshotJwtSecret, snapshotBuckets, bindings }) {
 	const { unstable_getMiniflareWorkerOptions } = await import("wrangler");
 	const { Miniflare, Log, LogLevel, Response: MiniflareResponse } = await import("miniflare");
 	globalThis.Response ??= MiniflareResponse;
@@ -199,7 +201,7 @@ export async function startApp({ stateDir, port, outbound = fakeOutbound(), aiPr
 			modulesRoot: server,
 			modules: [entry, ...files(server).filter((path) => path.endsWith(".js") && path !== entry)].map((path) => ({ type: "ESModule", path })),
 			outboundService: (request) => outbound.service(request),
-			...(snapshotJwtSecret ? { bindings: { ...workerOptions.bindings, JWT_SECRET: snapshotJwtSecret } } : {}),
+			bindings: { ...workerOptions.bindings, ...(snapshotJwtSecret ? { JWT_SECRET: snapshotJwtSecret } : {}), ...bindings },
 			...(snapshotBuckets ? { r2Buckets: snapshotBuckets } : {}),
 			...(aiProxy ? { ai: { binding: "AI", remoteProxyConnectionString: new URL(aiProxy) } } : {}),
 		}],

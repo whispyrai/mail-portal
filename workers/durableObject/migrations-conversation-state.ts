@@ -37,17 +37,12 @@ const HISTORY_ACTIONS = [
 type Built = { id: string; inbox: number; junk: number; done: number; trash: number; snoozed: number; snoozed_until: string | null; dismissed: number };
 type LaterRow = { conversation_id: string; until: string; only_if_no_reply: number; state: "waiting" | "due"; set_by: string | null; set_at: string };
 
-/**
- * Where a conversation is, read from where its messages were: Later first (one that came due is in the Inbox), then
- * anything still in the Inbox, then Junk, Done, Trash. A Later time already past comes back on the mailbox's next alarm.
- */
-function placeFrom(row: Built, later: LaterRow | undefined): Pick<ConversationState, "place" | "laterUntil"> {
-	if (later?.state === "waiting") return { place: "later", laterUntil: later.until };
-	if (later?.state === "due") return { place: "inbox", laterUntil: null };
-	if (row.snoozed && !later && row.snoozed_until) return { place: "later", laterUntil: row.snoozed_until };
-	const place: Place = row.inbox || row.snoozed ? "inbox" : row.junk ? "junk" : row.done || row.dismissed ? "done" : row.trash ? "trash" : "inbox";
-	return { place, laterUntil: null };
-}
+/** Later is gone (64): a conversation still waiting in it is in the Inbox, unread. */
+const waitsInLater = (row: Built, later: LaterRow | undefined) => later ? later.state === "waiting" : Boolean(row.snoozed && row.snoozed_until);
+
+/** Where a conversation is, read from where its messages were: Later or anything still in the Inbox first, then Junk, Done, Trash. */
+const placeFrom = (row: Built, later: LaterRow | undefined): Place =>
+	later || row.inbox || row.snoozed ? "inbox" : row.junk ? "junk" : row.done || row.dismissed ? "done" : row.trash ? "trash" : "inbox";
 
 /** Drop the triggers that write `table`'s rows into the feed or the search index, run `change`, and put them back as they were. */
 function withoutTriggers(sql: SqlStorage, names: string[], change: () => void) {
@@ -60,7 +55,7 @@ function withoutTriggers(sql: SqlStorage, names: string[], change: () => void) {
 /**
  * v16, the conversation is the unit. One state row per conversation and an
  * append-only event log; nothing is lost:
- * - Later comes from both of its old stores (the later table and mail moved to Later); one that already came due is in the Inbox.
+ * - What waited in either of Later's old stores (the later table and mail moved to Later) is in the Inbox, unread.
  * - Done, Junk and Trash come from where the conversation's mail was; mail still in the Inbox keeps the conversation there.
  *   A conversation taken off Waiting on Them is Done.
  * - Owed is decided by the same rule the mailbox uses from now on (shared/conversation-state.ts decideOwed).
@@ -156,6 +151,7 @@ export const conversationStateMigrations: Migration[] = [{
 			WHERE e.folder_id NOT IN ('draft', '_cancelled_outbound') AND NOT ${trashedDraft("e.")}
 			GROUP BY c.id`).toArray();
 		const places = new Map(built.map((row) => [row.id, placeFrom(row, later.get(row.id))]));
+		const waiting = built.filter((row) => waitsInLater(row, later.get(row.id))).map((row) => row.id);
 
 		// Each message keeps only its kind. The feed and search index see no change: the mail itself did not change.
 		withoutTriggers(sql, ["mailbox_changes_emails_update", "emails_search_update"], () => sql.exec(`
@@ -169,21 +165,22 @@ export const conversationStateMigrations: Migration[] = [{
 				WHEN previous_folder_id = 'draft' OR snooze_source_folder_id = 'draft' THEN 'draft'
 				ELSE 'inbox' END
 			WHERE folder_id NOT IN (${KINDS})`));
+		sql.exec("UPDATE emails SET read = 0 WHERE folder_id = 'inbox' AND COALESCE(thread_id, id) IN (SELECT value FROM json_each(?))", JSON.stringify(waiting));
 
 		// One event per conversation states where it is; then owed is decided once every conversation has its place.
 		const actor = { kind: "system" as const };
 		for (const [id, place] of places) {
 			const kept = later.get(id);
-			const state: ConversationState = { ...place, owed: "nobody", read: readNow(sql, id) };
+			const state: ConversationState = { place, owed: "nobody", read: readNow(sql, id) };
 			const seq = sql.exec<{ seq: number }>(
 				`INSERT INTO conversation_events (conversation_id, batch, kind, actor_kind, actor_id, command, after, at)
 					VALUES (?, '57_conversation_state', 'migrate', ?, ?, ?, ?, ?) RETURNING seq`,
 				id, kept?.set_by ? "user" : "system", kept?.set_by ?? null,
 				JSON.stringify({ kind: "migrate", ...(kept ? { later: kept } : {}) }),
-				JSON.stringify({ place: state.place, owed: state.owed, read: state.read, laterUntil: state.laterUntil }), kept?.set_at ?? at,
+				JSON.stringify(state), kept?.set_at ?? at,
 			).one().seq;
-			sql.exec("INSERT INTO conversation_state (conversation_id, place, owed, read, later_until, seq) VALUES (?, ?, ?, ?, ?, ?)",
-				id, state.place, state.owed, state.read ? 1 : 0, state.laterUntil, seq);
+			sql.exec("INSERT INTO conversation_state (conversation_id, place, owed, read, seq) VALUES (?, ?, ?, ?, ?)",
+				id, state.place, state.owed, state.read ? 1 : 0, seq);
 		}
 		apply(sql, { actor, command: { kind: "settle", reason: "message" }, conversationIds: [...places.keys()], batch: "57_conversation_state_owed", at }, historicalAutomaticMailSql);
 		sql.exec("DELETE FROM conversation_settle_queue");

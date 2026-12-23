@@ -3,9 +3,8 @@
  * rows. A navigation label is built from these and nothing else (one-vocabulary.test.ts checks every surface).
  */
 export const CONCEPTS = [
-	"Inbox", "Needs You", "Waiting on Them", "New Senders", "Everything Else",
-	"Later", "Sent", "Drafts", "Done", "Junk", "Trash",
-	"Conversation", "Mailbox", "Shared Mailbox", "Brief",
+	"Inbox", "Sent", "Drafts", "Done", "Junk", "Trash",
+	"Conversation", "Mailbox", "Shared Mailbox", "Teammates", "Brief",
 	"Search", "Compose", "Keyboard Shortcuts",
 	"Settings", "Rules", "Team", "Company Notes", "Quizzes",
 ] as const;
@@ -15,15 +14,15 @@ export const SECTIONS = ["You", "Notifications", "People", "Health", "Files"] as
 
 /** What a person does, worded once. */
 export const VERBS = [
-	"Done", "Move to Inbox", "Later", "Mark read", "Mark unread", "Mark read or unread", "Move to Trash",
-	"Reply", "Reply all", "Forward", "Report phishing", "Compose",
+	"Done", "Move to Inbox", "Mark read", "Mark unread", "Mark read or unread", "Mark All Read", "Move to Trash",
+	"Reply", "Reply all", "Forward", "Block sender", "Report phishing", "Compose",
 ] as const;
 
 /** What a row may say about its message, never a place. */
 export const STATUSES = ["Sending", "Draft", "Unread"] as const;
 
 /** Words that named a place twice or hid one; none may be drawn again. */
-export const RETIRED = ["Archive", "Spam", "Snooze", "Snoozed", "Outbox", "Suspicious", "All Inboxes", "Bring back now", "Search or do anything"] as const;
+export const RETIRED = ["Archive", "Spam", "Snooze", "Snoozed", "Outbox", "Suspicious", "All Inboxes", "Waiting on Them", "New Senders", "Everything Else", "Bring back now", "Search or do anything"] as const;
 
 /** A message with no subject is shown with these words, and sent with none. */
 export const NO_SUBJECT = "No subject";

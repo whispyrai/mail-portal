@@ -1,11 +1,14 @@
 import { Link, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { WarningCircleIcon } from "@phosphor-icons/react";
-import { useCallback } from "react";
-import { useMailNotifications } from "~/hooks/useMailNotifications";
+import { useCallback, useRef } from "react";
+import { useKumoToastManager } from "@cloudflare/kumo";
+import { useDeviceRegistration } from "~/hooks/pwa/useDeviceRegistration";
+import { useForegroundMailAlerts } from "~/hooks/useForegroundMailAlerts";
+import { newMailToast } from "~/lib/new-mail-toasts";
 import { useMailFeed } from "~/queries/mail-feed";
 import { exitRevokedMailbox, resolveMailboxChangeFeedStorage } from "~/queries/mailbox-change-feed";
-import { ExistingPushRegistration } from "~/hooks/pwa/ExistingPushRegistration";
+import { useCurrentActor } from "~/queries/shell";
 import { teamApi } from "../../../shared/team-api";
 
 function AdminBanner() {
@@ -20,8 +23,7 @@ function AdminBanner() {
 	);
 }
 
-export default function ShellBackground({ backgroundMailbox, mailboxId, route, isAdmin }: {
-	backgroundMailbox?: string;
+export default function ShellBackground({ mailboxId, route, isAdmin }: {
 	mailboxId?: string;
 	route: string;
 	isAdmin: boolean;
@@ -35,14 +37,21 @@ export default function ShellBackground({ backgroundMailbox, mailboxId, route, i
 			onExit: id === mailboxId ? () => navigate("/inbox", { replace: true }) : undefined,
 		});
 	}, [mailboxId, navigate, queryClient]);
+	const { data: actor } = useCurrentActor();
+	const { enabled: alerts } = useForegroundMailAlerts(actor?.email);
+	const device = useDeviceRegistration();
+	const toasts = useKumoToastManager();
+	const told = useRef(new Set<string>());
 	useMailFeed({
 		onMailboxGone,
+		// Until this device's registration is known, a browser notification may be on its way: no toast doubles it.
+		onArrivals: (arrived) => {
+			if (!alerts || device.isPending) return;
+			const toast = newMailToast(arrived, (id) => Boolean(device.data?.registered.includes(id)), told.current);
+			if (toast) toasts.add(toast);
+		},
 		onSessionLost: () => window.location.assign(`/login?${new URLSearchParams({ returnTo: route })}`),
 	});
-	useMailNotifications(backgroundMailbox);
 
-	return <>
-		<ExistingPushRegistration mailboxId={backgroundMailbox} onAccessRevoked={onMailboxGone} />
-		{isAdmin && <AdminBanner />}
-	</>;
+	return isAdmin && <AdminBanner />;
 }

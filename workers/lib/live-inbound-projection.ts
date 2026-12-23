@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { Folders } from "../../shared/folders.ts";
+import { mailIcons } from "../../shared/mail-icons.ts";
 import { RecipientMemoryOrigins } from "../../shared/recipient-suggestions.ts";
 import { resolveBrand } from "../routes/brand.ts";
 import { buildPushPayload } from "./push/payload.ts";
@@ -43,8 +44,8 @@ export function liveInboundProjectionOptions(input: {
 				fromAddress: parsed.from?.address || "",
 				subject: parsed.subject || "",
 				body: parsed.text || parsed.html || "",
-				icon: brand.pwaIcon192,
-				badge: brand.notificationBadge,
+				icon: mailIcons(brand.id).app192,
+				badge: mailIcons(brand.id).badge,
 			}),
 	};
 }

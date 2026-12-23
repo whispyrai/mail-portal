@@ -3,7 +3,8 @@
 //     https://opensource.org/licenses/Apache-2.0
 //
 // Build the push payload the service worker renders. Notification content is
-// decision B (WISER-240 grill): title = sender, body = subject + a snippet of
+// decision B (WISER-240 grill): title = sender, body = the mailbox it came to on
+// the first line, where a lock screen never cuts it, then subject + a snippet of
 // the message. Deliberately surfaces email content on the lock screen in
 // exchange for at-a-glance triage. Tapping deep-links to the exact message.
 
@@ -50,7 +51,7 @@ export function buildPushPayload(input: BuildPushPayloadInput): PushPayload {
 
 	return {
 		title,
-		body: snippet ? `${subjectText} — ${snippet}` : subjectText,
+		body: `To ${mailboxId}\n${snippet ? `${subjectText} — ${snippet}` : subjectText}`,
 		icon,
 		badge,
 		clickUrl: `/mailbox/${encodeURIComponent(mailboxId)}/open/${encodeURIComponent(emailId)}`,

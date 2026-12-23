@@ -241,12 +241,7 @@ export async function verifyDialogShortcutGuard(page, baseUrl, name) {
 		await page.locator("[data-row-open]", { hasText: "Coffee next week" }).first().click();
 		await delay(1_500);
 
-		const snooze = page.getByRole("button", { name: "Later", exact: true }).first();
-		if (!(await snooze.count())) {
-			record(item, name, "PARTIAL", "no Later control available on this conversation; dialog guard not exercised", shots);
-			return;
-		}
-		await snooze.click();
+		await page.keyboard.press("?");
 		await delay(1_200);
 
 		const dialogState = await page.evaluate(() => {
@@ -258,9 +253,9 @@ export async function verifyDialogShortcutGuard(page, baseUrl, name) {
 				activeInDialog: dialogs.some((d) => d.contains(document.activeElement)),
 			};
 		});
-		detail(`${name} Later dialog ${JSON.stringify(dialogState)}`);
+		detail(`${name} shortcut guide ${JSON.stringify(dialogState)}`);
 		if (dialogState.open === 0) {
-			record(item, name, "PARTIAL", `Later did not open a dialog: ${JSON.stringify(dialogState)}`, shots);
+			record(item, name, "PARTIAL", `the shortcut guide did not open: ${JSON.stringify(dialogState)}`, shots);
 			return;
 		}
 		const dialogShot = shot(name, item, "dialog-open");
@@ -305,7 +300,7 @@ export async function verifyDialogShortcutGuard(page, baseUrl, name) {
 		await delay(600);
 
 		record(item, name, problems.length === 0 ? "PASS" : "FAIL", problems.length === 0
-			? `with the Later dialog open, j/k/e published no list commands (bus empty) and the keyboard target stayed ${targetBefore}`
+			? `with the shortcut guide open, j/k/e published no list commands (bus empty) and the keyboard target stayed ${targetBefore}`
 			: problems.join(" | "), shots);
 	} catch (error) {
 		const failShot = shot(name, item, "error");

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { classifyMessage, type ClassificationInput } from "../classify-message.ts";
-import { messageTrust } from "../../../shared/message-classification.ts";
+import { messageTrust, messageTrustOf } from "../../../shared/message-classification.ts";
 import { qualifiesForBrief as briefEligibility } from "./conversation.ts";
 
 const perimeter = { key: "received", value: "from mail.example by cloudflare-email.net with ESMTP" };
@@ -11,7 +11,7 @@ const senderTrust = (mail: ClassificationInput) => {
 	const { authenticity } = classifyMessage(mail);
 	return authenticity === "authenticated" ? "verified_meta" : authenticity === "lookalike" ? "suspected_phishing" : null;
 };
-const listSenderTrust = (mail: ClassificationInput & { folder_id?: string; place?: string }, rawHeaders?: string | null) =>
+const listSenderTrust = (mail: ClassificationInput & Parameters<typeof messageTrust>[0], rawHeaders?: string | null) =>
 	messageTrust({ ...mail, classification: JSON.stringify(classifyMessage({ ...mail, rawHeaders })) });
 const rulePeopleLabel = (mail: ClassificationInput, outgoing: boolean) => classifyMessage(mail, outgoing).label;
 const qualifiesForBrief = (messages: (ClassificationInput & { body: string })[]) =>
@@ -32,7 +32,12 @@ test("Meta is verified only with Cloudflare perimeter authentication and a Meta 
 	assert.equal(listSenderTrust({ ...mail, subject: "Your Meta ads receipt (Account ID: 10000000000000001)" }, headers), "verified_meta");
 	// Meta's marketing is genuine too, but a badge on it would only be noise.
 	assert.equal(listSenderTrust({ ...mail, subject: "What's new in WhatsApp for Business — September 2026" }, JSON.stringify([start, pass])), null);
-	assert.equal(listSenderTrust({ ...mail, place: "junk" }, headers), "reported");
+	assert.equal(listSenderTrust({ ...mail, place: "junk", junk_reason: "reported" }, headers), "reported");
+	// An open message follows where its conversation is now, whatever it said when it was read.
+	const open = { ...mail, classification: JSON.stringify(classifyMessage({ ...mail, rawHeaders: headers })) };
+	const badge = messageTrust(open);
+	assert.deepEqual([messageTrustOf({ ...open, sender_trust: badge }, "inbox"), messageTrustOf({ ...open, sender_trust: badge }, "junk")], [{ trust: badge, unsafe: false }, { trust: "junk", unsafe: true }]);
+	assert.deepEqual([messageTrustOf({ ...open, sender_trust: "blocked" }, "junk"), messageTrustOf({ ...open, sender_trust: "blocked" }, "inbox")], [{ trust: "blocked", unsafe: true }, { trust: badge, unsafe: false }]);
 	assert.equal(listSenderTrust({ ...mail, folder_id: "spam" }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, rawHeaders: JSON.stringify([pass]) }), "suspected_phishing");
 	assert.equal(senderTrust({ ...mail, rawHeaders: JSON.stringify([start, { key: "received", value: "by attacker.invalid" }, pass]) }), "suspected_phishing");

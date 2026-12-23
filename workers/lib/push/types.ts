@@ -23,7 +23,8 @@ export type PushPayload = {
 	icon: string;
 	badge: string;
 	clickUrl: string;
-	data: { emailId: string; mailboxId: string };
+	/** `message` is the mail's digest (shared/message-identity.ts), the same in every mailbox it reached: it alerts once. */
+	data: { emailId: string; mailboxId: string; message?: string };
 };
 
 /** An admin alert rides the same push path; its id takes the place of the email id and it opens the Team alerts. */
@@ -58,7 +59,8 @@ export function validateStoredPushPayload(
 		throw new Error("Push payload is invalid");
 	}
 	const data = payload.data as Record<string, unknown>;
-	if (Object.keys(data).sort().join(",") !== "emailId,mailboxId") {
+	const { message, ...ids } = data;
+	if (Object.keys(ids).sort().join(",") !== "emailId,mailboxId" || (message !== undefined && !/^[0-9a-z]{1,12}$/.test(String(message)))) {
 		throw new Error("Push payload is invalid");
 	}
 	const mailboxId = input.mailboxId.trim().toLowerCase();
@@ -69,7 +71,7 @@ export function validateStoredPushPayload(
 		data.emailId !== input.emailId ||
 		data.mailboxId !== mailboxId ||
 		!safeText(payload.title, 1, 120) ||
-		!safeText(payload.body, 1, 400) ||
+		typeof payload.body !== "string" || !payload.body.split("\n").every((line) => safeText(line, 1, 700)) ||
 		!safeAssetPath(payload.icon) ||
 		!safeAssetPath(payload.badge) ||
 		payload.clickUrl !== expectedClick

@@ -20,7 +20,7 @@ export interface Mailbox {
 	email: string;
 	name: string;
 	type?: "PERSONAL" | "SHARED";
-	/** The person's own mailbox or a shared one they belong to; false for one only an admin opens. */
+	/** The person's own mailbox or a shared one; false for a teammate's, which only an admin opens. */
 	mine?: boolean;
 	settings?: MailboxSettings;
 }
@@ -41,7 +41,6 @@ export interface Email {
 	/** The conversation's state with the sequence it was read at (list rows and the open conversation). */
 	place?: Place | null;
 	owed?: Owed | null;
-	later_until?: string | null;
 	state_seq?: number | null;
 	subject: string;
 	sender: string;

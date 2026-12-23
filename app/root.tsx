@@ -36,7 +36,9 @@ import {
 	isQuizEnabled,
 } from "../workers/lib/features";
 import { mailboxDisplayName } from "../workers/lib/mailbox";
+import { useUnread } from "~/queries/conversations";
 import { queryKeys } from "~/queries/keys";
+import { mailIcons } from "../shared/mail-icons";
 import type { Route } from "./+types/root";
 import "./index.css";
 
@@ -58,11 +60,6 @@ export async function loader({ context }: Route.LoaderArgs) {
 		markWidth: b.markWidth,
 		markHeight: b.markHeight,
 		markIsWordmark: Boolean(b.markIsWordmark),
-		favicon: b.favicon,
-		appleTouchIcon: b.appleTouchIcon,
-		legacyFavicon: b.legacyFavicon,
-		legacyFaviconType: b.legacyFaviconType,
-		legacyFaviconSizes: b.legacyFaviconSizes,
 		quizEnabled: isQuizEnabled(env.FEATURES, b.id),
 		semanticSearchEnabled: isSemanticSearchEnabled(env.FEATURES, b.id),
 		themeColor: b.themeColor,
@@ -101,13 +98,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
 	const {
 		brand,
 		appName,
-		favicon,
-		appleTouchIcon,
-		legacyFavicon,
-		legacyFaviconType,
-		legacyFaviconSizes,
 		themeColor,
 	} = useBrand();
+	const icons = mailIcons(brand);
+	const tab = useUnread().all > 0 ? icons.unreadTab : icons.tab;
 	return (
 		<html lang="en" data-theme="kumo" data-brand={brand} suppressHydrationWarning>
 			<head>
@@ -125,18 +119,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
 				<meta name="mobile-web-app-capable" content="yes" />
 				<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 				<meta name="apple-mobile-web-app-title" content={appName} />
-				<link rel="apple-touch-icon" href={appleTouchIcon} />
-				<link
-					rel="icon"
-					type="image/svg+xml"
-					href={favicon}
-				/>
-				<link
-					rel="icon"
-					type={legacyFaviconType}
-					href={legacyFavicon}
-					sizes={legacyFaviconSizes}
-				/>
+				<link rel="apple-touch-icon" href={icons.app180} />
+				<link rel="icon" type="image/svg+xml" href={tab.svg} />
+				<link rel="icon" type="image/png" href={tab.png} sizes="32x32" />
 				<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 				<title>{appName}</title>
 				<Meta />

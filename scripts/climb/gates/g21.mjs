@@ -120,7 +120,7 @@ async function calibrate(brand, lib, models) {
 	for (const model of models) {
 		await draft(`writing_draft:${model}`, { model, thread: sample?.thread ?? [], mode: sample ? "background" : undefined,
 			request: sample ? { kind: "reply", conversationId: sample.id } : newRequest });
-		if (sentSample) await draft(`followup:${model}`, { model, thread: sentSample.thread, request: { kind: "follow-up", conversationId: sentSample.id } });
+		if (sentSample) await draft(`followup:${model}`, { model, thread: sentSample.thread, request: { kind: "reply", conversationId: sentSample.id } });
 		if (sample) await draft(`new:${model}`, { model, thread: [], request: newRequest });
 	}
 	await repeat("draft_refinement", () => lib.makeDraft(brand.env, { ...draftParams, thread: [],

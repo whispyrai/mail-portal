@@ -231,6 +231,25 @@ export interface PresenceHeartbeat {
 	state: "viewing" | "replying";
 }
 
+/**
+ * The Inbox's unread conversations in one of the person's own or shared mailboxes. Each carries its message's digest
+ * (shared/message-identity.ts), so a message two mailboxes hold counts once. `seq` is the newest event it includes and
+ * `through` the newest change: what Mark All Read leaves alone came after it.
+ */
+export interface UnreadInbox {
+	seq: number;
+	through: number;
+	/** Each unread conversation's message digest. */
+	conversations: Record<string, string>;
+}
+
+/** Mail that just reached the Inbox; `message` is its digest, the same in every mailbox it reached. */
+export interface MailArrival {
+	message: string;
+	sender: string;
+	subject: string | null;
+}
+
 /** One mailbox's slice of the unified feed. */
 export interface MailboxFeed {
 	changes: MailboxChange[];
@@ -239,6 +258,10 @@ export interface MailboxFeed {
 	/** The operations the changes name (every live one on the first answer), so the app's copy follows the mailbox's. */
 	operations?: Operation[];
 	nextCursor: string;
+	/** On the first answer and whenever mail changed, for the person's own and shared mailboxes. */
+	unread?: UnreadInbox;
+	/** What to tell the person about, in their own and shared mailboxes. */
+	arrivals?: MailArrival[];
 	presence: PresenceEntry[];
 	/** Teammate activity on a shared mailbox, sent when it differs from the version the client holds. */
 	activity?: { version: string; entries: TeammateActivity[] };

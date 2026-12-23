@@ -25,7 +25,7 @@ function app(operations: PushSubscriptionOperations, revalidate: () => Promise<b
 		c.set("session", { sub: "actor-1", email: "a@example.com", role: "AGENT", mailbox: "team@example.com" });
 		await next();
 	});
-	root.route("/", createPushSubscriptionRoutes({ operations: () => operations, revalidateAccess: revalidate }));
+	root.route("/", createPushSubscriptionRoutes({ operations: () => operations, revalidateAccess: revalidate, isMine: async () => true }));
 	return root;
 }
 

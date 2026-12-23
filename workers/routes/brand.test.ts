@@ -15,41 +15,11 @@ assert.equal(resolveBrand("wiser").id, "wiser", "wiser id");
 assert.equal(resolveBrand("wiser").name, "Wiser", "wiser name");
 assert.equal(resolveBrand("wiser").appName, "Wiser Mail", "wiser appName");
 assert.equal(resolveBrand("wiser").mark, "/wiser-mark.svg", "wiser mark");
-assert.equal(resolveBrand("wiser").pwaIcon192, "/wiser-icon-192.png", "wiser PWA 192 icon");
-assert.equal(resolveBrand("wiser").pwaIcon512, "/wiser-icon-512.png", "wiser PWA 512 icon");
-assert.equal(
-	resolveBrand("wiser").appleTouchIcon,
-	"/wiser-apple-touch-icon.png",
-	"wiser Apple touch icon",
-);
-assert.equal(
-	resolveBrand("wiser").notificationBadge,
-	"/wiser-badge-96.png",
-	"wiser notification badge",
-);
-assert.equal(
-	resolveBrand("wiser").legacyFavicon,
-	"/wiser-favicon-32.png",
-	"wiser raster favicon",
-);
 
 assert.equal(resolveBrand("whispyr").id, "whispyr", "whispyr id");
 assert.equal(resolveBrand("whispyr").name, "Whispyr", "whispyr name");
 assert.equal(resolveBrand("whispyr").appName, "Whispyr Mail", "whispyr appName");
 assert.equal(resolveBrand("whispyr").mark, "/whispyr-mark.svg", "whispyr mark");
-assert.equal(resolveBrand("whispyr").pwaIcon192, "/icon-192.png", "whispyr PWA 192 icon");
-assert.equal(resolveBrand("whispyr").pwaIcon512, "/icon-512.png", "whispyr PWA 512 icon");
-assert.equal(
-	resolveBrand("whispyr").appleTouchIcon,
-	"/apple-touch-icon.png",
-	"whispyr Apple touch icon",
-);
-assert.equal(
-	resolveBrand("whispyr").notificationBadge,
-	"/favicon-32.png",
-	"whispyr notification badge",
-);
-assert.equal(resolveBrand("whispyr").legacyFavicon, "/favicon.ico", "whispyr legacy favicon");
 
 // ── fail-safe default: unset/unknown → whispyr (a missing var never breaks the
 //    live Whispyr portal — this is the load-bearing byte-identical guarantee) ──
@@ -69,28 +39,15 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 	assert.match(whispyr, />\s*Whispyr/, "whispyr logo wordmark says Whispyr");
 }
 
-// ── pageShell: each brand owns the modern SVG favicon path ──
+// ── pageShell: the tab and home-screen icons are the brand's own envelope ──
 {
 	const wiser = pageShell(resolveBrand("wiser"), "Wiser", "<main>Wiser</main>");
 	const whispyr = pageShell(resolveBrand("whispyr"), "Whispyr", "<main>Whispyr</main>");
-	assert.match(wiser, /href="\/wiser-mark\.svg" type="image\/svg\+xml"/, "wiser favicon");
-	assert.match(
-		wiser,
-		/href="\/wiser-apple-touch-icon\.png"/,
-		"wiser Apple touch icon",
-	);
-	assert.match(
-		wiser,
-		/href="\/wiser-favicon-32\.png" type="image\/png"/,
-		"wiser raster favicon",
-	);
-	assert.match(whispyr, /href="\/favicon\.svg" type="image\/svg\+xml"/, "whispyr favicon");
-	assert.match(whispyr, /href="\/apple-touch-icon\.png"/, "whispyr Apple touch icon");
-	assert.match(
-		whispyr,
-		/href="\/favicon\.ico" type="image\/x-icon"/,
-		"whispyr legacy favicon",
-	);
+	for (const [name, shell] of [["wiser", wiser], ["whispyr", whispyr]] as const) {
+		assert.match(shell, new RegExp(`href="/${name}-mail-icon\\.svg" type="image/svg\\+xml"`), `${name} tab icon`);
+		assert.match(shell, new RegExp(`href="/${name}-mail-icon-32\\.png" type="image/png" sizes="32x32"`), `${name} raster tab icon`);
+		assert.match(shell, new RegExp(`rel="apple-touch-icon" href="/${name}-mail-icon-180\\.png"`), `${name} home-screen icon`);
+	}
 	// Add to Home Screen reads install metadata off whatever page is open, and
 	// a logged-out visitor only ever sees these Worker-rendered pages.
 	for (const [name, shell] of [
@@ -146,16 +103,16 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 	assert.deepEqual(
 		wiser.icons.map((icon) => icon.src),
 		[
-			"/wiser-icon-192.png",
-			"/wiser-icon-192.png",
-			"/wiser-icon-512.png",
-			"/wiser-icon-512.png",
+			"/wiser-mail-icon-192.png",
+			"/wiser-mail-icon-192.png",
+			"/wiser-mail-icon-512.png",
+			"/wiser-mail-icon-512.png",
 		],
 	);
 	const whispyr = pwaManifestFor(resolveBrand("whispyr"));
 	assert.deepEqual(
 		whispyr.icons.map((icon) => icon.src),
-		["/icon-192.png", "/icon-192.png", "/icon-512.png", "/icon-512.png"],
+		["/whispyr-mail-icon-192.png", "/whispyr-mail-icon-192.png", "/whispyr-mail-icon-512.png", "/whispyr-mail-icon-512.png"],
 	);
 	const marquista = pwaManifestFor(resolveBrand("marquista"));
 	assert.equal(marquista.name, "Marquista Mail");
@@ -163,10 +120,10 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 	assert.deepEqual(
 		marquista.icons.map((icon) => icon.src),
 		[
-			"/marquista-icon-192.png",
-			"/marquista-icon-192.png",
-			"/marquista-icon-512.png",
-			"/marquista-icon-512.png",
+			"/marquista-mail-icon-192.png",
+			"/marquista-mail-icon-192.png",
+			"/marquista-mail-icon-512.png",
+			"/marquista-mail-icon-512.png",
 		],
 	);
 }
@@ -179,7 +136,7 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 	assert.equal(marquista.mailDomain, "marquista.co", "marquista mail domain");
 	assert.equal(resolveBrand("MARQUISTA").id, "marquista", "case-insensitive → marquista");
 	const shell = pageShell(marquista, "Marquista", "<main>Marquista</main>");
-	assert.match(shell, /href="\/marquista-mark\.svg" type="image\/svg\+xml"/, "marquista favicon");
+	assert.match(shell, /href="\/marquista-mail-icon\.svg" type="image\/svg\+xml"/, "marquista favicon");
 	assert.doesNotMatch(shell, /rel="preload"/, "no font preload for a system-font brand");
 	assert.match(
 		shell,
@@ -208,7 +165,7 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 		"a brand with a symbol mark still spells its name",
 	);
 	const shell = pageShell(visuals, "1997", "<main>1997</main>");
-	assert.match(shell, /href="\/1997visuals-favicon\.svg" type="image\/svg\+xml"/, "1997visuals favicon");
+	assert.match(shell, /href="\/1997visuals-mail-icon\.svg" type="image\/svg\+xml"/, "1997visuals favicon");
 	assert.match(shell, /href="\/mail-house\.css"/);
 	assert.match(
 		shell,
@@ -221,10 +178,10 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 	assert.deepEqual(
 		manifest.icons.map((icon) => icon.src),
 		[
-			"/1997visuals-icon-192.png",
-			"/1997visuals-icon-192.png",
-			"/1997visuals-icon-512.png",
-			"/1997visuals-icon-512.png",
+			"/1997visuals-mail-icon-192.png",
+			"/1997visuals-mail-icon-192.png",
+			"/1997visuals-mail-icon-512.png",
+			"/1997visuals-mail-icon-512.png",
 		],
 	);
 }

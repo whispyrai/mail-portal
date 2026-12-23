@@ -3,11 +3,10 @@ import { readConversationLedger } from "./conversation-ledger.ts";
 import { DurableObject } from "cloudflare:workers";
 import { warmArrivalDraft } from "../lib/ai/prepare-draft.ts";
 import { draftOfAnotherSql } from "./draft-ownership.ts";
-import { apply, settleQueued } from "./commands.ts";
-import { appendEvent, readAdminActivity, sentBy } from "./events.ts";
-import { messagesOfListSql } from "./lists.ts";
+import { apply, changedBy, settleQueued } from "./commands.ts";
+import { appendEvent, eventsOfBatch, readAdminActivity, sentBy } from "./events.ts";
+import { junkReasonSql, messagesOfListSql } from "./lists.ts";
 import { readLists, type ListAnswer, type ListRequest } from "./list-engine.ts";
-import { queueExpired } from "./membership.ts";
 import { locationOf, messageNamedBy, stateOf } from "./state.ts";
 import { type Owed, type Place } from "../../shared/conversation-state.ts";
 import { readOwnSentWriting } from "../lib/ai/writing.ts";
@@ -32,7 +31,6 @@ import { createAutomationRulesModule } from "../lib/automation-rules/index.ts";
 import { type SemanticIndexReadiness } from "../lib/semantic-index.ts";
 import { MAILBOX_ID_KEY, PREPARED_REPLY_GAP_MS, ALLOWED_SORT_COLUMNS, type SortColumn, SORT_COLUMN_MAP, type GetEmailsOptions, type BulkJob } from "./mailbox-support.ts";
 import type { MailboxAlarms } from "./mailbox-alarms.ts";
-import type { MailboxConversations } from "./mailbox-conversations.ts";
 import type { MailboxInbound } from "./mailbox-inbound.ts";
 import type { MailboxArrivals } from "./mailbox-arrivals.ts";
 import type { MailboxFeedImports } from "./mailbox-feed-imports.ts";
@@ -43,7 +41,6 @@ import type { MailboxBulk } from "./mailbox-bulk.ts";
 
 export abstract class MailboxReads extends DurableObject<Env> {
   protected abstract _scheduleAlarmAt(...args: Parameters<MailboxAlarms["_scheduleAlarmAt"]>): ReturnType<MailboxAlarms["_scheduleAlarmAt"]>;
-  protected abstract _scheduleLaterAlarm(...args: Parameters<MailboxConversations["_scheduleLaterAlarm"]>): ReturnType<MailboxConversations["_scheduleLaterAlarm"]>;
   protected abstract _selfHealCleanupAlarm(...args: Parameters<MailboxAlarms["_selfHealCleanupAlarm"]>): ReturnType<MailboxAlarms["_selfHealCleanupAlarm"]>;
   protected abstract _isDuplicateDelivery(...args: Parameters<MailboxInbound["_isDuplicateDelivery"]>): ReturnType<MailboxInbound["_isDuplicateDelivery"]>;
   abstract resolveCanonicalThreadId(...args: Parameters<MailboxArrivals["resolveCanonicalThreadId"]>): ReturnType<MailboxArrivals["resolveCanonicalThreadId"]>;
@@ -82,8 +79,6 @@ export abstract class MailboxReads extends DurableObject<Env> {
       if (this.ctx.storage.sql.exec("SELECT 1 FROM message_classification_queue LIMIT 1").toArray().length) {
         await this._scheduleAlarmAt(Date.now() + 1_000);
       }
-      // Later comes back on time even when nothing else wakes the mailbox (one upgraded with conversations in Later).
-      await this._scheduleLaterAlarm();
     });
   }
 
@@ -273,14 +268,13 @@ export abstract class MailboxReads extends DurableObject<Env> {
   /** Settle what triggers queued (a send's status, a bounce, a label, a notice that ran out) before anything reads conversations. */
   protected _settle() {
     const sql = this.ctx.storage.sql;
-    queueExpired(sql, new Date().toISOString());
     if (sql.exec("SELECT 1 FROM conversation_settle_queue LIMIT 1").toArray().length) {
       this.ctx.storage.transactionSync(() => settleQueued(sql));
     }
   }
 
   /**
-   * Pages of this mailbox's lists, in one read: rows after a position, Everything Else's sender lines, or their totals.
+   * Pages of this mailbox's lists, in one read: rows after a position, or its copies of messages another mailbox lists.
    * `mailboxId` also tells the mailbox its own address, for the work its alarms do.
    */
   async readLists(mailboxId: string, requests: ListRequest[]): Promise<ListAnswer[]> {
@@ -301,32 +295,35 @@ export abstract class MailboxReads extends DurableObject<Env> {
   }
 
   /**
-   * Allow or Block a sender once, for good, as one batch the caller names. Block puts their conversations that are in
-   * the Inbox into Junk; clearing the decision (Undo) undoes the batch. Who owes the next move follows the decision.
+   * Block a sender, for good, as one batch the caller names: their conversations in the Inbox go to Junk. Null undoes
+   * the batch, and what was decided about them before it stands again. Who owes the next move follows the decision.
    */
-  async decideSender(address: string, decision: "allowed" | "blocked" | null, batch: string, actor: ActivityActor) {
+  async decideSender(address: string, decision: "blocked" | null, batch: string, actor: ActivityActor) {
     const sql = this.ctx.storage.sql;
     const at = new Date().toISOString();
-    this.ctx.storage.transactionSync(() => {
+    const conversations = this.ctx.storage.transactionSync(() => {
       settleQueued(sql);
-      if (decision) {
+      const before = decision
+        ? sql.exec<{ decision: string }>("SELECT decision FROM sender_decisions WHERE address = ?", address).toArray()[0]?.decision ?? null
+        : eventsOfBatch(sql, batch).find((event) => event.command.kind === "sender")?.command.before ?? null;
+      const stands = decision ?? before;
+      if (stands) {
         sql.exec(`INSERT INTO sender_decisions (address, decision, decided_at) VALUES (?1, ?2, ?3)
-          ON CONFLICT(address) DO UPDATE SET decision = excluded.decision, decided_at = excluded.decided_at`, address, decision, at);
+          ON CONFLICT(address) DO UPDATE SET decision = excluded.decision, decided_at = excluded.decided_at`, address, stands as string, at);
       } else sql.exec("DELETE FROM sender_decisions WHERE address = ?", address);
       appendEvent(sql, {
-        conversationId: null, batch, kind: "team", actor, emailId: null, command: { kind: "sender", address, decision },
+        conversationId: null, batch, kind: "team", actor, emailId: null, command: { kind: "sender", address, decision, before },
         before: null, after: null, inverse: null, undoes: null, at,
       });
       const theirs = sql.exec<{ id: string }>(
         `SELECT DISTINCT COALESCE(thread_id, id) AS id FROM emails WHERE folder_id = '${Folders.INBOX}' AND sender = ? COLLATE NOCASE`, address,
       ).toArray().map((row) => row.id);
-      if (decision === "blocked") {
-        apply(sql, { actor, command: { kind: "place", place: "junk" }, batch, at, conversationIds: theirs.filter((id) => stateOf(sql, id)?.place === "inbox") });
-      }
-      if (!decision) apply(sql, { actor, command: { kind: "undo", batch }, conversationIds: [], batch: crypto.randomUUID(), at });
-      apply(sql, { actor, command: { kind: "settle", reason: "sender" }, conversationIds: theirs, batch, at });
+      const moved = decision
+        ? apply(sql, { actor, command: { kind: "place", place: "junk" }, batch, at, conversationIds: theirs.filter((id) => stateOf(sql, id)?.place === "inbox") })
+        : apply(sql, { actor, command: { kind: "undo", batch }, conversationIds: [], batch: crypto.randomUUID(), at });
+      return [...changedBy(moved), ...changedBy(apply(sql, { actor, command: { kind: "settle", reason: "sender" }, conversationIds: theirs, batch, at }))];
     });
-    return { batch };
+    return { batch, conversations };
   }
 
   /** The Brief's one line, kept on the conversation for its row; it stands until a newer message arrives. */
@@ -456,16 +453,16 @@ export abstract class MailboxReads extends DurableObject<Env> {
 
     const externalBodyParts = this._externalBodyParts(id);
     const conversationId = email.thread_id ?? email.id;
-    const state = this.ctx.storage.sql.exec<{ place: Place; owed: Owed; later_until: string | null; seq: number }>(
-      "SELECT place, owed, later_until, seq FROM conversation_state WHERE conversation_id = ?", conversationId).toArray()[0];
+    const state = this.ctx.storage.sql.exec<{ place: Place; owed: Owed; seq: number; junk_reason: "reported" | "blocked" | "junk" | null }>(
+      `SELECT st.place, st.owed, st.seq, CASE WHEN st.place = 'junk' THEN ${junkReasonSql("st.conversation_id", "?2")} END AS junk_reason
+       FROM conversation_state st WHERE st.conversation_id = ?1`, conversationId, email.sender).toArray()[0];
     return {
       ...email,
       conversation_id: conversationId,
       place: state?.place ?? null,
       owed: state?.owed ?? null,
-      later_until: state?.later_until ?? null,
       state_seq: state?.seq ?? null,
-      sender_trust: messageTrust({ ...email, place: state?.place }),
+      sender_trust: messageTrust({ ...email, place: state?.place, junk_reason: state?.junk_reason }),
       read: !!email.read,
       attachments: emailAttachments,
       external_body_parts: externalBodyParts,
@@ -543,8 +540,8 @@ export abstract class MailboxReads extends DurableObject<Env> {
 				   SELECT CASE WHEN EXISTS (SELECT 1 FROM emails WHERE thread_id = ?1) THEN ?1
 				          ELSE COALESCE((SELECT COALESCE(thread_id, id) FROM emails WHERE id = ?1), ?1) END
 				 )
-				 SELECT e.*, (SELECT s.place FROM conversation_state s WHERE s.conversation_id = c.id) AS place
-				 FROM emails e, conversation c
+				 SELECT e.*, s.place, s.owed, s.seq AS state_seq, CASE WHEN s.place = 'junk' THEN ${junkReasonSql("c.id", "e.sender")} END AS junk_reason
+				 FROM emails e JOIN conversation c LEFT JOIN conversation_state s ON s.conversation_id = c.id
 				 WHERE (e.thread_id = c.id OR (e.id = c.id AND e.thread_id IS NULL)) AND e.folder_id <> ?2
 				   AND NOT ${draftOfAnotherSql("e", "?3")}
 				 ORDER BY e.date ASC`,
@@ -597,10 +594,10 @@ export abstract class MailboxReads extends DurableObject<Env> {
       bodyPartsByEmail.set(part.email_id, list);
     }
 
-    return emailRows.map(({ place, ...email }) => ({
+    return emailRows.map(({ junk_reason, ...email }) => ({
       ...email,
       sent_by: senders.get(email.id) ?? null,
-      sender_trust: messageTrust({ ...email, place }),
+      sender_trust: messageTrust({ ...email, junk_reason }),
       read: !!email.read,
       attachments: attachmentsByEmail.get(email.id) || [],
       external_body_parts: (bodyPartsByEmail.get(email.id) ?? []).map(

@@ -11,8 +11,9 @@ import { apply, settleQueued } from "./commands.ts";
 import { conversationPath, listOfFolder } from "../../app/lib/mail-path.ts";
 import { buildMailSearchPlan } from "../lib/mail-search.ts";
 import { buildPushPayload } from "../lib/push/payload.ts";
-import { readActivity, replayState } from "./events.ts";
+import { appendEvent, readActivity, readAdminActivity, replayState } from "./events.ts";
 import { readLists } from "./list-engine.ts";
+import { placeInLists } from "./membership.ts";
 import { mailboxMigrations } from "./migrations.ts";
 import { fromStateRow, locationOf, messageNamedBy } from "./state.ts";
 
@@ -53,7 +54,7 @@ function mailbox() {
 		apply(sql, { actor: folder === "sent" ? PERSON : SYSTEM, command: { kind: "arrive", emailId: id, arrival: folder === "inbox" ? "received" : "sent" }, conversationIds: [conversation] });
 		return id;
 	};
-	const states = () => new Map(db.prepare("SELECT conversation_id, place, owed, read, later_until FROM conversation_state ORDER BY conversation_id").all()
+	const states = () => new Map(db.prepare("SELECT conversation_id, place, owed, read FROM conversation_state ORDER BY conversation_id").all()
 		.map((row) => [String(row.conversation_id), fromStateRow(row as never)]));
 	const snapshot = () => ({
 		states: [...states()],
@@ -78,11 +79,10 @@ function seeded() {
 
 const CONVERSATIONS = ["buyer", "lead", "deal", "news", "thanks"];
 
-function randomCommand(next: () => number, now: string): ConversationCommand {
-	const pick = Math.floor(next() * 7);
+function randomCommand(next: () => number): ConversationCommand {
+	const pick = Math.floor(next() * 6);
 	if (pick < 4) return { kind: "place", place: (["inbox", "done", "junk", "trash"] as const)[pick]! };
-	if (pick === 4) return { kind: "later", until: new Date(Date.parse(now) + (1 + Math.floor(next() * 72)) * 3_600_000).toISOString() };
-	return { kind: "read", read: pick === 5 };
+	return { kind: "read", read: pick === 4 };
 }
 
 const someOf = (next: () => number) => CONVERSATIONS.filter(() => next() < 0.45).concat(CONVERSATIONS[Math.floor(next() * CONVERSATIONS.length)]!);
@@ -92,11 +92,11 @@ test("any command followed by its Undo restores every conversation exactly, read
 	const next = random(20261213);
 	for (let trial = 0; trial < 400; trial++) {
 		const before = m.snapshot();
-		const done = apply(m.sql, { actor: PERSON, command: randomCommand(next, m.now()), conversationIds: someOf(next) });
+		const done = apply(m.sql, { actor: PERSON, command: randomCommand(next), conversationIds: someOf(next) });
 		apply(m.sql, { actor: PERSON, command: { kind: "undo", batch: done.batch }, conversationIds: [] });
 		assert.deepEqual(m.snapshot(), before, `trial ${trial}`);
 		// Leave the mailbox somewhere new for the next trial.
-		apply(m.sql, { actor: PERSON, command: randomCommand(next, m.now()), conversationIds: someOf(next) });
+		apply(m.sql, { actor: PERSON, command: randomCommand(next), conversationIds: someOf(next) });
 	}
 });
 
@@ -107,11 +107,79 @@ test("a random sequence undone newest first returns to where it started", () => 
 		const start = m.snapshot();
 		const batches: string[] = [];
 		for (let step = 0, steps = 1 + Math.floor(next() * 8); step < steps; step++) {
-			batches.push(apply(m.sql, { actor: PERSON, command: randomCommand(next, m.now()), conversationIds: someOf(next) }).batch);
+			batches.push(apply(m.sql, { actor: PERSON, command: randomCommand(next), conversationIds: someOf(next) }).batch);
 		}
 		for (const batch of batches.reverse()) apply(m.sql, { actor: PERSON, command: { kind: "undo", batch }, conversationIds: [] });
 		assert.deepEqual(m.snapshot(), start, `run ${run}`);
 	}
+});
+
+test("Mark All Read leaves unread the mail that arrived after the click, and its one Undo puts every conversation back", () => {
+	const m = seeded();
+	const all = [...m.states().keys()];
+	const before = m.snapshot();
+	const through = Number(m.db.prepare("SELECT MAX(sequence) AS sequence FROM mailbox_changes").get()!.sequence);
+	m.message("buyer", "inbox", "sara@buyers.example", "Actually, Saturday?");
+	const done = apply(m.sql, { actor: PERSON, command: { kind: "read", read: true, through }, conversationIds: all });
+	assert.deepEqual([...m.states()].filter(([, state]) => !state.read).map(([id]) => id), ["buyer"]);
+	assert.deepEqual(m.db.prepare("SELECT id FROM emails WHERE read = 0").all().map((row) => row.id), ["m9"], "its older message is read, the new one is not");
+	apply(m.sql, { actor: PERSON, command: { kind: "undo", batch: done.batch }, conversationIds: [] });
+	assert.deepEqual(m.snapshot().read.slice(0, -1), before.read);
+});
+
+test("Team Health reads one line for each thing an administrator did, with how many conversations it covered", () => {
+	const m = seeded();
+	const lines = () => readAdminActivity(m.sql, [PERSON.id], null, null, 100).filter(({ action }) => action !== "sent" && action !== "replied")
+		.map(({ action, detail, conversations, subject }) => [action, detail, conversations, subject]);
+	const all = [...m.states().keys()];
+	apply(m.sql, { actor: PERSON, command: { kind: "read", read: true }, conversationIds: all, batch: "all-read", at: "2027-01-01T00:00:00.000Z" });
+	apply(m.sql, { actor: PERSON, command: { kind: "undo", batch: "all-read" }, conversationIds: [], batch: "undo-all-read", at: "2027-01-01T00:01:00.000Z" });
+	apply(m.sql, { actor: PERSON, command: { kind: "place", place: "done" }, conversationIds: ["buyer"], batch: "one", at: "2027-01-01T00:02:00.000Z" });
+	const unread = 4;
+	assert.deepEqual(lines(), [["place:done", null, 1, "About buyer"], ["undo", null, unread, lines()[1]![3]], ["read", null, unread, lines()[2]![3]]]);
+
+	const decide = (decision: "blocked" | null, at: string) => appendEvent(m.sql, {
+		conversationId: null, batch: "block", kind: "team", actor: PERSON, emailId: null, command: { kind: "sender", address: "a@b.example", decision },
+		before: null, after: null, inverse: null, undoes: null, at,
+	});
+	decide("blocked", "2027-01-01T00:03:00.000Z");
+	apply(m.sql, { actor: PERSON, command: { kind: "place", place: "junk" }, conversationIds: ["news", "deal"], batch: "block", at: "2027-01-01T00:03:00.000Z" });
+	decide(null, "2027-01-01T00:04:00.000Z");
+	apply(m.sql, { actor: PERSON, command: { kind: "undo", batch: "block" }, conversationIds: [], batch: "undo-block", at: "2027-01-01T00:04:00.000Z" });
+	assert.deepEqual(lines().slice(0, 2).map(([action, detail]) => [action, detail]), [["sender", null], ["sender", "blocked"]], "blocking a sender is one line, and so is its Undo");
+	assert.equal(lines().length, 5);
+});
+
+test("mail in Junk says a person reported it only when one did", () => {
+	const m = seeded();
+	const trust = () => {
+		const [junk] = readLists(m.sql, [{ kind: "rows", list: "junk", after: null, limit: 50 }]);
+		assert.ok(junk?.kind === "rows");
+		return Object.fromEntries(junk.rows.map((row) => [row.conversation_id, row.sender_trust]));
+	};
+	const place = (place: "inbox" | "junk", id: string, batch: string) => apply(m.sql, { actor: PERSON, command: { kind: "place", place }, conversationIds: [id], batch });
+	place("junk", "deal", "report");
+	appendEvent(m.sql, { conversationId: null, batch: "block", kind: "team", actor: PERSON, emailId: null, command: { kind: "sender", address: "newsletter@noreply.example", decision: "blocked" }, before: null, after: null, inverse: null, undoes: null, at: m.now() });
+	m.db.prepare("INSERT INTO sender_decisions (address, decision, decided_at) VALUES ('newsletter@noreply.example', 'blocked', ?), ('ali@deal.example', 'blocked', ?)").run(m.now(), m.now());
+	place("junk", "news", "block");
+	apply(m.sql, { actor: SYSTEM, command: { kind: "place", place: "junk" }, conversationIds: ["buyer"] });
+	const said = { deal: "reported", news: "blocked", buyer: "junk" };
+	assert.deepEqual(trust(), said);
+	const { batch } = place("inbox", "news", "back");
+	apply(m.sql, { actor: PERSON, command: { kind: "undo", batch }, conversationIds: [] });
+	assert.deepEqual(trust(), said, "an Undo that puts it back in Junk reports nothing");
+});
+
+test("mail that was in Junk before the log began, with no report recorded, is plain Junk", () => {
+	const m = mailbox();
+	m.db.prepare("INSERT INTO emails (id, thread_id, folder_id, date, sender, recipient, subject, body, read) VALUES ('old', 'old', 'inbox', ?, 'promo@old.example', ?, 'Win', 'Win', 1)").run(m.now(), ME);
+	const after = { place: "junk" as const, owed: "nobody" as const, read: true };
+	const seq = appendEvent(m.sql, { conversationId: "old", batch: "57_conversation_state", kind: "migrate", actor: SYSTEM, emailId: null, command: { kind: "migrate" }, before: null, after, inverse: null, undoes: null, at: m.now() });
+	m.db.prepare("INSERT INTO conversation_state (conversation_id, place, owed, read, seq) VALUES ('old', 'junk', 'nobody', 1, ?)").run(seq);
+	placeInLists(m.sql, ["old"]);
+	const [junk] = readLists(m.sql, [{ kind: "rows", list: "junk", after: null, limit: 50 }]);
+	assert.ok(junk?.kind === "rows");
+	assert.deepEqual(junk.rows.map((row) => row.sender_trust), ["junk"]);
 });
 
 test("Undo leaves alone a conversation that changed since, and an Undo is itself in the log", () => {
@@ -126,7 +194,7 @@ test("Undo leaves alone a conversation that changed since, and an Undo is itself
 	assert.ok(log[0]!.undoes, "the Undo names the event it undoes");
 });
 
-test("folding the event log reproduces conversation_state after arrivals, commands, Later coming due and Undo", () => {
+test("folding the event log reproduces conversation_state after arrivals, commands and Undo", () => {
 	const m = seeded();
 	const next = random(7);
 	for (let step = 0; step < 300; step++) {
@@ -134,17 +202,14 @@ test("folding the event log reproduces conversation_state after arrivals, comman
 		const conversation = CONVERSATIONS[Math.floor(next() * CONVERSATIONS.length)]!;
 		if (roll < 0.2) m.message(conversation, next() < 0.5 ? "inbox" : "sent", "sara@buyers.example", "One more thing.");
 		else if (roll < 0.3) {
-			const due = new Date(Date.parse(m.now()) + 365 * 86_400_000).toISOString();
-			apply(m.sql, { actor: SYSTEM, command: { kind: "due" }, conversationIds: CONVERSATIONS, at: due });
-		} else if (roll < 0.4) {
 			const batch = m.db.prepare("SELECT batch FROM conversation_events WHERE inverse IS NOT NULL ORDER BY random() LIMIT 1").get()?.batch;
 			if (batch) apply(m.sql, { actor: PERSON, command: { kind: "undo", batch: String(batch) }, conversationIds: [] });
-		} else apply(m.sql, { actor: PERSON, command: randomCommand(next, m.now()), conversationIds: someOf(next) });
+		} else apply(m.sql, { actor: PERSON, command: randomCommand(next), conversationIds: someOf(next) });
 		assert.deepEqual(replayState(m.sql), m.states(), `step ${step}`);
 	}
 });
 
-test("owed follows who wrote last: Needs You, Waiting on Them, or nobody", () => {
+test("owed follows who wrote last: us, them, or nobody", () => {
 	const m = seeded();
 	const owed = (id: string) => m.states().get(id)!.owed;
 	assert.equal(owed("buyer"), "us", "their question, not yet triaged");
@@ -185,7 +250,7 @@ test("a reply in another conversation answers ours there too", () => {
 	assert.equal(m.states().get("lead")!.owed, "nobody");
 });
 
-test("mail arriving brings a conversation back from Done, Later and Trash; Junk keeps it; our send leaves Later alone", () => {
+test("mail arriving brings a conversation back from Done and Trash; Junk keeps it", () => {
 	const m = seeded();
 	const place = (id: string) => m.states().get(id)!.place;
 	for (const away of ["done", "trash"] as const) {
@@ -193,11 +258,6 @@ test("mail arriving brings a conversation back from Done, Later and Trash; Junk 
 		m.message("buyer", "inbox", "sara@buyers.example", "Hello?");
 		assert.equal(place("buyer"), "inbox", away);
 	}
-	apply(m.sql, { actor: PERSON, command: { kind: "later", until: "2027-01-01T09:00:00.000Z" }, conversationIds: ["buyer"] });
-	m.message("buyer", "sent", "sara@buyers.example", "Let me check and come back to you?");
-	assert.equal(place("buyer"), "later", "our own reply keeps it put away");
-	m.message("buyer", "inbox", "sara@buyers.example", "Any news?");
-	assert.equal(place("buyer"), "inbox");
 	apply(m.sql, { actor: PERSON, command: { kind: "place", place: "junk" }, conversationIds: ["news"] });
 	m.message("news", "inbox", "newsletter@noreply.example", "Next week in property.");
 	assert.equal(place("news"), "junk");
@@ -215,7 +275,7 @@ test("nothing but apply() writes a conversation's state, and a message never lea
 	}
 	assert.throws(() => m.db.prepare("UPDATE emails SET folder_id = 'sent' WHERE id = 'm1'").run(), /kind/, "received mail stays received");
 
-	// The same holds in the source: only commands.ts (and the migration that builds the first rows) writes the table.
+	// The same holds in the source: only commands.ts (and the migrations that build its rows) writes the table.
 	const root = fileURLToPath(new URL("../../", import.meta.url));
 	const writes = /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+conversation_state\b/i;
 	const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
@@ -224,7 +284,7 @@ test("nothing but apply() writes a conversation's state, and a message never lea
 	});
 	const writers = ["app", "workers", "shared"].flatMap((dir) => files(join(root, dir)))
 		.filter((path) => writes.test(readFileSync(path, "utf8"))).map((path) => relative(root, path)).sort();
-	assert.deepEqual(writers, ["workers/durableObject/commands.ts", "workers/durableObject/migrations-conversation-state.ts"]);
+	assert.deepEqual(writers, ["workers/durableObject/commands.ts", "workers/durableObject/migrations-conversation-state.ts", "workers/durableObject/migrations-inbox-by-date.ts"]);
 });
 
 test("one conversation id round-trips through its list row, link, search hit, notification and draft", () => {

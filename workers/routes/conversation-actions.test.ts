@@ -33,11 +33,11 @@ test("a command reaches the mailbox with who gave it", async () => {
 	assert.deepEqual(seen, [body, { kind: "user", id: "user-1" }]);
 });
 
-test("a command the mailbox does not know, or Later without a time, is refused before it reaches the mailbox", async () => {
+test("a command the mailbox does not know, Later included, is refused before it reaches the mailbox", async () => {
 	const app = appWith(() => assert.fail("must not reach the mailbox"));
 	for (const body of [
 		{ command: { kind: "archive" }, conversationIds: ["c-1"] },
-		{ command: { kind: "later" }, conversationIds: ["c-1"] },
+		{ command: { kind: "later", until: "2099-01-01T00:00:00.000Z" }, conversationIds: ["c-1"] },
 		{ command: { kind: "place", place: "later" }, conversationIds: ["c-1"] },
 		{ command: { kind: "undo", batch: "not-a-uuid" }, conversationIds: [] },
 	]) assert.equal((await post(app, body)).status, 400);

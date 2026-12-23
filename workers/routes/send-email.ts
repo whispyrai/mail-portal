@@ -316,7 +316,7 @@ export async function handleSendEmail(c: AppContext) {
 
 /**
  * A reply sent as yourself from a teammate's conversation is recorded there too, so their thread shows the answer,
- * leaves Needs Reply and Team Activity says who replied. The send has already been accepted; this never undoes it.
+ * reads as answered and Team Activity says who replied. The send has already been accepted; this never undoes it.
  */
 async function recordInThreadMailbox(
 	c: AppContext,

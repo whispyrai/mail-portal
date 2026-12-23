@@ -12,6 +12,7 @@ import { RecipientMemoryOrigins } from "../../shared/recipient-suggestions.ts";
 import { type EmailData, type AttachmentData, assertInboundProjectionDeadlineIsActive } from "./mailbox-support.ts";
 import { MailboxFeedImports } from "./mailbox-feed-imports.ts";
 import { draftOfAnotherSql } from "./draft-ownership.ts";
+import { heldCopies } from "./list-engine.ts";
 
 export abstract class MailboxArrivals extends MailboxFeedImports {
   protected async _processImportPromotionIntents(now: number): Promise<void> {
@@ -148,10 +149,10 @@ export abstract class MailboxArrivals extends MailboxFeedImports {
     const plan = buildMailSearchPlan(options);
     const result = this.ctx.storage.sql.exec(plan.dataSql, ...plan.dataParams);
     const rows = [...result] as any[];
-    return rows.map((row: any) => ({
+    return rows.map(({ junk_reason, ...row }: any) => ({
       ...row,
       folder_name: getFolderDisplayName(row.folder_id === Folders.INBOX && row.place ? listOfPlace(row.place) : row.folder_id),
-      sender_trust: messageTrust(row),
+      sender_trust: messageTrust({ ...row, junk_reason }),
       snippet: searchSnippet(String(row.snippet ?? ""), plan.needles),
       read: !!row.read,
       has_attachments: !!row.has_attachments,
@@ -178,12 +179,9 @@ export abstract class MailboxArrivals extends MailboxFeedImports {
    */
   async messageCopies(identities: string[]) {
     if (!identities.length) return [];
-    return this.ctx.storage.sql.exec<{ identity: string; conversationId: string }>(
-      `SELECT DISTINCT identity, conversationId FROM (SELECT ${messageIdentitySql("e")} AS identity, COALESCE(e.thread_id, e.id) AS conversationId FROM emails e
-        WHERE e.folder_id NOT IN ('${Folders.DRAFT}', '${InternalFolders.RETIRED_OUTBOUND}') AND NOT EXISTS (SELECT 1 FROM conversation_state junk
-          WHERE junk.conversation_id = COALESCE(e.thread_id, e.id) AND junk.place = 'junk')) WHERE identity IN (SELECT value FROM json_each(?1))`,
-      JSON.stringify(identities),
-    ).toArray().map((row) => ({ identity: String(row.identity), conversationId: String(row.conversationId) }));
+    return heldCopies(this.ctx.storage.sql, `SELECT ${messageIdentitySql("e")} AS identity, COALESCE(e.thread_id, e.id) AS conversationId FROM emails e
+      WHERE e.folder_id NOT IN (?1, '${InternalFolders.RETIRED_OUTBOUND}') AND NOT EXISTS (SELECT 1 FROM conversation_state junk
+        WHERE junk.conversation_id = COALESCE(e.thread_id, e.id) AND junk.place = 'junk')`, Folders.DRAFT, JSON.stringify(identities));
   }
 
   /**

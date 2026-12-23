@@ -118,27 +118,6 @@ function invalidatePushHealth(
 	});
 }
 
-export function useRegisterPushDevice(
-	mailboxId: string | undefined,
-	actorScope: string | undefined,
-) {
-	const queryClient = useQueryClient();
-	return useMutation({
-		mutationFn: (subscription: {
-			endpoint: string;
-			keys: { p256dh: string; auth: string };
-		}) => {
-			if (!mailboxId) throw new Error("A Mailbox is required to register a push device");
-			return api.registerPushSubscription(mailboxId, subscription);
-		},
-		onSuccess: () => {
-			if (mailboxId && actorScope) {
-				void invalidatePushHealth(queryClient, mailboxId, actorScope);
-			}
-		},
-	});
-}
-
 export function useDeletePushDevice(
 	mailboxId: string | undefined,
 	actorScope: string | undefined,

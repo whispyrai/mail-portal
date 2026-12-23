@@ -3019,8 +3019,8 @@ test("Queue consumption includes branded push work in the atomic Mailbox project
   const pushPayload = command?.email.push_notification as
     | Record<string, unknown>
     | undefined;
-  assert.equal(pushPayload?.icon, "/wiser-icon-192.png");
-  assert.equal(pushPayload?.badge, "/wiser-badge-96.png");
+  assert.equal(pushPayload?.icon, "/wiser-mail-icon-192.png");
+  assert.equal(pushPayload?.badge, "/wiser-mail-badge-96.png");
   assert.deepEqual(pushPayload?.data, {
     emailId: pointer.ingressId,
     mailboxId: pointer.mailboxId,

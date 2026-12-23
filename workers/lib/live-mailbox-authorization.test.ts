@@ -5,6 +5,7 @@ import test from "node:test";
 import type { Env } from "../types.ts";
 import {
 	hasExactLiveMailboxAccess,
+	isMailboxMine,
 	loadExactLiveMailboxRoster,
 	listExactLiveMailboxes,
 	listStableLiveMailboxes,
@@ -131,6 +132,15 @@ test("an active administrator is member-equivalent on every active mailbox", asy
 		(await listExactLiveMailboxes(env, "admin-1", 3)).map((mailbox) => mailbox.id),
 		["admin@example.com", "one@example.com", "team@example.com"],
 	);
+	// Every shared mailbox counts and alerts for them, joined or not; another person's own does not.
+	assert.deepEqual(
+		(await listExactLiveMailboxes(env, "admin-1", 3)).map((mailbox) => mailbox.mine),
+		[1, 0, 1],
+	);
+	assert.deepEqual(
+		await Promise.all(["admin@example.com", "one@example.com", "team@example.com"].map((id) => isMailboxMine(env, "admin-1", id))),
+		[true, false, true],
+	);
 	assert.deepEqual(
 		(await loadExactLiveMailboxRoster(env, "admin-1", 3))?.mailboxIds,
 		["admin@example.com", "one@example.com", "team@example.com"],
@@ -145,6 +155,10 @@ test("an active administrator is member-equivalent on every active mailbox", asy
 		(await listExactLiveMailboxes(env, "user-1", 7)).map((mailbox) => mailbox.id),
 		["one@example.com", "team@example.com"],
 	);
+
+	assert.equal(await isMailboxMine(env, "user-1", "team@example.com"), true);
+	db.prepare("DELETE FROM mailbox_memberships").run();
+	assert.equal(await isMailboxMine(env, "user-1", "team@example.com"), false);
 
 	// Deactivation revokes the allowance everywhere at once.
 	db.prepare("UPDATE users SET is_active = 0 WHERE id = 'admin-1'").run();

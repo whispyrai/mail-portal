@@ -87,15 +87,10 @@ const olderEmail = fixtureEmail({
 	preview: replyPreview,
 });
 
-/** The one Inbox lists the fixture rows under Needs You. */
+/** The Inbox lists the fixture rows. */
 export async function routeInbox(page, rows) {
-	await page.route("**/api/v1/inbox*", (route) => route.fulfill({
-		status: 200,
-		contentType: "application/json",
-		body: JSON.stringify({
-			"needs-you": { items: rows.map((row) => ({ ...row, mailboxId, latest_at: row.date, rank: 1 })), total: rows.length, nextCursor: null },
-			waiting: { items: [], total: 0, nextCursor: null }, "new-senders": { items: [], total: 0, nextCursor: null }, senders: { items: [], nextCursor: null },
-		}),
+	await page.route("**/api/v1/lists/inbox*", (route) => route.fulfill({
+		json: { items: rows.map((row) => ({ ...row, mailboxId, latest_at: row.date })), total: rows.length, nextCursor: null },
 	}));
 }
 

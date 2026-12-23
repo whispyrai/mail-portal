@@ -23,7 +23,7 @@ async function verifyEmailListRetry({ context, baseUrl, name }) {
 	try {
 		// Later routes run first: this one fails the list until Try again lets the fixture answer.
 		await routeInbox(page, [selectedEmail]);
-		await page.route("**/api/v1/inbox*", async (route) => {
+		await page.route("**/api/v1/lists/inbox*", async (route) => {
 			listRequests += 1;
 			detail(`${name} list request ${listRequests} ${route.request().url()}`);
 			if (allowSuccess) return route.fallback();

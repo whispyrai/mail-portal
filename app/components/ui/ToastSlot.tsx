@@ -72,9 +72,9 @@ function ToastItem({ toast }: { toast: ToastObject }) {
 		<Toast.Root toast={toast} swipeDirection={[]} className="flex items-start gap-2 rounded-lg border border-kumo-line bg-kumo-control px-3 py-1.5 text-sm shadow-lg data-[ending-style]:hidden">
 			{Icon && <Icon weight="fill" aria-hidden="true" className={`mt-2 size-4 shrink-0 ${error ? "text-kumo-danger" : "text-kumo-warning"}`} />}
 			<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3">
-				<Toast.Title data-toast-title className={`min-w-0 flex-1 basis-40 py-1.5 font-medium ${error ? "text-kumo-danger" : "text-kumo-default"}`} />
+				<Toast.Title data-toast-title className={`min-w-0 flex-1 basis-40 py-1.5 font-medium wrap-anywhere ${error ? "text-kumo-danger" : "text-kumo-default"}`} />
 				{toast.actions && <div className="flex gap-2 py-0.5">{toast.actions.map((action, index) => <Button key={index} {...action} />)}</div>}
-				{toast.description && <Toast.Description className="order-last basis-full pb-1.5 text-kumo-subtle" />}
+				{toast.description && <Toast.Description className="order-last basis-full pb-1.5 whitespace-pre-line text-kumo-subtle wrap-anywhere" />}
 			</div>
 			{/* Base UI hides Close from assistive tech until its viewport expands on hover; these toasts have no viewport. */}
 			<Toast.Close aria-label="Close" aria-hidden={false} className="mt-1 grid size-6 shrink-0 place-items-center rounded text-kumo-subtle hover:bg-kumo-tint hover:text-kumo-default">

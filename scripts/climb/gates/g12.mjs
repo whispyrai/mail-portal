@@ -16,13 +16,14 @@ async function bundle() {
 
 // The hot reads a mail client makes on every screen: the folder list, its count, opening a thread, resolving a reply's thread, and search.
 const inboxPage = (after = null, limit = 25) => [
-	"probe@example.com", [{ kind: "rows", list: "needs-you", after, limit }],
+	"probe@example.com", [{ kind: "rows", list: "inbox", after, limit }],
 ];
 
 const QUERIES = [
-	{ name: "Needs You page and count", method: "readLists", args: inboxPage() },
-	{ name: "Needs You after 975 rows", method: "readLists", args: inboxPage({ rank: 1, at: "2026-09-25T12:00:00.000Z", ties: "after", conversationId: "t7000" }) },
-	{ name: "first Needs You row and count", method: "readLists", args: inboxPage(null, 1) },
+	{ name: "Inbox page and count", method: "readLists", args: inboxPage() },
+	{ name: "Inbox after 975 rows", method: "readLists", args: inboxPage({ at: "2026-09-25T12:00:00.000Z", ties: "after", conversationId: "t7000" }) },
+	{ name: "first Inbox row and count", method: "readLists", args: inboxPage(null, 1) },
+	{ name: "unread counts on the change feed", method: "feed", args: [null, { userId: "probe", email: "probe@example.com", conversationId: null, state: "viewing" }, null, true] },
 	{ name: "folder badges", method: "getFolders", args: [] },
 	{ name: "open thread", method: "getThreadEmails", args: ["t4000"] },
 	{ name: "resolve thread from References", method: "resolveCanonicalThreadId", args: [["<m24001@probe.example>", "<m24000@probe.example>"]] },

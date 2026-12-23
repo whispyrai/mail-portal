@@ -20,6 +20,7 @@ import {
 	toolUpdateDraft,
 } from "../lib/tools";
 import { Folders, FOLDER_TOOL_DESCRIPTION } from "../../shared/folders";
+import { mailIcons } from "../../shared/mail-icons";
 import type { UserRole } from "../db/users-schema";
 import { getUserById } from "../lib/users";
 import {
@@ -95,7 +96,7 @@ function mcpServerInfo(b: BrandConfig) {
 		// on the brand's prod host; PNG first (universally supported) then SVG fallback.
 		icons: [
 			{
-				src: `${b.mailOrigin}${b.pwaIcon512}`,
+				src: `${b.mailOrigin}${mailIcons(b.id).app512}`,
 				mimeType: "image/png",
 				sizes: ["512x512"],
 			},

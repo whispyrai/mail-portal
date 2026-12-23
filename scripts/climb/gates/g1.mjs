@@ -25,29 +25,24 @@ function reference(messages) {
 	return { conversations, folders };
 }
 
-/** The lists a place reads in: the Inbox is its four sections, Done is one list. */
-const LISTS = { inbox: ["needs-you", "waiting", "new-senders", "everything-else"], done: ["done"] };
-
-/** Every row of a place, through every keyset page of each of its lists, and the totals the lists report. */
-async function listAll(app, folder) {
+/** Every row of a list, through every keyset page of it, and the total it reports. */
+async function listAll(app, list) {
 	const rows = [];
 	let total = 0;
-	for (const list of LISTS[folder]) {
-		let cursor = null;
-		do {
-			const query = new URLSearchParams({ mailbox: app.mailbox, limit: "25", ...(cursor ? { cursor } : {}) });
-			const page = await api(app.baseUrl, app.cookie, `/api/v1/lists/${list}?${query}`);
-			if (!cursor) total += page.total;
-			rows.push(...page.items);
-			cursor = page.nextCursor;
-		} while (cursor);
-	}
+	let cursor = null;
+	do {
+		const query = new URLSearchParams({ mailbox: app.mailbox, limit: "25", ...(cursor ? { cursor } : {}) });
+		const page = await api(app.baseUrl, app.cookie, `/api/v1/lists/${list}?${query}`);
+		if (!cursor) total = page.total;
+		rows.push(...page.items);
+		cursor = page.nextCursor;
+	} while (cursor);
 	return { rows, total };
 }
 
 export default {
 	title: "Counts are true",
-	threshold: "0 mismatches between list thread_count/unread/total, the sidebar badge and a reference computation",
+	threshold: "0 mismatches between list thread_count/unread/total, the folder and sidebar counts and a reference computation",
 	async run(ctx) {
 		const app = await ctx.app();
 		const messages = corpus({ mailbox: app.mailbox });
@@ -55,6 +50,7 @@ export default {
 		const conversationOf = new Map(messages.map((message) => [app.ids[message.messageId], message.thread ?? message.messageId]));
 		const mismatches = [];
 		const folders = await api(app.baseUrl, app.cookie, `${app.mailboxPath}/folders`);
+		const feed = await api(app.baseUrl, app.cookie, "/api/v1/changes", { method: "POST", body: { cursors: {} } });
 		for (const folder of FOLDERS) {
 			const want = expected.folders[folder];
 			const { rows, total } = await listAll(app, folder);
@@ -71,12 +67,16 @@ export default {
 				seen.add(key);
 				const conversation = expected.conversations.get(key);
 				if (row.thread_count !== conversation.messages.length) mismatches.push(`${folder}: ${key} thread_count ${row.thread_count}, expected ${conversation.messages.length}`);
-				if (row.thread_unread_count !== conversation.unread) mismatches.push(`${folder}: ${key} thread_unread_count ${row.thread_unread_count}, expected ${conversation.unread}`);
+				if (row.thread_unread_count > 0 !== conversation.unread > 0) mismatches.push(`${folder}: ${key} reads ${row.thread_unread_count > 0 ? "unread" : "read"}, expected ${conversation.unread} unread messages`);
 			}
 			for (const key of want.conversations) if (!seen.has(key)) mismatches.push(`${folder}: conversation ${key} missing from the list`);
 			const wantBadge = want.unread.filter((key) => seen.has(key)).length;
 			const badge = folders.find((entry) => entry.id === folder)?.unreadCount ?? 0;
-			if (badge !== wantBadge) mismatches.push(`${folder}: sidebar badge ${badge}, expected ${wantBadge} unread conversations`);
+			if (badge !== wantBadge) mismatches.push(`${folder}: folder count ${badge}, expected ${wantBadge} unread conversations`);
+			if (folder !== "inbox") continue;
+			const counted = Object.keys(feed.mailboxes[app.mailbox].unread.conversations).length;
+			const listed = rows.filter((row) => row.thread_unread_count > 0).length;
+			if (counted !== listed) mismatches.push(`inbox: the change feed counts ${counted} unread, the list shows ${listed}`);
 		}
 		return {
 			status: mismatches.length === 0 ? "pass" : "fail",

@@ -12,13 +12,13 @@ import { Folders, RETIRED_FOLDER_IDS } from "../../shared/folders.ts";
  *
  * Anything else that once meant one of these redirects once, through `canonicalPath`.
  */
-export const LISTS = ["inbox", "later", "sent", "drafts", "done", "junk", "trash"] as const;
+export const LISTS = ["inbox", "sent", "drafts", "done", "junk", "trash"] as const;
 export type List = (typeof LISTS)[number];
 export const isList = (value: unknown): value is List => LISTS.includes(value as List);
 
 /** Each list's name on screen: its URL segment, capitalised. */
 export const LIST_NAMES: Record<List, string> = {
-	inbox: "Inbox", later: "Later", sent: "Sent", drafts: "Drafts", done: "Done", junk: "Junk", trash: "Trash",
+	inbox: "Inbox", sent: "Sent", drafts: "Drafts", done: "Done", junk: "Junk", trash: "Trash",
 };
 
 export const SETTINGS_TABS = ["you", "notifications", "rules"] as const;
@@ -90,6 +90,16 @@ export const messagePath = (mailboxId: string, emailId: string) => `/mailbox/${s
 /** The mailbox the screen is narrowed to. */
 export const scopeOf = (search: string | URLSearchParams) => new URLSearchParams(search).get("mailbox") || null;
 
+/** The same list or search over another mailbox (every one with null); anywhere else, that mailbox's Inbox. */
+export function narrowedPath(pathname: string, search: string, mailbox: string | null): string {
+	const view = viewOf(pathname, search);
+	if (!view || !("open" in view)) return listPath("inbox", mailbox);
+	// The open conversation may not be in the mailbox picked, and the ticked rows are the old list's.
+	const url = new URL(pathOf({ ...view, mailbox, open: null }), "https://mail.invalid");
+	for (const [key, value] of new URLSearchParams(search)) if (!["mailbox", "q", "sel"].includes(key)) url.searchParams.set(key, value);
+	return url.pathname + url.search;
+}
+
 /** The list a path shows (Inbox for /inbox/…), or null off the lists. */
 export const listOfPath = (pathname: string): List | null => {
 	const first = pathname.split("/")[1];
@@ -99,7 +109,7 @@ export const listOfPath = (pathname: string): List | null => {
 /** What the old place ids, folder segments and list names meant, in today's names. */
 const OLD_LIST: Record<string, List | "search"> = {
 	...RETIRED_FOLDER_IDS,
-	inbox: "inbox", later: "later", sent: "sent", outbox: "sent", sending: "sent", drafts: "drafts", draft: "drafts",
+	inbox: "inbox", sent: "sent", outbox: "sent", sending: "sent", drafts: "drafts", draft: "drafts",
 	done: "done", junk: "junk", trash: "trash", search: "search",
 	today: "inbox", meaning: "inbox", mailboxes: "inbox",
 };

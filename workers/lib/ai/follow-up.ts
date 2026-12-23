@@ -1,26 +1,4 @@
-import { parseRecipientText, recipientSeparatorPositions } from "../../../shared/recipient-addresses.ts";
-import { knownCompany } from "../sender-identity.ts";
-import { mailWritingText } from "./writing.ts";
-
 export const FOLLOW_UP_MIN_AGE_MS = 2 * 24 * 60 * 60 * 1000;
-
-export function describeFollowUp(recipient: string, preview: string, observedName?: string | null) {
-	const entries = parseRecipientText(recipient);
-	const first = entries[0] ?? "";
-	const firstEntry = recipient.slice(0, recipientSeparatorPositions(recipient)[0] ?? recipient.length);
-	const formatted = /^\s*"?(.+?)"?\s*<([^<>]+)>\s*$/.exec(firstEntry);
-	const address = formatted?.[2] ?? first;
-	const domain = address.split("@")[1] ?? "";
-	const body = mailWritingText(preview);
-	const greeted = /^(?:hi|dear|hello|hey)\s+([^\n,!.]{1,60})[,!]?\s*(?:\n|$)/i.exec(body)?.[1]?.trim();
-	const team = /^(.*?)(?:\s+team)$/i.exec(greeted ?? "");
-	const company = team?.[1] || knownCompany(domain);
-	const local = address.split("@")[0] ?? "";
-	const spacedName = /^\p{L}{2,}(?:[._-]\p{L}{2,})+$/u.test(local) && !/^(?:info|contact|sales|support|hello|admin|team|office)(?:[._-]|$)/i.test(local)
-		? local.split(/[._-]/).map((part) => part[0]!.toUpperCase() + part.slice(1)).join(" ") : null;
-	const name = formatted?.[1] || observedName?.trim() || (!team && greeted && !/^(?:team|there|all)$/i.test(greeted) ? greeted : null) || spacedName;
-	return { follow_up_name: name || company, follow_up_company: name ? company : null };
-}
 
 const addressTokens = (value: string) => {
 	const delimiters = ["char(10)", "char(13)", "char(9)", "' '", "'<'", "'>'", "';'", "':'", "char(34)", "'('", "')'", "'['", "']'"];
@@ -39,7 +17,7 @@ const mentionsAddress = (text: string, address: string) => {
 };
 const globsAny = (value: string, patterns: string[]) =>
 	`EXISTS (SELECT 1 FROM json_each('${JSON.stringify(patterns).replaceAll("'", "''")}') AS pattern WHERE ${value} GLOB pattern.value)`;
-export const followUpContactMatchesSql = (sender: string, recipients: string) =>
+const followUpContactMatchesSql = (sender: string, recipients: string) =>
 	`instr(${sender}, '@') > 1 AND ${mentionsAddress(recipients, `lower(trim(${sender}))`)}`;
 
 const matchesMessageId = (reference: string, messageId: string) => `(
@@ -149,7 +127,7 @@ export const followUpResolvedSql = (sent: string, conversation: string, automati
  * Our message `sent` waits on an answer: it went to a person (not ourselves, a no-reply address or a report), it does
  * more than close the exchange (a thank-you or a confirmation waits on nobody; one that sends a file still waits), it is
  * not a campaign copy or a duplicate we sent again in another conversation, and nobody answered or bounced it.
- * Where the conversation is (Done, Later, Junk) is its state, not this rule's.
+ * Where the conversation is (Done, Junk) is its state, not this rule's.
  */
 export const followUpWaitingSql = (sent: string, conversation: string, automatic = storedAutomaticMailSql) => `(
 		1

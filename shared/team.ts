@@ -48,4 +48,6 @@ export type TeamActivity = {
 	mailbox: string;
 	at: string;
 	message?: { id: string; subject: string };
+	/** How many conversations it covered, when more than one. */
+	conversations?: number;
 };

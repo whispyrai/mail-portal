@@ -1,7 +1,10 @@
 import type { ConversationCommand, ConversationEvent, ConversationState, EventKind } from "../../shared/conversation-state.ts";
 import { Folders } from "../../shared/folders.ts";
-import type { MailboxFeed, TeammateActivity } from "../../shared/mailbox-change-feed.ts";
+import type { MailArrival, MailboxFeed, TeammateActivity } from "../../shared/mailbox-change-feed.ts";
+import { identityHash, messageIdentitySql } from "../../shared/message-identity.ts";
+import { RecipientMemoryOrigins } from "../../shared/recipient-suggestions.ts";
 import type { ActivityActor } from "../lib/activity.ts";
+import { senderDisplaySql } from "../lib/list-projection.ts";
 
 /**
  * The mailbox's event log: every change to a conversation, who made it, the state before and after, and the command
@@ -50,7 +53,7 @@ function fromRow(row: EventRow): StoredEvent {
 
 /** The state as the log stores it: fixed key order, so the guard on conversation_state can read it field by field. */
 export const stateJson = (state: ConversationState | null) =>
-	state && JSON.stringify({ place: state.place, owed: state.owed, read: state.read, laterUntil: state.laterUntil });
+	state && JSON.stringify({ place: state.place, owed: state.owed, read: state.read });
 
 export function appendEvent(sql: SqlStorage, event: Omit<StoredEvent, "seq">): number {
 	return sql.exec<{ seq: number }>(
@@ -78,12 +81,30 @@ export function eventsBySeq(sql: SqlStorage, seqs: number[]): ConversationEvent[
 	}));
 }
 
+/** An arrival older than this is history to someone coming back to the tab, as it is to a device a push reaches late. */
+const ARRIVAL_SPAN_MS = 5 * 60_000;
+
+/** The live mail among these events whose conversation is in the Inbox, oldest first. Imported and restored mail never announces itself. */
+export function arrivalsBySeq(sql: SqlStorage, seqs: number[], now: number): MailArrival[] {
+	if (!seqs.length) return [];
+	return sql.exec<{ identity: string; sender: string; subject: string | null }>(
+		`SELECT ${messageIdentitySql("e")} AS identity, ${senderDisplaySql("e")} AS sender, e.subject FROM conversation_events ev
+			JOIN emails e ON e.id = ev.email_id AND e.folder_id = '${Folders.INBOX}' AND e.recipient_memory_origin = '${RecipientMemoryOrigins.LIVE_INBOUND}'
+			JOIN conversation_state s ON s.conversation_id = ev.conversation_id AND s.place = '${Folders.INBOX}'
+			WHERE ev.kind = 'arrive' AND ev.at > ?2 AND ev.seq IN (SELECT value FROM json_each(?1)) ORDER BY ev.seq`,
+		JSON.stringify(seqs), new Date(now - ARRIVAL_SPAN_MS).toISOString(),
+	).toArray().map(({ identity, ...row }) => ({ message: identityHash(identity), ...row }));
+}
+
 /** Every conversation's state, rebuilt by folding the log in order: what conversation_state must equal. */
 export function replayState(sql: SqlStorage): Map<string, ConversationState> {
 	const state = new Map<string, ConversationState>();
 	for (const row of sql.exec<{ conversation_id: string; after: string }>(
 		"SELECT conversation_id, after FROM conversation_events WHERE conversation_id IS NOT NULL AND after IS NOT NULL ORDER BY seq",
-	)) state.set(row.conversation_id, JSON.parse(row.after));
+	)) {
+		const { place, owed, read } = JSON.parse(row.after) as ConversationState;
+		state.set(row.conversation_id, { place, owed, read });
+	}
 	return state;
 }
 
@@ -132,16 +153,19 @@ export function readActivity(sql: SqlStorage, now: number): { version: string; r
 
 export type AdminActivityRow = {
 	id: string; actor_id: string; action: string; detail: string | number | null; occurred_at: string; email_id: string | null; subject: string | null;
+	/** How many conversations the one action covered. */
+	conversations: number;
 };
 
 /**
  * What these administrators did in a mailbox (never its own person), newest first: their commands on conversations,
  * the mail they sent, the drafts they started and the team changes recorded here, all from the log, plus the drafts
- * they discarded and sends they cancelled, from the delivery and cleanup trail.
+ * they discarded and sends they cancelled, from the delivery and cleanup trail. One action is one row however many
+ * conversations it covered; the moves that blocking a sender made are that block's row.
  */
 export function readAdminActivity(sql: SqlStorage, actorIds: string[], ownerId: string | null, before: string | null, limit: number): AdminActivityRow[] {
 	return sql.exec<AdminActivityRow>(
-		`SELECT 'event:' || ev.seq AS id, ev.actor_id,
+		`SELECT 'event:' || MAX(ev.seq) AS id, ev.actor_id,
 			CASE WHEN ev.undoes IS NOT NULL THEN 'undo'
 				WHEN ev.kind = 'place' THEN 'place:' || json_extract(ev.command, '$.place')
 				WHEN ev.kind = 'read' THEN CASE WHEN json_extract(ev.command, '$.read') THEN 'read' ELSE 'unread' END
@@ -151,7 +175,7 @@ export function readAdminActivity(sql: SqlStorage, actorIds: string[], ownerId: 
 				ELSE ev.kind END AS action,
 			CASE ev.kind WHEN 'team' THEN COALESCE(json_extract(ev.command, '$.action'), json_extract(ev.command, '$.decision'))
 				WHEN 'history' THEN json_extract(ev.command, '$.metadata.read') END AS detail,
-			ev.at AS occurred_at, e.id AS email_id, e.subject
+			ev.at AS occurred_at, e.id AS email_id, e.subject, COUNT(*) AS conversations
 		FROM conversation_events ev
 		LEFT JOIN conversations c ON c.id = ev.conversation_id
 		LEFT JOIN emails e ON e.id = COALESCE(ev.email_id, c.latest_email_id)
@@ -159,8 +183,12 @@ export function readAdminActivity(sql: SqlStorage, actorIds: string[], ownerId: 
 			AND ev.kind IN ('place', 'later', 'read', 'arrive', 'draft', 'history', 'team')
 			AND (ev.kind <> 'arrive' OR e.folder_id = '${Folders.SENT}')
 			AND (?3 IS NULL OR ev.at < ?3)
+			AND NOT (ev.kind = 'place' AND EXISTS (SELECT 1 FROM conversation_events block
+				WHERE block.batch = COALESCE((SELECT undone.batch FROM conversation_events undone WHERE undone.seq = ev.undoes), ev.batch)
+					AND block.kind = 'team'))
+		GROUP BY ev.batch, ev.actor_id, action, detail
 		UNION ALL
-		SELECT a.id, a.actor_id, a.action, NULL, a.occurred_at, e.id, e.subject FROM activity_events a
+		SELECT a.id, a.actor_id, a.action, NULL, a.occurred_at, e.id, e.subject, 1 FROM activity_events a
 		LEFT JOIN emails e ON e.id = CASE a.entity_type WHEN 'email' THEN a.entity_id
 			WHEN 'outbound_delivery' THEN json_extract(a.metadata_json, '$.emailId') END
 		WHERE a.actor_kind = 'user' AND a.action IN ('draft_discarded', 'outbound_cancelled_recovered_as_draft')

@@ -19,9 +19,8 @@
 		}
 	},
 	"scripts": {
-		"assets:wiser": "node scripts/generate-wiser-assets.mjs",
-		"assets:marquista": "node scripts/generate-marquista-assets.mjs",
-		"assets:1997visuals": "node scripts/generate-1997visuals-assets.mjs",
+		"world": "node scripts/climb/world.mjs",
+		"assets:icons": "node --no-warnings --experimental-strip-types scripts/generate-mail-icons.mjs",
 		"build": "node scripts/run-environment-artifact.mjs whispyr build",
 		"build:whispyr": "node scripts/run-environment-artifact.mjs whispyr build",
 		"build:wiser": "node scripts/run-environment-artifact.mjs wiser build",

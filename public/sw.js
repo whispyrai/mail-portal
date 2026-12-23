@@ -16,7 +16,7 @@
 // ServiceWorkerRegistrar.tsx), which makes the browser bypass its HTTP cache
 // for this file, so browsers refetch + swap on next load.
 
-const SW_VERSION = "notif-v3";
+const SW_VERSION = "notif-v4";
 
 self.addEventListener("install", () => {
 	// Take over immediately instead of waiting for every old tab to close.
@@ -44,10 +44,8 @@ self.addEventListener("push", (event) => {
 	}
 
 	const { title, body, icon, badge, clickUrl, data } = payload;
-	const notificationTag =
-		data && typeof data.emailId === "string" && data.emailId
-			? data.emailId
-			: undefined;
+	// One message that reached two of the person's mailboxes carries one tag, so the second replaces the first silently.
+	const notificationTag = (data && (data.message || data.emailId)) || undefined;
 
 	// showNotification requires a non-empty title; fall back so a malformed
 	// payload never renders "undefined" or throws.

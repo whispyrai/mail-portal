@@ -14,7 +14,7 @@ import { ErrorState } from "~/components/ui/ErrorState";
 import { Moment } from "~/components/ui/Moment";
 import { SkeletonRows } from "~/components/ui/SkeletonRows";
 import { useMailbox, useUpdateMailbox } from "~/queries/mailboxes";
-import { MailboxScope } from "~/components/global/MailboxScope";
+import { MailboxPicker } from "~/components/global/MailboxScope";
 import { pathOf, scopeOf, SETTINGS_TABS } from "~/lib/mail-path";
 import { Address } from "~/components/ui/Address";
 import { accountKey, useAccount, useCurrentActor } from "~/queries/shell";
@@ -86,7 +86,7 @@ export default function Settings() {
 	// Signature and Rules are one mailbox's: the header says whose, the person's own unless they picked another.
 	const scope = scopeOf(params);
 	const mailboxId = scope ?? actor.data?.mailbox;
-	return <MailPage title="Settings" titleExtra={tab === "rules" ? <MailboxScope all={false} /> : undefined} tabs={tabs} active={tab} onTab={(next) => navigate(pathOf({ view: "settings", tab: next as "you", mailbox: scope }))}>
+	return <MailPage title="Settings" titleExtra={tab === "rules" ? <MailboxPicker /> : undefined} tabs={tabs} active={tab} onTab={(next) => navigate(pathOf({ view: "settings", tab: next as "you", mailbox: scope }))}>
 		{actor.isError ? <ErrorState title="Settings Could Not Load" onRetry={() => void actor.refetch()} /> : !actor.data || !mailboxId ? <SkeletonRows lines count={5} /> : <>
 			{/* Rules brings its own edge padding, so every tab's content starts at the same left edge. */}
 			<div className={`mx-auto w-full max-w-3xl py-4 ${tab === "rules" ? "flex h-full min-h-0 flex-col" : "px-4 md:px-6"}`}>
@@ -96,11 +96,11 @@ export default function Settings() {
 				{tab === "you" && <>
 					<Account own={actor.data.mailbox} email={actor.data.email} signedInAs={actor.data.name} />
 					{/* The signature is one mailbox's; which one is chosen right above it. */}
-					<MailboxScope all={false} label="Greeting and sign-off for" className="mt-5 max-w-sm" />
+					<MailboxPicker label="Greeting and sign-off for" className="mt-5 max-w-sm" />
 					<SignatureSettingsCard key={mailboxId} mailboxId={mailboxId} />
 					{actor.data.role === "ADMIN" && <Connections />}
 				</>}
-				{tab === "notifications" && <PushNotificationsSection mailboxId={actor.data.mailbox} email={actor.data.email} />}
+				{tab === "notifications" && <PushNotificationsSection email={actor.data.email} />}
 			</div>
 		</>}
 	</MailPage>;

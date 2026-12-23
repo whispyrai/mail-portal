@@ -8,10 +8,10 @@ import type { Email } from "~/types";
 import type { ComponentProps } from "react";
 
 /**
- * Where a hit lives, said when it is not plain inbox mail (a search finds Done, Later, drafts and sent mail too): its
+ * Where a hit lives, said when it is not plain inbox mail (a search finds Done, drafts and sent mail too): its
  * conversation's place, or else the kind of message shown.
  */
-const WHERE: Partial<Record<string, string>> = { later: "Later", done: "Done", junk: "Junk", trash: "Trash", draft: "Draft", sent: "Sent", outbox: "Sending" };
+const WHERE: Partial<Record<string, string>> = { done: "Done", junk: "Junk", trash: "Trash", draft: "Draft", sent: "Sent", outbox: "Sending" };
 
 /**
  * A row in a list that spans mailboxes. `showMailbox` names the mailbox (and the folder, when not the inbox) quietly at
@@ -34,15 +34,15 @@ export function useOpenConversation() {
 	};
 }
 
-export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, listFolder, ...props }: Omit<ComponentProps<typeof EmailRow>, "onOpen" | "shared"> & {
+export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, listFolder, ...props }: Omit<ComponentProps<typeof EmailRow>, "onOpen" | "shared" | "mine"> & {
 	showMailbox?: boolean;
-	/** The folder every row of this list lives in (Waiting on Them is sent mail): the tab says it, so no row repeats it. */
+	/** The folder every row of this list lives in (Sent, Done): the list says it, so no row repeats it. */
 	listFolder?: string;
 }) {
 	const opened = useParams();
 	const { data } = useMailboxes();
 	const { data: actor } = useCurrentActor();
-	const shared = data?.some((box) => box.id === mailboxId && box.type === "SHARED");
+	const box = data?.find((each) => each.id === mailboxId);
 	const openConversation = useOpenConversation();
 	const place = showMailbox && folderId !== listFolder ? WHERE[email.place && email.place !== "inbox" ? email.place : folderId] : undefined;
 	// The person's own mailbox goes unsaid; a shared or teammate's mailbox, and a folder other than the inbox, are named.
@@ -57,5 +57,5 @@ export function CrossMailboxRow({ email, mailboxId, folderId, showMailbox, listF
 		})}</bdi>}
 		{place && <span className={`min-w-0 truncate font-medium ${folderId === "draft" ? "text-kumo-danger" : "text-kumo-strong"}`}>{boxes.length > 0 && "· "}{place}</span>}
 	</>;
-	return <EmailRow {...props} email={email} mailboxId={mailboxId} folderId={folderId} shared={shared} current={opened.mailboxId === mailboxId && opened.conversationId === conversationIdOf(email)} where={where || undefined} onOpen={() => openConversation(mailboxId, folderId, email)} />;
+	return <EmailRow {...props} email={email} mailboxId={mailboxId} folderId={folderId} shared={box?.type === "SHARED"} mine={box?.mine !== false} current={opened.mailboxId === mailboxId && opened.conversationId === conversationIdOf(email)} where={where || undefined} onOpen={() => openConversation(mailboxId, folderId, email)} />;
 }

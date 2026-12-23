@@ -28,8 +28,8 @@ type Context = { id: { toString(): string }; storage: Storage; abort(reason?: st
 const LATER_DROPPED = "57_conversation_state";
 
 /**
- * Follow-up reminders were kept in D1 (0008) until this release; each active one comes into its mailbox as Later until
- * its time, before 57 makes Later the conversation's place. The D1 rows stay: a restored mailbox still has them.
+ * Follow-up reminders were kept in D1 (0008) before 57; each active one comes into its mailbox as Later until its
+ * time, which 57 puts back in the Inbox. The D1 rows stay: a restored mailbox still has them.
  */
 async function readFollowUpReminders(ctx: Context, env: Pick<Env, "DB" | "MAILBOX">) {
 	const { results } = await env.DB.prepare(`SELECT mailbox_address, conversation_key, MIN(remind_at) AS remind_at, MIN(owner_user_id) AS owner_user_id, MIN(id) AS id

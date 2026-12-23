@@ -42,7 +42,7 @@ feedRoutes.post("/api/v1/changes", async (c) => {
 	const mailboxes = await listStableLiveMailboxes(c.env, session.sub, session.sessionVersion);
 	const heartbeat = body.presence ?? null;
 	const entries = await Promise.all(
-		mailboxes.map(async ({ id, type }): Promise<[string, MailboxFeed]> => {
+		mailboxes.map(async ({ id, type, mine }): Promise<[string, MailboxFeed]> => {
 			const cursor = body.cursors[id];
 			const here = type === "SHARED" && heartbeat?.mailboxId === id && typeof heartbeat.conversationId === "string" && heartbeat.conversationId.length <= 700 ? heartbeat : null;
 			return [
@@ -52,7 +52,7 @@ feedRoutes.post("/api/v1/changes", async (c) => {
 					email: session.email,
 					conversationId: here?.conversationId ?? null,
 					state: here?.state === "replying" ? "replying" : "viewing",
-				}, type === "SHARED" ? { activity: typeof body.activity?.[id] === "string" ? body.activity[id] : null } : null).then(async ({ activity, ...feed }) => ({
+				}, type === "SHARED" ? { activity: typeof body.activity?.[id] === "string" ? body.activity[id] : null } : null, mine === 1).then(async ({ activity, ...feed }) => ({
 					...feed,
 					...(activity ? { activity: { version: activity.version, entries: await withNames(c.env, activity.rows) } } : {}),
 				})),

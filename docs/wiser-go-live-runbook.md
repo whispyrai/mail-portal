@@ -64,7 +64,7 @@ Run these before any production mutation:
 
 ```bash
 npm install
-npm run assets:wiser
+npm run assets:icons
 npm test
 npm run test:workerd:inbound-exact-size
 npm run typecheck
@@ -942,6 +942,21 @@ environment branch, keep it through that branch's rollback window. If the
 matching Worker cannot remain live, disable public recovery and roll forward a
 fix. Never delete or rotate the V1 payload key as a rollback action because
 pending and parked ciphertext would become undecryptable.
+
+### Going Back From The Inbox By Date
+
+Rolling the Worker back alone breaks every mailbox: the previous code cannot read what mailbox migration 64 left. The release that goes back is the previous code plus migrations 64 and 65. Every mailbox passes through both, the ones that ran 64 already and the ones that never woke since.
+
+1. Check out the previous release.
+2. Copy `workers/durableObject/migrations-inbox-by-date.ts` and `scripts/back-to-sorted-inbox.sql` into it from the release being left. In the copied migration, delete `after` and the `placeInLists` import: they are for the by-date code.
+3. Add both last in `mailboxMigrations` (`workers/durableObject/migrations.ts`), in this order:
+   - `...inboxByDateMigrations`
+   - `{ name: "65_ranked_inbox_again", sql: <the text of back-to-sorted-inbox.sql>, after: conversationListMigrations[0]!.after }`
+4. Deploy it, then wake every mailbox (`scripts/warm-mailboxes.mjs`).
+
+No message is lost. Mail that waited in Later comes back in the Inbox, unread, without its time.
+
+The next upgrade after going back must ship the by-date change as a new migration with a new name, such as `66_inbox_by_date`. Every mailbox has `64_inbox_by_date` on record and would skip it.
 
 ## Post-Go-Live Cleanup
 

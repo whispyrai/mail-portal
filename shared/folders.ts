@@ -5,7 +5,7 @@
 import type { Place } from "./conversation-state.ts";
 
 /**
- * One name per place: Inbox, Later, Done, Junk and Trash are where a conversation is (its place in conversation_state),
+ * One name per place: Inbox, Done, Junk and Trash are where a conversation is (its place in conversation_state),
  * and each id is that place's name, its link's segment and, capitalised, its label. A message's own folder_id is its
  * kind only: inbox (received), sent, draft, outbox (on its way out, shown in Sent with its status) or the internal
  * retired copy.
@@ -15,7 +15,6 @@ export const Folders = {
 	SENT: "sent",
 	DRAFT: "draft",
 	OUTBOX: "outbox",
-	LATER: "later",
 	DONE: "done",
 	TRASH: "trash",
 	JUNK: "junk",
@@ -37,7 +36,6 @@ const FOLDER_DISPLAY_NAMES: Record<string, string> = {
 	[Folders.SENT]: "Sent",
 	[Folders.DRAFT]: "Drafts",
 	[Folders.OUTBOX]: "Sent",
-	[Folders.LATER]: "Later",
 	[Folders.DONE]: "Done",
 	[Folders.TRASH]: "Trash",
 	[Folders.JUNK]: "Junk",
@@ -46,14 +44,14 @@ const FOLDER_DISPLAY_NAMES: Record<string, string> = {
 /** Formatted string for tool parameter descriptions (MCP). */
 export const FOLDER_TOOL_DESCRIPTION = "Folder to list: inbox, sent, draft, done, trash, junk";
 
-const PLACES: readonly string[] = [Folders.INBOX, Folders.LATER, Folders.DONE, Folders.JUNK, Folders.TRASH];
+const PLACES: readonly string[] = [Folders.INBOX, Folders.DONE, Folders.JUNK, Folders.TRASH];
 
 /**
  * The ids lists had before they were named for what they are. Anything written with one (a link, a search word, a
- * rule, an import queued before the rename) still means the list it named.
+ * rule, an import queued before the rename) still means the list it named; Later is gone and its mail is in the Inbox.
  */
 export const RETIRED_FOLDER_IDS: Readonly<Record<string, Place>> = {
-	archive: Folders.DONE, snoozed: Folders.LATER, spam: Folders.JUNK, suspicious: Folders.JUNK,
+	archive: Folders.DONE, snoozed: Folders.INBOX, later: Folders.INBOX, spam: Folders.JUNK, suspicious: Folders.JUNK,
 };
 
 /** Today's id for a folder id from any version. */
