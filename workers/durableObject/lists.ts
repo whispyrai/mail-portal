@@ -1,8 +1,7 @@
 import type { ConversationListRow } from "../../shared/conversation.ts";
 import type { Place } from "../../shared/conversation-state.ts";
 import { Folders, InternalFolders, placeOfList } from "../../shared/folders.ts";
-import { describeFollowUp } from "../lib/ai/follow-up.ts";
-import { messageTrust } from "../../shared/message-classification.ts";
+import { messageTrust, readMessageClassification } from "../../shared/message-classification.ts";
 import { senderDisplaySql, SNIPPET_LENGTH, snippetSourceSql } from "../lib/list-projection.ts";
 import { htmlToSnippet } from "../lib/push/payload.ts";
 
@@ -24,6 +23,20 @@ const lastSentSql = (column: "date" | "body") => `(SELECT s.${column} FROM email
 	WHERE COALESCE(s.thread_id, s.id) = +page.conversation_id AND s.folder_id = '${Folders.SENT}'
 	ORDER BY s.date DESC LIMIT 1)`;
 
+/**
+ * Why a conversation in Junk is there: a person reported it, its sender is blocked, or neither. A block moves mail with
+ * the same command as a report, so its batch tells them apart.
+ */
+export const junkReasonSql = (conversationId: string, sender: string) => `(SELECT CASE
+		WHEN ev.kind = 'place' AND ev.actor_kind = 'user' AND NOT EXISTS (
+			SELECT 1 FROM conversation_events block WHERE block.batch = ev.batch AND block.kind = 'team') THEN 'reported'
+		WHEN EXISTS (SELECT 1 FROM sender_decisions d WHERE d.address = ${sender} AND d.decision = 'blocked') THEN 'blocked'
+		ELSE 'junk' END
+	FROM conversation_events ev
+	WHERE ev.conversation_id = ${conversationId} AND ev.undoes IS NULL
+		AND json_extract(ev.after, '$.place') = 'junk' AND json_extract(ev.before, '$.place') IS NOT 'junk'
+	ORDER BY ev.seq DESC LIMIT 1)`;
+
 /** A page row's message (`e`), conversation summary (`c`) and state (`st`). */
 export const ROW_JOINS = `JOIN emails e ON e.id = page.latest_email_id JOIN conversations c ON c.id = page.conversation_id
 	LEFT JOIN conversation_state st ON st.conversation_id = page.conversation_id`;
@@ -36,12 +49,12 @@ export const CONVERSATION_ROW_COLUMNS = `
 	e.id, e.subject, e.sender, e.sender_name, e.recipient, e.date,
 	e.read, e.thread_id, e.folder_id, e.classification,
 	page.conversation_id, e.in_reply_to, e.email_references,
-	st.place, st.owed, st.later_until, st.seq AS state_seq,
+	st.place, st.owed, st.seq AS state_seq,
+	CASE WHEN st.place = 'junk' THEN ${junkReasonSql("page.conversation_id", "e.sender")} END AS junk_reason,
 	${snippetSourceSql("e")} AS snippet,
 	c.message_count - COALESCE((SELECT d.message_count FROM conversation_folders d
 	 WHERE d.conversation_id = page.conversation_id AND d.folder_id = '${Folders.DRAFT}'), 0) AS thread_count,
-	c.unread_count - COALESCE((SELECT d.unread_count FROM conversation_folders d
-	 WHERE d.conversation_id = page.conversation_id AND d.folder_id = '${Folders.DRAFT}'), 0) AS thread_unread_count,
+	COALESCE(st.read = 0, e.read = 0) AS thread_unread_count,
 	c.category, c.ai_label,
 	CASE WHEN c.brief_line_email_id = c.latest_email_id THEN c.brief_line END AS brief_line,
 	(SELECT GROUP_CONCAT(DISTINCT p.sender) FROM emails p
@@ -80,14 +93,14 @@ export function messagesOfListSql(alias: string, list: string) {
 	return [Folders.SENT, Folders.DRAFT, Folders.OUTBOX].includes(list as never) ? `${alias}.folder_id = '${list}'` : "0";
 }
 
-/** Shape list rows: booleans, snippet, sender trust and the follow-up's correspondent on Waiting on Them. */
+/** Shape list rows: booleans, snippet, sender trust, and Urgent while a critical account notice is in the Inbox. */
 export function conversationRows(rows: Record<string, SqlStorageValue>[]): ConversationListRow[] {
-	return rows.map(({ follow_up_opening, follow_up_contact, state_seq, place, ...row }: any) => ({
+	return rows.map(({ state_seq, place, junk_reason, ...row }: any) => ({
 		...row,
-		...(follow_up_opening !== undefined ? describeFollowUp(row.recipient ?? "", follow_up_opening, follow_up_contact) : {}),
 		place: place as Place | null,
 		state_seq: state_seq === null || state_seq === undefined ? null : Number(state_seq),
-		sender_trust: messageTrust({ ...row, place }),
+		sender_trust: messageTrust({ ...row, place, junk_reason }),
+		...(place === "inbox" && readMessageClassification(row.classification)?.critical ? { urgent: true } : {}),
 		read: !!row.read,
 		thread_count: row.thread_count || 1,
 		thread_unread_count: row.thread_unread_count || 0,

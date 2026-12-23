@@ -3,10 +3,10 @@ import { useEffect, useRef } from "react";
 import api from "../services/api.ts";
 import { ApiError } from "../../shared/api-request.ts";
 import { mailApi } from "../../shared/mail-api.ts";
-import type { MailboxFeed, PresenceHeartbeat } from "../../shared/mailbox-change-feed.ts";
+import type { MailArrival, MailboxFeed, PresenceHeartbeat, UnreadInbox } from "../../shared/mailbox-change-feed.ts";
 import { activityVersions, currentHeartbeat, publishPresence, PRESENCE_CHANGE } from "./presence.ts";
 import { invalidateMailboxChangeQueries } from "./mailbox-change-feed.ts";
-import { learnEvents, refreshLists } from "./conversations.ts";
+import { keepUnread, learnEvents, learnUnread, refreshLists, unreadHeard } from "./conversations.ts";
 import { queryKeys } from "./keys.ts";
 import { learnOperations } from "./operations.ts";
 
@@ -19,11 +19,16 @@ type FeedResult = { mailboxes: Record<string, MailboxFeed>; cursors: Record<stri
 type Message =
 	| { type: "result"; result: FeedResult }
 	| { type: "visible"; heartbeat: PresenceHeartbeat | null; replyChanged?: boolean }
+	/** A tab that just opened asks what is unread: the feed says it only when mail changes. */
+	| { type: "hello" }
+	| { type: "unread"; unread: [mailboxId: string, unread: UnreadInbox][] }
 	| { type: "lost-session" };
 
 export type FeedEvents = {
 	/** The open mailbox is no longer in the feed: access was taken away. */
 	onMailboxGone?: (mailboxId: string) => void;
+	/** New mail, by the mailbox it reached. */
+	onArrivals?: (arrived: Record<string, MailArrival[]>) => void;
 	onSessionLost: () => void;
 };
 
@@ -42,8 +47,12 @@ export function applyFeedResult(queryClient: QueryClient, result: FeedResult, pr
 				void queryClient.invalidateQueries({ queryKey: ["search-files"] });
 			}
 		}
+		if (feed.unread) learnUnread(mailboxId, feed.unread);
 		publishPresence(mailboxId, feed.presence, selfEmail, feed.activity);
 	}
+	keepUnread(new Set(Object.keys(result.mailboxes)));
+	const listed = queryClient.getQueryData<{ id: string }[]>(queryKeys.mailboxes.all);
+	if (listed && Object.keys(result.mailboxes).some((id) => !listed.some((box) => box.id === id))) void queryClient.invalidateQueries({ queryKey: queryKeys.mailboxes.all, exact: true });
 }
 
 /**
@@ -56,8 +65,9 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 		me = actor.email;
 	}, () => {});
 	const selfEmail = () => me;
-	const channel = new BroadcastChannel("mail-feed:v1");
+	const channel = new BroadcastChannel("mail-feed:v2");
 	let stopped = false;
+	let leading = false;
 	let last: FeedResult | null = null;
 	let cursors: Record<string, string> = {};
 	let followerVisibleUntil = 0;
@@ -73,6 +83,8 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 	const accept = (result: FeedResult) => {
 		applyFeedResult(queryClient, result, last, selfEmail());
 		for (const mailboxId of Object.keys(last?.mailboxes ?? {})) if (!(mailboxId in result.mailboxes)) events.onMailboxGone?.(mailboxId);
+		const arrived = Object.entries(result.mailboxes).flatMap(([mailboxId, feed]) => feed.arrivals ? [[mailboxId, feed.arrivals] as const] : []);
+		if (arrived.length) events.onArrivals?.(Object.fromEntries(arrived));
 		last = result;
 		cursors = result.cursors;
 	};
@@ -80,6 +92,9 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 	channel.onmessage = (event: MessageEvent<Message>) => {
 		const message = event.data;
 		if (message.type === "result") accept(message.result);
+		else if (message.type === "hello") {
+			if (leading) channel.postMessage({ type: "unread", unread: unreadHeard() } satisfies Message);
+		} else if (message.type === "unread") for (const [mailboxId, unread] of message.unread) learnUnread(mailboxId, unread);
 		else if (message.type === "lost-session") events.onSessionLost();
 		else {
 			// Only a tab coming into view speeds the leader up; a ping from a tab already looking changes nothing.
@@ -100,6 +115,7 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 	};
 
 	async function lead() {
+		leading = true;
 		let failures = 0;
 		const onVisible = () => {
 			if (document.visibilityState === "visible" && Date.now() >= followerVisibleUntil) refresh();
@@ -161,9 +177,10 @@ function startFeed(queryClient: QueryClient, events: FeedEvents) {
 	const pinger = window.setInterval(ping, FOLLOWER_VISIBLE_PING_MS);
 	document.addEventListener("visibilitychange", ping);
 	ping();
+	channel.postMessage({ type: "hello" } satisfies Message);
 
 	if (navigator.locks) {
-		void navigator.locks.request("mail-feed:leader", { signal: releaseLock.signal }, () => (stopped ? undefined : lead())).catch(() => {});
+		void navigator.locks.request("mail-feed:leader:v2", { signal: releaseLock.signal }, () => (stopped ? undefined : lead())).catch(() => {});
 	} else {
 		void lead();
 	}
@@ -195,6 +212,7 @@ export function useMailFeed(events: FeedEvents, enabled = true) {
 				listeners,
 				stop: startFeed(queryClient, {
 					onMailboxGone: (mailboxId) => listeners.forEach((handler) => handler.current.onMailboxGone?.(mailboxId)),
+					onArrivals: (arrived) => listeners.forEach((handler) => handler.current.onArrivals?.(arrived)),
 					onSessionLost: () => [...listeners][0]?.current.onSessionLost(),
 				}),
 			};

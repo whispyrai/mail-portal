@@ -13,6 +13,7 @@ import { operationMigrations } from "./migrations-operations.ts";
 import { preparedReplyMigrations } from "./migrations-prepared-replies.ts";
 import { conversationStateMigrations } from "./migrations-conversation-state.ts";
 import { conversationListMigrations } from "./migrations-conversation-lists.ts";
+import { inboxByDateMigrations } from "./migrations-inbox-by-date.ts";
 import { vocabularyMigrations } from "./migrations-vocabulary.ts";
 import { messagePartMigrations } from "./migrations-message-parts.ts";
 import { txn, type Migration } from "./migrations-runner.ts";
@@ -40,4 +41,5 @@ export const mailboxMigrations: Migration[] = [
 	...operationMigrations,
 	...vocabularyMigrations,
 	...messagePartMigrations,
+	...inboxByDateMigrations,
 ];

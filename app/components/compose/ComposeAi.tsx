@@ -37,14 +37,12 @@ export default function ComposeAi({
 	mailboxId,
 	request,
 	editor,
-	autoStart,
 	resumeSaved,
 }: {
 	mailboxId: string;
 	/** What a full draft asks for; null for a composer that only rewrites (a forward). */
 	request: ((prompt: string) => AiDraftAsk) | null;
 	editor: Editor | null;
-	autoStart: boolean;
 	resumeSaved: boolean;
 }) {
 	const phone = useIsPhone();
@@ -71,7 +69,7 @@ export default function ComposeAi({
 	const [hasDrafted, setHasDrafted] = useState(false);
 	const fullRequest = request?.("");
 	const asksPrompt = fullRequest?.kind === "new";
-	const readPrepared = fullRequest?.kind === "reply" && !autoStart && !resumeSaved && (fullRequest.threadMailboxId ?? mailboxId) === mailboxId;
+	const readPrepared = fullRequest?.kind === "reply" && !resumeSaved && (fullRequest.threadMailboxId ?? mailboxId) === mailboxId;
 	// A draft of this conversation this person asked for before the composer opened (another tab, or before a reload) is
 	// still being written: its operation says so until it settles. The composer's own request streams its words here.
 	const [openedAt] = useState(() => new Date().toISOString());
@@ -264,17 +262,6 @@ export default function ComposeAi({
 			return true;
 		});
 	};
-
-	useEffect(() => {
-		if (!autoStart || started.current || userEdited.current || !request || !editor || docHasWriting(editor.state.doc)) return;
-		const start = () => {
-			if (editor.isDestroyed || started.current || userEdited.current || docHasWriting(editor.state.doc)) return;
-			draftWhole("");
-		};
-		if (editor.isInitialized) start();
-		else editor.on("create", start);
-		return () => { editor.off("create", start); };
-	}, [autoStart, editor]);
 
 	// Nothing to draft (a forward) and nothing selected: the control waits until there is text to rewrite.
 	if (!request && !selection && !undo && !held && !busy) return null;

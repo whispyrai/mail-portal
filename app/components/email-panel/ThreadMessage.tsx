@@ -28,11 +28,13 @@ import { BidiText } from "~/components/ui/BidiText";
 import { toIsoDate } from "~/lib/utils";
 import { isAiHeld, useTranslation } from "~/queries/ai";
 import type { Email } from "~/types";
+import type { Place } from "../../../shared/conversation-state.ts";
 import { htmlToSnippet } from "../../../shared/html-text.ts";
+import { messageTrustOf } from "../../../shared/message-classification.ts";
 import { needsTranslation, readerLanguage } from "./conversation-facts";
 import DeliveryFailureNotice from "./DeliveryFailureNotice";
 import EmailMessageBody, { type EmailBodyLoadState } from "./EmailMessageBody";
-import MessageTrust, { useMessageTrust, useReportPhishing } from "./MessageTrust";
+import MessageTrust, { useReportPhishing } from "./MessageTrust";
 import PanelMenu, { type PanelMenuItem } from "./PanelMenu";
 
 export type MessageAction = "reply" | "reply-all" | "forward";
@@ -40,6 +42,8 @@ export type MessageAction = "reply" | "reply-all" | "forward";
 interface ThreadMessageProps {
 	email: Email;
 	mailboxId?: string;
+	/** Where its conversation is now. */
+	place: Place;
 	isSelf: boolean;
 	isLast: boolean;
 	/** The only message in this conversation: it never collapses and its attachments carry a heading. */
@@ -81,6 +85,7 @@ const FOCUS_RING = "outline-none focus-visible:ring-2 focus-visible:ring-inset f
 export default function ThreadMessage({
 	email,
 	mailboxId,
+	place,
 	isSelf,
 	isLast,
 	isSoleMessage,
@@ -108,7 +113,7 @@ export default function ThreadMessage({
 	// Mail that may be phishing says so above its body; any other message can still be reported from its menu.
 	const reportPhishing = useReportPhishing(mailboxId ?? "", email, onReported);
 	// Phishing can't be answered or followed: no reply actions, no working links.
-	const { unsafe } = useMessageTrust(mailboxId ?? "", email, !isDraft && !isSelf);
+	const { trust, unsafe } = messageTrustOf(!isDraft && !isSelf ? email : undefined, place);
 	useEffect(() => {
 		if (!translation.isError) return;
 		notice.failed("Couldn't translate this message", translation.error);
@@ -238,7 +243,7 @@ export default function ThreadMessage({
 
 				<div className="md:ms-10.5">
 					{failure}
-					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} email={email} sender={email.sender} onReported={onReported} />}
+					{!isDraft && !isSelf && mailboxId && <MessageTrust mailboxId={mailboxId} email={email} trust={trust} sender={email.sender} onReported={onReported} />}
 					<EmailMessageBody email={email} mailboxId={mailboxId} bodyState={bodyState} senderLabel={senderLabel} onActivate={onActivate} linksOff={unsafe} onSized={onSized} />
 					{held && <p role="status" className="mt-3 text-xs text-ai">{held}</p>}
 					{/* The translation sits under the message as written; the original never leaves the screen. */}

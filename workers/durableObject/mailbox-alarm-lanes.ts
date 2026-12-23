@@ -12,6 +12,7 @@ import { vapidConfig } from "../lib/push/transport";
 import { sendWebPush } from "../lib/push/send";
 import { processPushOutbox } from "../lib/push/outbox.ts";
 import { mailboxAccess } from "../lib/mailbox-access";
+import { isMailboxMine } from "../lib/live-mailbox-authorization.ts";
 import { classifyOutboundReplay, OutboundIdempotencyConflictError, type StoredOutboundDelivery } from "../lib/outbound-delivery-service";
 import { planBulkEnqueueReconciliation } from "../lib/outbound-enqueue-recovery.ts";
 import { nextBulkEnqueueAt, sesSendRate } from "../lib/bulk-pace.ts";
@@ -49,7 +50,6 @@ export abstract class MailboxAlarmLanes extends MailboxR2Deletion {
               }),
           }),
       ],
-      ["later", () => this._bringBackLater(alarmNow)],
       [
         "understanding_backfill",
         async () => {
@@ -196,8 +196,7 @@ export abstract class MailboxAlarmLanes extends MailboxR2Deletion {
       },
       vapidConfigured: pushVapid !== null,
       createToken: () => crypto.randomUUID(),
-      canAccess: (userId, mailboxId) =>
-        mailboxAccess(this.env).canAccessMailbox(userId, mailboxId),
+      isMine: (userId, mailboxId) => isMailboxMine(this.env, userId, mailboxId),
       shouldDeliver: pushDeliveryPreferences({
         db: this.env.DB,
         sql: this.ctx.storage.sql,

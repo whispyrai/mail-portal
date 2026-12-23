@@ -2,8 +2,8 @@ import { COMMANDS, keyLabel, type MailCommand } from "./commands.ts";
 import { LIST_NAMES, LISTS, listPath, pathOf, type List } from "./mail-path.ts";
 import { actionsFor, type ActionId, type Where } from "./conversation-actions.ts";
 
-/** What choosing an entry does: give a command of the map, go to a view's URL, or set the target aside until a time. */
-export type BarRun = { command: MailCommand } | { navigate: string } | { later: Date };
+/** What choosing an entry does: give a command of the map or go to a view's URL. */
+export type BarRun = { command: MailCommand } | { navigate: string };
 
 /** `keys` is the entry's shortcut, shown only where there is a keyboard; `detail` always shows. */
 export type BarEntry = { id: string; label: string; detail?: string; keys?: string; run: BarRun };
@@ -18,7 +18,6 @@ export type BarContext = {
 	list: List | null;
 	scope: string | null;
 	mailboxes: readonly { id: string; email: string }[];
-	laterPresets: readonly { label: string; at: Date; when: string }[];
 };
 
 const SETTINGS = [["you", "You"], ["notifications", "Notifications"], ["rules", "Rules"]] as const;
@@ -26,7 +25,7 @@ const TEAM = [["people", "People"], ["company-notes", "Company Notes"], ["health
 
 /**
  * Everything the command bar offers, in the order it offers it: actions on the open conversation or the ticked rows
- * (Done, Move to Inbox, Later at a time, read, Trash), writing (Compose, Reply), every list, every mailbox, Settings and
+ * (Done, Move to Inbox, read, Trash), writing (Compose, Reply), every list, every mailbox, Settings and
  * Team. A command keeps the key the guide lists for it.
  */
 export function commandBarEntries(context: BarContext): BarEntry[] {
@@ -37,10 +36,7 @@ export function commandBarEntries(context: BarContext): BarEntry[] {
 		id: command.id, label: command.label, keys: command.keys ? keyLabel(command.keys) : undefined, run: { command: command.id },
 	}));
 	return [
-		...context.target ? [
-			...fromMap((command) => "act" in command.does && applies(command.does.act)),
-			...!applies("later") ? [] : context.laterPresets.map((preset): BarEntry => ({ id: `later-${preset.label}`, label: `Later: ${preset.label}`, detail: preset.when, run: { later: preset.at } })),
-		] : [],
+		...context.target ? fromMap((command) => "act" in command.does && applies(command.does.act)) : [],
 		// Compose always; Reply, Reply all and Forward when there is a conversation to answer.
 		...fromMap((command) => "surface" in command.does && command.does.surface === "write" && (command.id === "compose" || context.conversationOpen)),
 		// A list keeps the mailbox the screen is narrowed to.
@@ -63,7 +59,7 @@ export function commandBarEntries(context: BarContext): BarEntry[] {
 
 const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
-/** An entry matches when every word typed starts a word of its name or its detail: "later sun", "hello", "trash". */
+/** An entry matches when every word typed starts a word of its name or its detail: "go inb", "hello", "trash". */
 export function matchesEntry(entry: BarEntry, typed: string) {
 	const want = words(typed);
 	const own = words(`${entry.label} ${entry.detail ?? ""}`);

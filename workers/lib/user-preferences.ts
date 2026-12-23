@@ -46,17 +46,23 @@ export async function writeUserPreferences(
 		.run();
 }
 
+/**
+ * Whether one device alerts for one mailbox: what was chosen for it, else what the person chose everywhere else, so
+ * someone who turned alerts off stays off when their device is registered for one more mailbox.
+ */
 export async function readNotificationScope(
 	db: D1Database,
 	key: { userId: string; mailboxId: string; subscriptionId: string },
 ): Promise<NotificationScope> {
 	const row = await db
 		.prepare(
-			"SELECT scope FROM push_notification_scopes WHERE user_id = ? AND mailbox_id = ? AND subscription_id = ?",
+			`SELECT COALESCE(
+				(SELECT scope = 'off' FROM push_notification_scopes WHERE user_id = ?1 AND mailbox_id = ?2 AND subscription_id = ?3),
+				(SELECT MIN(scope = 'off') FROM push_notification_scopes WHERE user_id = ?1)) AS off`,
 		)
 		.bind(key.userId, key.mailboxId, key.subscriptionId)
-		.first<{ scope: NotificationScope }>();
-	return row?.scope ?? "all";
+		.first<{ off: number | null }>();
+	return row?.off ? "off" : "all";
 }
 
 export async function writeNotificationScope(

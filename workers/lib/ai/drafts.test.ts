@@ -22,7 +22,7 @@ test("the pack records sides, attachments and the language of the answered messa
 test("a follow-up continues in the language of the message it follows up", () => {
 	const theirs = { ...thread[0]!, body: "ممكن تبعتلي عرض السعر النهاردة؟ شكراً مقدماً. Thanks.", date: "2026-01-02T00:00:00Z" };
 	const view = draftContext({ ...input, thread: [theirs, { ...sent, body: "Here is the signed order form we discussed." }],
-		request: { kind: "follow-up", conversationId: "one" } });
+		request: { kind: "reply", conversationId: "one" } });
 	assert.equal(view.following, true);
 	assert.equal(view.language, "English");
 });
@@ -44,13 +44,6 @@ test("FYI is withheld in the background and drafts after an explicit press", asy
 	await assert.rejects(makeDraft(f.env, { ...base, mode: "background" as const }), NothingToAnswer);
 	assert.equal(f.calls(), 0);
 	assert.equal((await makeDraft(f.env, base)).text, "Hello,\n\nThanks for your email.");
-});
-
-test("a recent reply from the correspondent wins over a queued background follow-up", async () => {
-	const f = fixture([]);
-	await assert.rejects(makeDraft(f.env, { ...input, mailboxId, mode: "background", thread: [sent, ...thread],
-		request: { kind: "follow-up", conversationId: "one" } }), NothingToAnswer);
-	assert.equal(f.calls(), 0);
 });
 
 test("cancelling while the writer is running returns immediately", async () => {
@@ -156,7 +149,7 @@ test("buyer's words cannot be used as a bulk opener", async () => {
 test("following up on an open commitment on our side prompts the owner to supply their action", async () => {
 	const f = fixture([]);
 	const mail = { ...sent, body: "I’ll send you an invitation." };
-	const result = await makeDraft(f.env, { ...input, request: { kind: "follow-up", conversationId: "one" }, thread: [thread[0]!, mail] });
+	const result = await makeDraft(f.env, { ...input, request: { kind: "reply", conversationId: "one" }, thread: [thread[0]!, mail] });
 	assert.doesNotMatch(result.text, /Thanks for your email|following up on my email/u);
 	assert.deepEqual(result.ownerBlanks.map(({ label }) => label), ["add your next action"]);
 	assert.equal(f.calls(), 0);
@@ -165,7 +158,7 @@ test("following up on an open commitment on our side prompts the owner to supply
 test("a cold pitch does not make the writer owe the prospect a reply", async () => {
 	const f = fixture([{ lines: [{ kind: "action", action: "follow_up" }] }]);
 	const mail = { ...sent, body: "I’ll send you an invitation if you are interested." };
-	const result = await makeDraft(f.env, { ...input, request: { kind: "follow-up", conversationId: "one" }, thread: [mail] });
+	const result = await makeDraft(f.env, { ...input, request: { kind: "reply", conversationId: "one" }, thread: [mail] });
 	assert.match(result.text, /following up on my email/u);
 	assert.deepEqual(result.ownerBlanks, []);
 	assert.equal(f.calls(), 1);
@@ -174,7 +167,7 @@ test("a cold pitch does not make the writer owe the prospect a reply", async () 
 test("waiting for their call is not a promise to call them", async () => {
 	const f = fixture([{ lines: [{ kind: "action", action: "follow_up" }] }]);
 	const mail = { ...sent, body: "I’ll be waiting for your call." };
-	const result = await makeDraft(f.env, { ...input, request: { kind: "follow-up", conversationId: "one" }, thread: [thread[0]!, mail] });
+	const result = await makeDraft(f.env, { ...input, request: { kind: "reply", conversationId: "one" }, thread: [thread[0]!, mail] });
 	assert.match(result.text, /following up on my email/u);
 	assert.deepEqual(result.ownerBlanks, []);
 	assert.equal(f.calls(), 1);
@@ -225,7 +218,7 @@ test("a follow-up with nothing checkable from the model carries our open ask for
 	addMessageEvidence(ledger, { id: "sent", at: sent.date, by: "us", body: mail.body, recipient: sent.recipient, rosterName: null,
 		author: { address: mailboxId, name: null, company: null, role: null } });
 	const f = fixture([{ lines: [] }]);
-	const result = await makeDraft(f.env, { ...input, mailboxId: sent.sender, request: { kind: "follow-up", conversationId: "one" },
+	const result = await makeDraft(f.env, { ...input, mailboxId: sent.sender, request: { kind: "reply", conversationId: "one" },
 		thread: [thread[0]!, mail], ledger: { ...ledger, owed: "them", eventSeq: 2 } });
 	assert.match(result.text, /following up on my email of 3 January\.\nCould you send the floor plans\?$/u);
 	assert.deepEqual(result.ownerBlanks, []);

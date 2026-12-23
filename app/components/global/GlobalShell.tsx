@@ -141,7 +141,8 @@ export default function GlobalShell() {
 				<Dialog.Root open={open} onOpenChange={(next) => { if (!next) close(); }}>
 					<Dialog.Portal>
 						<Dialog.Backdrop className="fixed inset-0 bg-kumo-overlay opacity-80" />
-						<Dialog.Popup id="mail-navigation" aria-label="Mail menu" className="fixed inset-y-0 start-0 flex w-64 max-w-[85vw] flex-col border-e border-kumo-line bg-kumo-recessed outline-none">
+						<Dialog.Popup id="mail-navigation" aria-label="Mail menu" className="fixed inset-y-0 start-0 flex w-64 max-w-[85vw] flex-col border-e border-kumo-line bg-kumo-recessed outline-none"
+							onClick={(event) => { if ((event.target as Element).closest("a")) close(); }}>
 							<Sidebar backgroundReady={settled} />
 						</Dialog.Popup>
 					</Dialog.Portal>
@@ -155,7 +156,7 @@ export default function GlobalShell() {
 				<Header />
 				{/* Offered over a list, never over a message someone came to read or a page of settings. */}
 				{actor?.role === "AGENT" && listView && <NewDeviceOffer key={actor.email} email={actor.email} />}
-				{settled && <Suspense><ShellBackground backgroundMailbox={mailboxId ?? actor?.mailbox} mailboxId={mailboxId} route={route} isAdmin={actor?.role === "ADMIN"} /></Suspense>}
+				{settled && <Suspense><ShellBackground mailboxId={mailboxId} route={route} isAdmin={actor?.role === "ADMIN"} /></Suspense>}
 				<main className="min-h-0 min-w-0 flex-1 overflow-hidden">
 					{unknownMailbox ? <NoSuchMailbox mailbox={unknownMailbox} pathname={pathname} search={search} /> : <Outlet />}
 				</main>

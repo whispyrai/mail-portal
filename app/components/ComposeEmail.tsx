@@ -520,12 +520,11 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
       return (prompt: string): AiDraftAsk => ({ kind: "new", prompt, recipient: parseRecipientText(to)[0] });
     }
     if ((composeOptions.mode === "reply" || composeOptions.mode === "reply-all") && conversationId) {
-      const kind = composeOptions.aiDraft ?? "reply";
       // Drafted as the chosen From, from the conversation where it lives.
-      return (): AiDraftAsk => ({ kind, conversationId, threadMailboxId, messageId: original?.id });
+      return (): AiDraftAsk => ({ kind: "reply", conversationId, threadMailboxId, messageId: original?.id });
     }
     return null;
-  }, [composeOptions.aiDraft, composeOptions.mode, conversationId, original?.id, threadMailboxId, to]);
+  }, [composeOptions.mode, conversationId, original?.id, threadMailboxId, to]);
 
   const recipientField = (field: "to" | "cc" | "bcc", end?: ReactNode) => (
     <RecipientCombobox
@@ -757,7 +756,6 @@ export default function ComposeEmail({ mailboxId: defaultMailboxId }: { mailboxI
                     mailboxId={originMailboxId}
                     request={aiRequest}
                     editor={editor}
-                    autoStart={composeOptions.aiDraft === "follow-up"}
                     resumeSaved={Boolean(composeOptions.draftEmail)}
                   />
                 )}

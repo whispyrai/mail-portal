@@ -1,7 +1,7 @@
 import { draftOfAnotherSql } from "../durableObject/draft-ownership.ts";
 import { messageIdentitySql } from "../../shared/message-identity.ts";
 import { currentFolderId, Folders, getFolderDisplayName, InternalFolders } from "../../shared/folders.ts";
-import { messagesOfListSql } from "../durableObject/lists.ts";
+import { junkReasonSql, messagesOfListSql } from "../durableObject/lists.ts";
 import { hasAttachmentsSql, snippetSourceSql } from "./list-projection.ts";
 import { htmlToSnippet } from "../../shared/html-text.ts";
 import { foldArabic, foldArabicTerm } from "../../shared/arabic-search.ts";
@@ -367,7 +367,8 @@ export function buildMailSearchPlan(options: MailSearchOptions, every = false): 
 			e.read, e.in_reply_to, e.email_references,
 			${hasAttachmentsSql("e")} AS has_attachments,
 			e.thread_id, e.folder_id, e.classification,
-			c.id AS conversation_id, c.ai_label, st.place, st.owed, st.later_until, st.seq AS state_seq,
+			c.id AS conversation_id, c.ai_label, st.place, st.owed, st.seq AS state_seq,
+			CASE WHEN st.place = 'junk' THEN ${junkReasonSql("c.id", "e.sender")} END AS junk_reason, COALESCE(st.read = 0, e.read = 0) AS thread_unread_count,
 			c.message_count - COALESCE((SELECT d.message_count FROM conversation_folders d
 				WHERE d.conversation_id = c.id AND d.folder_id = '${Folders.DRAFT}'), 0) AS thread_count,
 			EXISTS(SELECT 1 FROM email_body_objects body_object

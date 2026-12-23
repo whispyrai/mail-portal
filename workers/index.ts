@@ -438,7 +438,7 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 	return c.json(emails);
 });
 
-// Every change a person makes to conversations: Done, Later, Inbox, Junk, Trash, read, unread, and Undo.
+// Every change a person makes to conversations: Done, Inbox, Junk, Trash, read, unread, and Undo.
 app.post("/api/v1/mailboxes/:mailboxId/commands", handleCommand);
 
 app.post("/api/v1/mailboxes/:mailboxId/emails", handleSendEmail);

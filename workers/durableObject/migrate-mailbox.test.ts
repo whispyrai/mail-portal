@@ -128,7 +128,7 @@ test("the administrator's restore answers what happened and leaves a hold only o
 	assert.equal(refused.bucket.size, 0);
 });
 
-test("each active follow-up reminder of this mailbox comes into Later until its time, earliest first; none is lost", async () => {
+test("each active follow-up reminder of this mailbox brings its conversation into the Inbox, unread where they wrote; none is lost", async () => {
 	const box = mailbox(mailboxMigrations.findIndex((migration) => migration.name === "57_conversation_state"));
 	const insert = box.database.prepare("INSERT INTO emails (id, thread_id, folder_id, date, sender, recipient, subject, body, read) VALUES (?, ?, ?, ?, ?, ?, 'Offer', 'Here is the offer.', 1)");
 	insert.run("sent-1", "c-offer", "sent", "2026-12-01T09:00:00.000Z", ADDRESS, "client@example.com");
@@ -144,11 +144,10 @@ test("each active follow-up reminder of this mailbox comes into Later until its 
 	remind.run("r4", "u-sara", ADDRESS, "c-other", at("2026-12-19T09:00:00.000Z"), "completed", "inbound_reply", "k4", 1);
 	remind.run("r5", "u-sara", "omar@wiserchat.ai", "c-other", at("2026-12-19T09:00:00.000Z"), "active", null, "k5", null);
 	await migrateMailbox(box.ctx, box.env);
-	assert.deepEqual(box.database.prepare("SELECT conversation_id AS id, place, later_until AS until FROM conversation_state ORDER BY 1").all().map((row) => ({ ...row })), [
-		{ id: "c-offer", place: "later", until: "2026-12-18T09:00:00.000Z" },
-		// Already due: it comes back to the Inbox as the mailbox wakes.
-		{ id: "c-old", place: "later", until: "2026-12-01T09:00:00.000Z" },
-		{ id: "c-other", place: "inbox", until: null },
+	assert.deepEqual(box.database.prepare("SELECT conversation_id AS id, place, read FROM conversation_state ORDER BY 1").all().map((row) => ({ ...row })), [
+		{ id: "c-offer", place: "inbox", read: 1 },
+		{ id: "c-old", place: "inbox", read: 0 },
+		{ id: "c-other", place: "inbox", read: 1 },
 	]);
 	assert.equal(box.reminders.prepare("SELECT COUNT(*) AS n FROM follow_up_reminders WHERE state = 'active'").get()!.n, 4, "the D1 reminders stay for a restored mailbox");
 	await migrateMailbox(box.ctx, box.env);

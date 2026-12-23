@@ -6,13 +6,14 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 import { Log, LogLevel, Miniflare } from "miniflare";
+import type { MailboxFeed } from "../../shared/mailbox-change-feed.ts";
 
 const execFileAsync = promisify(execFile);
 const ROOT = process.cwd();
 
 type State = {
 	emails: Array<{ id: string; folderId: string; read: number | null }>;
-	states: Array<{ conversationId: string; place: string; owed: string; read: number; laterUntil: string | null }>;
+	states: Array<{ conversationId: string; place: string; owed: string; read: number }>;
 	events: Array<{ seq: number; conversationId: string; batch: string; kind: string; actorId: string | null; undoes: number | null }>;
 	changes: Array<{ sequence: number; resource: string; entityId: string; operation: string }>;
 };
@@ -165,6 +166,24 @@ test(
 				remembered: ["known@example.com"],
 				people: ["known@example.com"],
 			});
+
+			// Blocking puts their Inbox mail in Junk; its Undo puts it back and what was decided before stands again.
+			// The answer names each conversation it moved, and an open message says where it is as of which event.
+			const block = await request<{ blocked: Record<string, any>; undone: Record<string, unknown> }>("/block");
+			const { answered, message, ...blocked } = block.blocked;
+			assert.deepEqual([answered.conversationId, answered.state.place], ["from-known@example.com", "junk"]);
+			assert.deepEqual(message, { place: "junk", seq: answered.seq, trust: "blocked" });
+			assert.deepEqual({ blocked, undone: block.undone }, { blocked: { decision: "blocked", place: "junk" }, undone: { decision: "allowed", place: "inbox" } });
+
+			// The feed carries what is unread at the start and only when mail changed, and names what just arrived; a teammate's mailbox gives neither.
+			const { first, next, quiet, teammate } = await request<Record<"first" | "next" | "quiet" | "teammate", MailboxFeed>>("/feed");
+			const unread = (await state()).states.filter((row) => row.place === "inbox" && !row.read).map((row) => row.conversationId);
+			assert.deepEqual(Object.keys(first.unread!.conversations).toSorted(), unread.filter((id) => id !== "just-in"));
+			assert.deepEqual(Object.keys(next.unread!.conversations).toSorted(), unread);
+			assert.equal(first.arrivals, undefined, "what was there before the first answer is not news");
+			assert.deepEqual(next.arrivals?.map(({ sender, subject }) => ({ sender, subject })), [{ sender: "customer@example.com", subject: "Your code is 4821" }]);
+			assert.equal(next.arrivals?.[0]?.message, next.unread!.conversations["just-in"]);
+			assert.deepEqual([quiet.unread, quiet.arrivals, teammate.unread, teammate.arrivals], [undefined, undefined, undefined, undefined]);
 
 		} finally {
 			await runtime?.dispose();

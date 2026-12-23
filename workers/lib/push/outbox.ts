@@ -110,8 +110,9 @@ type SubscriptionCapability = SubscriptionIdentity & PushSubscription;
 export type ProcessPushOutboxDependencies = {
 	storage: PushOutboxStorage;
 	vapidConfigured: boolean;
-	canAccess(userId: string, mailboxId: string): Promise<boolean>;
-	/** The person's scope and quiet hours; false drops this delivery without touching device health. */
+	/** Whether the mailbox is the person's own or a shared one they belong to; false removes the device from it. */
+	isMine(userId: string, mailboxId: string): Promise<boolean>;
+	/** The person's scope and quiet hours, and whether the mail is still in the Inbox; false drops this delivery without touching device health. */
 	shouldDeliver(target: {
 		targetUserId: string;
 		subscriptionId: string;
@@ -648,7 +649,7 @@ export async function processPushOutbox(
 		try {
 			[authorized, wanted] = await awaitBeforeDeadline(
 				Promise.all([
-					dependencies.canAccess(row.targetUserId, row.mailboxId),
+					dependencies.isMine(row.targetUserId, row.mailboxId),
 					dependencies.shouldDeliver({
 						targetUserId: row.targetUserId,
 						subscriptionId: row.subscriptionId,

@@ -34,7 +34,7 @@ export function InboxZero({ handled }: { handled: number }) {
 				</span>
 				<h2 className="mt-1 text-base font-semibold text-kumo-default">Inbox Zero</h2>
 				<p className="text-sm text-kumo-subtle">
-					{handled > 0 ? `You handled ${handled} conversation${handled === 1 ? "" : "s"} today. Everything from people is done.` : "Everything from people is done."}
+					{handled > 0 ? `You handled ${handled} conversation${handled === 1 ? "" : "s"} today. Your Inbox is empty.` : "Your Inbox is empty."}
 				</p>
 			</div>
 		</div>

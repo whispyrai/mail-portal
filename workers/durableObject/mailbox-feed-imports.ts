@@ -1,5 +1,6 @@
 import { apply } from "./commands.ts";
-import { eventsBySeq, readActivity, type MailboxFeedSlice } from "./events.ts";
+import { arrivalsBySeq, eventsBySeq, readActivity, type MailboxFeedSlice } from "./events.ts";
+import { unreadInbox } from "./list-engine.ts";
 import { liveOperations, operationsById, settleAbandonedWork } from "./operations.ts";
 import { eq, and, sql, type SQL } from "drizzle-orm";
 import * as schema from "../db/schema";
@@ -106,10 +107,11 @@ export abstract class MailboxFeedImports extends MailboxDraftCleanup {
   }
 
   /**
-   * One mailbox's slice of the unified feed: what changed (with the conversation events and operations among it), who is here, and on a shared mailbox what teammates did. An open of a shared conversation is an event,
-   * recorded once per person per conversation per ten minutes.
+   * One mailbox's slice of the unified feed: what changed (with the conversation events and operations among it), who is here,
+   * on a shared mailbox what teammates did, and in the person's own and shared mailboxes (`mine`) what is unread and
+   * what just arrived. An open of a shared conversation is an event, recorded once per person per conversation per ten minutes.
    */
-  async feed(after: string | null, viewer: Omit<PresenceEntry, "conversationId"> & { conversationId: string | null }, shared: { activity: string | null } | null = null, now = Date.now()): Promise<MailboxFeedSlice> {
+  async feed(after: string | null, viewer: Omit<PresenceEntry, "conversationId"> & { conversationId: string | null }, shared: { activity: string | null } | null, mine: boolean, now = Date.now()): Promise<MailboxFeedSlice> {
     const sql = this.ctx.storage.sql;
     this._settle();
     settleAbandonedWork(sql, now);
@@ -137,10 +139,14 @@ export abstract class MailboxFeedImports extends MailboxDraftCleanup {
     const operations = after
       ? operationsById(sql, this._mailboxId, page.changes.flatMap((change) => change.resource === "operation" ? [change.entityId] : []))
       : liveOperations(sql, this._mailboxId);
-    const events = eventsBySeq(sql, page.changes.flatMap((change) =>
-      change.resource === "conversation" && change.parentId ? [Number(change.parentId)] : []));
+    const seqs = page.changes.flatMap((change) => change.resource === "conversation" && change.parentId ? [Number(change.parentId)] : []);
+    const events = eventsBySeq(sql, seqs);
+    const arrivals = mine ? arrivalsBySeq(sql, seqs, now) : [];
+    const mailChanged = !after || page.changes.some((change) => change.resource === "message" || change.resource === "conversation");
     return {
       ...page,
+      ...(mine && mailChanged ? { unread: { through: readMailboxCurrentSequence(sql), ...unreadInbox(sql) } } : {}),
+      ...(arrivals.length ? { arrivals } : {}),
       ...(events.length ? { events } : {}),
       ...(operations.length ? { operations } : {}),
       presence,

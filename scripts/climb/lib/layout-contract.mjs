@@ -298,23 +298,18 @@ export const FLOWS = [
 		},
 	},
 	{
-		name: "Back from a conversation returns to the open group, where it was",
+		name: "Back from a conversation finds the list where it was",
 		async run(page, app, { phone }) {
 			await page.goto(`${app.baseUrl}/inbox`);
-			await page.locator("[data-email-id]").first().waitFor({ timeout: 30_000 });
+			const rows = page.locator("[data-email-id]");
+			await rows.nth(20).waitFor({ timeout: 30_000 });
 			await wait(2_000);
-			const group = page.locator("section[aria-label='Everything Else'] [role=listitem] > div > button[aria-expanded]").first();
-			if (!await group.count()) return { ok: false, why: "no sender line to open" };
-			await group.scrollIntoViewIfNeeded();
-			await group.click();
-			const rows = page.locator("section[aria-label='Everything Else'] [role=list][aria-label^='Mail from'] [data-email-id]");
-			await rows.first().waitFor({ timeout: 15_000 });
-			const target = rows.first();
-			// The group sits mid-list, the way someone working down the Inbox reaches it.
+			const target = page.locator(`[data-email-id="${await rows.nth(20).getAttribute("data-email-id")}"]`);
+			// Mid-list, the way someone working down the Inbox reaches it.
 			await page.evaluate(() => {
 				const list = document.querySelector("[data-mail-list-scroll]");
-				const line = document.querySelector("section[aria-label='Everything Else'] [role=list][aria-label^='Mail from']");
-				list.scrollTop += line.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 3;
+				const row = document.querySelectorAll("[data-email-id]")[20];
+				list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 3;
 			});
 			await wait(500);
 			const before = await target.boundingBox();
@@ -324,14 +319,13 @@ export const FLOWS = [
 			await wait(1_500);
 			if (phone) await page.locator(`${PANE} button[aria-label^='Back']`).first().click();
 			else await page.goBack();
-			await rows.first().waitFor({ timeout: 15_000 }).catch(() => {});
+			await target.waitFor({ timeout: 15_000 }).catch(() => {});
 			await wait(1_000);
-			const open = await group.getAttribute("aria-expanded").catch(() => null);
 			const after = await target.boundingBox().catch(() => null);
 			const topAfter = await page.evaluate(() => document.querySelector("[data-mail-list-scroll]")?.scrollTop ?? -1);
 			const moved = before && after ? Math.max(Math.abs(after.y - before.y), Math.abs(after.x - before.x)) : Infinity;
-			const ok = open === "true" && moved <= LIMIT_PX && Math.abs(topAfter - top) <= LIMIT_PX;
-			return { ok, why: `group ${open === "true" ? "open" : "closed"}; row ${Number.isFinite(moved) ? `${Math.round(moved)}px from where it was` : "gone"}; list at ${Math.round(topAfter)} of ${Math.round(top)}` };
+			const ok = moved <= LIMIT_PX && Math.abs(topAfter - top) <= LIMIT_PX;
+			return { ok, why: `row ${Number.isFinite(moved) ? `${Math.round(moved)}px from where it was` : "gone"}; list at ${Math.round(topAfter)} of ${Math.round(top)}` };
 		},
 	},
 	{

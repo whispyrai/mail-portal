@@ -26,6 +26,7 @@ import {
 import { EmailMCP } from "./mcp";
 import { adminApp } from "./routes/admin";
 import { resolveBrand } from "./routes/brand";
+import { mailIcons } from "../shared/mail-icons";
 import {
   loginPage,
   handleLogin,
@@ -138,8 +139,6 @@ function isPublicPath(path: string): boolean {
     path === "/webhooks/ses" ||
     path === "/account/recover" ||
     path === "/account/recover/request" ||
-    path === "/favicon.ico" ||
-    path === "/favicon.svg" ||
     path.startsWith("/assets/") ||
     /\.[a-z0-9]+$/i.test(path)
   );
@@ -356,7 +355,7 @@ async function fetchWithBranding(
         ...(Array.isArray((metadata as { scopes_supported?: unknown }).scopes_supported) && !quizFeatureOn(env)
           ? { scopes_supported: (metadata as { scopes_supported: unknown[] }).scopes_supported.filter((scope) => scope !== "quiz.read" && scope !== "quiz.write") }
           : {}),
-        logo_uri: `${new URL(request.url).origin}${brand.pwaIcon512}`,
+        logo_uri: `${new URL(request.url).origin}${mailIcons(brand.id).app512}`,
         resource_name: brand.appName,
       };
       const headers = new Headers(res.headers);

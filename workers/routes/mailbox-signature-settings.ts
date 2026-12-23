@@ -160,7 +160,7 @@ function signatureResponse(
 	const origin = !loopback && host ? `https://mail.${host}` : requestUrl.origin;
 	const fallback = defaultMailboxSignature({
 		address, fromName, shared: String(settings.type).toUpperCase() === "SHARED", company,
-		logoUrl: new URL(brand.appleTouchIcon, origin).href,
+		logoUrl: new URL(brand.signatureLogo, origin).href,
 	});
 	const defaultSignature = learned ? { enabled: true, text: learned } : fallback;
 	return { signature: resolveMailboxSignature(settings.signature, defaultSignature), canManage, defaultSignature };

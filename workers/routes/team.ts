@@ -188,10 +188,10 @@ export function createTeamRoutes(deps: TeamDependencies = productionDependencies
  * Autosaves, retries and cleanup stay out.
  */
 const MAILBOX_ACTIONS: Record<string, string> = {
-	"place:inbox": "Moved a conversation to the Inbox",
-	"place:done": "Marked a conversation Done",
-	"place:junk": "Moved a conversation to Junk",
-	"place:trash": "Moved a conversation to Trash",
+	"place:inbox": "Moved mail to the Inbox",
+	"place:done": "Marked mail Done",
+	"place:junk": "Moved mail to Junk",
+	"place:trash": "Moved mail to Trash",
 	later: "Set a conversation for Later",
 	read: "Marked mail read",
 	unread: "Marked mail unread",
@@ -248,8 +248,9 @@ async function listTeamActivity(env: Env): Promise<TeamActivity[]> {
 			const action = actionLabel(event);
 			const actorEmail = emailByActor.get(event.actor_id);
 			return action && actorEmail ? [{
-				id: event.id, action, actorEmail, mailbox: address, at: event.occurred_at,
-				...(event.email_id ? { message: { id: event.email_id, subject: event.subject || "No subject" } } : {}),
+				// A mailbox numbers its own events: two mailboxes give the same id.
+				id: `${address}/${event.id}`, action, actorEmail, mailbox: address, at: event.occurred_at,
+				...(event.conversations > 1 ? { conversations: event.conversations } : event.email_id ? { message: { id: event.email_id, subject: event.subject || "No subject" } } : {}),
 			}] : [];
 		});
 	}));

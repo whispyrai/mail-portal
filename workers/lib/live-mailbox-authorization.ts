@@ -18,7 +18,7 @@ export type LiveMailboxAccessAuthorizer = (
 	sessionVersion: number | undefined,
 ) => Promise<boolean>;
 
-/** A mailbox the person may open; `mine` is 1 for their own and the shared ones they belong to, 0 for one only an admin sees. */
+/** A mailbox the person may open; `mine` is 1 for their own and every shared one, 0 for a teammate's, which only an admin opens. */
 export type LiveMailbox = MailboxRow & { mine: 0 | 1 };
 
 export type ExactLiveMailboxRoster = {
@@ -63,6 +63,15 @@ export async function hasExactLiveMailboxAccess(
 			.bind(mailboxId.toLowerCase(), userId, sessionVersion)
 			.first(),
 	);
+}
+
+/** Whether a mailbox is the person's own or a shared one they can open: the ones whose mail alerts them. */
+export async function isMailboxMine(env: Pick<Env, "DB">, userId: string, mailboxId: string): Promise<boolean> {
+	return Boolean(await env.DB.prepare(
+		`SELECT 1 AS mine FROM users u JOIN mailboxes m ON m.id = ? AND ${browserMailboxAvailable}
+		 WHERE u.id = ? AND u.is_active = 1 AND ((m.type = 'PERSONAL' AND m.owner_user_id = u.id)
+			OR (m.type = 'SHARED' AND (u.role = 'ADMIN' OR EXISTS (SELECT 1 FROM mailbox_memberships mm WHERE mm.mailbox_id = m.id AND mm.user_id = u.id))))`,
+	).bind(mailboxId.toLowerCase(), userId).first());
 }
 
 export async function runLiveMailboxAuthorizedRead<T>(
@@ -158,11 +167,7 @@ export async function listExactLiveMailboxes(
 	const result = await env.DB.prepare(
 		`SELECT m.id, m.address, m.type, m.owner_user_id, m.is_active,
 		        m.created_at, m.updated_at,
-		        CASE WHEN (m.type = 'PERSONAL' AND m.owner_user_id = u.id)
-		          OR (m.type = 'SHARED' AND EXISTS (
-		            SELECT 1 FROM mailbox_memberships mm
-		            WHERE mm.mailbox_id = m.id AND mm.user_id = u.id
-		          )) THEN 1 ELSE 0 END AS mine
+		        CASE WHEN m.type = 'SHARED' OR m.owner_user_id = u.id THEN 1 ELSE 0 END AS mine
 		 FROM users u
 		 JOIN mailboxes m ON ${browserMailboxAvailable}
 		 WHERE u.id = ?

@@ -12,34 +12,6 @@ import api from "~/services/api";
 import type { Email } from "~/types";
 import { queryKeys } from "./keys";
 
-// ---------- Lists ----------
-
-export interface EmailListPage {
-  emails: Email[];
-  totalCount: number;
-}
-
-/** The newest page of a folder, for readers that only need its head (new-mail toasts). */
-export function useEmails(
-  mailboxId: string | undefined,
-  params: Record<string, string>,
-  options?: { enabled?: boolean },
-) {
-  return useQuery<EmailListPage>({
-    queryKey: mailboxId
-      ? queryKeys.emails.list(mailboxId, params)
-      : ["emails", "_disabled"],
-    queryFn: async () => {
-      const data = (await api.listEmails(
-        mailboxId!,
-        params,
-      )) as EmailListPage;
-      return { emails: data.emails ?? [], totalCount: data.totalCount ?? 0 };
-    },
-    enabled: Boolean(mailboxId) && (options?.enabled ?? true),
-  });
-}
-
 export function useEmail(
   mailboxId: string | undefined,
   emailId: string | undefined,
@@ -84,7 +56,6 @@ export function useThreadReplies(
   });
 }
 
-/** A thread row carries no conversation state (place, owed, seq): it adds to the message's own read, whose state the panel acts from. */
 function keepDetail(qc: QueryClient, mailboxId: string, email: Email) {
   qc.setQueryData<Email>(queryKeys.emails.detail(mailboxId, email.id), (held) => (held ? { ...held, ...email } : email));
 }

@@ -7,14 +7,14 @@ import { storedAutomaticMailSql, followUpWaitingSql } from "../lib/ai/follow-up.
  * Reading a conversation's state and the facts it is decided from. Only commands.ts writes conversation_state;
  * a trigger refuses any write that does not match the newest event.
  */
-type StateRow = { place: Place; owed: Owed; read: number; later_until: string | null };
+type StateRow = { place: Place; owed: Owed; read: number };
 
 export const fromStateRow = (row: StateRow): ConversationState => ({
-	place: row.place, owed: row.owed, read: row.read === 1, laterUntil: row.later_until,
+	place: row.place, owed: row.owed, read: row.read === 1,
 });
 
 export function stateOf(sql: SqlStorage, conversationId: string): ConversationState | null {
-	const row = sql.exec<StateRow>("SELECT place, owed, read, later_until FROM conversation_state WHERE conversation_id = ?", conversationId).toArray()[0];
+	const row = sql.exec<StateRow>("SELECT place, owed, read FROM conversation_state WHERE conversation_id = ?", conversationId).toArray()[0];
 	return row ? fromStateRow(row) : null;
 }
 

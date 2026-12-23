@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { PushSubscriptionSchema } from "../lib/schemas.ts";
+import { isMailboxMine } from "../lib/live-mailbox-authorization.ts";
 import { buildDeviceLabel } from "../lib/push/deviceLabel.ts";
 import {
 	hasLiveMailboxContentAccess,
@@ -23,6 +24,8 @@ export interface PushSubscriptionOperations {
 export interface PushSubscriptionRouteDependencies {
 	operations(c: AppContext): PushSubscriptionOperations;
 	revalidateAccess(c: AppContext): Promise<boolean>;
+	/** Mail alerts only the people a mailbox is for, not an admin who can open it. */
+	isMine(c: AppContext, userId: string): Promise<boolean>;
 }
 
 export function createPushSubscriptionRoutes(
@@ -34,6 +37,7 @@ export function createPushSubscriptionRoutes(
 		if (!session) return c.json({ error: "Unauthorized" }, 401);
 		const parsed = PushSubscriptionSchema.safeParse(await c.req.json().catch(() => null));
 		if (!parsed.success) return c.json({ error: "Invalid push subscription" }, 400);
+		if (!(await dependencies.isMine(c, session.sub))) return c.json({ error: "Forbidden" }, 403);
 		const userAgent = c.req.header("user-agent") ?? null;
 		const result = await dependencies.operations(c).upsert({
 			userId: session.sub,
@@ -75,4 +79,5 @@ export const pushSubscriptionRoutes = createPushSubscriptionRoutes({
 			c.var.mailboxStub.deletePushSubscription(id, userId, generation),
 	}),
 	revalidateAccess: hasLiveMailboxContentAccess,
+	isMine: (c, userId) => isMailboxMine(c.env, userId, c.var.authorizedMailboxId),
 });

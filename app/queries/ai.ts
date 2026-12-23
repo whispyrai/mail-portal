@@ -1,5 +1,5 @@
 import type { AiDraftParts } from "../../shared/ai-draft-parts.ts";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ApiError, apiRequest, mailboxPath } from "../../shared/api-request.ts";
 
@@ -11,7 +11,7 @@ export type AiDraft = { state: "ready"; parts: AiDraftParts; text: string; langu
 type Regeneration = { regeneration?: { id: string } };
 /** What a composer asks for. A new message or a rewrite answers no conversation: its operation is about the composer's draft. */
 export type AiDraftAsk =
-	| ({ kind: "reply" | "follow-up"; conversationId: string; messageId?: string; threadMailboxId?: string; note?: string } & Regeneration)
+	| ({ kind: "reply"; conversationId: string; messageId?: string; threadMailboxId?: string; note?: string } & Regeneration)
 	| ({ kind: "new"; prompt: string; recipient?: string } & Regeneration)
 	| { kind: "refine"; action: AiRefineAction; text: string };
 export type AiDraftRequest = AiDraftAsk & { composeId?: string };
@@ -128,32 +128,6 @@ export function useRegenerateBrief(mailboxId: string, conversationId: string, la
 		},
 	});
 }
-
-/** A list's conversations waiting on a reply are the ones opened next: their Briefs are written while the list is read, so each opens whole. */
-/**
- * The Brief of the first few conversations, asked for once the list has drawn, so each row can read its one line.
- * The server keeps that line too; this fills it in on the visit that first asks.
- */
-export function useWarmBriefs(conversations: { mailboxId: string; conversationId: string; latestMessageId: string }[]) {
-	const [ready, setReady] = useState(false);
-	useEffect(() => {
-		const timer = window.setTimeout(() => setReady(true), 1_500);
-		return () => window.clearTimeout(timer);
-	}, []);
-	const first = conversations.slice(0, 6);
-	const briefs = useQueries({ queries: first.map(({ mailboxId, conversationId, latestMessageId }) => ({
-		queryKey: [...aiKeys.brief(mailboxId, conversationId), latestMessageId],
-		queryFn: ({ signal }: { signal: AbortSignal }) => aiApi.brief(mailboxId, conversationId, signal),
-		staleTime: Number.POSITIVE_INFINITY,
-		enabled: ready,
-		retry: false,
-	})) });
-	return new Map(first.map((entry, index) => {
-		const answer = briefs[index]?.data;
-		return [entry.conversationId, answer?.state === "ready" ? answer.brief.about.text : undefined];
-	}));
-}
-
 
 /** Translation of one message, fetched only once the person asks, then kept. */
 export function useTranslation(mailboxId: string | undefined, messageId: string, enabled: boolean, target?: "ar" | "en") {

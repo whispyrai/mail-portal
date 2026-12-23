@@ -12,9 +12,22 @@ const serviceWorkerSource = readFileSync(
 	"utf8",
 );
 
-test("push display uses the exact Message identity as its stable notification tag", () => {
-	assert.match(serviceWorkerSource, /tag:\s*notificationTag/);
-	assert.match(serviceWorkerSource, /typeof data\.emailId === "string"/);
+test("one message that reached two mailboxes shows as one notification; an alert keeps its own", async () => {
+	const handlers = new Map<string, (event: unknown) => void>();
+	const shown = new Map<string, string>();
+	runInNewContext(serviceWorkerSource, {
+		self: {
+			location: { origin: "https://mail.example.test" }, clients: {}, skipWaiting: () => undefined,
+			registration: { showNotification: async (title: string, { tag }: { tag: string }) => void shown.set(tag, title) },
+			addEventListener: (name: string, handler: (event: unknown) => void) => void handlers.set(name, handler),
+		},
+		console,
+	});
+	const push = (title: string, data: object) => handlers.get("push")!({ data: { json: () => ({ title, body: "", data }) }, waitUntil: () => undefined });
+	push("Your code", { emailId: "copy-in-own", mailboxId: "sara@mail.example", message: "k3x9" });
+	push("Your code", { emailId: "copy-in-shared", mailboxId: "team@mail.example", message: "k3x9" });
+	push("Send Failures", { emailId: "alert-1", mailboxId: "sara@mail.example" });
+	assert.deepEqual([...shown], [["k3x9", "Your code"], ["alert-1", "Send Failures"]]);
 });
 
 type WindowClientDouble = {

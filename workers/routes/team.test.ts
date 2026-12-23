@@ -260,7 +260,8 @@ test("Team activity shows the acting admin and affected mailbox, only to admins"
 		       ('recovery', 'usr_agent', 'credentials_recovered', 'usr_admin', 2000);
 		INSERT INTO mailboxes (id, address, type, owner_user_id, is_active, created_at, updated_at)
 		VALUES ('agent@wiserchat.ai', 'agent@wiserchat.ai', 'PERSONAL', 'usr_agent', 0, 1, 1),
-		       ('admin@wiserchat.ai', 'admin@wiserchat.ai', 'PERSONAL', 'usr_admin', 1, 1, 1);
+		       ('admin@wiserchat.ai', 'admin@wiserchat.ai', 'PERSONAL', 'usr_admin', 1, 1, 1),
+		       ('sales@wiserchat.ai', 'sales@wiserchat.ai', 'SHARED', NULL, 1, 1, 1);
 	`);
 	const asked: { mailbox: string; actors: string[]; ownerId: string }[] = [];
 	const MAILBOX = {
@@ -269,9 +270,10 @@ test("Team activity shows the acting admin and affected mailbox, only to admins"
 			async listAdminMailboxActivity(actors: string[], _before: string | null, _limit: number, ownerId: string) {
 				asked.push({ mailbox, actors, ownerId });
 				return mailbox === "agent@wiserchat.ai" ? [
-					{ id: "archived", actor_id: "usr_admin", action: "batch_archive", occurred_at: "2026-12-09T10:00:00.000Z" },
+					{ id: "event:7", actor_id: "usr_admin", action: "batch_archive", occurred_at: "2026-12-09T10:00:00.000Z", conversations: 1 },
+					{ id: "all-read", actor_id: "usr_admin", action: "read", occurred_at: "2026-12-09T09:30:00.000Z", email_id: "m", subject: "News", conversations: 140 },
 					{ id: "autosave", actor_id: "usr_admin", action: "draft_updated", occurred_at: "2026-12-09T09:00:00.000Z" },
-				] : [];
+				] : mailbox === "sales@wiserchat.ai" ? [{ id: "event:7", actor_id: "usr_admin", action: "batch_archive", occurred_at: "2026-12-09T08:00:00.000Z", conversations: 2 }] : [];
 			},
 		}),
 	};
@@ -280,8 +282,14 @@ test("Team activity shows the acting admin and affected mailbox, only to admins"
 	const result = await request(deps(), endpoint, {}, { env });
 	assert.equal(result.status, 200);
 	assert.deepEqual(await result.json(), { entries: [{
-		id: "archived", action: "Marked mail Done", actorEmail: "admin@wiserchat.ai",
+		id: "agent@wiserchat.ai/event:7", action: "Marked mail Done", actorEmail: "admin@wiserchat.ai",
 		mailbox: "agent@wiserchat.ai", at: "2026-12-09T10:00:00.000Z",
+	}, {
+		id: "agent@wiserchat.ai/all-read", action: "Marked mail read", actorEmail: "admin@wiserchat.ai",
+		mailbox: "agent@wiserchat.ai", at: "2026-12-09T09:30:00.000Z", conversations: 140,
+	}, {
+		id: "sales@wiserchat.ai/event:7", action: "Marked mail Done", actorEmail: "admin@wiserchat.ai",
+		mailbox: "sales@wiserchat.ai", at: "2026-12-09T08:00:00.000Z", conversations: 2,
 	}, {
 		id: "deactivated", action: "Deactivated teammate", actorEmail: "admin@wiserchat.ai",
 		mailbox: "agent@wiserchat.ai", at: "1970-01-01T00:00:01.000Z",

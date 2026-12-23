@@ -10,6 +10,7 @@ import {
 	requireMailbox,
 	type MailboxContext,
 } from "../lib/mailbox.ts";
+import { isMailboxMine } from "../lib/live-mailbox-authorization.ts";
 import type { Env } from "../types.ts";
 import { createPushHealthRoutes } from "./push-health.ts";
 import { createPushSubscriptionRoutes } from "./push-subscriptions.ts";
@@ -96,6 +97,7 @@ function fixture() {
 			remove: async () => { mutations += 1; return true; },
 		}),
 		revalidateAccess: hasLiveMailboxContentAccess,
+		isMine: (c, userId) => isMailboxMine(c.env, userId, c.var.authorizedMailboxId),
 	}));
 	return {
 		database,
@@ -150,14 +152,14 @@ test("nonmembers cannot read or mutate push state", async () => {
 	state.database.close();
 });
 
-test("an administrator reads and mutates push state on mailboxes they neither own nor belong to", async () => {
+test("an administrator reads push state on every mailbox, and is alerted by every shared one but never a teammate's", async () => {
 	const state = fixture();
 	state.setSession("admin");
 	assert.equal((await state.requestHealth("team%40example.com")).status, 200);
 	assert.equal((await state.register("team%40example.com")).status, 201);
 	assert.equal((await state.requestHealth("owner%40example.com")).status, 200);
-	assert.equal((await state.register("owner%40example.com")).status, 201);
+	assert.equal((await state.register("owner%40example.com")).status, 403);
 	assert.equal(state.reads, 2);
-	assert.equal(state.mutations, 2);
+	assert.equal(state.mutations, 1);
 	state.database.close();
 });

@@ -167,7 +167,7 @@ const gate = {
 						gateError = `PeopleLabel:${e.constructor?.name ?? "Error"}`;
 					}
 					const writerInput = {
-						request: { kind: outgoing ? "follow-up" : "reply", conversationId: id, messageId: latest.id },
+						request: { kind: "reply", conversationId: id, messageId: latest.id },
 						mailboxId: box.address, shared: !!box.shared, model, company,
 						senderName: writer, examples, signature, thread, now, alreadyNeedsReply: offered,
 						ledger: brand.ledger(box.address, thread, outgoing ? "them" : offered ? "us" : "nobody"),

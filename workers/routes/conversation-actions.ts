@@ -12,9 +12,9 @@ type AppContext = Context<MailboxContext>;
 const CommandBody = z.object({
 	command: z.discriminatedUnion("kind", [
 		z.object({ kind: z.literal("place"), place: z.enum(["inbox", "done", "junk", "trash"]) }),
-		z.object({ kind: z.literal("later"), until: z.string().datetime() }),
-		// Read or unread names the messages when it is about some of them (what Undo of a read sends back); else all of them.
-		z.object({ kind: z.literal("read"), read: z.boolean(), emailIds: z.array(z.string().min(1).max(300)).max(MAX_COMMAND_CONVERSATIONS).optional() }),
+		// Read or unread names the messages when it is about some of them (what Undo of a read sends back); else all of them,
+		// or for Mark All Read those that had arrived by `through`.
+		z.object({ kind: z.literal("read"), read: z.boolean(), emailIds: z.array(z.string().min(1).max(300)).max(MAX_COMMAND_CONVERSATIONS).optional(), through: z.number().int().nonnegative().optional() }),
 		z.object({ kind: z.literal("undo"), batch: z.string().uuid() }),
 	]),
 	conversationIds: z.array(z.string().trim().min(1).max(300)).max(MAX_COMMAND_CONVERSATIONS),

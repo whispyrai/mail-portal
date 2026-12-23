@@ -11,7 +11,7 @@ test("conversation URLs keep the real mailbox and conversation identifiers, and 
 });
 
 test("a message opens in its list: a place is its own list, a draft opens in Drafts and a send on its way in Sent", () => {
-	assert.deepEqual(["inbox", "later", "done", "junk", "trash", "sent", "draft", "outbox"].map(listOfFolder), ["inbox", "later", "done", "junk", "trash", "sent", "drafts", "sent"]);
+	assert.deepEqual(["inbox", "done", "junk", "trash", "sent", "draft", "outbox"].map(listOfFolder), ["inbox", "done", "junk", "trash", "sent", "drafts", "sent"]);
 });
 
 test("a submitted search keeps its exact operators and Arabic text in the URL", () => {

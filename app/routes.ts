@@ -5,7 +5,6 @@ import { index, layout, type RouteConfig, route } from "@react-router/dev/routes
 export default [
 	layout("routes/global.tsx", [
 		route("inbox/:mailboxId?/:conversationId?", "routes/all-inboxes.tsx"),
-		route("later/:mailboxId?/:conversationId?", "routes/later.tsx"),
 		route("junk/:mailboxId?/:conversationId?", "routes/junk.tsx"),
 		...(["done", "trash", "sent", "drafts"] as const).map((list) => route(`${list}/:mailboxId?/:conversationId?`, "routes/list.tsx", { id: list })),
 		route("search/:mailboxId?/:conversationId?", "routes/search-results.tsx"),

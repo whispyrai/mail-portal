@@ -6,8 +6,8 @@ import { useLocation, useNavigate, useParams } from "react-router";
 import { MAIL_FOCUS_SEARCH_EVENT, publish } from "~/components/MailKeyboardController";
 import { useUIStore } from "~/hooks/useUIStore";
 import { commandBarEntries, matchesEntry, type BarEntry } from "~/lib/command-bar";
-import { laterPresets, laterWhen, pickLater } from "~/lib/later-time";
 import { listOfPath, scopeOf, searchPath } from "~/lib/mail-path";
+import { useUnread } from "~/queries/conversations";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useCurrentActor } from "~/queries/shell";
 import { BidiText } from "~/components/ui/BidiText";
@@ -21,7 +21,7 @@ const focusKey = () => /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "C
 /**
  * The one command bar. Focused, it offers what can be done here; typed into, the actions whose names start with the
  * words come first and searching the mail for them is always the last entry. Every entry is a command of the one map
- * (the keys the guide lists), a view's URL, or Later at a time (lib/command-bar.ts).
+ * (the keys the guide lists) or a view's URL (lib/command-bar.ts).
  */
 export default function Header() {
 	const toggleSidebar = useUIStore((state) => state.toggleSidebar);
@@ -32,6 +32,7 @@ export default function Header() {
 	const scope = scopeOf(location.search);
 	const { data: mailboxes = [] } = useMailboxes();
 	const { data: actor } = useCurrentActor();
+	const unread = useUnread().all > 0;
 	const input = useRef<HTMLInputElement>(null);
 	const field = useRef<HTMLFormElement>(null);
 	const clearInProgress = useRef(false);
@@ -68,7 +69,6 @@ export default function Header() {
 		list: listOfPath(location.pathname),
 		scope,
 		mailboxes,
-		laterPresets: laterPresets().map((preset) => ({ ...preset, when: laterWhen(preset.at) })),
 	}) : [];
 	const words = typed.trim();
 	const options: BarEntry[] = words
@@ -79,12 +79,11 @@ export default function Header() {
 		if (!entry) return;
 		input.current?.blur();
 		if ("command" in entry.run) publish(entry.run.command);
-		else if ("navigate" in entry.run) navigate(entry.run.navigate);
-		else { pickLater(entry.run.later); publish("later"); }
+		else navigate(entry.run.navigate);
 	};
 	return (
 		<header className="z-10 flex min-w-0 shrink-0 items-center gap-2 border-b border-kumo-line bg-kumo-base px-3 py-2 md:px-6">
-			<Button className="md:hidden" shape="square" variant="ghost" icon={<ListIcon size={20} />} aria-label="Mail menu" aria-expanded={open} aria-controls="mail-navigation" onClick={toggleSidebar} />
+			<Button className="md:hidden" shape="square" variant="ghost" icon={<span className="relative"><ListIcon size={20} />{unread && <span aria-hidden="true" className="absolute -top-0.5 -end-0.5 size-2 rounded-full bg-unread ring-2 ring-kumo-base" />}</span>} aria-label={unread ? "Mail menu, unread mail" : "Mail menu"} aria-expanded={open} aria-controls="mail-navigation" onClick={toggleSidebar} />
 			<form ref={field} role="search" className="relative flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-kumo-recessed px-2 md:max-w-xl" onSubmit={(event) => {
 				event.preventDefault();
 				run(options[Math.min(active, options.length - 1)]);

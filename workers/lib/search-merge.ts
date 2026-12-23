@@ -5,7 +5,7 @@ import type { MailboxAttachmentItem } from "../../shared/mailbox-attachments.ts"
 import type { Env } from "../types.ts";
 import { getMailboxStub } from "./email-helpers.ts";
 import { searchWithAi } from "./semantic-unified-search.ts";
-import { extraCopies, holdersOf } from "./list-merge.ts";
+import { copyIn, extraCopies, holdersOf } from "./list-merge.ts";
 import { identityHash } from "../../shared/message-identity.ts";
 import type { HeldCopy } from "../durableObject/list-engine.ts";
 
@@ -17,6 +17,7 @@ type Found = Awaited<ReturnType<typeof searchWithAi>>;
 type Row = Record<string, unknown> & {
 	id: string; date: string; subject?: string | null; sender?: string | null; sender_name?: string | null; thread_id?: string | null;
 	message_id?: string | null; identity?: string; conversation_id?: string | null; copies?: MessageCopy[];
+	thread_unread_count?: number; state_seq?: number | null;
 };
 export type SearchHit = { mailboxId: string; email: Row; reason?: string; rank: number };
 export type FileHit = { mailboxId: string; item: MailboxAttachmentItem };
@@ -131,11 +132,16 @@ async function withCopies(readCopies: ReadCopies, mailboxes: string[], hits: Sea
 		const identities = [...new Set(named.filter((hit) => hit.mailboxId !== mailboxId).map((hit) => hit.email.identity!))];
 		if (!identities.length) return;
 		for (const copy of await readCopies(mailboxId, identities)) {
-			found.set(copy.identity, [...found.get(copy.identity) ?? [], { mailboxId, conversationId: copy.conversationId }]);
+			found.set(copy.identity, [...found.get(copy.identity) ?? [], copyIn(mailboxId, copy)]);
 		}
 	}));
 	for (const hit of named) {
 		const elsewhere = (found.get(hit.email.identity!) ?? []).filter((copy) => copy.mailboxId !== hit.mailboxId);
-		if (elsewhere.length) hit.email.copies = [{ mailboxId: hit.mailboxId, conversationId: hit.email.conversation_id ?? hit.email.thread_id ?? hit.email.id }, ...elsewhere];
+		if (!elsewhere.length) continue;
+		hit.email.copies = [{
+			mailboxId: hit.mailboxId, conversationId: hit.email.conversation_id ?? hit.email.thread_id ?? hit.email.id,
+			read: !hit.email.thread_unread_count, stateSeq: hit.email.state_seq ?? null,
+		}, ...elsewhere];
+		if (elsewhere.some((copy) => !copy.read)) hit.email.thread_unread_count = 1;
 	}
 }

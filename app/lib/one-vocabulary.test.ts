@@ -48,7 +48,9 @@ const OLD: [string, MailView][] = [
 	["/search/hello%40example.invalid/inbox/c1?q=pdf", { view: "search", mailbox: null, open: { mailbox: "hello@example.invalid", id: "c1" }, query: "pdf" }],
 	["/mailbox/hello%40example.invalid", { view: "inbox", mailbox: "hello@example.invalid", open: null, query: "" }],
 	["/mailbox/hello%40example.invalid/spam", { view: "junk", mailbox: "hello@example.invalid", open: null, query: "" }],
-	["/mailbox/hello%40example.invalid/snoozed", { view: "later", mailbox: "hello@example.invalid", open: null, query: "" }],
+	["/mailbox/hello%40example.invalid/snoozed", { view: "inbox", mailbox: "hello@example.invalid", open: null, query: "" }],
+	["/later", { view: "inbox", mailbox: null, open: null, query: "" }],
+	["/later/hello%40example.invalid/c1", { view: "inbox", mailbox: null, open: { mailbox: "hello@example.invalid", id: "c1" }, query: "" }],
 	["/mailbox/hello%40example.invalid/archive/c1", { view: "done", mailbox: null, open: { mailbox: "hello@example.invalid", id: "c1" }, query: "" }],
 	["/mailbox/hello%40example.invalid/emails/outbox", { view: "sent", mailbox: "hello@example.invalid", open: null, query: "" }],
 	["/mailbox/hello%40example.invalid/settings", { view: "settings", tab: "you", mailbox: "hello@example.invalid" }],
@@ -112,7 +114,6 @@ function fits(label: string): boolean {
 	const around = /^(?:Go to|Settings:|Team:) (.+)$/.exec(text);
 	if (around) return NAMES.has(lower(around[1]));
 	if (/^Show (?:all your mailboxes|\S+@\S+)$/.test(text)) return true;
-	if (/^Later: .+$/.test(text)) return true;
 	return /^Search mail for “.+”$/.test(text);
 }
 
@@ -137,7 +138,7 @@ function drawnText(): { file: string; text: string }[] {
 /** Every navigation label the app draws, by where it is drawn. */
 function navigationLabels(): { where: string; label: string }[] {
 	const source = (file: string) => readFileSync(join(root, file), "utf8");
-	const titles = ["app/routes/all-inboxes.tsx", "app/routes/later.tsx", "app/routes/junk.tsx", "app/routes/search-results.tsx", "app/routes/settings.tsx", "app/routes/team.tsx"]
+	const titles = ["app/routes/all-inboxes.tsx", "app/routes/junk.tsx", "app/routes/search-results.tsx", "app/routes/settings.tsx", "app/routes/team.tsx"]
 		.flatMap((file) => [...source(file).matchAll(/<Mail(?:List)?Page title="([^"]+)"/g)].map((match) => ({ where: `${file} title`, label: match[1] })));
 	const tabs = [
 		...[...(/TAB_NAMES[^=]*= \{([^}]+)\}/.exec(source("app/routes/settings.tsx"))?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1]),
@@ -145,13 +146,12 @@ function navigationLabels(): { where: string; label: string }[] {
 	].map((label) => ({ where: "tab", label }));
 	assert.ok(tabs.length >= 8, "the tab labels were found");
 	const sidebar = [...source("app/components/Sidebar.tsx").matchAll(/name="([^"]+)"/g)].map((match) => ({ where: "sidebar", label: match[1] }));
-	const sections = [...source("app/routes/all-inboxes.tsx").matchAll(/<Section title="([^"]+)"/g)].map((match) => ({ where: "inbox section", label: match[1] }));
 	const lists = Object.values(LIST_NAMES).map((label) => ({ where: "list", label }));
 	const listLabels = Object.entries(LIST_LABELS).filter(([list]) => list !== "sending").map(([, label]) => ({ where: "list engine", label }));
 	const guide = shortcutGuide().flatMap((section) => [{ where: "guide group", label: section.group }, ...section.items.map((item) => ({ where: "guide", label: item.label }))]);
 	const actions = Object.values(ACTIONS).map(({ label }) => ({ where: "action", label }));
-	const bar = allBarEntries().filter((entry) => !entry.id.startsWith("later-")).map((entry) => ({ where: "command bar", label: entry.label }));
-	return [...titles, ...tabs, ...sidebar, ...sections, ...lists, ...listLabels, ...guide.filter(({ where }) => where === "guide"), ...actions, ...bar];
+	const bar = allBarEntries().map((entry) => ({ where: "command bar", label: entry.label }));
+	return [...titles, ...tabs, ...sidebar, ...lists, ...listLabels, ...guide.filter(({ where }) => where === "guide"), ...actions, ...bar];
 }
 
 const GUIDE_GROUPS = new Set(["Move Through Mail", "Act on Mail", "Write", "Go To"]);
@@ -184,18 +184,16 @@ test("the concept net rejects a label outside the list and a retired word", () =
 
 // ── 3. Command bar ───────────────────────────────────────────────────────────
 
-const PRESETS = [{ label: "Tomorrow", at: new Date("2026-12-14T06:00:00Z"), when: "Mon 8:00 AM" }];
-
 function allBarEntries(): BarEntry[] {
 	const contexts: BarContext[] = [];
 	for (const target of [false, true]) for (const conversationOpen of [false, true]) for (const admin of [false, true]) for (const list of [...LISTS, null]) for (const scope of [null, MAILBOXES[0]!]) {
-		contexts.push({ target, conversationOpen, admin, list, scope, mailboxes: MAILBOXES.map((id) => ({ id, email: id })), laterPresets: PRESETS });
+		contexts.push({ target, conversationOpen, admin, list, scope, mailboxes: MAILBOXES.map((id) => ({ id, email: id })) });
 	}
 	return contexts.flatMap(commandBarEntries);
 }
 
 const SURFACES = new Set(["compose", "reply", "reply-all", "forward", "show-shortcuts"]);
-const SAMPLE: ConversationState = { place: "inbox", owed: "us", read: false, laterUntil: null };
+const SAMPLE: ConversationState = { place: "inbox", owed: "us", read: false };
 
 /** Why an entry is not a G1 command, a canonical navigation or a named surface, or null when it is one. */
 function barFailure(entry: BarEntry): string | null {
@@ -203,11 +201,10 @@ function barFailure(entry: BarEntry): string | null {
 		const url = new URL(entry.run.navigate, "https://mail.invalid");
 		return viewOf(url.pathname, url.search) && canonicalPath(url.pathname, url.search) === null ? null : `${entry.id} goes to ${entry.run.navigate}`;
 	}
-	if ("later" in entry.run) return Number.isNaN(entry.run.later.getTime()) ? `${entry.id} has no time` : g1Failure(commandOf("later", entry.run.later), entry.id);
 	const command = commandById(entry.run.command);
 	if (!command) return `${entry.id} runs ${entry.run.command}, which is not in the map`;
 	const action = actionOfCommand(command.id);
-	if (action) return g1Failure(commandOf(action === "later" ? "later" : action, new Date("2026-12-14T06:00:00Z")), entry.id);
+	if (action) return g1Failure(commandOf(action), entry.id);
 	return SURFACES.has(command.id) ? null : `${entry.id} is neither a G1 command, a navigation nor a named surface`;
 }
 
@@ -226,7 +223,7 @@ test("every command-bar entry maps to a G1 command, a navigation or a named surf
 	for (const id of acts) assert.ok(entries.some((entry) => "command" in entry.run && entry.run.command === id), id);
 	for (const list of LISTS) {
 		const where: Where = list === "drafts" ? "draft" : list;
-		const offered = commandBarEntries({ target: true, conversationOpen: true, admin: false, list, scope: null, mailboxes: [], laterPresets: PRESETS })
+		const offered = commandBarEntries({ target: true, conversationOpen: true, admin: false, list, scope: null, mailboxes: [] })
 			.flatMap((entry) => "command" in entry.run ? [actionOfCommand(entry.run.command)] : []).filter(Boolean);
 		for (const action of offered) assert.ok(actionsFor(where).includes(action!) || (action === "read" && actionsFor(where).includes("unread")), `${list} offers ${action}`);
 	}

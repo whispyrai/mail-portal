@@ -289,7 +289,7 @@ function Events() {
 			<RecordTable label="Alerts and activity" rows={rows} rowKey={(row) => row.id} columns={[
 				{ label: "What happened", render: ({ alert, activity }) => alert
 					? <><BidiText as="p" text={alert.title} className="font-semibold" /><BidiText as="p" text={`${alert.detail}${alert.occurrences > 1 ? ` · Seen ${alert.occurrences} times` : ""}`} className="mt-1 text-sm text-kumo-subtle" /></>
-					: activity && <><p>{activity.action}</p>{activity.message && <Link className="text-sm text-kumo-brand hover:underline" to={messagePath(activity.mailbox, activity.message.id)}><BidiText text={activity.message.subject} /></Link>}</> },
+					: activity && <><p>{activity.action}</p>{activity.message && <Link className="text-sm text-kumo-brand hover:underline" to={messagePath(activity.mailbox, activity.message.id)}><BidiText text={activity.message.subject} /></Link>}{activity.conversations && <p className="text-sm text-kumo-subtle">{activity.conversations} conversations</p>}</> },
 				{ label: "Who", width: "w-[28%]", render: ({ activity }) => activity && <><TeamAddress address={activity.actorEmail} className="block" /><span className="block text-xs text-kumo-subtle">in <TeamAddress address={activity.mailbox} /></span></> },
 				{ label: "When", width: "w-[18%]", render: (row) => <Moment date={new Date(row.at)} /> },
 				...(alerts.data.alerts.length ? [{ label: "Actions", width: "w-28", render: ({ alert }: HealthRow) => alert && <Button variant="ghost" size="sm" onClick={() => resolve(alert)}>Resolve</Button> }] : []),

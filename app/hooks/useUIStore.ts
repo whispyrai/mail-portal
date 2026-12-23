@@ -14,8 +14,6 @@ export type ComposeMode = "new" | "reply" | "reply-all" | "forward";
 export type ThreadAction = {
 	emailId: string;
 	action: "reply" | "reply-all" | "forward";
-	/** The reply starts with an AI draft of this kind. */
-	aiDraft?: ComposeOptions["aiDraft"];
 };
 
 export interface ComposeOptions {
@@ -27,8 +25,6 @@ export interface ComposeOptions {
 	draftEmail?: Email | null;
 	/** The mailbox that draft lives in and sends from, when it is not the conversation's (Undo of a reply sent as yourself). */
 	draftMailboxId?: string;
-	/** Start the composer with Draft with AI already running (the brief's next step, Draft follow-up). */
-	aiDraft?: "reply" | "follow-up";
 	/** Open on "To many people": one message, each person gets their own copy. */
 	bulk?: boolean;
 	/** Fix and resend: the address that bounced, selected in the recipients so it can be corrected. */

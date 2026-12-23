@@ -31,7 +31,7 @@ function source(overrides: Partial<SemanticMessageSource> = {}): SemanticMessage
 }
 
 test("semantic eligibility includes active history and custom folders only", () => {
-	for (const folder of [Folders.INBOX, Folders.SENT, Folders.LATER, Folders.DONE, "clients"]) {
+	for (const folder of [Folders.INBOX, Folders.SENT, Folders.DONE, "clients"]) {
 		assert.equal(semanticMessageEligible(folder), true, folder);
 	}
 	for (const folder of [Folders.DRAFT, Folders.OUTBOX, Folders.TRASH, Folders.JUNK, "_cancelled_outbound", ""]) {
@@ -72,7 +72,7 @@ test("semantic identities are opaque, scoped, and source-versioned", async () =>
 	assert.notEqual(original, changed);
 });
 
-test("a draft or a copy on its way out reads in its own kind wherever its conversation is, so it is never indexed as Done or Later", () => {
+test("a draft or a copy on its way out reads in its own kind wherever its conversation is, so it is never indexed as Done", () => {
 	const db = new DatabaseSync(":memory:");
 	applySqliteMigrations(db, mailboxMigrations);
 	for (const [id, folder] of [["received", "inbox"], ["sent", "sent"], ["draft", "draft"], ["outbox", "outbox"], ["retired", "_cancelled_outbound"]]) {

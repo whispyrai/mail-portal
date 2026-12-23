@@ -46,6 +46,31 @@ export class MutationTruthMailboxDO extends MailboxDO {
 		};
 	}
 
+	/** One person's mailbox as the feed gives it: first, after one live arrival, and again with nothing new. */
+	async feedForTest() {
+		const viewer = { userId: "hesham", email: "hesham@example.com", conversationId: null, state: "viewing" as const };
+		const first = await this.feed(null, viewer, null, true);
+		await this.createEmail("inbox", { ...customer("just-in", null, 200), subject: "Your code is 4821", recipient_memory_origin: "live_inbound" }, [], { kind: "system" }, "team@example.com");
+		const next = await this.feed(first.nextCursor, viewer, null, true);
+		return { first, next, quiet: await this.feed(next.nextCursor, viewer, null, true), teammate: await this.feed(first.nextCursor, viewer, null, false) };
+	}
+
+	/** Someone allowed long ago is blocked, then the block is undone. */
+	async blockForTest() {
+		const sql = this.ctx.storage.sql;
+		const actor = { kind: "user" as const, id: "hesham" };
+		const now = () => ({
+			decision: sql.exec("SELECT decision FROM sender_decisions WHERE address = 'known@example.com'").toArray()[0]?.decision ?? null,
+			place: sql.exec("SELECT place FROM conversation_state WHERE conversation_id = 'from-known@example.com'").one().place,
+		});
+		sql.exec("INSERT INTO sender_decisions (address, decision, decided_at) VALUES ('known@example.com', 'allowed', '2026-07-14T09:00:00.000Z')");
+		const { conversations } = await this.decideSender("known@example.com", "blocked", "batch-1", actor);
+		const [message] = await this.getThreadEmails("from-known@example.com");
+		const blocked = { ...now(), answered: conversations.at(-1), message: { place: message.place, seq: message.state_seq, trust: message.sender_trust } };
+		await this.decideSender("known@example.com", null, "batch-1", actor);
+		return { blocked, undone: now() };
+	}
+
 	/** Two teammates' unsent drafts on one shared mailbox: what each read path gives one of them. */
 	async draftsForTest(viewer: string) {
 		for (const [id, author] of [["draft-hesham", "hesham"], ["draft-ibrahem", "ibrahem"]] as const) {
@@ -66,7 +91,7 @@ export class MutationTruthMailboxDO extends MailboxDO {
 		const sql = this.ctx.storage.sql;
 		return {
 			emails: sql.exec("SELECT id, folder_id AS folderId, read FROM emails ORDER BY id").toArray(),
-			states: sql.exec("SELECT conversation_id AS conversationId, place, owed, read, later_until AS laterUntil FROM conversation_state ORDER BY conversation_id").toArray(),
+			states: sql.exec("SELECT conversation_id AS conversationId, place, owed, read FROM conversation_state ORDER BY conversation_id").toArray(),
 			events: sql.exec("SELECT seq, conversation_id AS conversationId, batch, kind, actor_id AS actorId, undoes FROM conversation_events ORDER BY seq").toArray(),
 			changes: sql.exec("SELECT sequence, resource, entity_id AS entityId, operation FROM mailbox_changes ORDER BY sequence").toArray(),
 		};
@@ -83,6 +108,8 @@ export default {
 		if (url.pathname === "/seed") return Response.json(await stub.seedMutationTruthForTest());
 		if (url.pathname === "/drafts") return Response.json(await stub.draftsForTest(String(url.searchParams.get("viewer"))));
 		if (url.pathname === "/junk") return Response.json(await stub.junkArrivalForTest());
+		if (url.pathname === "/block") return Response.json(await stub.blockForTest());
+		if (url.pathname === "/feed") return Response.json(await stub.feedForTest());
 		if (url.pathname === "/state") return Response.json(await stub.mutationTruthStateForTest());
 		if (url.pathname === "/reply" && body) {
 			const { id, threadId } = body as { id: string; threadId: string };

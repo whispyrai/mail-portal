@@ -121,12 +121,9 @@ for (const [width, height] of SIZES) {
 	await showToast();
 
 	const screens = [
-		["All Inboxes", async () => navigate(page, "/inbox")],
-		["Updates", async () => navigate(page, "/inbox?tab=updates")],
+		["Inbox", async () => navigate(page, "/inbox")],
 		["Conversation", async () => { await navigate(page, "/inbox"); await rows.first().locator("[data-row-open]").click(); await settle(page); }],
 		["Search", async () => navigate(page, "/search?q=contract")],
-		["Waiting on Them", async () => navigate(page, "/inbox?tab=waiting")],
-		["Later", async () => navigate(page, "/later")],
 		["Settings", async () => navigate(page, "/settings/account")],
 		["Rules", async () => navigate(page, "/settings/rules")],
 		["Team", async () => navigate(page, "/team/people")],

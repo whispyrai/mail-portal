@@ -4,9 +4,9 @@ import { DatabaseSync } from "node:sqlite";
 import { mailboxMigrations } from "../../durableObject/migrations.ts";
 import { classifyMessage } from "../classify-message.ts";
 import { applySqliteMigrations, fileConversations } from "../../testing/sqlite-migrations.test.ts";
-import { describeFollowUp, followUpResolvedSql, followUpWaitingSql } from "./follow-up.ts";
+import { followUpResolvedSql, followUpWaitingSql } from "./follow-up.ts";
 
-/** Conversations whose next move is theirs, as Waiting on Them lists them. */
+/** Conversations whose next move is theirs, in the Inbox. */
 const waiting = (db: DatabaseSync) => {
 	fileConversations(db);
 	return db.prepare("SELECT conversation_id FROM conversation_state WHERE place = 'inbox' AND owed = 'them' ORDER BY conversation_id").all().map((row) => row.conversation_id);
@@ -81,15 +81,6 @@ test("Follow Up SQL fits the Durable Object expression depth of 100", () => {
 	const prepareInDurableObject = (sql: string) => db.prepare(`SELECT ${"NOT ".repeat(900)}(${sql})`);
 	prepareInDurableObject(`SELECT ${followUpWaitingSql("e", "e.thread_id")} FROM emails e`);
 	db.close();
-});
-
-test("Follow Up derives the correspondent from To or the greeting, not the sender", () => {
-	assert.deepEqual(describeFollowUp("Amanda Lee <amanda@brokerage.example>", "Hi Amanda,"), {
-		follow_up_name: "Amanda Lee", follow_up_company: null,
-	});
-	assert.deepEqual(describeFollowUp("sales@example.org", "Hi Rocky Real Estate team,\n\nI'm reaching out"), {
-		follow_up_name: "Rocky Real Estate", follow_up_company: null,
-	});
 });
 
 test("a campaign copy is never waiting on a reply", () => {

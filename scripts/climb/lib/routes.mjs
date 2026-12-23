@@ -7,7 +7,6 @@ export function screens(app) {
 		{ name: "login", path: "/login", signedOut: true },
 		{ name: "account recovery", path: "/account/recover/request", signedOut: true },
 		{ name: "inbox", path: "/inbox" },
-		{ name: "later", path: "/later" },
 		{ name: "inbox of one mailbox", path: `/inbox?mailbox=${encodeURIComponent(app.mailbox)}` },
 		{ name: "done", path: "/done" },
 		{ name: "trash", path: "/trash" },

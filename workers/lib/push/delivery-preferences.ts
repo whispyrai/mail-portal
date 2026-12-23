@@ -11,8 +11,9 @@ export type PushDeliveryTarget = {
 };
 
 /**
- * One outbox pass's answer to "does this person want this push on this device now".
- * Quiet hours drop every push; alerts ignore the device's scope. Reads are cached for the pass.
+ * One outbox pass's answer to "does this person want this push on this device now": any mail whose conversation is in
+ * the Inbox, unless they turned this device off. Quiet hours drop every push; alerts ignore the rest. Reads are cached
+ * for the pass.
  */
 export function pushDeliveryPreferences(input: {
 	db: D1Database;
@@ -38,12 +39,10 @@ export function pushDeliveryPreferences(input: {
 				subscriptionId: target.subscriptionId,
 			}));
 		}
-		const scope = await scopes.get(key)!;
-		if (scope === "off") return false;
-		const [email] = [...input.sql.exec<{ category: string }>(
-			"SELECT category FROM emails WHERE id = ?",
+		if (await scopes.get(key) === "off") return false;
+		return [...input.sql.exec(
+			"SELECT 1 FROM emails e JOIN conversation_state s ON s.conversation_id = COALESCE(e.thread_id, e.id) WHERE e.id = ? AND s.place = 'inbox'",
 			target.emailId,
-		)];
-		return email?.category === "people";
+		)].length > 0;
 	};
 }

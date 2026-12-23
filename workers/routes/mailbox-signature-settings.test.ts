@@ -73,6 +73,7 @@ test("a recurring personal sign-off seeds an empty setting without replacing a p
 	assert.deepEqual(learned.signature, { enabled: true, text: "zeyad" });
 	const shared = app({ session, settings: { type: "SHARED" }, learnSignature });
 	const team = await (await request(shared.root, "/settings")).json();
+	assert.equal(new URL(team.signature.logo.url).pathname, "/apple-touch-icon.png");
 	assert.notEqual(team.signature.text, "zeyad");
 	const stored = app({ session, settings: { type: "PERSONAL", signature: { enabled: true, text: "Custom" } }, learnSignature });
 	const custom = await (await request(stored.root, "/settings")).json();

@@ -36,7 +36,6 @@ export const COMMANDS = [
 	{ id: "focus-search", label: "Search or run a command", keys: ["/"], group: "Move Through Mail", does: { surface: "move" } },
 	{ id: "done", label: "Done", keys: ["e"], group: "Act on Mail", does: { act: "done" } },
 	{ id: "move-to-inbox", label: "Move to Inbox", keys: ["i"], group: "Act on Mail", does: { act: "inbox" } },
-	{ id: "later", label: "Later…", keys: ["h"], group: "Act on Mail", does: { act: "later" } },
 	{ id: "toggle-unread", label: "Mark read or unread", keys: ["u"], group: "Act on Mail", does: { act: "read" } },
 	{ id: "trash", label: "Move to Trash", keys: ["#"], group: "Act on Mail", does: { act: "trash" } },
 	{ id: "compose", label: "Compose", keys: ["c"], group: "Write", does: { surface: "write" } },
@@ -44,7 +43,6 @@ export const COMMANDS = [
 	{ id: "reply-all", label: "Reply all", keys: ["a"], group: "Write", does: { surface: "write" } },
 	{ id: "forward", label: "Forward", keys: ["f"], group: "Write", does: { surface: "write" } },
 	go("inbox", "i", "Go to Inbox"),
-	go("later", "l", "Go to Later"),
 	go("sent", "s", "Go to Sent"),
 	go("drafts", "d", "Go to Drafts"),
 	go("done", "e", "Go to Done"),
@@ -71,7 +69,7 @@ export function shortcutGuide() {
 	})).filter((section) => section.items.length > 0);
 }
 
-/** The conversation action a command is (Done, Move to Inbox, Later, read or unread, Trash), if it is one. */
+/** The conversation action a command is (Done, Move to Inbox, read or unread, Trash), if it is one. */
 export function actionOfCommand(id: string): ActionId | undefined {
 	const does = commandById(id)?.does;
 	return does && "act" in does ? does.act : undefined;

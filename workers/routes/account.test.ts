@@ -184,18 +184,18 @@ test("a device's notification scope defaults to all and is stored per person, ma
 		subscriptionId: "sub-1",
 		scope: "all",
 	});
-	assert.deepEqual(await (await call("PUT", path, { subscriptionId: "sub-1", scope: "needs_reply" })).json(), {
+	assert.deepEqual(await (await call("PUT", path, { subscriptionId: "sub-1", scope: "off" })).json(), {
 		subscriptionId: "sub-1",
-		scope: "needs_reply",
+		scope: "off",
 	});
 	assert.deepEqual(await (await call("GET", `${path}?subscriptionId=sub-1`)).json(), {
 		subscriptionId: "sub-1",
-		scope: "needs_reply",
+		scope: "off",
 	});
 	assert.equal((await call("PUT", path, { subscriptionId: "sub-1", scope: "loud" })).status, 400);
 	assert.equal((await call("GET", path)).status, 400);
 	assert.deepEqual(
 		{ ...database.prepare("SELECT user_id, mailbox_id, subscription_id, scope FROM push_notification_scopes").get() },
-		{ user_id: "usr_me", mailbox_id: "usr_me@wiserchat.ai", subscription_id: "sub-1", scope: "needs_reply" },
+		{ user_id: "usr_me", mailbox_id: "usr_me@wiserchat.ai", subscription_id: "sub-1", scope: "off" },
 	);
 });

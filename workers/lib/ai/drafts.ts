@@ -30,7 +30,6 @@ const regeneration = { regeneration: z.object({ id: z.string().uuid() }).optiona
 const conversation = { conversationId: z.string().min(1).max(200), threadMailboxId: z.string().min(1).max(320).optional(), messageId: z.string().min(1).max(200).optional() };
 export const draftSchema = z.discriminatedUnion("kind", [
 	z.object({ ...regeneration, ...conversation, kind: z.literal("reply"), note: z.string().trim().max(2000).optional() }),
-	z.object({ ...regeneration, ...conversation, kind: z.literal("follow-up") }),
 	z.object({ ...regeneration, kind: z.literal("new"), prompt: z.string().trim().min(1).max(2000), recipient: z.string().max(320).optional() }),
 	z.object({ kind: z.literal("refine"), action: z.enum(["shorter", "warmer", "more-formal", "arabic", "english"]), text: z.string().trim().min(1).max(5000) }),
 ]);

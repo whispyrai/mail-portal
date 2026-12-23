@@ -1,4 +1,3 @@
-import { placeInLists } from "./membership.ts";
 import type { Migration } from "./migrations.ts";
 
 /** Queue the conversation `id` names for settling, once (the same guard as the queue's other triggers). */
@@ -9,7 +8,7 @@ const QUEUE = (select: string) => `INSERT INTO conversation_settle_queue SELECT 
  * Stored list membership (C1). Every conversation with a state gets the one list it reads in and the facts that decided
  * it; the list query becomes an index scan. Facts that change outside apply() queue the conversation for settling, and
  * settling lists it again: a message's kind or classification (its outreach answer too), and a first message we send to
- * someone who was a new sender. Nothing is removed; the table is built from what is there.
+ * someone who was a new sender. Nothing is removed. 64_inbox_by_date replaces the table and fills it.
  */
 export const conversationListMigrations: Migration[] = [{
 	name: "59_conversation_lists",
@@ -50,8 +49,4 @@ export const conversationListMigrations: Migration[] = [{
 		CREATE TRIGGER lists_on_first_send AFTER INSERT ON recipient_interactions WHEN NEW.direction = 'sent'
 		BEGIN ${QUEUE("SELECT conversation_id AS id FROM conversation_lists WHERE address = lower(trim(NEW.address)) AND list = 'new-senders'")} END;
 	`,
-	after(sql) {
-		const ids = sql.exec<{ id: string }>("SELECT conversation_id AS id FROM conversation_state").toArray().map((row) => row.id);
-		placeInLists(sql, ids, new Date().toISOString());
-	},
 }];

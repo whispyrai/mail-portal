@@ -198,15 +198,6 @@ mailboxRoutes.post("/messages/:id/translate", async (c) => {
 	});
 	return c.json({ state: "ready", ...result });
 });
-
-mailboxRoutes.get("/messages/:id/trust", async (c) => {
-	const trust = await mailbox(c, async ({ stub }) => {
-		const m = await stub.getEmail(c.req.param("id"));
-		if (!m) throw new AiRequestError(404, "Message was not found");
-		return m.sender_trust;
-	});
-	return c.json({ trust });
-});
 mailAiRoutes.route(BOX, mailboxRoutes);
 mailAiRoutes.get(`${TEAM}/company`, async (c) => {
 	const notes = await runLiveAuthorizedRead(adminAccess(c), () => readCompanyNotes(c.env));

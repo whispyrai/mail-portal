@@ -1,4 +1,4 @@
-import { apply, settleQueued } from "./commands.ts";
+import { apply, changedBy, settleQueued } from "./commands.ts";
 import { MAX_COMMAND_CONVERSATIONS, type ConversationCommand } from "../../shared/conversation-state.ts";
 import { eq, and, or, inArray, sql } from "drizzle-orm";
 import * as schema from "../db/schema";
@@ -13,7 +13,7 @@ import { MailboxDerivedContent } from "./mailbox-derived-content.ts";
 export abstract class MailboxConversations extends MailboxDerivedContent {
   // ── Commands (commands.ts): the one way a conversation changes ──
   /**
-   * What a person does to conversations (Done, Later, Move to Inbox, Junk, Trash, read or unread), or the Undo of one
+   * What a person does to conversations (Done, Move to Inbox, Junk, Trash, read or unread), or the Undo of one
    * batch of it. One command over many conversations, one event each, under one batch; Undo is one more command.
    */
   async command(input: { command: ConversationCommand | { kind: "undo"; batch: string }; conversationIds: string[]; batch?: string }, actor: ActivityActor) {
@@ -22,33 +22,12 @@ export abstract class MailboxConversations extends MailboxDerivedContent {
       settleQueued(sql);
       return apply(sql, { actor, command: input.command, conversationIds: input.conversationIds.slice(0, MAX_COMMAND_CONVERSATIONS), batch: input.batch });
     });
-    if (input.command.kind === "later" || input.command.kind === "undo") await this._scheduleLaterAlarm();
-    return {
-      batch: result.batch,
-      conversations: result.applied.flatMap(({ conversationId, seq, after }) => (after ? [{ conversationId, seq, state: after }] : [])),
-    };
+    return { batch: result.batch, conversations: changedBy(result) };
   }
 
   /** The conversation a message belongs to: the one id every link, search result, notification and draft uses. */
   async conversationOf(emailId: string): Promise<string | null> {
     return this.ctx.storage.sql.exec<{ id: string }>("SELECT COALESCE(thread_id, id) AS id FROM emails WHERE id = ?", emailId).toArray()[0]?.id ?? null;
-  }
-
-  /** The alarm wakes for the soonest conversation in Later. */
-  protected async _scheduleLaterAlarm() {
-    const next = this.ctx.storage.sql.exec<{ at: string | null }>("SELECT MIN(later_until) AS at FROM conversation_state WHERE place = 'later'").one().at;
-    if (next) await this._scheduleAlarmAt(Date.parse(next));
-  }
-
-  /** Conversations whose Later time has come are back in the Inbox. */
-  protected async _bringBackLater(now: number) {
-    const sql = this.ctx.storage.sql;
-    const at = new Date(now).toISOString();
-    const due = sql.exec<{ conversation_id: string }>(
-      "SELECT conversation_id FROM conversation_state WHERE place = 'later' AND later_until <= ? LIMIT ?", at, MAX_COMMAND_CONVERSATIONS,
-    ).toArray().map((row) => row.conversation_id);
-    if (due.length) this.ctx.storage.transactionSync(() => apply(sql, { actor: { kind: "system" }, command: { kind: "due" }, conversationIds: due, at }));
-    await this._scheduleLaterAlarm();
   }
 
   async deleteEmail(id: string) {

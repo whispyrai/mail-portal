@@ -11,8 +11,6 @@ export const queryKeys = {
 		detail: (id: string) => ["mailboxes", id] as const,
 	},
 	emails: {
-		list: (mailboxId: string, params: Record<string, string>) =>
-			["emails", mailboxId, params] as const,
 		detail: (mailboxId: string, emailId: string) =>
 			["emails", mailboxId, emailId] as const,
 		body: (mailboxId: string, emailId: string) =>

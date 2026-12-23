@@ -90,8 +90,8 @@ const base = {
 	fromAddress: "john.doe@acme.com",
 	subject: "Contract signed",
 	body: "<p>Great news — the contract is signed and attached.</p>",
-	icon: "/icon-192.png",
-	badge: "/favicon-32.png",
+	icon: "/whispyr-mail-icon-192.png",
+	badge: "/whispyr-mail-badge-96.png",
 };
 
 test("payload title = sender display name when present", () => {
@@ -104,19 +104,25 @@ test("payload title falls back to the address local-part when no name", () => {
 	assert.equal(p.title, "john.doe");
 });
 
-test("payload body = subject + snippet (decision B)", () => {
+test("payload body = the mailbox it came to, on its own first line, then subject + snippet", () => {
 	const p = buildPushPayload({ ...base, fromName: "John Doe" });
-	assert.equal(p.body, "Contract signed — Great news — the contract is signed and attached.");
+	assert.equal(p.body, "To hesham@wiserchat.ai\nContract signed — Great news — the contract is signed and attached.");
+});
+
+test("the longest subject and preview leave the mailbox whole and the payload valid", () => {
+	const p = buildPushPayload({ ...base, subject: "s".repeat(500), body: "b".repeat(500) });
+	assert.ok(p.body.startsWith("To hesham@wiserchat.ai\nsss"));
+	assert.equal(validateStoredPushPayload(p, base), p);
 });
 
 test("payload body is just the subject when the email has no body text", () => {
 	const p = buildPushPayload({ ...base, body: "" });
-	assert.equal(p.body, "Contract signed");
+	assert.equal(p.body, "To hesham@wiserchat.ai\nContract signed");
 });
 
 test("missing subject → placeholder", () => {
 	const p = buildPushPayload({ ...base, subject: "", body: "" });
-	assert.equal(p.body, "No subject");
+	assert.equal(p.body, "To hesham@wiserchat.ai\nNo subject");
 });
 
 test("clickUrl deep-links through the current Message resolver (URL-encoded)", () => {
@@ -129,8 +135,8 @@ test("clickUrl deep-links through the current Message resolver (URL-encoded)", (
 
 test("icon/badge pass through and data carries the routing ids", () => {
 	const p = buildPushPayload(base);
-	assert.equal(p.icon, "/icon-192.png");
-	assert.equal(p.badge, "/favicon-32.png");
+	assert.equal(p.icon, "/whispyr-mail-icon-192.png");
+	assert.equal(p.badge, "/whispyr-mail-badge-96.png");
 	assert.deepEqual(p.data, { emailId: "msg-123", mailboxId: "hesham@wiserchat.ai" });
 });
 
@@ -155,7 +161,7 @@ test("hostile control and bidi-only text falls back without making inbound paylo
 		body: "\u200b",
 	});
 	assert.equal(payload.title, "safe.sender");
-	assert.equal(payload.body, "No subject");
+	assert.equal(payload.body, "To hesham@wiserchat.ai\nNo subject");
 	assert.deepEqual(
 		validateStoredPushPayload(payload, { emailId: base.emailId, mailboxId: base.mailboxId }),
 		payload,
@@ -168,6 +174,7 @@ test("stored payload rejects protocol-relative or traversing assets and forged i
 		{ ...payload, icon: "//evil.example/icon.png" },
 		{ ...payload, badge: "/../secret" },
 		{ ...payload, title: "Unsafe\u202etitle" },
+		{ ...payload, body: "To hesham@wiserchat.ai\nUnsafe\u202ebody" },
 		{ ...payload, data: { ...payload.data, emailId: "other" } },
 	]) {
 		assert.throws(() => validateStoredPushPayload(invalid, {
