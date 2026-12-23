@@ -12,6 +12,8 @@
 // Two brand seams are kept in sync by hand: this module (server HTML pages) and
 // app/index.css (the React SPA, via `:root[data-brand="..."]`).
 
+import { mailIcons } from "../../shared/mail-icons.ts";
+
 export type Brand = "whispyr" | "wiser" | "marquista" | "1997visuals";
 
 export type BrandConfig = {
@@ -23,19 +25,8 @@ export type BrandConfig = {
 	appName: string;
 	/** Logo mark asset path (served from public/). */
 	mark: string;
-	/** Modern SVG favicon asset path. */
-	favicon: string;
-	/** Install and connector PNGs. */
-	pwaIcon192: string;
-	pwaIcon512: string;
-	/** Home-screen icon used by Apple devices. */
-	appleTouchIcon: string;
-	/** Monochrome-capable notification badge. */
-	notificationBadge: string;
-	/** Raster fallback for browsers that do not use the SVG favicon. */
-	legacyFavicon: string;
-	legacyFaviconType: "image/png" | "image/x-icon";
-	legacyFaviconSizes: string;
+	/** The logo in an email signature. Mail already sent loads it from this path, so neither the path nor the file changes. */
+	signatureLogo: string;
 	markWidth: number;
 	markHeight: number;
 	/** True when the mark already spells the brand name, so the logo does not repeat it. */
@@ -64,14 +55,7 @@ const BRANDS: Record<Brand, BrandConfig> = {
 		name: "Whispyr",
 		appName: "Whispyr Mail",
 		mark: "/whispyr-mark.svg",
-		favicon: "/favicon.svg",
-		pwaIcon192: "/icon-192.png",
-		pwaIcon512: "/icon-512.png",
-		appleTouchIcon: "/apple-touch-icon.png",
-		notificationBadge: "/favicon-32.png",
-		legacyFavicon: "/favicon.ico",
-		legacyFaviconType: "image/x-icon",
-		legacyFaviconSizes: "48x48 32x32 16x16",
+		signatureLogo: "/apple-touch-icon.png",
 		markWidth: 22,
 		markHeight: 36,
 		websiteUrl: "https://whispyrai.com",
@@ -92,14 +76,7 @@ const BRANDS: Record<Brand, BrandConfig> = {
 		name: "Wiser",
 		appName: "Wiser Mail",
 		mark: "/wiser-mark.svg",
-		favicon: "/wiser-mark.svg",
-		pwaIcon192: "/wiser-icon-192.png",
-		pwaIcon512: "/wiser-icon-512.png",
-		appleTouchIcon: "/wiser-apple-touch-icon.png",
-		notificationBadge: "/wiser-badge-96.png",
-		legacyFavicon: "/wiser-favicon-32.png",
-		legacyFaviconType: "image/png",
-		legacyFaviconSizes: "32x32",
+		signatureLogo: "/wiser-apple-touch-icon.png",
 		markWidth: 30,
 		markHeight: 30,
 		websiteUrl: "https://wiserchat.ai",
@@ -119,14 +96,7 @@ const BRANDS: Record<Brand, BrandConfig> = {
 		name: "Marquista",
 		appName: "Marquista Mail",
 		mark: "/marquista-mark.svg",
-		favicon: "/marquista-mark.svg",
-		pwaIcon192: "/marquista-icon-192.png",
-		pwaIcon512: "/marquista-icon-512.png",
-		appleTouchIcon: "/marquista-apple-touch-icon.png",
-		notificationBadge: "/marquista-badge-96.png",
-		legacyFavicon: "/marquista-favicon-32.png",
-		legacyFaviconType: "image/png",
-		legacyFaviconSizes: "32x32",
+		signatureLogo: "/marquista-apple-touch-icon.png",
 		markWidth: 37,
 		markHeight: 30,
 		websiteUrl: "https://marquista.co",
@@ -140,21 +110,13 @@ const BRANDS: Record<Brand, BrandConfig> = {
 	},
 	// 1997 — the production house's team portal. Mirrors 1997visuals.com: white
 	// and near-black with the logo's blue as the one accent, Manrope type. The
-	// logo is the "1997" wordmark itself, so it stands in for the brand name;
-	// the square assets are the cream tile the site ships as its favicon.
+	// logo is the "1997" wordmark itself, so it stands in for the brand name.
 	"1997visuals": {
 		id: "1997visuals",
 		name: "1997 Visuals",
 		appName: "1997 Visuals Mail",
 		mark: "/1997visuals-mark.svg",
-		favicon: "/1997visuals-favicon.svg",
-		pwaIcon192: "/1997visuals-icon-192.png",
-		pwaIcon512: "/1997visuals-icon-512.png",
-		appleTouchIcon: "/1997visuals-apple-touch-icon.png",
-		notificationBadge: "/1997visuals-badge-96.png",
-		legacyFavicon: "/1997visuals-favicon-32.png",
-		legacyFaviconType: "image/png",
-		legacyFaviconSizes: "32x32",
+		signatureLogo: "/1997visuals-apple-touch-icon.png",
 		markWidth: 62,
 		markHeight: 18,
 		markIsWordmark: true,
@@ -184,6 +146,7 @@ export function resolveBrand(value: string | undefined | null): BrandConfig {
 
 /** Install metadata for the active brand's public web-manifest endpoint. */
 export function pwaManifestFor(b: BrandConfig) {
+	const icons = mailIcons(b.id);
 	return {
 		id: "/",
 		name: b.appName,
@@ -195,16 +158,16 @@ export function pwaManifestFor(b: BrandConfig) {
 		theme_color: b.themeColor,
 		background_color: b.themeColor,
 		icons: [
-			{ src: b.pwaIcon192, sizes: "192x192", type: "image/png", purpose: "any" },
+			{ src: icons.app192, sizes: "192x192", type: "image/png", purpose: "any" },
 			{
-				src: b.pwaIcon192,
+				src: icons.app192,
 				sizes: "192x192",
 				type: "image/png",
 				purpose: "maskable",
 			},
-			{ src: b.pwaIcon512, sizes: "512x512", type: "image/png", purpose: "any" },
+			{ src: icons.app512, sizes: "512x512", type: "image/png", purpose: "any" },
 			{
-				src: b.pwaIcon512,
+				src: icons.app512,
 				sizes: "512x512",
 				type: "image/png",
 				purpose: "maskable",
@@ -236,6 +199,7 @@ export function brandLogo(
  * saved icon opens in a browser chrome instead of standalone.
  */
 export function pageShell(b: BrandConfig, title: string, body: string): string {
+	const icons = mailIcons(b.id);
 	return `<!doctype html><html lang="en" data-brand="${b.id}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>try{const m=localStorage.getItem("mail-portal:theme");document.documentElement.dataset.mode=m==="dark"||m!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}catch{document.documentElement.dataset.mode=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}</script>
@@ -244,9 +208,9 @@ export function pageShell(b: BrandConfig, title: string, body: string): string {
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="${b.appName}">
-<link rel="icon" href="${b.favicon}" type="image/svg+xml">
-<link rel="icon" href="${b.legacyFavicon}" type="${b.legacyFaviconType}" sizes="${b.legacyFaviconSizes}">
-<link rel="apple-touch-icon" href="${b.appleTouchIcon}">
+<link rel="icon" href="${icons.tab.svg}" type="image/svg+xml">
+<link rel="icon" href="${icons.tab.png}" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="${icons.app180}">
 <link rel="stylesheet" href="/mail-house.css">
 <link rel="stylesheet" href="/mail-worker.css">
 <title>${title}</title></head><body>${body}</body></html>`;
