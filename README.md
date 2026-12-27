@@ -120,13 +120,10 @@ Each brand is a named Wrangler environment in `wrangler.jsonc` (`env.whispyr`, â
    All four Queues must use the locked 14-day retention. The dedicated
    emergency-forward Queue sends exact archived RFC 5322 streams only to the
    fixed verified destination configured by the `EMERGENCY_EMAIL` binding. Its
-   R2 marker uses a 20-minute lease and generation fence, so the five-minute
-   reconciler can recover expired delivery without creating multiple live
-   attempts. Provider acceptance is committed to the marker before the exact
+   R2 marker uses a 20-minute lease and generation fence, so a retry cannot
+   create multiple live attempts. Provider acceptance is committed to the marker before the exact
    `forwarded` receipt, allowing a receipt-CAS retry to finish without resending.
-   The combined scheduled reconciliation shape is capped at 8,865 service
-   subrequests per run. This bounds work but does not promise a delivery time
-   during a Cron outage or sustained ingress above a lane's admitted capacity.
+   No scheduled job sweeps the raw archive; recovery is the Queues' own retries.
 
    Raw-archive lifecycle and Bucket Lock retention are not yet product-locked.
    Any future rule must target the exact `raw/` prefix only. It must never target

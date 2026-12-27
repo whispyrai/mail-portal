@@ -19,7 +19,6 @@ This runbook is for WISER-242, the Wiser deployment of the shared Mail Portal co
 - Dead-letter Queue: `wiser-mail-inbound-dlq`
 - Terminal-ledger parking Queue: `wiser-mail-inbound-parking`
 - Automatic post-ingress emergency Queue: `wiser-mail-emergency-forward`
-- Archive reconciler: every five minutes
 - OAuth KV namespace: `wiser-mail-portal-oauth` (`c934d803c2f8430d9088f4a5d9f29d55`)
 - AWS region: `eu-west-2`
 - SES identity: `wiserchat.ai`
@@ -219,10 +218,8 @@ timeout 5 seconds, 100 retries, and a 3600-second delay, with no further DLQ.
 All four Queues are product-locked to 14-day retention. The emergency consumer
 uses batch size 1, concurrency 1, 100 platform retries, and a five-minute retry
 delay. Its durable R2 active marker carries a 20-minute lease and monotonically
-increasing generation. The independent five-minute scan admits at most eight
-markers, skips live leases, and re-enqueues only a new generation after expiry.
-Older Queue deliveries acknowledge as stale, so overlapping Queue retry and
-Cron recovery cannot create more than one live delivery generation.
+increasing generation. Older Queue deliveries acknowledge as stale. The Queue's
+own retries are the only recovery; no scheduled scan re-enqueues a marker.
 
 `wrangler queues info` proves that a Queue exists, but it cannot prove retention
 or consumer settings. The current read-only inventory shows the Wiser primary,
@@ -808,17 +805,9 @@ disposition can no longer be proven, later Queue, Cron, Mailbox inactivity, or
 ownership discovery cannot invent a retroactive rejection. Automatic emergency
 forwarding owns every eligible post-acceptance delivery gap.
 
-The combined five-minute scheduled shape is structurally capped at 8,865
-service subrequests below the 9,000 application budget and 10,000 Workers limit.
-Each run admits 20 repair attempts, 7 cleanup intents, 8 active archives, 64
-recent minute-partitioned raw archives, 1 exhaustive raw backstop archive, and
-8 emergency-forward markers. Recent discovery reads exact quarantine receipts:
-MIME, `EMAXLEN`, and post-acceptance `MAILBOX_UNAVAILABLE` failures are reindexed
-for automatic forwarding, while raw-integrity quarantine remains suppressed. These
-capacities guarantee bounded work, not a wall-clock delivery deadline. There is
-no delivery-time bound while Cron is unavailable or while sustained ingress in
-any lane exceeds that lane's admitted throughput; Queue delivery and its retry
-policy continue independently during a Cron outage.
+No scheduled job sweeps the raw archive; the five-minute one was removed on
+27 December 2026. Recovery after acceptance is the Queues' own retries and
+automatic emergency forwarding.
 
 During production proof and closeout, monitor these conditions:
 
