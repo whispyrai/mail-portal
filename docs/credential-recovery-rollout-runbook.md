@@ -1335,9 +1335,8 @@ The external monitor must evaluate and test-page every one of these exact
 conditions. “missing or late Cron” means the heartbeat thresholds below, not an
 operator checking logs:
 
-- no successful minutely Cron heartbeat for three minutes, no successful
-  five-minute reconciliation heartbeat for ten minutes, or no successful hourly
-  retention heartbeat for 75 minutes;
+- no successful minutely Cron heartbeat for three minutes, or no successful
+  hourly retention heartbeat for 75 minutes;
 - any primary, DLQ, parking, or emergency-forward consumer failure immediately,
   or an oldest ready message in any of those Queues older than ten minutes;
 - any `forward_pending` receipt older than ten minutes;

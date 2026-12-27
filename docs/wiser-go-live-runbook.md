@@ -19,7 +19,6 @@ This runbook is for WISER-242, the Wiser deployment of the shared Mail Portal co
 - Dead-letter Queue: `wiser-mail-inbound-dlq`
 - Terminal-ledger parking Queue: `wiser-mail-inbound-parking`
 - Automatic post-ingress emergency Queue: `wiser-mail-emergency-forward`
-- Archive reconciler: every five minutes
 - OAuth KV namespace: `wiser-mail-portal-oauth` (`c934d803c2f8430d9088f4a5d9f29d55`)
 - AWS region: `eu-west-2`
 - SES identity: `wiserchat.ai`
@@ -89,8 +88,8 @@ isolated `wiser-mail-portal`/`wiser-mail-portal-preview` attachment bucket pair,
 the isolated `wiser-mail-raw-archive`/`wiser-mail-raw-archive-preview` pair, the four Wiser
 Queues, Wiser OAuth KV, Workers AI, the three Durable Object bindings, and the
 single `mail.wiserchat.ai` route. `DOMAINS` must be exactly `wiserchat.ai` with no
-`test.wiserchat.ai` reference. Scheduled triggers must be exactly `* * * * *`,
-`*/5 * * * *`, and `17 * * * *`. Each dry-run must use the exact generated
+`test.wiserchat.ai` reference. Scheduled triggers must be exactly `* * * * *`
+and `17 * * * *`. Each dry-run must use the exact generated
 configuration and contain no resource belonging to the other brand.
 
 ### Exact Wiser Migration Branch
@@ -168,7 +167,7 @@ enable. A missing or unreadable control remains disabled.
 
 ### Scheduled Maintenance
 
-The deployment artifact must contain exactly three schedules:
+The deployment artifact must contain exactly two schedules:
 
 - `* * * * *` drains durable Agent connection-reconciliation work. Work that
   fails during the invocation or remains immediately due fails that Cron turn,
@@ -177,14 +176,11 @@ The deployment artifact must contain exactly three schedules:
   When credential recovery control is disabled or unreadable, this same Cron
   still drains agent work but does not access any recovery request, delivery,
   attempt, event, or retention table.
-- `*/5 * * * *` reconciles authoritative raw R2 receipts with Queue and Mailbox
-  projection state. It repairs safe gaps and durably records anomalies that need
-  operator review.
 - `17 * * * *` deletes expired AI response-cache rows in bounded batches. A
   remaining backlog fails the invocation instead of being hidden.
 
 After an approved deploy, inspect Cron Trigger invocation logs without exposing
-mail content or credentials. Verify all three schedules invoke the Worker and that
+mail content or credentials. Verify both schedules invoke the Worker and that
 `agent_connection_revocations` reaches zero after an approved disposable
 revocation drill. Do not modify a real user's credentials solely to create this
 probe.
@@ -222,10 +218,8 @@ timeout 5 seconds, 100 retries, and a 3600-second delay, with no further DLQ.
 All four Queues are product-locked to 14-day retention. The emergency consumer
 uses batch size 1, concurrency 1, 100 platform retries, and a five-minute retry
 delay. Its durable R2 active marker carries a 20-minute lease and monotonically
-increasing generation. The independent five-minute scan admits at most eight
-markers, skips live leases, and re-enqueues only a new generation after expiry.
-Older Queue deliveries acknowledge as stale, so overlapping Queue retry and
-Cron recovery cannot create more than one live delivery generation.
+increasing generation. Older Queue deliveries acknowledge as stale. The Queue's
+own retries are the only recovery; no scheduled scan re-enqueues a marker.
 
 `wrangler queues info` proves that a Queue exists, but it cannot prove retention
 or consumer settings. The current read-only inventory shows the Wiser primary,
@@ -811,17 +805,9 @@ disposition can no longer be proven, later Queue, Cron, Mailbox inactivity, or
 ownership discovery cannot invent a retroactive rejection. Automatic emergency
 forwarding owns every eligible post-acceptance delivery gap.
 
-The combined five-minute scheduled shape is structurally capped at 8,865
-service subrequests below the 9,000 application budget and 10,000 Workers limit.
-Each run admits 20 repair attempts, 7 cleanup intents, 8 active archives, 64
-recent minute-partitioned raw archives, 1 exhaustive raw backstop archive, and
-8 emergency-forward markers. Recent discovery reads exact quarantine receipts:
-MIME, `EMAXLEN`, and post-acceptance `MAILBOX_UNAVAILABLE` failures are reindexed
-for automatic forwarding, while raw-integrity quarantine remains suppressed. These
-capacities guarantee bounded work, not a wall-clock delivery deadline. There is
-no delivery-time bound while Cron is unavailable or while sustained ingress in
-any lane exceeds that lane's admitted throughput; Queue delivery and its retry
-policy continue independently during a Cron outage.
+No scheduled job sweeps the raw archive; the five-minute one was removed on
+27 December 2026. Recovery after acceptance is the Queues' own retries and
+automatic emergency forwarding.
 
 During production proof and closeout, monitor these conditions:
 
@@ -833,12 +819,15 @@ external one-minute monitor and independent test-page proof exist, recovery must
 remain disabled and Wiser mail go-live is blocked.
 
 - Any `RAW_ARCHIVE_FAILED`, `RAW_ARCHIVE_SIZE_MISMATCH`, `RAW_ARCHIVE_CHECKSUM_UNAVAILABLE`, `RAW_ARCHIVE_CHECKSUM_MISMATCH`, or `RAW_ARCHIVE_CHECKSUM_PREPARATION_FAILED`: page immediately. Confirm the same `ingressId` then records either `direct_mailbox_fallback` status `succeeded`, or `emergency_forward` status `succeeded`. If neither exists, confirm `smtp_rejection` status `rejected` and investigate all three failed paths.
-- Any `dead_letter_pending`, `dead_lettered`, `forward_pending`, forward-eligible `quarantined`, `RECEIPT_STATE_UNKNOWN`, `STORED_PROJECTION_MISSING`, `ADMISSION_DECISION_MISSING`, `TERMINAL_FALLBACK_LEDGER_FAILED`, `RECONCILIATION_RUN_FAILED`, or `ARCHIVE_RECONCILIATION_FAILED` must page immediately through alerting that is independent of the affected Queue and scheduled Worker. A new `forward_pending` receipt has one five-minute reconciliation interval to reach `forwarded`; page if it remains pending for more than ten minutes so one missed Cron tick does not create noise while two missed opportunities become an incident. Page immediately, without the grace period, when any primary, DLQ, parking, or emergency Queue consumer fails, a scheduled reconciliation run fails, Cron does not execute, or either recovery authority cannot be created. `dead_letter_pending` means Cloudflare has not yet confirmed the DLQ consumer. `forward_pending` means the dual R2 recovery authority exists but Email Service acceptance has not yet been durably recorded. The Mailbox terminal ledger is diagnostic only and never owns forwarding progress. `RECEIPT_STATE_UNKNOWN` means a receipt object exists but its pointer, timestamp, state-specific fields, or R2 identity cannot be trusted.
-- Any `QUEUE_ENQUEUE_FAILED`: confirm the same `ingressId` immediately records `direct_mailbox_fallback` status `succeeded`, `emergency_forward` status `succeeded`, or `smtp_rejection` status `rejected`. A later reconciliation pass may still repair the admitted receipt, but it is not the SMTP acceptance guarantee.
+- Any `dead_letter_pending`, `dead_lettered`, `forward_pending`, forward-eligible `quarantined`, `RECEIPT_STATE_UNKNOWN`, `STORED_PROJECTION_MISSING`, `ADMISSION_DECISION_MISSING`, `TERMINAL_FALLBACK_LEDGER_FAILED`, `RECONCILIATION_RUN_FAILED`, or `ARCHIVE_RECONCILIATION_FAILED` must page immediately through alerting that is independent of the affected Queue and scheduled Worker. Page if a new `forward_pending` receipt has not reached `forwarded` within ten minutes: the emergency Queue retries every five. Page immediately, without the grace period, when any primary, DLQ, parking, or emergency Queue consumer fails, Cron does not execute, or either recovery authority cannot be created. `dead_letter_pending` means Cloudflare has not yet confirmed the DLQ consumer. `forward_pending` means the dual R2 recovery authority exists but Email Service acceptance has not yet been durably recorded. The Mailbox terminal ledger is diagnostic only and never owns forwarding progress. `RECEIPT_STATE_UNKNOWN` means a receipt object exists but its pointer, timestamp, state-specific fields, or R2 identity cannot be trusted.
+- Any `QUEUE_ENQUEUE_FAILED`: confirm the same `ingressId` immediately records `direct_mailbox_fallback` status `succeeded`, `emergency_forward` status `succeeded`, or `smtp_rejection` status `rejected`. Nothing repairs the admitted receipt later.
 - Any `R2_DERIVED_UPLOAD_INTEGRITY_FAILED`: page the mail operator. The exact raw MIME remains authoritative, but the Mailbox projection needs retry or audited replay.
 - Any `R2_DELETION_OUTBOX_FAILED`: investigate until a later `R2 deletion batch completed` proves cleanup. Mail is already deleted from the user view, but superseded attachment/body objects remain pending in the Mailbox Durable Object outbox.
 - Non-zero backlog in the primary, DLQ, parking, or emergency-forward Queue must be explained before declaring inbound healthy. Any message in a parking Queue is an immediate incident. The Wiser emergency Queue is `wiser-mail-emergency-forward`; the Whispyr equivalent is `sales-mail-emergency-forward`.
-- Normal-path success is proved by `raw_archive` status `succeeded`, a durable admitted receipt, `queue_enqueue` status `succeeded` or `archive_reconcile` status `reenqueued`, and finally `mailbox_projection` status `succeeded` or `duplicate`. Any post-archive ingress failure is recovered only by a successful direct Mailbox fallback, successful emergency forwarding, or explicit SMTP rejection for the same `ingressId`.
+- Normal-path success is proved by `raw_archive` status `succeeded`, a durable admitted receipt, `queue_enqueue` status `succeeded`, and finally `mailbox_projection` status `succeeded` or `duplicate`. Any post-archive ingress failure is recovered only by a successful direct Mailbox fallback, successful emergency forwarding, or explicit SMTP rejection for the same `ingressId`.
+
+No schedule runs the archive reconciler since 27 December 2026. This describes
+its code, which is still in `workers/inbound-reconciliation.ts`.
 
 The normal projection reconciler walks the raw archive with a conditionally
 updated continuation cursor so old pages cannot starve and overlapping runs

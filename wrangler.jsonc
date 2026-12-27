@@ -15,7 +15,7 @@
 		"enabled": true
 	},
 	"triggers": {
-		"crons": ["* * * * *", "*/5 * * * *", "17 * * * *"]
+		"crons": ["* * * * *", "17 * * * *"]
 	},
 	"compatibility_flags": [
 		"nodejs_compat"
@@ -30,7 +30,7 @@
 		"whispyr": {
 			"name": "sales-mail-portal",
 			"triggers": {
-				"crons": ["* * * * *", "*/5 * * * *", "17 * * * *"]
+				"crons": ["* * * * *", "17 * * * *"]
 			},
 			"vars": {
 				"BRAND": "whispyr",
@@ -218,7 +218,7 @@
 		"wiser": {
 			"name": "wiser-mail-portal",
 			"triggers": {
-				"crons": ["* * * * *", "*/5 * * * *", "17 * * * *"]
+				"crons": ["* * * * *", "17 * * * *"]
 			},
 			"vars": {
 				"BRAND": "wiser",
@@ -404,7 +404,7 @@
 		"marquista": {
 			"name": "marquista-mail-portal",
 			"triggers": {
-				"crons": ["* * * * *", "*/5 * * * *", "17 * * * *"]
+				"crons": ["* * * * *", "17 * * * *"]
 			},
 			"vars": {
 				"BRAND": "marquista",
@@ -589,7 +589,7 @@
 		"1997visuals": {
 			"name": "1997visuals-mail-portal",
 			"triggers": {
-				"crons": ["* * * * *", "*/5 * * * *", "17 * * * *"]
+				"crons": ["* * * * *", "17 * * * *"]
 			},
 			"vars": {
 				"BRAND": "1997visuals",
