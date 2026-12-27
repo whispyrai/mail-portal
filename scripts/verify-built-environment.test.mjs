@@ -200,7 +200,7 @@ function validArtifact(brand) {
 				},
 			],
 		},
-		triggers: { crons: ["* * * * *", "*/5 * * * *", "17 * * * *"] },
+		triggers: { crons: ["* * * * *", "17 * * * *"] },
 		kv_namespaces: [{ binding: "OAUTH_KV", id: identity.kvId }],
 		ai: { binding: "AI" },
 		durable_objects: {

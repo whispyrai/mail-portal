@@ -89,8 +89,8 @@ isolated `wiser-mail-portal`/`wiser-mail-portal-preview` attachment bucket pair,
 the isolated `wiser-mail-raw-archive`/`wiser-mail-raw-archive-preview` pair, the four Wiser
 Queues, Wiser OAuth KV, Workers AI, the three Durable Object bindings, and the
 single `mail.wiserchat.ai` route. `DOMAINS` must be exactly `wiserchat.ai` with no
-`test.wiserchat.ai` reference. Scheduled triggers must be exactly `* * * * *`,
-`*/5 * * * *`, and `17 * * * *`. Each dry-run must use the exact generated
+`test.wiserchat.ai` reference. Scheduled triggers must be exactly `* * * * *`
+and `17 * * * *`. Each dry-run must use the exact generated
 configuration and contain no resource belonging to the other brand.
 
 ### Exact Wiser Migration Branch
@@ -177,14 +177,11 @@ The deployment artifact must contain exactly three schedules:
   When credential recovery control is disabled or unreadable, this same Cron
   still drains agent work but does not access any recovery request, delivery,
   attempt, event, or retention table.
-- `*/5 * * * *` reconciles authoritative raw R2 receipts with Queue and Mailbox
-  projection state. It repairs safe gaps and durably records anomalies that need
-  operator review.
 - `17 * * * *` deletes expired AI response-cache rows in bounded batches. A
   remaining backlog fails the invocation instead of being hidden.
 
 After an approved deploy, inspect Cron Trigger invocation logs without exposing
-mail content or credentials. Verify all three schedules invoke the Worker and that
+mail content or credentials. Verify both schedules invoke the Worker and that
 `agent_connection_revocations` reaches zero after an approved disposable
 revocation drill. Do not modify a real user's credentials solely to create this
 probe.

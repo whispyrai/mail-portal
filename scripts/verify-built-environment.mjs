@@ -21,7 +21,7 @@ export const REQUIRED_SECRETS = [
 	"VAPID_PUBLIC_KEY",
 ];
 
-const CRONS = ["* * * * *", "*/5 * * * *", "17 * * * *"];
+const CRONS = ["* * * * *", "17 * * * *"];
 const COMPATIBILITY_DATE = "2025-11-28";
 const GENERATED_MODULE_RULES = [
 	{ type: "ESModule", globs: ["**/*.js", "**/*.mjs"] },
