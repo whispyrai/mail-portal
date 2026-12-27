@@ -168,7 +168,7 @@ enable. A missing or unreadable control remains disabled.
 
 ### Scheduled Maintenance
 
-The deployment artifact must contain exactly three schedules:
+The deployment artifact must contain exactly two schedules:
 
 - `* * * * *` drains durable Agent connection-reconciliation work. Work that
   fails during the invocation or remains immediately due fails that Cron turn,
