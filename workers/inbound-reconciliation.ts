@@ -68,10 +68,7 @@ const RECENT_BACKSTOP_SWEEP_CURSOR_KEY =
   "system/inbound-recent-backstop-cursor.json";
 const FAILURE_LEDGER_PREFIX = "system/reconciliation-failures/";
 const STALE_HANDOFF_MS = 15 * 60 * 1000;
-// Cloudflare documents at most 15 minutes for Cron Trigger propagation. The
-// deployed trigger runs every five minutes, so this one-hour first-run window
-// covers that contract in one sweep with forty minutes of operational margin.
-// https://developers.cloudflare.com/workers/configuration/cron-triggers/
+// No schedule runs this file since 27 December 2026.
 const RECENT_SWEEP_INITIAL_LOOKBACK_MINUTES = 60;
 // The priority cursor above removes calendar-delay latency. This independent
 // fixed floor guarantees eventual discovery if marker writes stay unavailable
