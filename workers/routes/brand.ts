@@ -14,7 +14,7 @@
 
 import { mailIcons } from "../../shared/mail-icons.ts";
 
-export type Brand = "whispyr" | "wiser" | "marquista" | "1997visuals";
+export type Brand = "whispyr" | "wiser" | "marquista" | "1997visuals" | "byoutak";
 
 export type BrandConfig = {
 	/** Stable brand id — also the `data-brand` value on the SPA `<html>`. */
@@ -129,6 +129,27 @@ const BRANDS: Record<Brand, BrandConfig> = {
 		loginNote: "1997 team only.",
 		landingBlurb: `This is the team mail portal for <strong>1997 Visuals</strong>, a creative production house making campaign films and social-first content.`,
 	},
+	// Byoutak — the brokerage's team portal. Black and white, with the logo's
+	// red kept for the logo itself, Manrope type. The logo is the "Byoutak"
+	// wordmark, so it stands in for the brand name.
+	byoutak: {
+		id: "byoutak",
+		name: "Byoutak",
+		appName: "Byoutak Mail",
+		mark: "/byoutak-mark.svg",
+		signatureLogo: "/byoutak-apple-touch-icon.png",
+		markWidth: 84,
+		markHeight: 27,
+		markIsWordmark: true,
+		websiteUrl: "https://byoutak.com",
+		mailOrigin: "https://mail.byoutak.com",
+		themeColor: "rgb(255 255 255)",
+
+		mailDomain: "byoutak.com",
+		loginTagline: "Byoutak team mail",
+		loginNote: "Byoutak team only.",
+		landingBlurb: `This is the team mail portal for <strong>Byoutak</strong>, a real estate brokerage in Egypt.`,
+	},
 };
 
 /**
@@ -141,6 +162,7 @@ export function resolveBrand(value: string | undefined | null): BrandConfig {
 	if (key === "wiser") return BRANDS.wiser;
 	if (key === "marquista") return BRANDS.marquista;
 	if (key === "1997visuals") return BRANDS["1997visuals"];
+	if (key === "byoutak") return BRANDS.byoutak;
 	return BRANDS.whispyr;
 }
 

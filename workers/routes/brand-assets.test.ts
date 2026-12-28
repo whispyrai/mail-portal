@@ -7,7 +7,7 @@ import { mailIcons } from "../../shared/mail-icons.ts";
 
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../public");
 
-const brands = { whispyr: "#f1ebe1", wiser: "#7f8f48", marquista: "#0a0a0a", "1997visuals": "#0b3db7" };
+const brands = { whispyr: "#f1ebe1", wiser: "#7f8f48", marquista: "#0a0a0a", "1997visuals": "#0b3db7", byoutak: "#0a0a0a" };
 
 /** An image drawn at 32 px, and a reader of one of its pixels. */
 async function drawn(file: string) {

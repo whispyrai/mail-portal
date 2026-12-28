@@ -10,7 +10,7 @@ const KNOWN_COMPANIES: Record<string, string> = {
 	"wiserchat.com": "WiserChat", "wiserchat.ai": "WiserChat",
 	"upstash.com": "Upstash", "grafana.com": "Grafana Labs", "grafana.net": "Grafana Labs", "axiom.co": "Axiom",
 	"wispr.ai": "Wispr Flow", "linkedin.com": "LinkedIn",
-	"marquista.co": "Marquista", "1997visuals.com": "1997Visuals",
+	"marquista.co": "Marquista", "1997visuals.com": "1997Visuals", "byoutak.com": "Byoutak",
 	"posthog.com": "PostHog", "vercel.com": "Vercel", "supabase.com": "Supabase",
 };
 

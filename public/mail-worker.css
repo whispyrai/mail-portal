@@ -68,7 +68,7 @@ button, .btn {
 	border: 1px solid transparent;
 	border-radius: .5rem;
 	background: var(--color-kumo-brand);
-	color: var(--text-color-kumo-inverse);
+	color: var(--text-color-kumo-on-brand, var(--text-color-kumo-inverse));
 	font: inherit;
 	font-size: .875rem;
 	font-weight: 600;
@@ -80,7 +80,7 @@ button:hover, .btn:hover { background: var(--color-kumo-brand-hover); text-decor
 .secondary { background: var(--color-kumo-base); border-color: var(--color-kumo-line); color: var(--text-color-kumo-default) }
 .secondary:hover { background: var(--color-kumo-tint) }
 button.sm { padding: .25rem .625rem }
-button.danger { background: var(--color-kumo-danger); color: var(--text-color-kumo-inverse) }
+button.danger { background: var(--color-kumo-danger); color: var(--text-color-kumo-on-brand, var(--text-color-kumo-inverse)) }
 button:disabled { opacity: .45; cursor: not-allowed }
 .err, .flash { inline-size: 100%; margin-block: .5rem; padding: .5rem .75rem; border-radius: .5rem; font-size: .875rem }
 .err, .flash.err { background: var(--color-kumo-danger-tint); color: var(--text-color-kumo-danger) }

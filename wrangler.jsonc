@@ -766,6 +766,190 @@
 					"deleted_classes": ["EmailAgent"]
 				}
 			]
+		},
+		// Byoutak Team Mail Portal — isolated runtime for byoutak.com, the real
+		// estate brokerage. Bindings, Durable Object namespaces, data, and secrets
+		// are distinct from Whispyr, Wiser, Marquista, and 1997.
+		"byoutak": {
+			"name": "byoutak-mail-portal",
+			"triggers": {
+				"crons": ["* * * * *", "17 * * * *"]
+			},
+			"vars": {
+				"BRAND": "byoutak",
+				"FEATURES": ["semantic_search"],
+				"DOMAINS": "byoutak.com",
+				"EMAIL_ADDRESSES": [],
+				"INBOUND_QUEUE_NAME": "byoutak-mail-inbound",
+				"INBOUND_DLQ_NAME": "byoutak-mail-inbound-dlq",
+				"INBOUND_PARKING_NAME": "byoutak-mail-inbound-parking",
+				"EMERGENCY_FORWARD_QUEUE_NAME": "byoutak-mail-emergency-forward",
+				"EMERGENCY_FORWARD_PARKING_NAME": "byoutak-mail-emergency-forward-parking",
+				"EMERGENCY_FORWARD_FROM": "emergency-forward@byoutak.com",
+				"EMERGENCY_FORWARD_DESTINATION": "heshamelmahdi@gmail.com",
+				"AWS_REGION": "eu-west-2",
+				"SES_CONFIGURATION_SET": "mail-portal-events",
+				"SES_MAX_SEND_RATE": "14",
+				"AI_CHEAP_MODEL": "@cf/meta/llama-4-scout-17b-16e-instruct",
+				"AI_STRONG_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+				"AI_COST_ALERT_USD": "0.35",
+				"AI_COST_DAILY_FREE_NEURONS": "2500",
+				"AI_COST_REVIEW_USD": "0.45",
+				"VAPID_SUBJECT": "mailto:hello@byoutak.com"
+			},
+			"secrets": {
+				"required": [
+					"AWS_ACCESS_KEY_ID",
+					"AWS_SECRET_ACCESS_KEY",
+					"SES_EVENT_WEBHOOK_SECRET",
+					"CREDENTIAL_RECOVERY_PAYLOAD_KEY_V1",
+					"JWT_SECRET",
+					"ADMIN_BOOTSTRAP_EMAIL",
+					"ACCOUNT_RECOVERY_DIRECTORY",
+					"VAPID_PUBLIC_KEY",
+					"VAPID_PRIVATE_KEY"
+				]
+			},
+			"routes": [
+				{
+					"pattern": "mail.byoutak.com",
+					"custom_domain": true
+				}
+			],
+			// The SES event webhook is served on workers.dev, as on Wiser, so zone
+			// security settings (Bot Fight Mode) can never challenge EventBridge.
+			// workersDevRequestDecision (workers/lib/request-security.ts) serves
+			// ONLY that webhook on this hostname; everything else 404s.
+			"workers_dev": true,
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "byoutak_mail_portal_users",
+					"database_id": "5401d7da-84bb-4d81-ab75-58df4551f528",
+					"migrations_dir": "migrations"
+				}
+			],
+			"r2_buckets": [
+				{
+					"binding": "BUCKET",
+					"bucket_name": "byoutak-mail-portal",
+					"preview_bucket_name": "byoutak-mail-portal-preview"
+				},
+				{
+					"binding": "RAW_MAIL_BUCKET",
+					"bucket_name": "byoutak-mail-raw-archive",
+					"preview_bucket_name": "byoutak-mail-raw-archive-preview"
+				}
+			],
+			"send_email": [
+				{
+					"name": "EMERGENCY_EMAIL",
+					"destination_address": "heshamelmahdi@gmail.com",
+					"allowed_sender_addresses": ["emergency-forward@byoutak.com"]
+				}
+			],
+			// Queue retention is a control-plane setting, not a Wrangler binding
+			// field. All five queues are locked at 14 days and must be verified
+			// separately before deploy.
+			"queues": {
+				"producers": [
+					{ "binding": "INBOUND_QUEUE", "queue": "byoutak-mail-inbound" },
+					{ "binding": "EMERGENCY_FORWARD_QUEUE", "queue": "byoutak-mail-emergency-forward" }
+				],
+				"consumers": [
+					{
+						"queue": "byoutak-mail-inbound",
+						"max_batch_size": 1,
+						"max_concurrency": 1,
+						"max_batch_timeout": 5,
+						"max_retries": 10,
+						"retry_delay": 1,
+						"dead_letter_queue": "byoutak-mail-inbound-dlq"
+					},
+					{
+						"queue": "byoutak-mail-inbound-dlq",
+						"max_batch_size": 1,
+						"max_concurrency": 1,
+						"max_batch_timeout": 5,
+						"max_retries": 10,
+						"retry_delay": 60,
+						"dead_letter_queue": "byoutak-mail-inbound-parking"
+					},
+					{
+						"queue": "byoutak-mail-inbound-parking",
+						"max_batch_size": 1,
+						"max_concurrency": 1,
+						"max_batch_timeout": 5,
+						"max_retries": 100,
+						"retry_delay": 3600
+					},
+					{
+						"queue": "byoutak-mail-emergency-forward",
+						"max_batch_size": 1,
+						"max_concurrency": 1,
+						"max_batch_timeout": 5,
+						"max_retries": 10,
+						"retry_delay": 300,
+						"dead_letter_queue": "byoutak-mail-emergency-forward-parking"
+					},
+					{
+						"queue": "byoutak-mail-emergency-forward-parking",
+						"max_batch_size": 1,
+						"max_concurrency": 1,
+						"max_batch_timeout": 5,
+						"max_retries": 100,
+						"retry_delay": 3600
+					}
+				]
+			},
+			"kv_namespaces": [
+				{
+					"binding": "OAUTH_KV",
+					"id": "fb4e7a2d63a646c99f6203fc0749cea5"
+				}
+			],
+			"ai": {
+				"binding": "AI"
+			},
+			"vectorize": [
+				{ "binding": "SEMANTIC_INDEX", "index_name": "byoutak-mail-semantic" }
+			],
+			"durable_objects": {
+				"bindings": [
+					{
+						"name": "MAILBOX",
+						"class_name": "MailboxDO"
+					},
+					{
+						"name": "EMAIL_MCP",
+						"class_name": "EmailMCP"
+					}
+				]
+			},
+			"migrations": [
+				{
+					"tag": "v1",
+					"new_sqlite_classes": [
+						"MailboxDO"
+					]
+				},
+				{
+					"tag": "v2",
+					"new_sqlite_classes": [
+						"EmailAgent"
+					]
+				},
+				{
+					"tag": "v3",
+					"new_sqlite_classes": [
+						"EmailMCP"
+					]
+				},
+				{
+					"tag": "v4",
+					"deleted_classes": ["EmailAgent"]
+				}
+			]
 		}
 	}
 }

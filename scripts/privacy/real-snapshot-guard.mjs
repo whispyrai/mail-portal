@@ -15,7 +15,7 @@ export function* domainTokens(text) {
 }
 
 /** Our own mail domains: their addresses are configuration (mailboxes, signatures), not a correspondent's. */
-const OWN_DOMAIN = /(?:^|\.)(?:wiserchat\.ai|wiserchat\.com|whispyrcrm\.com|whispyrai\.com|marquista\.co|1997visuals\.com)$/;
+const OWN_DOMAIN = /(?:^|\.)(?:wiserchat\.ai|wiserchat\.com|whispyrcrm\.com|whispyrai\.com|marquista\.co|1997visuals\.com|byoutak\.com)$/;
 /** A role or machine address (no-reply, billing, support...) names no person. */
 const ROLE = /no-?reply|do-?not-?reply|notif|notice|info|hello|contact|support|help|billing|receipt|invoice|team|news|marketing|sales|security|account|admin|access|alert|update|appleid|mailer|postmaster|bounce/i;
 /** A correspondent's own address: someone outside our domains, not a role mailbox. */
