@@ -55,6 +55,7 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 		["whispyr", whispyr],
 		["marquista", pageShell(resolveBrand("marquista"), "Marquista", "<main>Marquista</main>")],
 		["1997visuals", pageShell(resolveBrand("1997visuals"), "1997", "<main>1997</main>")],
+		["byoutak", pageShell(resolveBrand("byoutak"), "Byoutak", "<main>Byoutak</main>")],
 	] as const) {
 		assert.match(
 			shell,
@@ -184,6 +185,20 @@ assert.equal(resolveBrand("WISER").id, "wiser", "case-insensitive → wiser");
 			"/1997visuals-mail-icon-512.png",
 		],
 	);
+}
+
+// ── byoutak: the wordmark logo, then only "Mail" ──
+{
+	const byoutak = resolveBrand("BYOUTAK");
+	assert.equal(byoutak.id, "byoutak", "case-insensitive → byoutak");
+	assert.equal(byoutak.mailDomain, "byoutak.com", "byoutak mail domain");
+	const logo = brandLogo(byoutak);
+	assert.match(logo, /aria-label="Byoutak Mail"/, "byoutak logo is still named for screen readers");
+	assert.match(logo, /src="\/byoutak-mark\.svg"/, "byoutak logo uses the byoutak mark");
+	assert.match(logo, /<b><span>Mail<\/span><\/b>/, "byoutak logo shows the wordmark, then only Mail");
+	const manifest = pwaManifestFor(byoutak);
+	assert.equal(manifest.name, "Byoutak Mail");
+	assert.equal(manifest.icons[0].src, "/byoutak-mail-icon-192.png");
 }
 
 console.log("brand.test.ts: all assertions passed");

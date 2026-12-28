@@ -83,6 +83,25 @@ const identities = {
 		kvId: "7a0c9b60322e45ce8101ac80b829eaea",
 		route: "mail.1997visuals.com",
 	},
+	byoutak: {
+		name: "byoutak-mail-portal",
+		domain: "byoutak.com",
+		features: ["semantic_search"],
+		databaseName: "byoutak_mail_portal_users",
+		databaseId: "00000000-0000-0000-0000-000000000000",
+		bucket: "byoutak-mail-portal",
+		previewBucket: "byoutak-mail-portal-preview",
+		rawBucket: "byoutak-mail-raw-archive",
+		rawPreviewBucket: "byoutak-mail-raw-archive-preview",
+		queue: "byoutak-mail-inbound",
+		dlq: "byoutak-mail-inbound-dlq",
+		parking: "byoutak-mail-inbound-parking",
+		emergencyQueue: "byoutak-mail-emergency-forward",
+		emergencyParking: "byoutak-mail-emergency-forward-parking",
+		emergencyFrom: "emergency-forward@byoutak.com",
+		kvId: "00000000000000000000000000000000",
+		route: "mail.byoutak.com",
+	},
 };
 
 function validArtifact(brand) {
@@ -236,8 +255,8 @@ async function runFixture(brand, mutate = () => {}) {
 	return { directory, errors, invocation, logFilePath, terminal };
 }
 
-test("accepts the exact Whispyr, Wiser, Marquista, and 1997 deployment topologies", async () => {
-	for (const brand of ["whispyr", "wiser", "marquista", "1997visuals"]) {
+test("accepts the exact Whispyr, Wiser, Marquista, 1997, and Byoutak deployment topologies", async () => {
+	for (const brand of Object.keys(identities)) {
 		const fixture = await runFixture(brand);
 		await fixture.invocation();
 		assert.match(fixture.terminal.at(-1), /isolated and valid/);
@@ -377,6 +396,20 @@ test("rejects cross-brand and forbidden test-domain leakage", async () => {
 			artifact.metadata = leakedIdentifier;
 		});
 		await assert.rejects(fixture.invocation, /leaked forbidden identifier/);
+	}
+});
+
+test("every brand rejects each of the other brands' resources", async () => {
+	for (const brand of Object.keys(identities)) {
+		for (const [other, identity] of Object.entries(identities)) {
+			if (other === brand) continue;
+			for (const field of ["name", "domain", "databaseName", "databaseId", "previewBucket", "rawBucket", "queue", "emergencyQueue", "emergencyFrom", "kvId"]) {
+				const fixture = await runFixture(brand, (artifact) => {
+					artifact.metadata = identity[field];
+				});
+				await assert.rejects(fixture.invocation, /leaked forbidden identifier/, `${brand} accepts ${other} ${field}`);
+			}
+		}
 	}
 });
 

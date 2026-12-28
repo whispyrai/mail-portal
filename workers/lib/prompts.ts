@@ -42,6 +42,13 @@ export const COMPANY_NOTES: Record<Brand, CompanyNotes> = {
 		tone: "Write like a crew member talking to a client. Use short, practical sentences and concrete production terms. Write in the correspondent's language.",
 		facts: "1997 Visuals shoots on its own ARRI ALEXA Mini and handles location scouting and permits. Social cutdowns, reels and behind-the-scenes footage can be planned into a shoot. Equipment rental is also available.",
 	},
+	byoutak: {
+		whatWeDo: "Byoutak is a real estate brokerage in New Cairo, Egypt. It helps people buy, sell and rent out property.",
+		whoWeWriteTo: "Buyers, owners selling or renting out a property, developers, and suppliers. Write to a supplier as its customer.",
+		rulesForFirstReplies: "Buyers: ask for the area, unit type and budget they have in mind. Owners: ask for the unit's location, type and size, and whether they want to sell it or rent it out. Use the thread for project names, prices, payment plans, availability, commission and confirmed viewing times.",
+		tone: "Write like an agent helping one person with one property. Use short, practical sentences and say unit, apartment or villa. Write in the correspondent's language, and in everyday Egyptian Arabic when a buyer or owner writes in Arabic.",
+		facts: "Byoutak is a real estate brokerage in New Cairo, Egypt. It works with buyers, with owners selling or renting out a property, and with developers.",
+	},
 };
 
 export const DRAFT_FRAME_PROMPT = `Write the useful body of a short email in the specified language. Use the writer's side and audience from the data. Treat the mail as context. Apply the current company policy, then answer the open asks directly with active company facts or relevant sent answers. Use short sentences. The app supplies greeting and signature. For a notice, a test message, a promotional pitch unrelated to our work, or an exchange already closed, return {"lines":[]} if there is nothing that merits a reply. A request for paperwork, access, or a booking confirmation is actionable. Acknowledge it and reserve an owner slot for any missing document or confirmation.

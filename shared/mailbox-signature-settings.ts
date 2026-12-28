@@ -30,6 +30,7 @@ const logoPaths = new Map([
 	["mail.wiserchat.ai", "/wiser-apple-touch-icon.png"],
 	["mail.marquista.co", "/marquista-apple-touch-icon.png"],
 	["mail.1997visuals.com", "/1997visuals-apple-touch-icon.png"],
+	["mail.byoutak.com", "/byoutak-apple-touch-icon.png"],
 ]);
 
 export function isSignatureLogoUrl(value: unknown): value is string {

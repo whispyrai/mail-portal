@@ -99,7 +99,7 @@ export function mergeStoredSignature(
 }
 
 /** The company line of a mailbox's default signature, by brand. */
-export const SIGNATURE_COMPANY = { whispyr: "Whispyr AI CRM", wiser: "WiserChat", marquista: "Marquista", "1997visuals": "1997 Visuals" } as const;
+export const SIGNATURE_COMPANY = { whispyr: "Whispyr AI CRM", wiser: "WiserChat", marquista: "Marquista", "1997visuals": "1997 Visuals", byoutak: "Byoutak" } as const;
 
 export function defaultMailboxSignature(input: {
 	address: string;

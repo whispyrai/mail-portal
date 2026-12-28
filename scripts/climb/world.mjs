@@ -1,5 +1,5 @@
 // A seeded mail world of one brand, served locally until Ctrl+C. The same command later serves the same world.
-// npm run world -- [whispyr|wiser|marquista|1997visuals] [--port 5400] [--fresh]
+// npm run world -- [whispyr|wiser|marquista|1997visuals|byoutak] [--port 5400] [--fresh]
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";

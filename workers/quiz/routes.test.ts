@@ -84,7 +84,7 @@ test("rep, signed-out and non-Whispyr requests cannot access admin quiz data or 
 		["admin/quizzes/sample/questions/mcq/accept", "POST", {}],
 	] as const) {
 		assert.equal((await call(path, "rep", method, body)).status, 403, path);
-		for (const BRAND of ["wiser", "marquista", "1997visuals"] as const) {
+		for (const BRAND of ["wiser", "marquista", "1997visuals", "byoutak"] as const) {
 			assert.equal((await call(path, "admin", method, body, { BRAND })).status, 404, path);
 			assert.equal((await call("quizzes", "rep", "GET", undefined, { BRAND })).status, 404);
 		}

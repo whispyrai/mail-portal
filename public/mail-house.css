@@ -1,4 +1,4 @@
-/* Kamerik 105 (Whispyr), Inter (Wiser) and Manrope (1997) draw Latin; a face
+/* Kamerik 105 (Whispyr), Inter (Wiser) and Manrope (1997, Byoutak) draw Latin; a face
    loads only when its brand's --font-sans names it. */
 @font-face { font-family: "Kamerik 105"; src: url("/fonts/Kamerik105-Light.woff2") format("woff2"); font-weight: 300; font-display: swap; }
 @font-face { font-family: "Kamerik 105"; src: url("/fonts/Kamerik105-Book.woff2") format("woff2"); font-weight: 400; font-display: swap; }
@@ -227,6 +227,60 @@
 }
 
 /* ============================================================
+   Byoutak skin — white and near-black, Manrope type. The logo's red
+   (#ff0000) stays in the logo and the icons and is no token here:
+   on a control it would read as delete or error, which keep the
+   shared danger red. Layered after the Whispyr block like the other
+   skins; gated on data-brand="byoutak".
+   ============================================================ */
+:root[data-brand="byoutak"] {
+  --font-sans: "Manrope", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  /* The letters match the text beside them: the bracket and "y" reach past it, and the
+     mark's box carries room below so both sit on one baseline. */
+  --mark-height: 27px;
+
+  /* Surfaces — white panels on a near-white neutral canvas. */
+  --color-kumo-surface: #ffffff;
+  --color-kumo-base: #ffffff;
+  --color-kumo-recessed: #fafafa;
+  --color-kumo-elevated: #ffffff;
+  --color-kumo-overlay: #ffffff;
+  --color-kumo-control: #ffffff;
+
+  /* Interaction tint — neutral grey, hover → selected. */
+  --color-kumo-tint: #f4f4f4;
+  --color-kumo-fill: #ececec;
+  --color-kumo-fill-hover: #e4e4e4;
+  --color-kumo-interact: #d9d9d9;
+  --color-kumo-contrast: #0a0a0a;
+
+  /* Brand → near-black (primary actions). */
+  --color-kumo-brand: #0a0a0a;
+  --color-kumo-brand-hover: #2b2b2b;
+
+  /* Hairlines + focus ring. */
+  --color-kumo-line: rgba(10, 10, 10, 0.12);
+  --color-kumo-ring: rgba(10, 10, 10, 0.40);
+
+  /* Text — near-black ink, neutral greys. */
+  --text-color-kumo-default: #0a0a0a;
+  --text-color-kumo-strong: #2b2b2b;
+  --text-color-kumo-subtle: #5e5e5e;
+  --text-color-kumo-inactive: #696969;
+  --text-color-kumo-inverse: #ffffff;
+  --text-color-kumo-on-brand: #ffffff;
+  --text-color-kumo-brand: #0a0a0a;
+  --text-color-kumo-link: #0a0a0a;
+  --color-kumo-info: #2b2b2b;
+  --color-kumo-info-tint: #ececec;
+
+  /* Tooltip surface. */
+  --color-kumo-tip-shadow: rgba(10, 10, 10, 0.12);
+  --color-kumo-tip-stroke: rgba(10, 10, 10, 0.08);
+}
+
+/* ============================================================
    Dark theme: the same tokens, warm charcoal. <html data-mode> is
    "light" or "dark", set before first paint from the person's
    choice (System, Light or Dark; see app/lib/theme.ts). Layered
@@ -302,10 +356,21 @@
   --text-color-kumo-link: #8fb0ff;
 }
 
+:root[data-mode="dark"][data-brand="byoutak"] {
+  --color-kumo-brand: #525252;
+  --color-kumo-brand-hover: #636363;
+  --text-color-kumo-brand: #ededed;
+  --text-color-kumo-link: #ededed;
+}
+
 /* Ink-dark brand marks turn light on the dark theme. */
 :root[data-mode="dark"]:is([data-brand="whispyr"], [data-brand="marquista"]) img[src$="-mark.svg"] {
   filter: invert(1);
 }
 :root[data-mode="dark"][data-brand="1997visuals"] img[src$="-mark.svg"] {
   filter: brightness(2.2);
+}
+/* The letters turn light and the bracket comes back to the same red. */
+:root[data-mode="dark"][data-brand="byoutak"] img[src$="-mark.svg"] {
+  filter: invert(1) hue-rotate(180deg) saturate(8);
 }

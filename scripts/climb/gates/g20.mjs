@@ -4,7 +4,7 @@ import { copyRepo, run, work } from "../lib/runtime.mjs";
 
 // Frozen at v0 (2026-12-08): neither count may grow.
 const BASELINE = { sourceRegexTests: 123, filesOver800Lines: 47 };
-const BRANDS = ["whispyr", "wiser", "marquista", "1997visuals"];
+const BRANDS = ["whispyr", "wiser", "marquista", "1997visuals", "byoutak"];
 const VERIFIERS = ["test:playwright:attachment-retry", "test:playwright:email-body", "test:playwright:polish-journey"];
 
 function sourceFiles(root) {
@@ -13,7 +13,7 @@ function sourceFiles(root) {
 
 export default {
 	title: "Repo",
-	threshold: `npm test 0 failures, tsc -b clean, 4 brand builds, Playwright verifiers pass; source-regex tests <= ${BASELINE.sourceRegexTests} and files over 800 lines <= ${BASELINE.filesOver800Lines}`,
+	threshold: `npm test 0 failures, tsc -b clean, 5 brand builds, Playwright verifiers pass; source-regex tests <= ${BASELINE.sourceRegexTests} and files over 800 lines <= ${BASELINE.filesOver800Lines}`,
 	async run(ctx) {
 		const root = join(work, "repo-check");
 		await copyRepo(root, { hardlinked: true });
