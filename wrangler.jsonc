@@ -769,8 +769,7 @@
 		},
 		// Byoutak Team Mail Portal — isolated runtime for byoutak.com, the real
 		// estate brokerage. Bindings, Durable Object namespaces, data, and secrets
-		// are distinct from Whispyr, Wiser, Marquista, and 1997. The all-zero D1
-		// and KV ids are placeholders until those two resources exist.
+		// are distinct from Whispyr, Wiser, Marquista, and 1997.
 		"byoutak": {
 			"name": "byoutak-mail-portal",
 			"triggers": {
@@ -826,7 +825,7 @@
 				{
 					"binding": "DB",
 					"database_name": "byoutak_mail_portal_users",
-					"database_id": "00000000-0000-0000-0000-000000000000",
+					"database_id": "5401d7da-84bb-4d81-ab75-58df4551f528",
 					"migrations_dir": "migrations"
 				}
 			],
@@ -906,7 +905,7 @@
 			"kv_namespaces": [
 				{
 					"binding": "OAUTH_KV",
-					"id": "00000000000000000000000000000000"
+					"id": "fb4e7a2d63a646c99f6203fc0749cea5"
 				}
 			],
 			"ai": {

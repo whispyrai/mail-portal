@@ -88,7 +88,7 @@ const identities = {
 		domain: "byoutak.com",
 		features: ["semantic_search"],
 		databaseName: "byoutak_mail_portal_users",
-		databaseId: "00000000-0000-0000-0000-000000000000",
+		databaseId: "5401d7da-84bb-4d81-ab75-58df4551f528",
 		bucket: "byoutak-mail-portal",
 		previewBucket: "byoutak-mail-portal-preview",
 		rawBucket: "byoutak-mail-raw-archive",
@@ -99,7 +99,7 @@ const identities = {
 		emergencyQueue: "byoutak-mail-emergency-forward",
 		emergencyParking: "byoutak-mail-emergency-forward-parking",
 		emergencyFrom: "emergency-forward@byoutak.com",
-		kvId: "00000000000000000000000000000000",
+		kvId: "fb4e7a2d63a646c99f6203fc0749cea5",
 		route: "mail.byoutak.com",
 	},
 };
